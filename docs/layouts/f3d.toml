@@ -23,7 +23,6 @@ Primary indexed-header prefixes use header-relative offsets.
 
 Shared record notes:
 Records `design_decal_scope_prefix`, `design_decal_scope_extended_prefix`, `design_decal_scope_typed_prefix`, `design_decal_scope_typed_extended_prefix`: Offsets are relative to the Decal scope's primary indexed header. The remaining scope payload follows this fixed prefix.
-Records `chamfer_set_equal`, `chamfer_set_equal_face_group`, `chamfer_set_two_distances`, `chamfer_set_distance_angle`, `chamfer_set_compact_equal`: Offsets are relative to the primary header of the set record; the frame ends at its paired indexed header.
 Records `fillet_set_current_flags`, `fillet_set_compact_constant`, `fillet_set_asymmetric`: Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
 Records `design_draft_scope_class318_shifted`, `design_draft_scope_class372`, `design_draft_scope_class448`: Offsets are relative to the primary Draft indexed header. The paired indexed header begins at offset 340.
 Records `paramesh_flagged_mesh_body_join_prefix`, `paramesh_mesh_body_join_prefix`: Offsets are relative to the mesh-body primary indexed header. Presentation fields occupy the unstated spans, and the primary record can continue after this fixed prefix.
@@ -978,6 +977,48 @@ anchor = "A u32 vertex count at offset 32"
 
 
 [[record]]
+name = "design_decal_placement_typed_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/decal.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The image-asset record index also names a Decal placement record"
+size = 76
+note = "Assumed prefix through the vertex count of a record with typed references (DR-484). The counted f32 pairs start at byte 76."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "derived"
+anchor = "The image-asset record index also names a Decal placement record"
+note = "Assumed for a record with typed references (DR-484)."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "derived"
+anchor = "Ten zero bytes occupy placement offsets 11 through 20"
+note = "Assumed for a record with typed references (DR-484)."
+
+[[record.field]]
+name = "leading_reference"
+offset = 21
+type = "bytes[51]"
+source = "derived"
+anchor = "a marked record reference occurs at offset 21"
+note = "A typed local reference has 51 bytes in place of eleven (DR-484)."
+
+[[record.field]]
+name = "vertex_count"
+offset = 72
+type = "u32"
+source = "derived"
+anchor = "A u32 vertex count at offset 32"
+note = "The count follows the 51-byte leading reference at offset 21 (DR-484)."
+
+
+[[record]]
 name = "design_decal_image_asset_record"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/decal.rs"
 kind = "byte"
@@ -1511,7 +1552,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The wide expression trailer is eleven bytes"
 size = 11
-note = "This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6. DR-144 gives the first and the fourth flag."
+note = "This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6. DR-144 gives the first flag."
 
 [[record.field]]
 name = "text"
@@ -1557,7 +1598,7 @@ source = "spec"
 anchor = "The wide expression trailer is eleven bytes"
 
 [[record.field]]
-name = "fourth_flag"
+name = "detached_flag"
 offset = 9
 type = "u8"
 source = "spec"
@@ -1577,7 +1618,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The nine-byte trailer is four zero bytes and five flag bytes"
 size = 9
-note = "This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. DR-144 gives the four flag bytes before the document flag."
+note = "This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. The fourth flag byte is the detached flag. DR-144 gives the three flag bytes before it."
 
 [[record.field]]
 name = "zero_run_4"
@@ -1591,7 +1632,7 @@ name = "flags"
 offset = 4
 type = "bytes[4]"
 source = "spec"
-anchor = "DR-144 gives the other four flag bytes"
+anchor = "DR-144 gives the other three flag bytes"
 
 [[record.field]]
 name = "document"
@@ -1607,7 +1648,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The ten-byte trailer is the text flag, four zero bytes, and five flag bytes"
 size = 10
-note = "This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. DR-144 gives the four flag bytes before the document flag."
+note = "This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. The fourth flag byte is the detached flag. DR-144 gives the three flag bytes before it."
 
 [[record.field]]
 name = "text"
@@ -1628,7 +1669,7 @@ name = "flags"
 offset = 5
 type = "bytes[4]"
 source = "spec"
-anchor = "DR-144 gives the other four flag bytes"
+anchor = "DR-144 gives the other three flag bytes"
 
 [[record.field]]
 name = "document"
@@ -1668,7 +1709,7 @@ source = "spec"
 anchor = "The compact owned expression trailer is five bytes"
 
 [[record.field]]
-name = "fourth_flag"
+name = "detached_flag"
 offset = 3
 type = "u8"
 source = "spec"
@@ -2296,12 +2337,13 @@ source = "spec"
 anchor = "a chamfer prologue byte at offset 20"
 
 [[record]]
-name = "chamfer_set_equal"
+name = "chamfer_set_head"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/chamfer_set.rs"
 kind = "byte"
 section = "3.1"
-anchor = "`+36: u32 spec kind 1`"
-size = 83
+anchor = "A chamfer set is one indexed record"
+size = 22
+note = "Offsets are relative to the primary indexed header. The parts after the tangent-chain byte have no fixed offset."
 
 [[record.field]]
 name = "indexed_header"
@@ -2311,577 +2353,18 @@ source = "spec"
 anchor = "A chamfer set is one indexed record"
 
 [[record.field]]
-name = "zero_run_10_at_11"
+name = "zero_run_10"
 offset = 11
 type = "bytes[10]"
 source = "spec"
-anchor = "Every byte that the form does not name is zero"
+anchor = "ten zero bytes at offset 11"
 
 [[record.field]]
 name = "tangent_chain"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "`+21: u8 tangent chain`"
-
-[[record.field]]
-name = "zero_run_2_at_22"
-offset = 22
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "distance_owner_reference"
-offset = 24
-type = "bytes[11]"
-source = "spec"
-anchor = "`+24: distance owner reference`"
-
-[[record.field]]
-name = "zero_run_1_at_35"
-offset = 35
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "spec_kind"
-offset = 36
-type = "u32"
-source = "spec"
-anchor = "`+36: u32 spec kind 1`"
-value = 1
-
-[[record.field]]
-name = "edge_group_reference"
-offset = 40
-type = "bytes[11]"
-source = "spec"
-anchor = "`+40: edge-group reference`"
-
-[[record.field]]
-name = "zero_run_2_at_51"
-offset = 51
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "set_number"
-offset = 53
-type = "u32"
-source = "spec"
-anchor = "`+53: u32 set number`"
-
-[[record.field]]
-name = "fixed_byte"
-offset = 57
-type = "u8"
-source = "spec"
-anchor = "`+57: u8 1`"
-value = 1
-
-[[record.field]]
-name = "zero_run_2_at_58"
-offset = 58
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "auxiliary_reference"
-offset = 60
-type = "bytes[11]"
-source = "spec"
-anchor = "`+60: auxiliary reference`"
-
-[[record.field]]
-name = "zero_run_1_at_71"
-offset = 71
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "scope_reference"
-offset = 72
-type = "bytes[11]"
-source = "spec"
-anchor = "`+72: scope reference`"
-
-[[record]]
-name = "chamfer_set_equal_face_group"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/chamfer_set.rs"
-kind = "byte"
-section = "3.1"
-anchor = "`+51: face-group reference`"
-size = 93
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "A chamfer set is one indexed record"
-
-[[record.field]]
-name = "zero_run_10_at_11"
-offset = 11
-type = "bytes[10]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "tangent_chain"
-offset = 21
-type = "u8"
-source = "spec"
-anchor = "`+21: u8 tangent chain`"
-
-[[record.field]]
-name = "zero_run_2_at_22"
-offset = 22
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "distance_owner_reference"
-offset = 24
-type = "bytes[11]"
-source = "spec"
-anchor = "`+24: distance owner reference`"
-
-[[record.field]]
-name = "zero_run_1_at_35"
-offset = 35
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "spec_kind"
-offset = 36
-type = "u32"
-source = "spec"
-anchor = "`+36: u32 spec kind 1`"
-value = 1
-
-[[record.field]]
-name = "edge_group_reference"
-offset = 40
-type = "bytes[11]"
-source = "spec"
-anchor = "`+40: edge-group reference`"
-
-[[record.field]]
-name = "face_group_reference"
-offset = 51
-type = "bytes[11]"
-source = "spec"
-anchor = "`+51: face-group reference`"
-
-[[record.field]]
-name = "zero_run_1_at_62"
-offset = 62
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "set_number"
-offset = 63
-type = "u32"
-source = "spec"
-anchor = "`+63: u32 set number`"
-
-[[record.field]]
-name = "fixed_byte"
-offset = 67
-type = "u8"
-source = "spec"
-anchor = "`+67: u8 1`"
-value = 1
-
-[[record.field]]
-name = "zero_run_2_at_68"
-offset = 68
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "auxiliary_reference"
-offset = 70
-type = "bytes[11]"
-source = "spec"
-anchor = "`+70: auxiliary reference`"
-
-[[record.field]]
-name = "zero_run_1_at_81"
-offset = 81
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "scope_reference"
-offset = 82
-type = "bytes[11]"
-source = "spec"
-anchor = "`+82: scope reference`"
-
-[[record]]
-name = "chamfer_set_two_distances"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/chamfer_set.rs"
-kind = "byte"
-section = "3.1"
-anchor = "`+46: u32 spec kind 2`"
-size = 93
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "A chamfer set is one indexed record"
-
-[[record.field]]
-name = "zero_run_10_at_11"
-offset = 11
-type = "bytes[10]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "tangent_chain"
-offset = 21
-type = "u8"
-source = "spec"
-anchor = "`+21: u8 tangent chain`"
-
-[[record.field]]
-name = "distance_reversed"
-offset = 22
-type = "u8"
-source = "spec"
-anchor = "`+22: u8 distance reversal`"
-
-[[record.field]]
-name = "zero_at_23"
-offset = 23
-type = "u8"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "first_distance_owner_reference"
-offset = 24
-type = "bytes[11]"
-source = "spec"
-anchor = "`+24: first distance owner reference`"
-
-[[record.field]]
-name = "second_distance_owner_reference"
-offset = 35
-type = "bytes[11]"
-source = "spec"
-anchor = "`+35: second distance owner reference`"
-
-[[record.field]]
-name = "spec_kind"
-offset = 46
-type = "u32"
-source = "spec"
-anchor = "`+46: u32 spec kind 2`"
-value = 2
-
-[[record.field]]
-name = "edge_group_reference"
-offset = 50
-type = "bytes[11]"
-source = "spec"
-anchor = "`+50: edge-group reference`"
-
-[[record.field]]
-name = "zero_run_2_at_61"
-offset = 61
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "set_number"
-offset = 63
-type = "u32"
-source = "spec"
-anchor = "`+63: u32 set number`"
-
-[[record.field]]
-name = "fixed_byte"
-offset = 67
-type = "u8"
-source = "spec"
-anchor = "`+67: u8 1`"
-value = 1
-
-[[record.field]]
-name = "zero_run_2_at_68"
-offset = 68
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "auxiliary_reference"
-offset = 70
-type = "bytes[11]"
-source = "spec"
-anchor = "`+70: auxiliary reference`"
-
-[[record.field]]
-name = "zero_run_1_at_81"
-offset = 81
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "scope_reference"
-offset = 82
-type = "bytes[11]"
-source = "spec"
-anchor = "`+82: scope reference`"
-
-[[record]]
-name = "chamfer_set_distance_angle"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/chamfer_set.rs"
-kind = "byte"
-section = "3.1"
-anchor = "`+46: u32 spec kind 3`"
-size = 93
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "A chamfer set is one indexed record"
-
-[[record.field]]
-name = "zero_run_10_at_11"
-offset = 11
-type = "bytes[10]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "tangent_chain"
-offset = 21
-type = "u8"
-source = "spec"
-anchor = "`+21: u8 tangent chain`"
-
-[[record.field]]
-name = "distance_reversed"
-offset = 22
-type = "u8"
-source = "spec"
-anchor = "`+22: u8 distance reversal`"
-
-[[record.field]]
-name = "angle_owner_reference"
-offset = 23
-type = "bytes[11]"
-source = "spec"
-anchor = "`+23: angle owner reference`"
-
-[[record.field]]
-name = "distance_owner_reference"
-offset = 34
-type = "bytes[11]"
-source = "spec"
-anchor = "`+34: distance owner reference`"
-
-[[record.field]]
-name = "zero_run_1_at_45"
-offset = 45
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "spec_kind"
-offset = 46
-type = "u32"
-source = "spec"
-anchor = "`+46: u32 spec kind 3`"
-value = 3
-
-[[record.field]]
-name = "edge_group_reference"
-offset = 50
-type = "bytes[11]"
-source = "spec"
-anchor = "`+50: edge-group reference`"
-
-[[record.field]]
-name = "zero_run_2_at_61"
-offset = 61
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "set_number"
-offset = 63
-type = "u32"
-source = "spec"
-anchor = "`+63: u32 set number`"
-
-[[record.field]]
-name = "fixed_byte"
-offset = 67
-type = "u8"
-source = "spec"
-anchor = "`+67: u8 1`"
-value = 1
-
-[[record.field]]
-name = "zero_run_2_at_68"
-offset = 68
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "auxiliary_reference"
-offset = 70
-type = "bytes[11]"
-source = "spec"
-anchor = "`+70: auxiliary reference`"
-
-[[record.field]]
-name = "zero_run_1_at_81"
-offset = 81
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "scope_reference"
-offset = 82
-type = "bytes[11]"
-source = "spec"
-anchor = "`+82: scope reference`"
-
-[[record]]
-name = "chamfer_set_compact_equal"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/chamfer_set.rs"
-kind = "byte"
-section = "3.1"
-anchor = "`+59: auxiliary reference`"
-size = 82
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "A chamfer set is one indexed record"
-
-[[record.field]]
-name = "zero_run_10_at_11"
-offset = 11
-type = "bytes[10]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "tangent_chain"
-offset = 21
-type = "u8"
-source = "spec"
-anchor = "`+21: u8 tangent chain`"
-
-[[record.field]]
-name = "zero_run_2_at_22"
-offset = 22
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "distance_owner_reference"
-offset = 24
-type = "bytes[11]"
-source = "spec"
-anchor = "`+24: distance owner reference`"
-
-[[record.field]]
-name = "zero_run_1_at_35"
-offset = 35
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "spec_kind"
-offset = 36
-type = "u32"
-source = "spec"
-anchor = "`+36: u32 spec kind 1`"
-value = 1
-
-[[record.field]]
-name = "edge_group_reference"
-offset = 40
-type = "bytes[11]"
-source = "spec"
-anchor = "`+40: edge-group reference`"
-
-[[record.field]]
-name = "zero_run_2_at_51"
-offset = 51
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "set_number"
-offset = 53
-type = "u32"
-source = "spec"
-anchor = "`+53: u32 set number`"
-
-[[record.field]]
-name = "zero_run_2_at_57"
-offset = 57
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "auxiliary_reference"
-offset = 59
-type = "bytes[11]"
-source = "spec"
-anchor = "`+59: auxiliary reference`"
-
-[[record.field]]
-name = "zero_run_1_at_70"
-offset = 70
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "scope_reference"
-offset = 71
-type = "bytes[11]"
-source = "spec"
-anchor = "`+71: scope reference`"
+anchor = "the tangent-chain byte at offset 21"
 
 [[record]]
 name = "fillet_scope_prologue"
@@ -26953,44 +26436,16 @@ name = "new_component_group_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/new_component.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The plain-reference new-component group has type GUID"
-size = 36
-note = "The prefix ends after the local occurrence-step reference; the group continues."
+anchor = "The new-component group has type GUID"
+size = 21
+note = "The prefix ends after the flag; the row list follows."
 
 [[record.field]]
 name = "indexed_header"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "Fourteen zero bytes follow its eleven-byte indexed header"
-
-[[record.gap]]
-offset = 11
-size = 14
-note = "The bytes before the occurrence-step reference are zero."
-
-[[record.field]]
-name = "step_reference"
-offset = 25
-type = "bytes[11]"
-source = "spec"
-anchor = "a marked local reference to its occurrence step starts at offset 25"
-
-[[record]]
-name = "new_component_group_prefix_flagged"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/new_component.rs"
-kind = "byte"
-section = "3.1"
-anchor = "A flagged group has nine zero bytes after its indexed header"
-size = 40
-note = "The prefix ends after the local occurrence-step reference; the group continues."
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "A flagged group has nine zero bytes after its indexed header"
+anchor = "Nine zero bytes follow its eleven-byte indexed header"
 
 [[record.gap]]
 offset = 11
@@ -26998,24 +26453,11 @@ size = 9
 note = "Nine zero bytes follow the indexed header."
 
 [[record.field]]
-name = "extension_flag"
+name = "flag"
 offset = 20
 type = "u8"
-value = 1
 source = "spec"
-anchor = "`u8 1` at offset 20"
-
-[[record.gap]]
-offset = 21
-size = 8
-note = "Eight zero bytes follow the extension flag."
-
-[[record.field]]
-name = "step_reference"
-offset = 29
-type = "bytes[11]"
-source = "spec"
-anchor = "the marked step reference, which starts at offset 29"
+anchor = "a flag byte `0` or `1` is at offset 20"
 
 [[record]]
 name = "derived_instance_relation_310_57"
@@ -42544,6 +41986,85 @@ value = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57"
 offset = 487
 size = 4
 note = "The specification states no field in this range."
+
+[[record]]
+name = "component_record_with_item"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/component_items.rs"
+kind = "byte"
+section = "3.1"
+anchor = "With plain references and two bytes after the aggregate, the record is 88 bytes"
+size = 88
+note = "The typed-reference form and the form with three bytes after the aggregate store the fields after the aggregate reference at other offsets."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "Indexed header."
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "Ten zero bytes follow the indexed header, and offset 21 stores the byte `1`"
+
+[[record.field]]
+name = "marker"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "Ten zero bytes follow the indexed header, and offset 21 stores the byte `1`"
+value = 1
+
+[[record.field]]
+name = "aggregate_reference"
+offset = 22
+type = "bytes[11]"
+source = "spec"
+anchor = "A reference to the component aggregate begins at offset 22"
+
+[[record.gap]]
+offset = 33
+size = 2
+note = "Two bytes after the component aggregate reference."
+
+[[record.field]]
+name = "timestamp_reference"
+offset = 35
+type = "bytes[11]"
+source = "spec"
+anchor = "the record-timestamp reference begins at offset 35"
+
+[[record.field]]
+name = "item_reference"
+offset = 46
+type = "bytes[11]"
+source = "spec"
+anchor = "the item reference at offset 46"
+
+[[record.gap]]
+offset = 57
+size = 1
+note = "One zero byte."
+
+[[record.field]]
+name = "paired_header"
+offset = 58
+type = "bytes[11]"
+source = "spec"
+anchor = "the paired header at offset 58"
+
+[[record.gap]]
+offset = 69
+size = 8
+note = "Eight zero bytes."
+
+[[record.field]]
+name = "owner_collection_reference"
+offset = 77
+type = "bytes[11]"
+source = "spec"
+anchor = "the owner collection reference at offset 77"
 
 [[record]]
 name = "derived_base_owner_reference"
@@ -58521,6 +58042,220 @@ source = "spec"
 anchor = "`base_feature_asset_settings`"
 
 [[record]]
+name = "asset_settings_v0"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/up_axis.rs"
+kind = "byte"
+section = "Records of a Base Feature design"
+anchor = "`asset_settings_v0`"
+size = 393
+note = "The form of type version 0. It has no lists and no separator."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "zero_a"
+offset = 11
+type = "bytes[4]"
+value = [0, 0, 0, 0]
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "key"
+offset = 15
+type = "bytes[17]"
+value = [13, 0, 0, 0, 65, 115, 115, 101, 116, 83, 101, 116, 116, 105, 110, 103, 115]
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "zero_b"
+offset = 32
+type = "bytes[2]"
+value = [0, 0]
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "unit_system"
+offset = 34
+type = "bytes[11]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_a_extent_0"
+offset = 45
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_a_extent_1"
+offset = 53
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_a_eye"
+offset = 61
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_a_marker"
+offset = 85
+type = "u32"
+value = 1
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_a_target"
+offset = 89
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_a_up"
+offset = 113
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_b_extent_0"
+offset = 137
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_b_extent_1"
+offset = 145
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_b_eye"
+offset = 153
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_b_marker"
+offset = 177
+type = "u32"
+value = 1
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_b_target"
+offset = 181
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "view_b_up"
+offset = 205
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "front_a"
+offset = 229
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "up_a"
+offset = 253
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "flag"
+offset = 277
+type = "u8"
+value = 1
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "grid"
+offset = 278
+type = "f64"
+value = 1.8
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "zero_c"
+offset = 286
+type = "bytes[2]"
+value = [0, 0]
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "scene_centre"
+offset = 288
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "scene_scale"
+offset = 312
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "scene_radius"
+offset = 336
+type = "f64"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "front_b"
+offset = 344
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "up_b"
+offset = 368
+type = "f64[3]"
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record.field]]
+name = "last"
+offset = 392
+type = "u8"
+value = 1
+source = "spec"
+anchor = "`asset_settings_v0`"
+
+[[record]]
 name = "asset_settings_v18"
 kind = "byte"
 section = "Records of a Base Feature design"
@@ -62126,8 +61861,59 @@ anchor = "An ownerless As-built scope"
 
 [[record.gap]]
 offset = 167
-size = 167
-note = "Reference members, family name and scope tail."
+size = 79
+note = "Reference members and family name."
+
+[[record.field]]
+name = "feature_ordinal"
+offset = 246
+type = "u32"
+source = "spec"
+anchor = "The feature ordinal starts at offset 246"
+
+[[record.gap]]
+offset = 250
+size = 12
+note = "Zero word, empty custom label, and zero word."
+
+[[record.field]]
+name = "state_bytes"
+offset = 262
+type = "bytes[3]"
+source = "spec"
+anchor = "the 78-byte feature item tail with a reference in its null reference slot"
+
+[[record.gap]]
+offset = 265
+size = 53
+note = "Tail references, history-state identity, and evaluation fields."
+
+[[record.field]]
+name = "tail_marker"
+offset = 318
+type = "u8"
+source = "spec"
+anchor = "the 78-byte feature item tail with a reference in its null reference slot"
+value = 1
+
+[[record.field]]
+name = "no_result"
+offset = 319
+type = "u8"
+source = "spec"
+anchor = "the 78-byte feature item tail with a reference in its null reference slot"
+
+[[record.field]]
+name = "rolled_back"
+offset = 320
+type = "u8"
+source = "spec"
+anchor = "the 78-byte feature item tail with a reference in its null reference slot"
+
+[[record.gap]]
+offset = 321
+size = 13
+note = "Record-timestamp table reference and two zero bytes."
 
 [[record]]
 name = "joint_origin_direct_carrier_v16"

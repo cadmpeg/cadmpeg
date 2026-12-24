@@ -363,17 +363,26 @@ pub(super) fn read_draft(
         references.properties_by_owner,
     );
     let (pull_source, pull) = match linked {
-        Some(property) => (
-            ReadPullSource::Link(links.selection(property)),
-            axis_reference(
+        Some(property) => {
+            let selection = links.selection(property);
+            match axis_reference(
                 ctx,
                 properties,
                 "PullDirection",
-                references.objects,
-                references.properties_by_owner,
-            )?,
+                references,
+                super::axis_line::Edges::Lines,
+            )? {
+                Some(axis) => (
+                    ReadPullSource::Link(super::axis_line::picked(selection, axis.pick)),
+                    Some(axis.direction),
+                ),
+                None => (ReadPullSource::Link(selection), None),
+            }
+        }
+        None => (
+            ReadPullSource::NeutralPlane,
+            neutral_plane.map(|(_, direction)| direction),
         ),
-        None => (ReadPullSource::NeutralPlane, neutral_plane),
     };
     let angle = required!(scalar_named(ctx, properties, "Angle")?);
     Ok(Some(ReadDraft {
@@ -382,7 +391,7 @@ pub(super) fn read_draft(
         neutral_plane: neutral_plane
             .and_then(|(origin, normal)| Some((FinitePoint3::new(origin)?, normal))),
         pull_source,
-        pull: pull.map(|(_, direction)| direction),
+        pull,
         reversed: bool_property(ctx, properties, "Reversed")?.unwrap_or(false),
         angle: required!(SlopeAngle::new(angle.get().to_radians())),
     }))

@@ -8,6 +8,7 @@ pub(crate) mod body_reference_tails;
 pub(crate) mod canvas;
 pub(crate) mod component_bodies;
 pub(crate) mod component_contexts;
+pub(crate) mod component_items;
 pub(crate) mod component_properties;
 pub(crate) mod components;
 pub(crate) mod configuration_root;
