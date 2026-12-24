@@ -4,9 +4,8 @@
 
 use cadmpeg_core::decode::View;
 
-use crate::bytes::{
-    lp_ascii_filtered_view, lp_utf16_bounded, skip_lp_u32_bytes, take_reference, Reference,
-};
+use super::property_block::PropertyBlock;
+use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::layout::component_aggregate_head as head;
 
 /// Type versions whose head stores an LP-UTF16 text after the property block.
@@ -67,41 +66,13 @@ fn after_head(frame: &[u8], version: u32) -> Option<usize> {
     if frame.get(head::ZERO..head::ZERO + head::ZERO_VALUE.len()) != Some(&head::ZERO_VALUE[..]) {
         return None;
     }
-    let mut at = head::LEN;
-    if take_flag(frame.get(head::PROPERTY_BLOCK))? {
-        for _ in 0..take_count(frame, &mut at)? {
-            skip_block_property(frame, &mut at)?;
-        }
-    }
+    let mut at = PropertyBlock::read(frame, head::PROPERTY_BLOCK)?.end();
     if TEXT_VERSIONS.contains(&version) {
         take_text(frame, &mut at)?;
     }
     take_flag(frame.get(at))?;
     at += 1;
     (View::f32_le_at(frame, at)? == SCALE).then_some(at + 4)
-}
-
-/// Move past one property of the property block.
-pub(super) fn skip_block_property(frame: &[u8], at: &mut usize) -> Option<()> {
-    let (_, after_name) = lp_ascii_filtered_view(frame, *at, 0..=256, u8::is_ascii_graphic)?;
-    let (kind, value) = lp_ascii_filtered_view(frame, after_name, 1..=256, u8::is_ascii_graphic)?;
-    *at = value;
-    match kind {
-        "IntrinsicMetaTypebool" => {
-            take_flag(frame.get(value))?;
-            *at += 1;
-        }
-        "IntrinsicMetaTypeuint64" | "IntrinsicMetaTypedouble" => *at += 8,
-        "IntrinsicMetaTypeHString" => skip_lp_u32_bytes(frame, at)?,
-        "IntrinsicMetaTypeIString" => {
-            take_text(frame, at)?;
-        }
-        "StrongRefMetaType" => {
-            take_reference(frame, at)?;
-        }
-        _ => return None,
-    }
-    Some(())
 }
 
 fn take_flag(byte: Option<&u8>) -> Option<bool> {

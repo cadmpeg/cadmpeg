@@ -210,7 +210,7 @@ pub(super) fn identity_matrix() -> [[f64; 4]; 4] {
     ]
 }
 
-pub(super) fn design_type(
+pub(crate) fn design_type(
     type_guid: &str,
     base_type_guid: Option<&str>,
     version: u32,

@@ -14,7 +14,9 @@ use crate::test_support::{
     assembly_file, cube_file, cube_stream, text_file, transmit_file, wire_file,
 };
 use crate::XtCodec;
-use cadmpeg_parasolid::test_support::transmit::TRANSFERABLE_WIRE_TEXT;
+use cadmpeg_parasolid::test_support::transmit::{
+    finish_transmit_stream, general_acorn_and_wire_stream, ShellVertexCase, TRANSFERABLE_WIRE_TEXT,
+};
 
 fn decode(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
     XtCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -515,6 +517,107 @@ fn written_support_lanes_decode_as_the_intersection_pcurves() {
             assert!((read.v - written.v).abs() <= POSITION_TOLERANCE);
         }
     }
+}
+
+#[test]
+fn acorn_shell_vertex_keeps_only_shell_owned_vertices() {
+    let file = transmit_file(
+        "binary",
+        "\n",
+        &finish_transmit_stream(general_acorn_and_wire_stream(
+            ShellVertexCase::SharedBodyList,
+        )),
+    );
+    let decoded = decode(&file).expect("general body with shell-owned free vertices decodes");
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.bodies.len(), 1);
+    assert_eq!(
+        model.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::General
+    );
+    assert_eq!(model.shells.len(), 3);
+    assert_eq!(model.vertices.len(), 4);
+    assert_eq!(model.edges.len(), 1);
+    let shell0_free = model.shells[0].free_vertices().collect::<Vec<_>>();
+    let shell1_free = model.shells[1].free_vertices().collect::<Vec<_>>();
+    assert_eq!(shell0_free.len(), 1);
+    assert_eq!(shell1_free.len(), 1);
+    assert_ne!(shell0_free[0], shell1_free[0]);
+    assert_eq!(model.shells[2].free_vertices().count(), 0);
+    assert_eq!(
+        model.shells[2].wire_edges().collect::<Vec<_>>(),
+        [&model.edges[0].id]
+    );
+    for (vertex_id, expected) in [
+        (shell0_free[0], cadmpeg_ir::math::Point3::new(0.0, 3.0, 0.0)),
+        (shell1_free[0], cadmpeg_ir::math::Point3::new(0.0, 4.0, 0.0)),
+    ] {
+        let vertex = model
+            .vertices
+            .iter()
+            .find(|vertex| &vertex.id == vertex_id)
+            .expect("free vertex");
+        let point = model
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .expect("free vertex point");
+        assert!(point.position().get().distance(expected) < 1.0e-9);
+    }
+    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    assert!(
+        validation.is_ok(),
+        "unexpected validation findings: {:?}",
+        validation.findings
+    );
+}
+
+#[test]
+fn free_vertex_referenced_by_edge_is_still_refused() {
+    for case in [
+        ShellVertexCase::ShellOwnedEdgeVertex,
+        ShellVertexCase::BodyOwnedEdgeVertex,
+    ] {
+        let file = transmit_file(
+            "binary",
+            "\n",
+            &finish_transmit_stream(general_acorn_and_wire_stream(case)),
+        );
+        let decoded = decode(&file).expect("decode returns IR for validation");
+        let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+        assert!(
+            !validation.is_ok()
+                && validation.findings.iter().any(|finding| {
+                    finding
+                        .message
+                        .contains("free vertex is also referenced by an edge")
+                }),
+            "case {case:?}: {:?}",
+            validation.findings
+        );
+    }
+}
+
+#[test]
+fn null_owner_free_vertex_chain_is_kept() {
+    let file = transmit_file(
+        "binary",
+        "\n",
+        &finish_transmit_stream(general_acorn_and_wire_stream(
+            ShellVertexCase::NullOwnerChain,
+        )),
+    );
+    let decoded = decode(&file).expect("null-owner free vertex chain decodes");
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.shells.len(), 2);
+    assert_eq!(model.shells[0].free_vertices().count(), 2);
+    assert_eq!(model.shells[1].wire_edges().count(), 1);
+    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    assert!(
+        validation.is_ok(),
+        "unexpected validation findings: {:?}",
+        validation.findings
+    );
 }
 
 mod mesh_body;

@@ -6,8 +6,8 @@
 //! status record is `N + 2` instead of `N + 3`.
 
 use crate::bytes::take_reference;
-use crate::design::decode::component_properties::skip_block_property;
 use crate::design::decode::dimension_frames::adjacent_recipes;
+use crate::design::decode::property_block::PropertyBlock;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::layout::{
     indexed_design_record_header as indexed_header, operand_status_record_prefix as status_record,
@@ -49,18 +49,7 @@ fn is_status_record(bytes: &[u8], records: &IndexedRecordOffsets, start: usize) 
     if frame.get(status_record::ZERO_RUN_9..status_record::PROPERTY_BLOCK)? != [0; 9] {
         return None;
     }
-    let mut at = status_record::LEN;
-    match frame.get(status_record::PROPERTY_BLOCK)? {
-        0 => {}
-        1 => {
-            let properties = View::u32_le_at(frame, at)?;
-            at += size_of::<u32>();
-            for _ in 0..properties {
-                skip_block_property(frame, &mut at)?;
-            }
-        }
-        _ => return None,
-    }
+    let mut at = PropertyBlock::read(frame, status_record::PROPERTY_BLOCK)?.end();
     let references = View::u32_le_at(frame, at)?;
     at += size_of::<u32>();
     for _ in 0..references {

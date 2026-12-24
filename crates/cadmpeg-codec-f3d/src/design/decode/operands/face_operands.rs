@@ -7,7 +7,6 @@ use super::sketch_profiles::parse_profile_curve_selection_prefix;
 use super::tail_marker::{nested_record_delta, NESTED_AFTER_MARKER};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{scan_unambiguous_design_primary_frames, DesignPrimaryFrame};
-use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
@@ -80,13 +79,7 @@ pub(super) fn registered_face_operand_frame(
     let byte_offset = u64::try_from(primary.start).ok()?;
     Some(RegisteredFaceOperandFrame {
         header: DesignRecordHeader {
-            id: design_record_id(
-                stream
-                    .strip_prefix(crate::ids::SCHEME_PREFIX)
-                    .unwrap_or(stream),
-                ":design-record-header#",
-                byte_offset,
-            ),
+            id: format!("{stream}:design-record-header#{byte_offset}"),
             byte_offset,
             record_index,
             class_tag: primary.class_tag.clone(),

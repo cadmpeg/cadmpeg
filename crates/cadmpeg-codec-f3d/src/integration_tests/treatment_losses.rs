@@ -5,6 +5,7 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
+use std::collections::HashMap;
 
 #[test]
 fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
@@ -83,7 +84,7 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
                     parameters: &[],
                     boundaries: &[],
                 },
-                &[],
+                (&[], &HashMap::new()),
                 &mut losses,
             )
         })

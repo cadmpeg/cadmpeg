@@ -11,7 +11,6 @@ use crate::design::decode::dimension_frames::{
     contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
 };
 use crate::design::decode::sampled_fingerprint;
-use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::history_records::fast_map::FastMap;
 use crate::ids::native_stream;
@@ -312,13 +311,7 @@ pub(crate) fn parse_face_operand(
         Err(error) => return Some(Err(error)),
     };
     let recipe_id = recipe.id.clone();
-    let id = design_record_id(
-        stream
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .unwrap_or(stream),
-        ":design-face-operand#",
-        header.byte_offset,
-    );
+    let id = format!("{stream}:design-face-operand#{}", header.byte_offset);
     DesignFaceOperand::try_new(crate::records::topology::face::DesignFaceOperandDraft {
         id,
         scope_record_index: scope.record_index,

@@ -12,7 +12,6 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::dimension_frames::{
     contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
 };
-use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
@@ -266,13 +265,7 @@ pub(super) fn parse_edge_operand(
             crate::records::dimensions::reference_lanes(&parsed.recipe_references).len(),
         )
     });
-    let id = design_record_id(
-        stream
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .unwrap_or(stream),
-        ":design-edge-operand#",
-        header.byte_offset,
-    );
+    let id = format!("{stream}:design-edge-operand#{}", header.byte_offset);
     DesignEdgeOperand::try_new(
         crate::records::topology::edge_identity::DesignEdgeOperandDraft {
             id,

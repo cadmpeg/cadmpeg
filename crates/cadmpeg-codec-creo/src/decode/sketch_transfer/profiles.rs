@@ -641,8 +641,32 @@ mod tests {
         );
     }
 
+    /// A sketch outside the `creo:model:sketch` namespace, whose entities have
+    /// no identity.
+    fn foreign_sketch() -> cadmpeg_ir::design::ids::SketchId {
+        let sketch =
+            cadmpeg_ir::design::ids::SketchId::mint("creo:test:sketch#917").expect("sketch ID");
+        assert_eq!(super::sketch_entity_id(&sketch, 42), None);
+        sketch
+    }
+
     #[test]
-    fn two_segments_resolve_one_profile_chain() {
+    fn trim_row_without_an_entity_identity_ends_the_chain_walk() {
+        let definition = single_trim_profile();
+        let emitted = std::collections::BTreeSet::from([42]);
+        let profiles = resolved_profile_chains(&definition, &foreign_sketch(), &emitted);
+        assert!(profiles.is_empty());
+    }
+
+    #[test]
+    fn segment_without_an_entity_identity_ends_the_chain_walk() {
+        let definition = two_segment_profile();
+        let emitted = std::collections::BTreeSet::from([10, 11]);
+        let profiles = resolved_profile_chains(&definition, &foreign_sketch(), &emitted);
+        assert!(profiles.is_empty());
+    }
+
+    fn two_segment_profile() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(201, false);
         let segment = |external_id| crate::feature::definitions::FeatureSegment {
             kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
@@ -660,6 +684,12 @@ mod tests {
             segment(10),
             segment(11),
         ]));
+        definition
+    }
+
+    #[test]
+    fn two_segments_resolve_one_profile_chain() {
+        let definition = two_segment_profile();
         let sketch =
             cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([10, 11]);

@@ -119,56 +119,48 @@ pub(crate) struct LegacyGeometryScan {
 
 type ObjectIdIndex<'a> = BTreeMap<String, &'a ObjectRecord>;
 type ChildIndex<'a> = BTreeMap<usize, Vec<&'a ObjectRecord>>;
-type IntegerFieldIndex<'a> = BTreeMap<(usize, &'a str), Option<&'a legacy::IntegerRecord>>;
-type RealFieldIndex<'a> = BTreeMap<(usize, &'a str), Option<&'a RealRecord>>;
+type IntegerFieldIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
+type RealFieldIndex<'a> = legacy::ValueIndex<'a, legacy::RealCode>;
 
 /// Decode the surface portions of one legacy persistence object graph.
 pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, CodecError> {
     let object_ids = object_id_index(&persistence.objects);
     let children = child_index(&persistence.objects);
-    let mut integer_fields = BTreeMap::new();
-    value_index(
-        persistence.integer_values.rows.iter().filter(|record| {
-            matches!(
-                record.name.as_str(),
-                "geom_type"
-                    | "feat_id"
-                    | "geom_id"
-                    | "boundary_type"
-                    | "orient"
-                    | "next_geom_ptr"
-                    | "crv_id"
-                    | "type"
-                    | "crv_pnt_dir"
-                    | "crv_hdr_geom_ptr[0]"
-                    | "crv_hdr_geom_ptr[1]"
-                    | "next_crv_hdr_ptr[0]"
-                    | "next_crv_hdr_ptr[1]"
-            )
-        }),
-        &mut integer_fields,
-    );
-    let mut real_fields = BTreeMap::new();
-    value_index(
-        persistence.real_values.rows.iter().filter(|record| {
-            matches!(
-                record.name.as_str(),
-                "crv_pnt_arr"
-                    | "local_sys"
-                    | "radius"
-                    | "half_angle"
-                    | "radius1"
-                    | "radius2"
-                    | "i_points"
-                    | "u_params"
-                    | "v_params"
-                    | "u_tangts"
-                    | "v_tangts"
-                    | "uv_deriv"
-            )
-        }),
-        &mut real_fields,
-    );
+    let integer_fields = value_index(persistence.integer_values.rows.iter().filter(|record| {
+        matches!(
+            record.name.as_str(),
+            "geom_type"
+                | "feat_id"
+                | "geom_id"
+                | "boundary_type"
+                | "orient"
+                | "next_geom_ptr"
+                | "crv_id"
+                | "type"
+                | "crv_pnt_dir"
+                | "crv_hdr_geom_ptr[0]"
+                | "crv_hdr_geom_ptr[1]"
+                | "next_crv_hdr_ptr[0]"
+                | "next_crv_hdr_ptr[1]"
+        )
+    }));
+    let real_fields = value_index(persistence.real_values.rows.iter().filter(|record| {
+        matches!(
+            record.name.as_str(),
+            "crv_pnt_arr"
+                | "local_sys"
+                | "radius"
+                | "half_angle"
+                | "radius1"
+                | "radius2"
+                | "i_points"
+                | "u_params"
+                | "v_params"
+                | "u_tangts"
+                | "v_tangts"
+                | "uv_deriv"
+        )
+    }));
     let index = LegacyGeometryIndex {
         objects: &persistence.objects,
         object_ids: &object_ids,
