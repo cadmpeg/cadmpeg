@@ -12,6 +12,7 @@ use cadmpeg_core::CodecError;
 
 use crate::bytes::{is_guid_prefix, local_reference_target, lp_utf16_bytes, take_reference};
 use crate::container::ContainerScan;
+use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 #[cfg(test)]
 use crate::design::decode::meta::typed_primary_frames;
 use crate::design::decode::meta::{
@@ -634,6 +635,7 @@ fn presentation_material(
             scene_node,
             name: body_name,
             end: after_name,
+            slot_read: true,
         }) = stored_body_name(bytes, after_token, entity_types)
         else {
             continue;
@@ -839,11 +841,14 @@ struct StoredBodyName {
     scene_node: u64,
     name: String,
     end: usize,
+    /// The slot before the scene node is absent, null, or names an
+    /// `ExternalDerived` record.
+    slot_read: bool,
 }
 
-/// Read the run at `at`: the B-rep container, a slot that is null or names the
-/// record that derives the body, the scene node, and the LP-UTF16 display
-/// name. The slot can be absent.
+/// Read the run at `at`: the B-rep container, a slot that is null or names a
+/// record, the scene node, and the LP-UTF16 display name. The slot can be
+/// absent.
 fn stored_body_name(
     bytes: &[u8],
     mut at: usize,
@@ -869,10 +874,19 @@ fn stored_body_name(
     ) {
         return None;
     }
-    let scene_node = match local_reference_value(bytes, &mut at)? {
-        LocalReference::Target(target) if is_scene_node(target) => target,
+    let slot = local_reference_value(bytes, &mut at)?;
+    let (scene_node, slot_read) = match slot {
+        LocalReference::Target(target) if is_scene_node(target) => (target, true),
         LocalReference::Null | LocalReference::Target(_) => {
-            local_reference(bytes, &mut at).filter(|target| is_scene_node(*target))?
+            let slot_read = match slot {
+                LocalReference::Null => true,
+                LocalReference::Target(target) => entity_types
+                    .get(&target)
+                    .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)),
+            };
+            let scene_node =
+                local_reference(bytes, &mut at).filter(|target| is_scene_node(*target))?;
+            (scene_node, slot_read)
         }
     };
     let (name, end) = lp_utf16_bounded(bytes, at, 0..=256)?;
@@ -880,11 +894,13 @@ fn stored_body_name(
         scene_node,
         name,
         end,
+        slot_read,
     })
 }
 
 /// The display names of the body-presentation records whose material members
-/// are not read, by entity suffix. A record that stores several names has none.
+/// are not accepted, by entity suffix. A record that stores several names has
+/// none.
 pub(crate) fn scan_names_without_material(
     scan: &ContainerScan,
     entry_name: &str,
@@ -927,11 +943,11 @@ fn names_without_material(
                 stored_body_name(framed_bytes, frame.start + offset, &entity_types)
             })
             .map(|stored| stored.name)
-            .filter(|name| is_custom_body_name(name))
+            .filter(|name| !name.is_empty())
             .collect::<std::collections::BTreeSet<_>>();
-        let mut names = names.into_iter();
-        if let Some(name) = names.next() {
-            out.push((frame.entity_id, names.next().is_none().then_some(name)));
+        if names.iter().any(|name| is_custom_body_name(name)) {
+            let name = (names.len() == 1).then(|| names.into_iter().next());
+            out.push((frame.entity_id, name.flatten()));
         }
     }
     Ok(out)
@@ -1819,6 +1835,13 @@ mod tests {
         meta.types
             .insert(1, browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![46]));
         meta.records.push(primary_record(46, node_start));
+        meta.types.push(design_type(
+            super::EXTERNAL_DERIVE_TYPE,
+            None,
+            4,
+            "",
+            vec![30],
+        ));
         (bytes, meta)
     }
 
@@ -1831,10 +1854,12 @@ mod tests {
             assert_eq!(presentations[0].name.as_deref(), Some("Top"), "{derive:?}");
             assert!(presentations[0].browser_node.is_some());
         }
-        // Record 61 is no scene node.
-        let (bytes, meta) = later_scene_node(None, 61);
-        let presentations = body_presentations(&bytes, &meta).expect("body frame");
-        assert_eq!(presentations[0].material, None);
+        // Record 61 is no scene node, and record 31 no `ExternalDerived` record.
+        for (derive, scene_node) in [(None, 61), (Some(31), 60)] {
+            let (bytes, meta) = later_scene_node(derive, scene_node);
+            let presentations = body_presentations(&bytes, &meta).expect("body frame");
+            assert_eq!(presentations[0].material, None, "{derive:?}");
+        }
     }
 
     #[test]
@@ -1861,6 +1886,7 @@ mod tests {
         };
         assert_eq!(names(&["Top"]), [(entity, Some("Top".to_owned()))]);
         assert_eq!(names(&["Top", "Lid"]), [(entity, None)]);
+        assert_eq!(names(&["Top", "Body1"]), [(entity, None)]);
         assert!(names(&["Body1"]).is_empty());
     }
 

@@ -1197,10 +1197,21 @@ pub(crate) fn bind_with_body_bindings<'a>(
             &mut body_presentation_names,
         );
     }
+    let mut named_bodies = BTreeSet::new();
+    for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
+        for presentation in &stream.presentations {
+            let entity = (stream.stream.clone(), presentation.entity_suffix);
+            if body_presentation_names.contains_key(&entity) {
+                named_bodies.extend(appearance_body(stream, body_map, &body_index, entity.1)?);
+            }
+        }
+    }
     let mut assumed_names = 0_usize;
     for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
         for (entity_suffix, name) in &stream.names_without_material {
-            if appearance_body(stream, body_map, &body_index, *entity_suffix)?.is_none() {
+            if appearance_body(stream, body_map, &body_index, *entity_suffix)?
+                .is_none_or(|body| named_bodies.contains(&body))
+            {
                 continue;
             }
             assumed_names += usize::from(name.is_some());
@@ -1209,7 +1220,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if assumed_names != 0 {
         losses.push(F3dLossCode::BodyDisplayNameAssumed.note(format!(
-            "{assumed_names} body or bodies take their display name from a body-presentation record whose material members are not read; the text after the scene-node reference of the record is assumed to be the name (DR-4237D)."
+            "{assumed_names} body or bodies take their display name from a body-presentation record whose material members are not read, or whose scene node neither its position nor a browser node joins to the body; the text after the scene-node reference of the record is assumed to be the name (DR-4237D)."
         )));
     }
     let mut material_appearances = Vec::new();

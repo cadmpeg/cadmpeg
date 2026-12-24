@@ -1748,7 +1748,7 @@ pub(crate) enum F3dLossCode {
     DesignIntentUnreadable,
     /// A body presentation display name matches multiple body bindings or conflicts on one body.
     BodyDisplayNameAmbiguous,
-    /// A body takes its display name from a body-presentation record whose material members are not read.
+    /// A body takes its display name from a body-presentation record whose material members are not read, or whose scene node neither its position nor a browser node joins to the body.
     BodyDisplayNameAssumed,
     /// A body presentation owner's material envelope does not resolve to one model body.
     BodyPresentationOwnerUnresolved,
