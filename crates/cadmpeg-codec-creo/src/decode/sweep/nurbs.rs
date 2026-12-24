@@ -500,91 +500,14 @@ pub(in super::super) fn extruded_nurbs_surface(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<NurbsSurface> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis, WeightedPole3};
-    use cadmpeg_ir::scalar::NonZeroReal;
-    use cadmpeg_ir::units::FinitePoint3;
-
-    let count = directrix.pole_count();
-    let rational = matches!(
-        directrix.pole_rows(),
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { .. }
-    );
-    let mut polynomial_rows = Vec::new();
-    let mut rational_rows = Vec::new();
-    for index in 0..count {
-        let point = directrix.pole_rows().point_at(index)?;
-        let source = point.get();
-        let translated = Point3::new(
-            source.x + sweep[0],
-            source.y + sweep[1],
-            source.z + sweep[2],
-        );
-        let Some(translated) = FinitePoint3::new(translated) else {
-            refusal.note(
-                format_args!("creo extruded NURBS surface record for {record}"),
-                &cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                    "control_points contains a non-finite point".into(),
-                ),
-            );
-            return None;
-        };
-        if rational {
-            let weight = directrix
-                .pole_rows()
-                .weight_at(index)
-                .and_then(NonZeroReal::new)?;
-            let mut row = Vec::new();
-            row.extend([
-                WeightedPole3 { point, weight },
-                WeightedPole3 {
-                    point: translated,
-                    weight,
-                },
-            ]);
-            rational_rows.push(row);
-        } else {
-            let mut row = Vec::new();
-            row.extend([point, translated]);
-            polynomial_rows.push(row);
-        }
-    }
-    let poles = if rational {
-        NurbsPoleGrid::Rational {
-            rows: rational_rows,
-        }
-    } else {
-        NurbsPoleGrid::Polynomial {
-            rows: polynomial_rows,
-        }
-    };
-    let u_knots = directrix.knots().clone();
-    let mut v_knots = Vec::new();
-    v_knots.extend([0.0, 0.0, 1.0, 1.0]);
-    let v_knots = match cadmpeg_ir::geometry::nurbs::KnotVector::new(v_knots) {
-        Ok(knots) => knots,
-        Err(error) => {
+    NurbsSurface::extruded(directrix, Vector3::from(sweep), [0.0, 1.0])
+        .map_err(|error| {
             refusal.note(
                 format_args!("creo extruded NURBS surface record for {record}"),
                 &error,
             );
-            return None;
-        }
-    };
-    match NurbsSurface::new(
-        NurbsSurfaceAxis::new(directrix.degree(), u_knots, directrix.periodic()),
-        NurbsSurfaceAxis::new(1, v_knots, false),
-        poles,
-        false,
-    ) {
-        Ok(surface) => Some(surface),
-        Err(error) => {
-            refusal.note(
-                format_args!("creo extruded NURBS surface record for {record}"),
-                &error,
-            );
-            None
-        }
-    }
+        })
+        .ok()
 }
 
 /// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`

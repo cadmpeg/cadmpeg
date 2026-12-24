@@ -1037,6 +1037,51 @@ pub struct Tessellation {
     channels: Vec<TessellationChannel>,
 }
 
+/// A property that a tessellation states beside its vertices, its triangles and
+/// its vertex normals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MeshProperty {
+    /// The source chordal deflection.
+    ChordalDeflection,
+    /// The native source-object association.
+    SourceObject,
+    /// The partition of the vertices into triangle strips.
+    Strips,
+    /// Undirected feature edges.
+    FeatureEdges,
+    /// Shading normals per triangle corner.
+    CornerNormals,
+    /// Source face or region groups of the triangles.
+    TriangleGroups,
+    /// Texture assignments to triangles.
+    TextureAssignments,
+    /// Texture-coordinate sets.
+    TextureCoordinates,
+    /// Additional per-vertex or per-facet data channels.
+    Channels,
+    /// Colours per vertex, corner, or triangle.
+    Colors,
+}
+
+impl MeshProperty {
+    /// The property name a report states.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ChordalDeflection => "chordal deflection",
+            Self::SourceObject => "source object",
+            Self::Strips => "strip partition",
+            Self::FeatureEdges => "feature edges",
+            Self::CornerNormals => "corner normals",
+            Self::TriangleGroups => "triangle groups",
+            Self::TextureAssignments => "texture assignments",
+            Self::TextureCoordinates => "texture coordinates",
+            Self::Channels => "channels",
+            Self::Colors => "colors",
+        }
+    }
+}
+
 /// One source-defined group in a tessellation triangle partition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1432,6 +1477,56 @@ impl Tessellation {
             channels,
             ..self
         })
+    }
+
+    /// The properties that the tessellation states, in the order of
+    /// [`MeshProperty`]. A writer matches each one, so that a new property
+    /// stops its build until it writes the property or reports it.
+    pub fn stated_properties(&self) -> impl Iterator<Item = MeshProperty> {
+        let Self {
+            id: _,
+            of: _,
+            state: _,
+            chordal_deflection,
+            source_object,
+            mesh,
+            feature_edges,
+            triangle_groups,
+            texture_assignments,
+            texture_coordinates,
+            colors,
+            channels,
+        } = self;
+        let (strips, corner_normals) = match mesh {
+            TessellationMesh::List { .. } | TessellationMesh::ShadedList { .. } => (false, false),
+            TessellationMesh::CornerShadedList { triangles, .. } => (false, !triangles.is_empty()),
+            TessellationMesh::Strips { .. } | TessellationMesh::ShadedStrips { .. } => {
+                (true, false)
+            }
+        };
+        [
+            (
+                chordal_deflection.is_some(),
+                MeshProperty::ChordalDeflection,
+            ),
+            (source_object.is_some(), MeshProperty::SourceObject),
+            (strips, MeshProperty::Strips),
+            (!feature_edges.is_empty(), MeshProperty::FeatureEdges),
+            (corner_normals, MeshProperty::CornerNormals),
+            (!triangle_groups.is_empty(), MeshProperty::TriangleGroups),
+            (
+                !texture_assignments.is_empty(),
+                MeshProperty::TextureAssignments,
+            ),
+            (
+                !texture_coordinates.is_empty(),
+                MeshProperty::TextureCoordinates,
+            ),
+            (!channels.is_empty(), MeshProperty::Channels),
+            (colors.is_some(), MeshProperty::Colors),
+        ]
+        .into_iter()
+        .filter_map(|(stated, property)| stated.then_some(property))
     }
 
     /// The mesh's vertices, triangles and shading normals.

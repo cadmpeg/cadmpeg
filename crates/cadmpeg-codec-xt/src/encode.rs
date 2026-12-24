@@ -18,10 +18,10 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, PcurveId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::TessellationId;
+use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
 use cadmpeg_parasolid::xt::encode::{
     mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model,
-    write_transmit_stream_with_parts, CarrierFamily, EmitterProfile, MeshBodies, MeshDetail,
+    write_transmit_stream_with_parts, CarrierFamily, EmitterProfile, MeshBodies,
     OccurrenceAssumption, OccurrenceOmission, OmissionReason, OpaqueOmission, PartStructure,
     RestatedBodyKind, SchemaDiscriminant,
 };
@@ -401,7 +401,7 @@ fn opaque_losses(opaque: &OpaqueOmission) -> Vec<LossNote> {
 fn tessellation_losses(
     ir: &CadIr,
     stated: &BTreeSet<TessellationId>,
-    unstated: &BTreeMap<MeshDetail, Vec<TessellationId>>,
+    unstated: &BTreeMap<MeshProperty, Vec<TessellationId>>,
 ) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let omitted: Vec<&TessellationId> = ir
@@ -418,12 +418,12 @@ fn tessellation_losses(
             omitted.len()
         )));
     }
-    for (detail, tessellations) in unstated {
+    for (property, tessellations) in unstated {
         if let Some(first) = tessellations.first() {
             losses.push(XtLossCode::WriterMeshDetailOmitted.note(format!(
                 "the MESH records of {} tessellation(s) state no {}, first {first}",
                 tessellations.len(),
-                detail.name()
+                property.name()
             )));
         }
     }

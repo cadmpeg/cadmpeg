@@ -737,6 +737,15 @@ pub(crate) fn histories(
         })
 }
 
+/// The classes of an extrusion, with a wall or without one.
+const EXTRUSION_CLASSES: &[&str] = &[
+    "moExtrusion_c",
+    "moICE_c",
+    "moCut_c",
+    "moBossThin_c",
+    "moCutThin_c",
+];
+
 /// The classes that streams other than the feature-input index give history records, by source
 /// object identifier.
 #[derive(Debug, Clone, Default)]
@@ -770,11 +779,32 @@ impl DesignClasses {
                 drop_shared_object_classes(&mut history.features);
             }
         };
+        self.correct(histories);
         drop_shared(histories);
         bind(histories, &self.walked);
         enrich_scene_classes(histories, &self.scene);
         bind(histories, &self.configured);
         drop_shared(histories);
+    }
+
+    /// Give each extrusion the class that the archive walk gives its object, where that is another
+    /// extrusion class than the bound one. A scan reads a class token without the class map, so it
+    /// can take the token of one of these classes for another.
+    fn correct(&self, histories: &mut [FeatureHistory]) {
+        let features = histories.iter_mut();
+        for feature in features.flat_map(|history| &mut history.features) {
+            let walked = feature
+                .source_value()
+                .and_then(|source| self.walked.get(&source));
+            if let (Some(bound), Some(walked)) = (feature.input_class.as_deref(), walked) {
+                if [bound, walked]
+                    .iter()
+                    .all(|class| EXTRUSION_CLASSES.contains(class))
+                {
+                    feature.input_class = Some(walked.clone());
+                }
+            }
+        }
     }
 
     /// Whether these classes leave a record of `histories` with no class and no role.

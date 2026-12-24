@@ -8,7 +8,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::BTreeMap;
 
 use crate::curve::{CurveTopologyRow, PcurveEndpoints};
-use crate::legacy::{self, NumericPayload, ObjectPayload, ObjectRecord, Persistence, RealRecord};
+use crate::legacy::{self, NumericPayload, ObjectRecord, ObjectTree, Persistence, RealRecord};
 use crate::surface::{self, SurfaceKind, SurfaceRow};
 
 /// Acceptance gate on the handedness of a legacy `local_sys` matrix.
@@ -117,15 +117,24 @@ pub(crate) struct LegacyGeometryScan {
     pub(crate) pcurves: Vec<PcurveEndpoints>,
 }
 
-type ObjectIdIndex<'a> = BTreeMap<String, &'a ObjectRecord>;
-type ChildIndex<'a> = BTreeMap<usize, Vec<&'a ObjectRecord>>;
+const PRIMITIVE_PREFIX: &str = "srf_prim_ptr(";
+
 type IntegerFieldIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
 type RealFieldIndex<'a> = legacy::ValueIndex<'a, legacy::RealCode>;
 
 /// Decode the surface portions of one legacy persistence object graph.
 pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, CodecError> {
-    let object_ids = object_id_index(&persistence.objects);
-    let children = child_index(&persistence.objects);
+    let objects = ObjectTree::new(persistence.objects.iter().filter(|object| {
+        matches!(
+            object.name.as_str(),
+            "Sld_VisGeom"
+                | "Sld_NonVisGeom"
+                | "active_geom"
+                | "inactive_geom"
+                | "srf_array"
+                | "crv_array"
+        ) || object.name.starts_with(PRIMITIVE_PREFIX)
+    }));
     let integer_fields = value_index(persistence.integer_values.rows.iter().filter(|record| {
         matches!(
             record.name.as_str(),
@@ -162,9 +171,7 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
         )
     }));
     let index = LegacyGeometryIndex {
-        objects: &persistence.objects,
-        object_ids: &object_ids,
-        children: &children,
+        objects: &objects,
         integer_fields: &integer_fields,
         real_fields: &real_fields,
     };
@@ -182,12 +189,7 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
     )?;
     carriers.append(&mut nonvisible_carriers);
     carriers.as_mut_slice().sort_by_key(|left| left.offset);
-    let (topology_rows, pcurves) = curve_namespace(
-        &persistence.objects,
-        &object_ids,
-        &integer_fields,
-        &real_fields,
-    );
+    let (topology_rows, pcurves) = curve_namespace(&objects, &integer_fields, &real_fields);
     Ok(LegacyGeometryScan {
         rows,
         nonvisible_rows,
@@ -198,18 +200,13 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
 }
 
 fn curve_namespace(
-    objects: &[ObjectRecord],
-    object_ids: &ObjectIdIndex<'_>,
+    objects: &ObjectTree<'_>,
     integer_fields: &IntegerFieldIndex<'_>,
     real_fields: &RealFieldIndex<'_>,
 ) -> (Vec<CurveTopologyRow>, Vec<PcurveEndpoints>) {
-    let Some(elements) = geometry_array_elements(
-        objects,
-        object_ids,
-        "Sld_VisGeom",
-        "active_geom",
-        "crv_array",
-    ) else {
+    let Some(elements) =
+        geometry_array_elements(objects, "Sld_VisGeom", "active_geom", "crv_array")
+    else {
         return (Vec::new(), Vec::new());
     };
     let mut topology_rows = Vec::new();
@@ -231,51 +228,23 @@ fn curve_namespace(
 }
 
 fn geometry_array_elements<'a>(
-    objects: &'a [ObjectRecord],
-    object_ids: &ObjectIdIndex<'a>,
+    objects: &ObjectTree<'a>,
     root_name: &str,
     branch_name: &str,
     array_name: &str,
 ) -> Option<Vec<&'a ObjectRecord>> {
-    let mut roots = objects
+    let root = objects.child(None, root_name)?;
+    let branch = objects.child(Some(root.offset), branch_name)?;
+    // An incomplete array of the same name is no second candidate.
+    let mut arrays = objects
+        .children(Some(branch.offset), array_name)
         .iter()
-        .filter(|object| object.name == root_name && object.parent.is_none());
-    let root = roots.next()?;
-    if roots.next().is_some() {
-        return None;
-    }
-
-    let mut branches = objects
-        .iter()
-        .filter(|object| object.parent == Some(root.offset) && object.name == branch_name);
-    let branch = branches.next()?;
-    if branches.next().is_some() {
-        return None;
-    }
-
-    let mut arrays = objects.iter().filter_map(|object| {
-        let ObjectPayload::Array { elements, .. } = &object.payload else {
-            return None;
-        };
-        (object.parent == Some(branch.offset)
-            && object.name == array_name
-            && object.payload.is_complete())
-        .then_some((object, elements))
-    });
-    let (array, elements) = arrays.next()?;
+        .filter(|array| array.payload.is_complete());
+    let array = arrays.next()?;
     if arrays.next().is_some() {
         return None;
     }
-
-    let mut rows = Vec::new();
-    for element_id in elements {
-        let element = object_ids.get(element_id.as_str()).copied()?;
-        if element.parent != Some(array.offset) || element.name != array_name {
-            return None;
-        }
-        rows.push(element);
-    }
-    Some(rows)
+    objects.elements(array)
 }
 
 fn curve_topology_row(
@@ -386,9 +355,7 @@ fn legacy_direction(value: i32) -> Option<u8> {
 
 /// Object and scalar indexes for a legacy geometry graph.
 struct LegacyGeometryIndex<'a> {
-    objects: &'a [ObjectRecord],
-    object_ids: &'a ObjectIdIndex<'a>,
-    children: &'a ChildIndex<'a>,
+    objects: &'a ObjectTree<'a>,
     integer_fields: &'a IntegerFieldIndex<'a>,
     real_fields: &'a RealFieldIndex<'a>,
 }
@@ -399,13 +366,9 @@ fn namespace(
     branch_name: &str,
     namespace: LegacySurfaceNamespace,
 ) -> Result<(Vec<SurfaceRow>, Vec<LegacySurfaceCarrier>), CodecError> {
-    let Some(elements) = geometry_array_elements(
-        index.objects,
-        index.object_ids,
-        root_name,
-        branch_name,
-        "srf_array",
-    ) else {
+    let Some(elements) =
+        geometry_array_elements(index.objects, root_name, branch_name, "srf_array")
+    else {
         return Ok((Vec::new(), Vec::new()));
     };
 
@@ -419,7 +382,7 @@ fn namespace(
             spline_surface_carrier(
                 row_object,
                 &row,
-                index.children,
+                index.objects,
                 index.real_fields,
                 namespace,
             )?
@@ -427,7 +390,7 @@ fn namespace(
             surface_carrier(
                 row_object,
                 &row,
-                index.children,
+                index.objects,
                 index.real_fields,
                 namespace,
             )
@@ -445,11 +408,11 @@ fn namespace(
 fn spline_surface_carrier(
     row_object: &ObjectRecord,
     row: &SurfaceRow,
-    children: &ChildIndex<'_>,
+    objects: &ObjectTree<'_>,
     reals: &RealFieldIndex<'_>,
     namespace: LegacySurfaceNamespace,
 ) -> Result<Option<LegacySurfaceCarrier>, CodecError> {
-    let Some(primitive) = unique_primitive(children, row_object.offset) else {
+    let Some(primitive) = objects.child_with_prefix(row_object.offset, PRIMITIVE_PREFIX) else {
         return Ok(None);
     };
     if primitive.name != "srf_prim_ptr(splsrf)" {
@@ -487,16 +450,6 @@ fn spline_surface_carrier(
         geometry: LegacySurfaceGeometry::Spline(spline),
         offset: primitive.offset,
     }))
-}
-
-fn unique_primitive<'a>(children: &ChildIndex<'a>, row_offset: usize) -> Option<&'a ObjectRecord> {
-    let mut primitives = children
-        .get(&row_offset)?
-        .iter()
-        .copied()
-        .filter(|object| object.name.starts_with("srf_prim_ptr("));
-    let primitive = primitives.next()?;
-    primitives.next().is_none().then_some(primitive)
 }
 
 fn surface_row(row_object: &ObjectRecord, integers: &IntegerFieldIndex<'_>) -> Option<SurfaceRow> {
@@ -560,7 +513,7 @@ fn valid_right_handed_local_system(first: [f64; 3], second: [f64; 3], third: [f6
 fn surface_carrier(
     row_object: &ObjectRecord,
     row: &SurfaceRow,
-    children: &ChildIndex<'_>,
+    objects: &ObjectTree<'_>,
     reals: &RealFieldIndex<'_>,
     namespace: LegacySurfaceNamespace,
 ) -> Option<LegacySurfaceCarrier> {
@@ -571,7 +524,7 @@ fn surface_carrier(
         TorusOrSphere,
     }
 
-    let primitive = unique_primitive(children, row_object.offset)?;
+    let primitive = objects.child_with_prefix(row_object.offset, PRIMITIVE_PREFIX)?;
     let (family, expected_name) = match row.kind {
         SurfaceKind::Plane => (AnalyticFamily::Plane, "srf_prim_ptr(plane)"),
         SurfaceKind::Cylinder => (AnalyticFamily::Cylinder, "srf_prim_ptr(cylinder)"),
@@ -721,39 +674,6 @@ fn real_array_values(record: &RealRecord) -> Option<Vec<f64>> {
             .flat_map(|run| std::iter::repeat_n(run.value.value(), index_from_u32(run.count))),
     );
     Some(values)
-}
-
-fn object_id_index(objects: &[ObjectRecord]) -> ObjectIdIndex<'_> {
-    let mut index = BTreeMap::new();
-    for object in objects.iter().filter(|object| {
-        object.parent.is_some() && matches!(object.name.as_str(), "srf_array" | "crv_array")
-    }) {
-        let id = legacy::checked_object_node_id(object.offset);
-        index.insert(id, object);
-    }
-    index
-}
-
-fn child_index(objects: &[ObjectRecord]) -> ChildIndex<'_> {
-    let mut index = BTreeMap::new();
-    for object in objects
-        .iter()
-        .filter(|object| object.name.starts_with("srf_prim_ptr("))
-    {
-        if let Some(parent) = object.parent {
-            match index.entry(parent) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    let children = vec![object];
-                    entry.insert(children);
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    let children = entry.get_mut();
-                    children.push(object);
-                }
-            }
-        }
-    }
-    index
 }
 
 fn integer_record<'a>(
@@ -1529,6 +1449,19 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
             .extend(std::iter::repeat_n(unrelated, 3));
         let actual = scan(&persistence);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn a_shared_offset_withholds_only_what_it_touches() {
+        let mut persistence = cylinder_persistence(false);
+        let expected = scan(&persistence);
+        let mut doubled = persistence.objects[0].clone();
+        doubled.name = "inactive_geom".into();
+        doubled.parent = Some(9000);
+        doubled.offset = 9001;
+        persistence.objects.extend([doubled.clone(), doubled]);
+
+        assert_eq!(scan(&persistence), expected);
     }
 
     #[test]

@@ -1256,7 +1256,7 @@ fn rendering_attributes_accept_layer_future_minor_suffix() {
         &mut warnings,
     )
     .expect("layer reader preserves a later anonymous minor suffix");
-    assert_eq!(range, 0..bytes.len());
+    assert_eq!(range.range, 0..bytes.len());
     assert!(warnings.is_empty());
 }
 

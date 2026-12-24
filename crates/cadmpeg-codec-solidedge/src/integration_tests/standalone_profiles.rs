@@ -188,3 +188,63 @@ fn a_base_tab_with_its_slots_on_a_navigator_profile_reads_as_a_wall() {
         .iter()
         .any(|loss| loss.code.local_code() == "sheet-metal.base-tab-unread"));
 }
+
+#[test]
+fn navigator_profile_header_settles_standalone_sketch_without_loss() {
+    use crate::test_support::{
+        cluster_and_map, cluster_table, document, navigator_body, profile_group, type_table,
+        Member2d, Object, ProfileFrame, SKETCH_CLASSES,
+    };
+    let build = |kind: u8, marker: u8, count: u16| {
+        let frame = ProfileFrame {
+            origin: [0.0, 0.0, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            x_axis: [1.0, 0.0, 0.0],
+        };
+        let mut objects = profile_group(
+            100,
+            &frame,
+            1,
+            200,
+            &[Member2d::Line([0.0, 0.0, 0.01, 0.0])],
+        );
+        let profile = objects.iter_mut().find(|object| object.id == 101).unwrap();
+        profile.body[crate::layout::profile::KIND - 8] = kind;
+        profile.body[crate::layout::profile::KIND_MARKER - 8] = marker;
+        profile.body
+            [crate::layout::profile::CURVE_COUNT - 8..crate::layout::profile::CURVE_COUNT - 6]
+            .copy_from_slice(&count.to_le_bytes());
+        objects.push(Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        });
+        objects.push(Object {
+            id: 5000,
+            form: 4,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[101]),
+        });
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", cluster_table(&[0])),
+            ("PSMtypetable", type_table(&SKETCH_CLASSES, &[])),
+        ])
+    };
+    let has_assumed = |bytes: Vec<u8>| {
+        crate::test_support::decode(bytes)
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "sketch.standalone-assumed")
+    };
+    assert!(!has_assumed(build(0, 1, 1)));
+    assert!(has_assumed(build(2, 1, 1)));
+    assert!(has_assumed(build(1, 1, 1)));
+    assert!(has_assumed(build(0, 1, 0)));
+    assert!(has_assumed(build(0, 0, 1)));
+}

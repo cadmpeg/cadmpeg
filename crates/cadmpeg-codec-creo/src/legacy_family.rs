@@ -191,9 +191,7 @@ fn serialize_ordered<T: Serialize, S: serde::Serializer>(
 }
 
 struct Index<'a> {
-    object_by_id: BTreeMap<String, &'a ObjectRecord>,
-    object_by_offset: BTreeMap<usize, &'a ObjectRecord>,
-    objects_by_parent_name: BTreeMap<(usize, &'a str), Vec<&'a ObjectRecord>>,
+    objects: legacy::ObjectTree<'a>,
     integers_by_parent_name: legacy::ValueIndex<'a, legacy::IntegerCode>,
     reals_by_parent_name: legacy::ValueIndex<'a, legacy::RealCode>,
     strings_by_parent_name: legacy::ValueIndex<'a, legacy::StringCode>,
@@ -202,30 +200,9 @@ struct Index<'a> {
 
 impl<'a> Index<'a> {
     fn build(persistence: &'a Persistence) -> Option<Self> {
-        let mut object_by_id = BTreeMap::new();
-        let mut object_by_offset = BTreeMap::new();
-        let mut objects_by_parent_name = BTreeMap::new();
-        for object in &persistence.objects {
-            let id = legacy::checked_object_node_id(object.offset);
-            match object_by_id.entry(id) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(object);
-                }
-                std::collections::btree_map::Entry::Occupied(_) => return None,
-            }
-            object_by_offset.insert(object.offset, object);
-            if let Some(parent) = object.parent {
-                match objects_by_parent_name.entry((parent, object.name.as_str())) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        let rows = vec![object];
-                        entry.insert(rows);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        let rows = entry.get_mut();
-                        rows.push(object);
-                    }
-                }
-            }
+        let objects = legacy::ObjectTree::new(&persistence.objects);
+        if objects.has_shared_offset() {
+            return None;
         }
 
         let integers = &persistence.integer_values.rows;
@@ -257,9 +234,7 @@ impl<'a> Index<'a> {
             type_11_values
         );
         Some(Self {
-            object_by_id,
-            object_by_offset,
-            objects_by_parent_name,
+            objects,
             integers_by_parent_name,
             reals_by_parent_name,
             strings_by_parent_name,
@@ -291,39 +266,17 @@ fn add_typed_field_names<'a, K: legacy::LegacyCode + 'a>(
     }
 }
 
-fn one_object<'a>(index: &Index<'a>, parent: usize, name: &str) -> Option<&'a ObjectRecord> {
-    let records = index.objects_by_parent_name.get(&(parent, name))?;
-    let [record] = records.as_slice() else {
-        return None;
-    };
-    Some(*record)
-}
-
 fn array_elements<'a>(
     index: &Index<'a>,
     parent: usize,
     name: &str,
 ) -> Option<Vec<&'a ObjectRecord>> {
-    let array = one_object(index, parent, name)?;
-    let ObjectPayload::Array {
-        dimensions,
-        elements,
-    } = &array.payload
-    else {
+    let array = index.objects.child(Some(parent), name)?;
+    let ObjectPayload::Array { dimensions, .. } = &array.payload else {
         return None;
     };
-    if !array.payload.is_complete() || dimensions.len() != 1 {
-        return None;
-    }
-    let mut rows = Vec::new();
-    for element_id in elements {
-        let element = index.object_by_id.get(element_id.as_str()).copied()?;
-        if element.parent != Some(array.offset) {
-            return None;
-        }
-        rows.push(element);
-    }
-    Some(rows)
+    (dimensions.len() == 1).then_some(())?;
+    index.objects.elements(array)
 }
 
 fn optional_integer(index: &Index<'_>, parent: usize, name: &str) -> Result<Option<i32>, ()> {
@@ -443,8 +396,8 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
             return false;
         };
         index
-            .object_by_offset
-            .get(&parent_id)
+            .objects
+            .object(parent_id)
             .is_some_and(|parent| FAMILY_PARENT_NAMES.contains(&parent.name.as_str()))
     });
     let root = roots.next()?;
@@ -455,7 +408,7 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
         return None;
     }
     let root_parent_offset = root.parent?;
-    let root_parent = index.object_by_offset.get(&root_parent_offset)?;
+    let root_parent = index.objects.object(root_parent_offset)?;
     let Ok(generic_name) = optional_string(index, root.offset, "gen_name") else {
         return None;
     };
@@ -509,7 +462,7 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
         let attributes = optional_integer(index, instance.offset, "attributes")
             .ok()
             .flatten()?;
-        let model = one_object(index, instance.offset, FAMILY_ROOT)?;
+        let model = index.objects.child(Some(instance.offset), FAMILY_ROOT)?;
         if !matches!(model.payload, ObjectPayload::Arrow) {
             return None;
         }

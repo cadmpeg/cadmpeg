@@ -2,8 +2,8 @@
 //! Decode-module projection and completeness unit tests.
 
 use super::super::{
-    apply_appearance_base_colors, container_only_dimension_parameters,
-    unresolved_dimension_companion_count, DesignProjectionGaps, DimensionCompanionSources,
+    container_only_dimension_parameters, unresolved_dimension_companion_count,
+    DesignProjectionGaps, DimensionCompanionSources,
 };
 use crate::design::sketches::Sketches;
 use crate::native::F3dNative;
@@ -1274,57 +1274,6 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
         ),
         0
     );
-}
-
-#[test]
-fn appearance_base_colors_fill_only_uncolored_unambiguous_targets() {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-    use cadmpeg_ir::ids::AppearanceId;
-    use cadmpeg_ir::topology::Color;
-
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let body = ir.geometry.bodies[0].id.clone();
-    let first_face = ir.geometry.faces[0].id.clone();
-    let second_face = ir.geometry.faces[1].id.clone();
-    let direct = Color::new(0.9, 0.8, 0.7, 1.0).expect("valid color");
-    let material = Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color");
-    ir.geometry.bodies[0].color = Some(direct);
-    ir.model.appearances.push(Appearance {
-        id: AppearanceId::mint("f3d:test:appearance#material").expect("identity grammar"),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        textures: Vec::new(),
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Some(material),
-        properties: Default::default(),
-    });
-    let binding = |id: &str, target: AppearanceTarget| AppearanceBinding {
-        id: format!("test:model:appearance-binding#{id}")
-            .try_into()
-            .expect("valid identity"),
-        target: target.into(),
-        appearance: AppearanceId::mint("f3d:test:appearance#material").expect("identity grammar"),
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: Default::default(),
-        native_ref: None,
-    };
-    ir.model.appearance_bindings = vec![
-        binding("body", AppearanceTarget::Body(body)),
-        binding("face", AppearanceTarget::Face(first_face)),
-        binding("ambiguous-a", AppearanceTarget::Face(second_face.clone())),
-        binding("ambiguous-b", AppearanceTarget::Face(second_face)),
-    ];
-
-    apply_appearance_base_colors(&mut ir);
-    assert_eq!(ir.geometry.bodies[0].color, Some(direct));
-    assert_eq!(ir.geometry.faces[0].color, Some(material));
-    assert_eq!(ir.geometry.faces[1].color, None);
 }
 
 #[test]
