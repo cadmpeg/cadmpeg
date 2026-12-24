@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The constraints of a `GeometricRelationship` scope.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -99,7 +99,7 @@ type Pose = [[f64; 4]; 4];
 struct Reader<'a, 't> {
     source: View<'a>,
     records: &'t IndexedRecordOffsets,
-    types: &'t HashMap<u64, (&'t str, u32)>,
+    types: &'t crate::design::decode::meta::StreamTypes<'t>,
 }
 
 /// A point-data record read from its frame.
@@ -449,7 +449,7 @@ pub(super) fn read(
     source: View<'_>,
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignGeometricRelationship> {
     let reader = Reader {
         source,
@@ -539,7 +539,7 @@ pub(super) fn read(
 pub(super) fn bind_numbered_paths(
     source: View<'_>,
     records: &IndexedRecordOffsets,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     scan: &ContainerScan<'_>,
     scopes: &mut [DesignParameterScope],
 ) -> Result<(), CodecError> {
@@ -599,7 +599,7 @@ pub(super) fn pose_losses(
     source: View<'_>,
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     relationship: &DesignGeometricRelationship,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let reader = Reader {

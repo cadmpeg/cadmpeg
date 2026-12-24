@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamId};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
@@ -140,6 +141,29 @@ impl PropertyValue<'_> {
             | Self::Unknown { .. } => return None,
         };
         Some(text)
+    }
+
+    /// The scalar value as a source attribute states it.
+    pub(crate) fn attribute_value(&self) -> Option<AttributeValue> {
+        match self {
+            Self::Signed { value, .. } => Some(AttributeValue::Integer(*value)),
+            Self::Unsigned { value, .. } | Self::Filetime { value, .. } => {
+                Some(i64::try_from(*value).map_or_else(
+                    |_| AttributeValue::String(value.to_string()),
+                    AttributeValue::Integer,
+                ))
+            }
+            Self::Float { value, .. } => AttributeValue::float(*value),
+            Self::Bool { value, .. } => Some(AttributeValue::Boolean(*value)),
+            Self::String { .. }
+            | Self::Guid { .. }
+            | Self::Empty { .. }
+            | Self::Binary { .. }
+            | Self::Clipboard { .. }
+            | Self::Vector { .. }
+            | Self::Dictionary
+            | Self::Unknown { .. } => self.scalar_text().map(AttributeValue::String),
+        }
     }
 }
 

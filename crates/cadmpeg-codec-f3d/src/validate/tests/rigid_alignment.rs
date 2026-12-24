@@ -310,7 +310,7 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
             DesignFeatureKind::Assemble,
             3,
         );
-        let mut types = std::collections::HashMap::from([
+        let mut types = crate::design::decode::meta::StreamTypes::from_iter([
             (
                 3,
                 (crate::design::decode::scopes::assembly_v3::TYPE_GUID, 3),
@@ -361,7 +361,7 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
                         &placement,
                         path,
                         &operand.frame,
-                        &std::collections::HashMap::new(),
+                        &crate::design::decode::meta::StreamTypes::default(),
                     ),
                     "{length}-byte locator under a placement-ordered scope"
                 );

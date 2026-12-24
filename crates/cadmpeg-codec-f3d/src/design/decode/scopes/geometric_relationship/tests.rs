@@ -96,7 +96,7 @@ const VALID: Variant = Variant {
 };
 
 /// The record types of a stream, by record index: type GUID and version.
-type StreamTypes = HashMap<u64, (&'static str, u32)>;
+type StreamTypes = crate::design::decode::meta::StreamTypes<'static>;
 
 /// A stream, its record types, and the members of its scope.
 type Built = (Vec<u8>, StreamTypes, Vec<u32>);
@@ -122,7 +122,7 @@ impl Stream {
     fn new() -> Self {
         Self {
             bytes: Vec::new(),
-            types: HashMap::new(),
+            types: crate::design::decode::meta::StreamTypes::default(),
         }
     }
 
@@ -506,7 +506,9 @@ fn read_variant(variant: Variant) -> Option<DesignGeometricRelationship> {
     let (bytes, types, members) = build(variant);
     let records = IndexedRecordOffsets::build(&bytes);
     let scope = scope_over(&members);
-    let types = types.into_iter().collect::<HashMap<u64, (&str, u32)>>();
+    let types = types
+        .into_iter()
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
     read(View::over_retained(&bytes), &records, &scope, &types)
 }
 
@@ -571,7 +573,7 @@ fn read_displaced(
     });
     let records = IndexedRecordOffsets::build(&bytes);
     let scope = scope_over(&members);
-    let types = types.into_iter().collect::<HashMap<u64, (&str, u32)>>();
+    let types = types.into_iter().collect::<crate::design::decode::meta::StreamTypes<'_>>();
     let source = View::over_retained(&bytes);
     let relationship = read(source, &records, &scope, &types)?;
     let losses = pose_losses(source, &records, &scope, &types, &relationship);
@@ -708,7 +710,9 @@ fn inconsistent_constraints_are_not_read() {
     let records = IndexedRecordOffsets::build(&bytes);
     let scope = scope_over(&members);
     types.remove(&u64::from(TIMESTAMP));
-    let types = types.into_iter().collect::<HashMap<u64, (&str, u32)>>();
+    let types = types
+        .into_iter()
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
     assert!(read(View::over_retained(&bytes), &records, &scope, &types).is_none());
 }
 

@@ -8,8 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread::ThreadId;
+use std::sync::{Arc, Mutex};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
@@ -22,7 +21,8 @@ use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroReal;
 
-use super::replay_solves::CompactInputKey;
+use super::replay_solves::{CompactInputKey, KeySink};
+use crate::xt::flight::{lock, Claim, Flights, Landing};
 
 /// Departure of a fitted section from the exact section: the linear
 /// resolution, 1e-8 m.
@@ -332,67 +332,8 @@ pub(crate) struct SolvedSpines {
 #[derive(Default)]
 struct HeldSpines {
     spines: HashMap<CompactInputKey, Arc<SolvedSpine>, FastBuildHasher>,
-    running: HashMap<CompactInputKey, Arc<SpineFlight>, FastBuildHasher>,
+    running: Flights<CompactInputKey, Arc<SolvedSpine>>,
     bytes: u64,
-}
-
-enum SpineOutcome {
-    Running,
-    Solved(Arc<SolvedSpine>),
-    Unshared,
-}
-
-struct SpineFlight {
-    outcome: Mutex<SpineOutcome>,
-    done: Condvar,
-    runner: ThreadId,
-}
-
-impl SpineFlight {
-    fn new() -> Self {
-        Self {
-            outcome: Mutex::new(SpineOutcome::Running),
-            done: Condvar::new(),
-            runner: std::thread::current().id(),
-        }
-    }
-
-    fn wait(&self) -> Option<Arc<SolvedSpine>> {
-        let mut outcome = self.outcome.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
-            match &*outcome {
-                SpineOutcome::Running => {}
-                SpineOutcome::Solved(solved) => return Some(Arc::clone(solved)),
-                SpineOutcome::Unshared => return None,
-            }
-            outcome = self
-                .done
-                .wait(outcome)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-}
-
-struct SpineLanding<'s> {
-    solved_spines: &'s SolvedSpines,
-    key: CompactInputKey,
-    flight: Arc<SpineFlight>,
-    outcome: Option<Arc<SolvedSpine>>,
-}
-
-impl Drop for SpineLanding<'_> {
-    fn drop(&mut self) {
-        self.solved_spines.lock().running.remove(&self.key);
-        *self
-            .flight
-            .outcome
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = self
-            .outcome
-            .take()
-            .map_or(SpineOutcome::Unshared, SpineOutcome::Solved);
-        self.flight.done.notify_all();
-    }
 }
 
 impl SolvedSpines {
@@ -417,9 +358,8 @@ impl SolvedSpines {
         held_spines.bytes = bytes;
     }
 
-    /// The held solves, also after a thread panicked while it held them.
     fn lock(&self) -> std::sync::MutexGuard<'_, HeldSpines> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.held)
     }
 }
 
@@ -584,7 +524,7 @@ pub(crate) type KeyAliases<'a, 'ctx> =
 impl<'a, 'ctx> Side<'a, 'ctx> {
     pub(crate) fn write_key(
         &self,
-        key: &mut impl super::replay_solves::KeySink,
+        key: &mut impl KeySink,
         aliases: &mut KeyAliases<'a, 'ctx>,
     ) -> Option<()> {
         match self {
@@ -870,7 +810,7 @@ pub(crate) fn pair_member(
 impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     pub(crate) fn write_key(
         &self,
-        key: &mut impl super::replay_solves::KeySink,
+        key: &mut impl KeySink,
         aliases: &mut KeyAliases<'a, 'ctx>,
     ) -> Option<()> {
         let Self {
@@ -1942,58 +1882,33 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
         members: [&Side<'a, 'ctx>; 2],
     ) -> Option<Arc<ExactSpine>> {
-        enum SpineLookup {
-            Stored(Arc<SolvedSpine>),
-            Running(Arc<SpineFlight>),
-            Missing(Arc<SpineFlight>),
-        }
         let Some(key) = self.spine_key(members) else {
             return self.solve_spine(nurbs, members).map(Arc::new);
         };
-        let lookup = {
+        let solve = || self.solve_spine(nurbs, members).map(Arc::new);
+        let accept = |solved: Arc<SolvedSpine>| {
+            self.take_over(&solved, members)
+                .then(|| solved.spine.clone())
+        };
+        let claim = {
             let mut held = self.solved_spines.lock();
-            if let Some(solved) = held.spines.get(&key) {
-                SpineLookup::Stored(Arc::clone(solved))
-            } else if let Some(flight) = held
-                .running
-                .get(&key)
-                .filter(|flight| flight.runner != std::thread::current().id())
-            {
-                SpineLookup::Running(Arc::clone(flight))
-            } else {
-                let flight = Arc::new(SpineFlight::new());
-                held.running.insert(key, Arc::clone(&flight));
-                SpineLookup::Missing(flight)
+            match held.spines.get(&key) {
+                Some(solved) => Err(Arc::clone(solved)),
+                None => Ok(held.running.claim(key)),
             }
         };
-        let flight = match lookup {
-            SpineLookup::Stored(solved) => {
-                if self.take_over(&solved, members) {
-                    return solved.spine.clone();
-                }
-                return self.solve_spine(nurbs, members).map(Arc::new);
+        let flight = match claim {
+            Err(stored) => return accept(stored).unwrap_or_else(solve),
+            Ok(Claim::Direct) => return solve(),
+            Ok(Claim::Wait(flight)) => {
+                return flight.wait().and_then(accept).unwrap_or_else(solve);
             }
-            SpineLookup::Running(flight) => {
-                if let Some(solved) = flight.wait() {
-                    if self.take_over(&solved, members) {
-                        return solved.spine.clone();
-                    }
-                }
-                return self.solve_spine(nurbs, members).map(Arc::new);
-            }
-            SpineLookup::Missing(flight) => flight,
+            Ok(Claim::Run(flight)) => flight,
         };
-        let mut landing = SpineLanding {
-            solved_spines: self.solved_spines,
-            key,
-            flight,
-            outcome: None,
-        };
+        let mut landing = Landing::new(flight, || self.solved_spines.lock().running.release(&key));
         let unrefused = || self.refusal.borrow().is_none();
         let (before, clean) = (self.center_solves.get(), unrefused());
-        let (spine, trace) = self
-            .ctx
-            .record_trace(|| self.solve_spine(nurbs, members).map(Arc::new));
+        let (spine, trace) = self.ctx.record_trace(solve);
         let after = self.center_solves.get();
         if clean && unrefused() && self.ctx.resource_refusal().is_none() {
             let center_solves = after
@@ -2012,7 +1927,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     side_blends,
                 });
                 self.solved_spines.insert(key, &solved);
-                landing.outcome = Some(solved);
+                landing.share(solved);
             }
         }
         spine

@@ -6,11 +6,10 @@ use crate::history::body_closures::{
 };
 use crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
 use crate::history_records::chain::checkpoint_spacing;
-use crate::history_records::fast_map::FastSet;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::{
     AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
 };
-use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, PoisonError};
 
 /// A state number and the bodies that its transition changes.
@@ -20,7 +19,7 @@ type StateOutput = (i64, Vec<i64>);
 #[derive(Clone, Copy)]
 struct OutputOrder<'a> {
     order: &'a [usize],
-    by_node: &'a HashMap<i64, usize>,
+    by_node: &'a FastMap<i64, usize>,
     output_states: &'a FastSet<i64>,
 }
 
@@ -188,7 +187,7 @@ pub(super) fn output_bodies(
         .iter()
         .enumerate()
         .map(|(index, state)| (state.node_index, index))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     if by_node.len() != history.states().len() {
         return Vec::new();
     }
@@ -283,6 +282,7 @@ fn chunk_outputs(
     positions: std::ops::Range<usize>,
 ) -> Vec<StateOutput> {
     let retained_only = history.topology_scope == AsmTopologyScope::Retained;
+    let include_retained_markers = retained_only;
     let mut walk = OutputWalk::new(states);
     let mut held: Option<(usize, AsmHistoricalTopology)> = None;
     let mut outputs = Vec::new();
@@ -293,7 +293,7 @@ fn chunk_outputs(
         let advanced = match (&mut held, link) {
             (Some((at, topology)), Some((previous, transition))) if previous == Some(*at) => {
                 let advanced = transition
-                    .apply_topology_without_envelopes(topology)
+                    .apply_topology_for_body_closures(topology, include_retained_markers)
                     .is_ok();
                 if advanced {
                     *at = index;
