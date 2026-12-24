@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::super::linking_items;
+use super::super::{linking_items, part_items};
 use super::*;
 
 const STORED: [Stored; 2] = [
@@ -201,6 +201,130 @@ fn a_part_belongs_to_the_linked_item_that_changes_its_history() {
     let parts_of = |at: usize| linked(&tails, &entries[at], &items, &linking, &histories).unwrap();
     assert_eq!(parts_of(1), [(100, bound(0, 3, Some(2)))]);
     assert_eq!(parts_of(2), [(101, bound(1, 8, Some(7)))]);
+}
+
+#[test]
+fn the_parts_of_an_item_and_of_its_linked_item_in_one_history_follow_the_state_order() {
+    // The item 11, its part 100, the linked item 12, and the part 101 change
+    // one history in this order.
+    const LINKED: &[u32] = &[11, 12, 101, 100];
+    const STATES: [Stored; 1] = [Stored {
+        name: "BREP.x",
+        states: &[1, 2, 3, 4, 5, 6],
+    }];
+    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
+    let tail = |previous, state, linked| Tail {
+        state: Some(state),
+        previous: Some(previous),
+        flags: None,
+        history: None,
+        linked,
+    };
+    let items = design
+        .scope
+        .items
+        .values()
+        .map(|(stream, record)| (stream.as_str(), *record))
+        .collect();
+    let histories = histories(&STATES);
+    // The part 101 follows the linked item 12, or lies in its step.
+    for previous in [3, 4] {
+        let tails = Tails::from([
+            ((STREAM, 11), tail(1, 2, LINKED)),
+            ((STREAM, 100), tail(2, 3, &[])),
+            ((STREAM, 12), tail(3, 4, &[])),
+            ((STREAM, 101), tail(previous, 5, &[])),
+        ]);
+        let linking = linking_items(&tails, &items);
+        assert_eq!(
+            part_items(&tails, &items, &linking, &histories),
+            HashMap::from([((STREAM, 100), 11), ((STREAM, 101), 12)])
+        );
+    }
+    let tails = Tails::from([
+        ((STREAM, 11), tail(1, 2, LINKED)),
+        ((STREAM, 100), tail(2, 3, &[])),
+        ((STREAM, 12), tail(3, 4, &[])),
+        ((STREAM, 101), tail(4, 5, &[])),
+    ]);
+    let linking = linking_items(&tails, &items);
+    let (entries, _) = walk(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 2, Some(1)),
+            bound(0, 4, Some(3)),
+            bound(0, 6, Some(5)),
+        ],
+        &STATES,
+    );
+    let entries = entries
+        .into_iter()
+        .flat_map(|entry| {
+            let found = linked(&tails, &entry, &items, &linking, &histories).unwrap();
+            parts(entry, found)
+        })
+        .collect::<Vec<_>>();
+    let Plan {
+        planned,
+        gaps,
+        stop,
+    } = plan_of(&entries, &STATES);
+    assert_eq!(stop, None);
+    assert!(gaps.is_empty(), "{gaps:#?}");
+    assert_eq!(
+        planned
+            .iter()
+            .map(|planned| (entries[planned.entry].feature, planned.targets.clone()))
+            .collect::<Vec<_>>(),
+        [
+            (&feature_id("c"), vec![Some(5)]),
+            (&feature_id("b"), vec![Some(3)]),
+            (&feature_id("a"), vec![Some(1)]),
+        ]
+    );
+}
+
+#[test]
+fn a_part_before_each_item_that_changes_its_history_belongs_to_the_first_of_them() {
+    // The item 11 changes another history than the linked items 12 and 13.
+    const LINKED: &[u32] = &[11, 13, 12, 100, 101];
+    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
+    let tail = |previous, state, linked| Tail {
+        state: Some(state),
+        previous: Some(previous),
+        flags: None,
+        history: None,
+        linked,
+    };
+    let histories = histories(&[
+        Stored {
+            name: "BREP.x",
+            states: &[1, 2],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[5, 6, 7, 8, 9],
+        },
+    ]);
+    let tails = Tails::from([
+        ((STREAM, 11), tail(1, 2, LINKED)),
+        ((STREAM, 100), tail(5, 6, &[])),
+        ((STREAM, 12), tail(6, 7, &[])),
+        ((STREAM, 101), tail(7, 8, &[])),
+        ((STREAM, 13), tail(8, 9, &[])),
+    ]);
+    let items = design
+        .scope
+        .items
+        .values()
+        .map(|(stream, record)| (stream.as_str(), *record))
+        .collect();
+    let linking = linking_items(&tails, &items);
+    assert_eq!(
+        part_items(&tails, &items, &linking, &histories),
+        HashMap::from([((STREAM, 100), 12), ((STREAM, 101), 12)])
+    );
 }
 
 #[test]
