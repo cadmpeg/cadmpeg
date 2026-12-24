@@ -66,10 +66,12 @@ pub(super) fn build_pcurve<P: PoleValue<FinitePoint2>, K: KnotValue>(
     let poles = P::admit_pcurve_poles(poles, |poles| poles.try_map_points(map_pole))?;
     let knots = admit_knots(knots, "")?;
     Ok(PcurveNurbs {
-        degree,
-        knots,
-        poles,
-        periodic,
+        inner: std::sync::Arc::new(super::PcurveNurbsInner {
+            degree,
+            knots,
+            poles,
+            periodic,
+        }),
     })
 }
 

@@ -738,7 +738,7 @@ pub(super) fn check_mirror(
 
 /// Part 10 (§6.7): a definition that states `assembly` "is no `Place`,
 /// `PlaceSet`, `Joint`, `RigidGroup`, `ComponentPattern`, `MirrorComponents`,
-/// `Stored`, `DeleteBodies`, `TransformBodies`, `Flex`, `Graft`, `Knit`, or
+/// `Stored`, `DeleteBodies`, `ReverseBodies`, `TransformBodies`, `Flex`, `Graft`, `Knit`, or
 /// `Mesh`, and no `Unresolved` whose `family` names one of these; it is no
 /// `Split` in `Mutual` mode and no `SheetMetal` `Convert`; every
 /// `Boolean::Apply.targets` and `Targets` in it, and its
@@ -940,6 +940,11 @@ fn excluded_operation(operation: &FeatureOperation) -> Option<&'static str> {
             family: Family::DeleteBodies,
             ..
         } => Some("DeleteBodies"),
+        Op::ReverseBodies(_)
+        | Op::Unresolved {
+            family: Family::ReverseBodies,
+            ..
+        } => Some("ReverseBodies"),
         Op::TransformBodies(_)
         | Op::Unresolved {
             family: Family::TransformBodies,
