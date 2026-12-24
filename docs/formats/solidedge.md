@@ -3142,6 +3142,10 @@ void region, a `body` pointer, and a `shell` pointer that heads the region's
 shells, chained through `SHELL.next`. A SHELL names its `region`, and its
 `face` pointer heads its faces, chained through `FACE.next`. Its `edge` and
 `vertex` pointers head free edges and free vertices, chained through `next`.
+When the vertex that `SHELL.vertex` names has `owner` equal to the shell, its
+`next` chain can continue through the enclosing body's vertex list into
+vertices owned by another shell or by the body. Only vertices in that chain
+whose `owner` is the shell transfer as free vertices of that shell.
 These transfer as shell members, with edge carriers, endpoint vertices, and
 vertex points in millimetres. A broken chain or unread member leaves the shell
 partial and charges the corresponding topology or record loss. A void region that

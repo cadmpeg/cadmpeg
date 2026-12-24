@@ -1305,6 +1305,76 @@ fn broken_shell_edge_chain_keeps_read_members_and_marks_partial() {
 }
 
 #[test]
+fn acorn_shell_vertex_keeps_only_shell_owned_vertices() {
+    let result = decode_partition(test_support::general_acorn_and_wire_partition(
+        test_support::AcornVertexCase::SharedBodyList,
+    ));
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::General
+    );
+    assert_eq!(ir.geometry.shells.len(), 3);
+    assert_eq!(ir.geometry.vertices.len(), 4);
+    assert_eq!(ir.geometry.edges.len(), 1);
+    assert_eq!(
+        ir.geometry.shells[0].free_vertices().collect::<Vec<_>>(),
+        [&ir.geometry.vertices[0].id]
+    );
+    assert_eq!(
+        ir.geometry.shells[1].free_vertices().collect::<Vec<_>>(),
+        [&ir.geometry.vertices[1].id]
+    );
+    assert_eq!(ir.geometry.shells[2].free_vertices().count(), 0);
+    assert_eq!(
+        ir.geometry.shells[2].wire_edges().collect::<Vec<_>>(),
+        [&ir.geometry.edges[0].id]
+    );
+    for (vertex, expected) in [
+        (
+            &ir.geometry.vertices[0],
+            cadmpeg_ir::math::Point3::new(0.0, 3.0, 0.0),
+        ),
+        (
+            &ir.geometry.vertices[1],
+            cadmpeg_ir::math::Point3::new(0.0, 4.0, 0.0),
+        ),
+    ] {
+        let point = ir
+            .geometry
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .expect("free vertex point");
+        assert!(point.position().get().distance(expected) < 1.0e-9);
+    }
+    assert!(ir
+        .geometry
+        .shells
+        .iter()
+        .all(|shell| shell.unstated.is_none()));
+    assert_geometry_valid(ir);
+}
+
+#[test]
+fn free_vertex_referenced_by_edge_is_still_refused() {
+    for case in [
+        test_support::AcornVertexCase::ShellOwnedEdgeVertex,
+        test_support::AcornVertexCase::BodyOwnedEdgeVertex,
+    ] {
+        let result = decode_partition(test_support::general_acorn_and_wire_partition(case));
+        assert!(result.ir().geometry.bodies.is_empty());
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code.local_code() == "record.undecoded"
+                && loss
+                    .message
+                    .contains("free vertex is also referenced by an edge")
+        }));
+    }
+}
+
+#[test]
 fn a_part_without_body_storage_decodes_with_an_explicit_absence_message() {
     let bytes = test_support::document(&[]);
     let result = test_support::decode(bytes);

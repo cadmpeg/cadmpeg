@@ -1820,11 +1820,12 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 mod partitions;
 pub(crate) use partitions::{
     body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
-    intersection_ring_partition, intersection_swept_support_partition, older_body_entry,
-    role_partition, role_partition_with_identifier, solid_regions_with_void_shell_partition,
+    general_acorn_and_wire_partition, intersection_ring_partition,
+    intersection_swept_support_partition, older_body_entry, role_partition,
+    role_partition_with_identifier, solid_regions_with_void_shell_partition,
     solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
     two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
-    wire_members_partition,
+    wire_members_partition, AcornVertexCase,
 };
 use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 
