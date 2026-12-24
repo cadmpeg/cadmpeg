@@ -1056,6 +1056,17 @@ fn a_limit_of_a_publication_target_is_a_pick_of_the_design() {
         Severity::Error,
         "a SketchRegion's outer boundary is empty",
     );
+    let bore = from(json!({"kind": "generated", "value": {
+        "kind": "face",
+        "feature": key("feature", "a"),
+        "role": {"kind": "hole", "value": "bore_wall"}
+    }}));
+    assert_finding(
+        &limited(PickTarget::Entity(bore)),
+        Check::Design,
+        Severity::Error,
+        "not a hole's face",
+    );
 }
 
 #[test]

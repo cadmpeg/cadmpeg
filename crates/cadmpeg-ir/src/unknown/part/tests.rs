@@ -447,17 +447,60 @@ fn committing_several_parts_matches_committing_each_part() {
     assert_eq!(batched_ir, sequential_ir);
     assert_eq!(batched_fidelity, sequential_fidelity);
 
-    let mut refused = CadIr::empty();
-    let mut refused_fidelity = SourceFidelity::for_root(root);
-    let before = (refused.clone(), refused_fidelity.clone());
-    assert!(GivenUpPart::commit_all(
-        vec![give_up(0, 4), give_up(0, 4)],
+    let repeated_losses = GivenUpPart::commit_all(
+        [give_up(0, 4), give_up(0, 4)],
         &ctx,
-        &mut refused,
-        &mut refused_fidelity,
+        &mut batched_ir,
+        &mut batched_fidelity,
     )
-    .is_err());
-    assert_eq!((refused, refused_fidelity), before);
+    .expect("a piece given up again");
+    assert!(repeated_losses.is_empty(), "{repeated_losses:?}");
+    assert_eq!(batched_ir, sequential_ir);
+    assert_eq!(batched_fidelity, sequential_fidelity);
+}
+
+#[test]
+fn a_piece_given_up_twice_has_one_stub_and_each_distinct_loss() {
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let give_up = |len, why, owner| {
+        ctx.give_up_part(
+            Part::new(
+                "synthetic",
+                "record",
+                root.child(0, len).expect("extent"),
+                [ArenaClass::Model],
+            )
+            .contained_in(identity(owner)),
+            Cause::Unreadable,
+            CodecError::malformed(why),
+        )
+        .expect("given up")
+    };
+    let (one, two) = ("synthetic:native:scope#one", "synthetic:native:scope#two");
+    let mut ir = CadIr::empty();
+    let mut fidelity = SourceFidelity::for_root(root);
+    let losses = GivenUpPart::commit_all(
+        [
+            give_up(4, "first", two),
+            give_up(4, "second", one),
+            give_up(4, "first", two),
+            give_up(6, "longer", one),
+        ],
+        &ctx,
+        &mut ir,
+        &mut fidelity,
+    )
+    .expect("batch");
+    assert_eq!(losses.len(), 3, "{losses:?}");
+    for (loss, why) in losses.iter().zip([": first;", ": second;", ": longer;"]) {
+        assert!(loss.message.contains(why), "{losses:?}");
+    }
+    let stubs = ir.native_unknowns("synthetic").expect("stubs");
+    assert_eq!(stubs.len(), 1);
+    assert_eq!(stubs[0].links, [identity(one), identity(two)]);
+    assert_eq!(fidelity.retained_records().len(), 1);
 }
 
 #[test]

@@ -992,7 +992,7 @@ fn attach_jpeg_family(
             continue;
         };
         let preview = family.id(ordinal);
-        if crate::decode::jpeg::jpeg_dimensions(bytes).is_none() {
+        if cadmpeg_core::image::JpegFrame::read(bytes).is_none() {
             annotations.note(&preview, &stream, source_offset, Some(invalid_note));
             annotations.exactness(&preview, Exactness::ByteExact);
             ctx.retain_bytes(

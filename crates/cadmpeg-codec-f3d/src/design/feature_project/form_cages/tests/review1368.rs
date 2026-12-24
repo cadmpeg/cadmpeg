@@ -332,7 +332,7 @@ fn review1368_serializer_primary_identity_is_global_across_routes() {
         .unwrap();
         assert_eq!(serializers.entries[&296][0].ambiguous, case != 3);
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
         for uuid in [FIRST_CAGE_UUID, SECOND_CAGE_UUID] {
             archive

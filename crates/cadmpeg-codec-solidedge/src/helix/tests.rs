@@ -182,6 +182,28 @@ fn an_oblique_axis_gives_the_radial_direction_from_the_axis() {
     assert_vector([x.x, x.y, x.z], [0.8, -0.6, 0.0]);
 }
 
+#[test]
+fn a_spline_profile_gives_the_radial_direction() {
+    // A closed spline that starts and ends at (0, 10) mm.
+    const POLES: &[[f64; 2]] = &[[0.0, 0.010], [0.004, 0.014], [-0.004, 0.014], [0.0, 0.010]];
+    let result = decode(helix_document(
+        &XY,
+        &[Member2d::Spline(POLES, &[(4, 0.0), (4, 1.0)])],
+        &HelixSpec {
+            axis_direction: [1.0, 0.0, 0.0],
+            ..HelixSpec::default()
+        },
+    ));
+    let frame = sweep_of(&result)
+        .helix
+        .placement
+        .resolved
+        .as_ref()
+        .expect("synthetic helix value");
+    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+    assert_vector([x.x, x.y, x.z], [0.0, 1.0, 0.0]);
+}
+
 fn unread(result: &DecodeResult) {
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,

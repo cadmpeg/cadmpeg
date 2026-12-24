@@ -12,10 +12,10 @@
 
 use std::cell::Cell;
 use std::cmp::Reverse;
+use std::convert::Infallible;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
 
 use crate::parallelism::pool::WorkerPool;
 use crate::parallelism::Schedule;
@@ -188,22 +188,58 @@ impl DecodeContext<'_> {
         items: &'i [I],
         run: impl Fn(&DecodeContext<'_>, &'i I) -> R + Sync,
     ) -> Vec<R> {
-        if schedule.runs_serially() {
-            return items.iter().map(|item| run(self, item)).collect();
-        }
-        let started = Instant::now();
-        let mut done = Vec::with_capacity(items.len());
-        while done.len() < items.len() && started.elapsed() < schedule.serial_span {
-            done.push(run(self, &items[done.len()]));
-        }
-        let forked = self.fork_prefix(schedule.workers, &items[done.len()..], |ctx, item| {
-            Some(run(ctx, item))
+        let Ok(results) = self.try_map_ordered_with(schedule, items, |ctx, item| {
+            Ok::<_, Infallible>(run(ctx, item))
         });
-        done.extend(forked);
-        while let Some(item) = items.get(done.len()) {
-            done.push(run(self, item));
+        results
+    }
+
+    /// [`Self::map_ordered`] of a step that can fail: the results in item
+    /// order, or the first error in item order. No charge of an item after the
+    /// one that fails reaches `self`.
+    pub fn try_map_ordered<'i, I: Sync, R: Send, E>(
+        &self,
+        items: &'i [I],
+        run: impl Fn(&DecodeContext<'_>, &'i I) -> Result<R, E> + Sync,
+    ) -> Result<Vec<R>, E> {
+        self.try_map_ordered_with(Schedule::default(), items, run)
+    }
+
+    /// [`Self::try_map_ordered`] under `schedule`, as
+    /// [`Self::map_ordered_with`] runs it. The item that fails on a fork runs
+    /// again on this context, which gives its error.
+    pub fn try_map_ordered_with<'i, I: Sync, R: Send, E>(
+        &self,
+        schedule: Schedule,
+        items: &'i [I],
+        run: impl Fn(&DecodeContext<'_>, &'i I) -> Result<R, E> + Sync,
+    ) -> Result<Vec<R>, E> {
+        let mut rest = items.iter();
+        let mut done = schedule.run_first(&mut rest, |item| run(self, item))?;
+        done.extend(
+            self.fork_prefix(schedule.workers, rest.as_slice(), |ctx, item| {
+                run(ctx, item).ok()
+            }),
+        );
+        for item in &items[done.len()..] {
+            done.push(run(self, item)?);
         }
-        done
+        Ok(done)
+    }
+
+    /// [`Self::try_map_ordered`] for many short items: a fork runs `chunk`
+    /// items.
+    pub fn try_map_chunks<'i, I: Sync, R: Send, E>(
+        &self,
+        items: &'i [I],
+        chunk: usize,
+        run: impl Fn(&DecodeContext<'_>, &'i I) -> Result<R, E> + Sync,
+    ) -> Result<std::iter::Flatten<std::vec::IntoIter<Vec<R>>>, E> {
+        let chunks = items.chunks(chunk).collect::<Vec<_>>();
+        let mapped = self.try_map_ordered(&chunks, |ctx, chunk| {
+            chunk.iter().map(|item| run(ctx, item)).collect()
+        })?;
+        Ok(mapped.into_iter().flatten())
     }
 
     /// Runs `fork` for items on up to `workers` threads, each item on its

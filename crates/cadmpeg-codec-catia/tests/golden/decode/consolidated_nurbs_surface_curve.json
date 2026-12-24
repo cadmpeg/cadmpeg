@@ -32,9 +32,9 @@
       "curves": [
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "catia:consolidated:construction#0"
             }
           },
           "id": "catia:consolidated:curve#1"

@@ -2,6 +2,7 @@
 //! Focused validation checks for identity order.
 
 use crate::index::identities::BorrowedIdentities;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -221,34 +222,8 @@ pub(super) fn check_identity_and_order(
             }));
         }
         if tasks.len() > 1 {
-            let mut results: Vec<Vec<Finding>> =
-                std::iter::repeat_with(Vec::new).take(tasks.len()).collect();
-            let slots: Vec<std::sync::Mutex<Vec<Finding>>> = (0..tasks.len())
-                .map(|_| std::sync::Mutex::new(Vec::new()))
-                .collect();
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let worker = || loop {
-                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(task) = tasks.get(idx) else {
-                    break;
-                };
-                let found = task();
-                if !found.is_empty() {
-                    *slots[idx]
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
-                }
-            };
-            let helpers = workers.min(tasks.len()) - 1;
-            cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-            for (dst, slot) in results.iter_mut().zip(slots) {
-                *dst = slot
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-            }
-            for found in results {
-                findings.extend(found);
-            }
+            let found = Schedule::at_once(workers).map(tasks.len(), |at| tasks[at]());
+            findings.extend(found.into_iter().flatten());
             return Ok(());
         }
     }

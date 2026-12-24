@@ -66,9 +66,14 @@ pub(super) fn history(operations: Vec<Operation>) -> History {
     }
 }
 
+fn stated_root(ir: &mut CadIr) -> (ProductDefinitionId, bool) {
+    crate::test_support::with_decode_context(|ctx| root_definition(ctx, ir))
+        .expect("root definition")
+}
+
 /// States `history` in `ir`, and returns the losses it charges.
 pub(super) fn project_history(ir: &mut CadIr, history: &History) -> Vec<LossNote> {
-    let (definition, _) = root_definition(ir).expect("root definition");
+    let (definition, _) = stated_root(ir);
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
         let entities = history
@@ -417,9 +422,9 @@ fn history_is_one_timeline_in_construction_order() {
 #[test]
 fn the_root_definition_of_a_part_is_stated_here() {
     let mut ir = CadIr::empty();
-    let (first, minted) = root_definition(&mut ir).unwrap();
+    let (first, minted) = stated_root(&mut ir);
     assert!(minted);
-    assert_eq!(root_definition(&mut ir).unwrap(), (first, false));
+    assert_eq!(stated_root(&mut ir), (first, false));
 }
 
 #[test]
@@ -762,7 +767,7 @@ fn an_occurrence_under_the_arrangement_in_force_has_its_stored_placement() {
     use cadmpeg_ir::transform::Transform;
 
     let mut ir = CadIr::empty();
-    root_definition(&mut ir).expect("root definition");
+    stated_root(&mut ir);
     let child = ProductDefinitionId::mint("nx:test:product-definition#child").expect("id");
     let placed = OccurrenceId::mint("nx:test:occurrence#0").expect("id");
     let placement = Transform::affine([

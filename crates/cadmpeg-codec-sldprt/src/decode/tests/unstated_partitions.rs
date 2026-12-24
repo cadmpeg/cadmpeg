@@ -119,7 +119,8 @@ fn a_stored_body_that_an_evaluation_states_is_retired_without_a_second_loss() {
         &mut [],
         &retired,
         &mut losses,
-    );
+    )
+    .unwrap();
 
     losses.extend(drop_unstated(
         &mut ir,

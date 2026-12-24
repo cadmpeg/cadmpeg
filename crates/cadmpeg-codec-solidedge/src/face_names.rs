@@ -1323,29 +1323,27 @@ pub(crate) fn project(
     }
 }
 
+/// The place of each feature in the feature timeline, and the number of
+/// members that its stated rollback builds.
 fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, Option<usize>) {
-    let mut positions = BTreeMap::new();
-    let mut cutoff = None;
-    for container in &ir.design.containers {
-        let Container::Ordered {
-            members, rollback, ..
-        } = container
-        else {
-            continue;
-        };
-        for (index, member) in members.iter().enumerate() {
-            if let Member::Feature(fid) = member {
-                positions.insert(fid.clone(), index);
-            }
-        }
-        cutoff = match rollback {
-            Some(Rollback::End) => Some(members.len()),
-            Some(Rollback::Before(target)) => members.iter().position(|member| member == target),
-            None => None,
-        };
-        break;
-    }
-    (positions, cutoff)
+    let Some(timeline) = ir
+        .design
+        .containers
+        .iter()
+        .find(|container| matches!(container, Container::Ordered { .. }))
+    else {
+        return (BTreeMap::new(), None);
+    };
+    let positions = timeline
+        .members()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, member)| match member {
+            Member::Feature(feature) => Some((feature.clone(), at)),
+            Member::Container(_) => None,
+        })
+        .collect();
+    (positions, timeline.built().map(<[Member]>::len))
 }
 
 #[cfg(test)]

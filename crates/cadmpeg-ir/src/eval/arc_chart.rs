@@ -13,6 +13,7 @@ use crate::codec::write::approximation::follow_spans;
 use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+use crate::geometry::placement::placed_pcurve;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
     CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -21,6 +22,7 @@ use crate::ids::CurveId;
 use crate::math::{Point2, Point3};
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::topology::IncreasingParameterInterval;
+use crate::transform::Transform2;
 use crate::units::{FinitePoint2, FiniteVector};
 use cadmpeg_core::decode::ResourceLimit;
 
@@ -207,6 +209,28 @@ impl ArcChart {
         }
     }
 
+    /// The chart that maps each coordinate in proportion from the first of its
+    /// `intervals` to the second.
+    pub(crate) fn linear(intervals: [[[f64; 2]; 2]; 2]) -> Self {
+        Self {
+            rescaled: intervals.map(|interval| (interval[0] != interval[1]).then_some(interval)),
+            ..Self::default()
+        }
+    }
+
+    /// This chart for a surface that runs over a part of the source coordinates:
+    /// each of its own coordinates goes in proportion over the first of its
+    /// `intervals` while the source coordinate goes over the second.
+    pub(crate) fn over_part(self, intervals: [[[f64; 2]; 2]; 2]) -> Self {
+        let [[runs_u, states_u], [runs_v, states_v]] = intervals;
+        let [start, end] = [0, 1].map(|at| self.rescale(Point2::new(states_u[at], states_v[at])));
+        let part = Self::linear([[runs_u, [start.u, end.u]], [runs_v, [start.v, end.v]]]);
+        Self {
+            rescaled: part.rescaled,
+            arcs: self.arcs,
+        }
+    }
+
     /// The map from the parameters of `construction` to those of the spline that
     /// `surface` carries as its solved form.
     ///
@@ -289,6 +313,17 @@ impl ArcChart {
         Point2::new(u.spline_parameter(source.u), v.spline_parameter(source.v))
     }
 
+    /// The map to the interval of the spline along each coordinate.
+    fn linear_map(&self) -> Option<Transform2> {
+        let [[scale_u, offset_u], [scale_v, offset_v]] = self.rescaled.map(|rescaled| {
+            rescaled.map_or([1.0, 0.0], |[[from, until], [start, end]]| {
+                let scale = (end - start) / (until - from);
+                [scale, from.mul_add(-scale, start)]
+            })
+        });
+        Transform2::affine([[scale_u, 0.0, offset_u], [0.0, scale_v, offset_v]])
+    }
+
     /// `source` with each coordinate on the interval of the spline.
     fn rescale(&self, source: Point2) -> Point2 {
         let [u, v] = [(source.u, self.rescaled[0]), (source.v, self.rescaled[1])].map(
@@ -347,7 +382,7 @@ impl ArcChart {
 
     /// [`Self::restate`] for the part `range` of a curve of any kind.
     ///
-    /// A spline keeps its knot domain, and a line that stays a line is not
+    /// A spline keeps its knot domain, and a curve that keeps its form is not
     /// bounded. Any other curve without a range has no image.
     ///
     /// # Errors
@@ -359,6 +394,11 @@ impl ArcChart {
         source: &PcurveGeometry,
         range: Option<[f64; 2]>,
     ) -> Result<Option<PcurveGeometry>, ResourceLimit> {
+        if self.arcs.iter().all(CoordinateArcs::is_identity) {
+            if let Some(placed) = self.linear_map().and_then(|map| placed_pcurve(map, source)) {
+                return Ok(Some(placed));
+            }
+        }
         let nurbs = match source {
             PcurveGeometry::Nurbs { nurbs } => match range.or_else(|| knot_domain(nurbs)) {
                 Some(range) => self.restate(admission, nurbs.clone(), range)?,

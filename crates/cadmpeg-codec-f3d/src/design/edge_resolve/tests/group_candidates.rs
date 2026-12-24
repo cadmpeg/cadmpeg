@@ -224,17 +224,13 @@ fn hem_group_selects_the_changed_edge_outside_the_support_boundaries() {
     let selection_group = group(2, 10);
     let operand = hem_operand();
     let resolve = |previous_state_id| {
-        crate::test_support::with_decode_context(|ctx| {
-            crate::design::edge_resolve::hem_edges(
-                &selection_group,
-                std::slice::from_ref(&selection_group),
-                std::slice::from_ref(&operand),
-                &[],
-                previous_state_id,
-                ctx,
-            )
-        })
-        .unwrap()
+        crate::design::edge_resolve::hem_edges(
+            &selection_group,
+            std::slice::from_ref(&selection_group),
+            std::slice::from_ref(&operand),
+            &[],
+            previous_state_id,
+        )
     };
     assert_eq!(resolve(Some(7)).complete(), Some((7, &[63][..])));
     // Without a prior history state the transition edge has no input state.
@@ -282,21 +278,18 @@ fn reference_assignments_pair_each_operand_with_its_changed_deleted_edge() {
     first.recipe_reference_contexts = vec![changed_reference_context(17)];
     let mut second = recipe_edge_operand(11, &[], &[18]);
     second.recipe_reference_contexts = vec![changed_reference_context(18)];
-    crate::test_support::with_decode_context(|ctx| {
-        assert_eq!(
-            deleted_reference_edge_group_candidates(&[&first, &second], ctx).unwrap(),
-            Some(vec![17, 18])
-        );
-        assert_eq!(
-            changed_reference_edge_group_candidates(&[&first, &second], ctx).unwrap(),
-            Some(vec![17, 18])
-        );
-        assert_eq!(
-            unique_deleted_reference_assignment(&[vec![17], vec![18]], &[vec![17], vec![18]], ctx)
-                .unwrap(),
-            Some(vec![17, 18])
-        );
-    });
+    assert_eq!(
+        deleted_reference_edge_group_candidates(&[&first, &second]),
+        Some(vec![17, 18])
+    );
+    assert_eq!(
+        changed_reference_edge_group_candidates(&[&first, &second]),
+        Some(vec![17, 18])
+    );
+    assert_eq!(
+        unique_deleted_reference_assignment(&[vec![17], vec![18]], &[vec![17], vec![18]]),
+        Some(vec![17, 18])
+    );
 }
 
 #[test]
@@ -306,10 +299,7 @@ fn unique_group_assignment_keeps_each_resolved_member_edge() {
     let mut second = recipe_edge_operand(11, &[], &[]);
     second.resolved_edge_slot = Some(18);
     assert_eq!(
-        crate::test_support::with_decode_context(|ctx| {
-            unique_edge_group_assignment(&[&first, &second], ctx)
-        })
-        .unwrap(),
+        unique_edge_group_assignment(&[&first, &second]),
         Some(vec![17, 18])
     );
 }
@@ -385,8 +375,7 @@ fn complete_transition_selection_precedes_fragment_lane_singletons() {
         &identities,
         Some(7),
         Some(0.35),
-    )
-    .unwrap();
+    );
     let expected = [101, 102, 103, 104, 105];
     assert_eq!(selection.complete(), Some((7, &expected[..])));
     let mut notes = Vec::new();
@@ -602,10 +591,7 @@ fn a_two_reference_group_selects_the_edges_its_transition_deletes() {
     ];
     let resolve = |operands: &[crate::records::topology::edge_identity::DesignEdgeOperand]| {
         let operands = operands.iter().collect::<Vec<_>>();
-        crate::test_support::with_decode_context(|ctx| {
-            shared_reference_deleted_edge_group_candidates(&operands, ctx)
-        })
-        .unwrap()
+        shared_reference_deleted_edge_group_candidates(&operands)
     };
     assert_eq!(resolve(&operands), Some(vec![10, 11, 12]));
     // A transition that deletes another edge does not state the group.
@@ -649,24 +635,20 @@ fn resolve_two_face_treatment(
 ) -> (GroupEdges, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let group = two_face_treatment_group();
     let mut losses = Vec::new();
-    let selection = crate::test_support::with_decode_context(|ctx| {
-        crate::design::edge_resolve::treatment_group(
-            &group,
-            crate::design::edge_resolve::EdgeTreatmentInputs {
-                groups: std::slice::from_ref(&group),
-                operands,
-                identity_operands: &[],
-                vertex_operands: &[],
-                histories: &[],
-                previous_state_id: Some(7),
-                treatment_radius: None,
-            },
-            None,
-            ctx,
-            &mut losses,
-        )
-    })
-    .unwrap();
+    let selection = crate::design::edge_resolve::treatment_group(
+        &group,
+        crate::design::edge_resolve::EdgeTreatmentInputs {
+            groups: std::slice::from_ref(&group),
+            operands,
+            identity_operands: &[],
+            vertex_operands: &[],
+            histories: &[],
+            previous_state_id: Some(7),
+            treatment_radius: None,
+        },
+        None,
+        &mut losses,
+    );
     (selection, losses)
 }
 

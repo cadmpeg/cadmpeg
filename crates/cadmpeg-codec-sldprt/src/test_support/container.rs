@@ -420,7 +420,7 @@ pub(crate) fn scrub_property_fixture(codepage: u16, text: &[u8]) -> Vec<u8> {
     stream[72..76].copy_from_slice(&2_u32.to_le_bytes());
     stream[76..78].copy_from_slice(&codepage.to_le_bytes());
     stream[80..84].copy_from_slice(&30_u32.to_le_bytes());
-    stream[84..88].copy_from_slice(&8_u32.to_le_bytes());
+    stream[84..88].copy_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
     stream[88..88 + text.len()].copy_from_slice(text);
     source
 }

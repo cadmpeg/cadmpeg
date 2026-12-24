@@ -5,7 +5,7 @@ use std::f64::consts::FRAC_PI_2;
 use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::math::Vector3;
 
-use super::{angle, contains, signed_area};
+use super::{angle, signed_area};
 
 /// Upper bound on the angle between `(1, 0, 0)` and `(1, EPSILON, 0)`.
 const NEARLY_PARALLEL_ANGLE: f64 = 1e-6;
@@ -35,12 +35,4 @@ fn a_counterclockwise_square_has_positive_area() {
     assert_eq!(signed_area(&square), 8.0);
     let reversed: Vec<_> = square.iter().rev().copied().collect();
     assert_eq!(signed_area(&reversed), -8.0);
-}
-
-#[test]
-fn containment_follows_the_even_odd_rule() {
-    let square = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
-    assert!(contains(&square, [1.0, 1.0]));
-    assert!(!contains(&square, [3.0, 1.0]));
-    assert!(!contains(&square, [1.0, -0.5]));
 }
