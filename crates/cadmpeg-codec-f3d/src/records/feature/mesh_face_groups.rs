@@ -34,6 +34,10 @@ pub(crate) fn registered_kind(info: &SegmentTypeData) -> Option<DesignFeatureKin
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignMeshFaceGroups {
+    /// The owner records of the bounds of a generation, without its null
+    /// references. `None` where a reference names no record of the stream.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) bound_owners: Vec<Option<u32>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

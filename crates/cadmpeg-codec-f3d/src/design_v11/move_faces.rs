@@ -8,23 +8,21 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::transform::{Transform, Turn};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::bodies::assume_references;
-use super::body::{Source, MM_PER_CM};
-use cadmpeg_ir::math::Vector3;
-const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
+use super::body::Source;
+use cadmpeg_ir::math::{Point3, Vector3};
+/// Largest rounding of a motion that is stated again as a turn or a distance:
+/// of an axis image, and of a translation relative to the lengths it comes
+/// from.
 const EPS_MOVE_FACE_MOTION_ROUNDING: f64 = 32.0 * f64::EPSILON;
+use crate::design::components::neutral_affine;
 use crate::history::face_motion::FaceMotion;
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::DesignMoveOperation;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-
-struct AxisAngle {
-    direction: cadmpeg_ir::units::DirectionAboveEpsilon,
-    angle: cadmpeg_ir::scalar::Angle,
-}
 
 /// The step that states `motion`, or `None` where the motion does not name a
 /// direction, an axis, or a matrix the operation can state.
@@ -61,13 +59,7 @@ fn step(motion: &FaceMotion) -> Option<TransformStep> {
 
 /// The stored matrix in canonical millimetres.
 fn matrix(operation: &DesignMoveOperation) -> Option<Transform> {
-    let stored: &[[f64; 4]; 4] = operation.transform.as_ref();
-    let mut rows = [[0.0; 4]; 3];
-    for (row, stored) in rows.iter_mut().zip(stored) {
-        *row = *stored;
-        row[3] *= MM_PER_CM;
-    }
-    Transform::affine(rows)
+    neutral_affine(operation.transform.rows())
 }
 
 pub(super) fn move_faces(
@@ -155,35 +147,42 @@ fn marked(stored: &DesignMoveOperation, record: u32) -> bool {
 mod tests;
 
 pub(super) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> {
-    use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3};
+    use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, ProperRigidTransform};
 
-    let translation = Vector3::new(
-        transform[0][3] * DESIGN_LENGTH_TO_MILLIMETRE,
-        transform[1][3] * DESIGN_LENGTH_TO_MILLIMETRE,
-        transform[2][3] * DESIGN_LENGTH_TO_MILLIMETRE,
-    );
-    if let Some(rotation) = matrix_axis_angle(transform) {
-        let axis = rotation.direction.get();
-        if translation.dot(axis) == 0.0 {
-            let cotangent = (rotation.angle.get() * 0.5).tan().recip();
-            let origin = (translation + axis.cross(translation).scale(cotangent)).scale(0.5);
-            if let Some(axis_origin) =
-                FinitePoint3::new(cadmpeg_ir::math::Point3::new(origin.x, origin.y, origin.z))
+    let transform = neutral_affine(*transform)?;
+    let rows = transform.affine_rows();
+    let translation = Vector3::new(rows[0][3], rows[1][3], rows[2][3]);
+    let rotation = ProperRigidTransform::new(transform).and_then(|rigid| rigid.axis_angle());
+    if let Some((axis, angle)) = rotation {
+        let direction = *axis.as_raw();
+        if translation.dot(direction) == 0.0 {
+            let cotangent = (angle.get() * 0.5).tan().recip();
+            let center = (translation + direction.cross(translation).scale(cotangent)).scale(0.5);
+            if let Some(axis_origin) = FinitePoint3::new(Point3::new(center.x, center.y, center.z))
             {
-                if move_face_rotation_preserves_matrix(transform, translation, &rotation, origin) {
+                let turned = Turn::new(axis, angle.get()).transform(axis_origin.get());
+                if turned.is_some_and(|turned| {
+                    transform.agrees_with(
+                        turned.into(),
+                        EPS_MOVE_FACE_MOTION_ROUNDING * (translation.norm() + center.norm()),
+                        EPS_MOVE_FACE_MOTION_ROUNDING,
+                    )
+                }) {
                     return Some(FaceMotion::Rotate {
                         axis_origin,
-                        axis_dir: rotation.direction,
-                        angle: rotation.angle,
+                        axis_dir: DirectionAboveEpsilon::from(axis),
+                        angle,
                     });
                 }
             }
         }
-    } else if (0..3).all(|row| {
-        (0..3).all(|column| transform[row][column] == if row == column { 1.0 } else { 0.0 })
-    }) {
+    } else if rows
+        .iter()
+        .zip(Transform::identity().affine_rows())
+        .all(|(row, unit)| row[..3] == unit[..3])
+    {
         if let (Some(direction), Some(distance)) = (
-            cadmpeg_ir::units::UnitVector3::normalized(translation),
+            UnitVector3::normalized(translation),
             cadmpeg_ir::scalar::Length::new(translation.norm()),
         ) {
             let direction = DirectionAboveEpsilon::from(direction);
@@ -203,53 +202,7 @@ pub(super) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> 
             }
         }
     }
-    let mut rows = [transform[0], transform[1], transform[2]];
-    for (row, component) in rows
-        .iter_mut()
-        .zip([translation.x, translation.y, translation.z])
-    {
-        row[3] = component;
-    }
-    Some(FaceMotion::Transform {
-        transform: cadmpeg_ir::transform::Transform::affine(rows)?,
-    })
-}
-
-fn move_face_rotation_preserves_matrix(
-    transform: &[[f64; 4]; 4],
-    translation: Vector3,
-    rotation: &AxisAngle,
-    origin: Vector3,
-) -> bool {
-    let axis = rotation.direction.get();
-    let coordinates = [axis.x, axis.y, axis.z];
-    let (sine, cosine) = rotation.angle.get().sin_cos();
-    let cross = [
-        [0.0, -axis.z, axis.y],
-        [axis.z, 0.0, -axis.x],
-        [-axis.y, axis.x, 0.0],
-    ];
-    let basis = std::array::from_fn::<_, 3, _>(|row| {
-        std::array::from_fn::<_, 3, _>(|column| {
-            let diagonal = if row == column { cosine } else { 0.0 };
-            diagonal
-                + (1.0 - cosine) * coordinates[row] * coordinates[column]
-                + sine * cross[row][column]
-        })
-    });
-    let point = [origin.x, origin.y, origin.z];
-    let target = [translation.x, translation.y, translation.z];
-    (0..3).all(|row| {
-        (0..3)
-            .all(|column| move_face_component_preserved(transform[row][column], basis[row][column]))
-            && move_face_component_preserved(
-                target[row],
-                point[row]
-                    - (0..3)
-                        .map(|column| basis[row][column] * point[column])
-                        .sum::<f64>(),
-            )
-    })
+    Some(FaceMotion::Transform { transform })
 }
 
 fn move_face_component_preserved(source: f64, rebuilt: f64) -> bool {
@@ -259,70 +212,3 @@ fn move_face_component_preserved(source: f64, rebuilt: f64) -> bool {
         rebuilt != 0.0 && (source - rebuilt).abs() <= EPS_MOVE_FACE_MOTION_ROUNDING * source.abs()
     }
 }
-
-fn matrix_axis_angle(transform: &[[f64; 4]; 4]) -> Option<AxisAngle> {
-    use cadmpeg_ir::scalar::Angle;
-
-    let trace = transform[0][0] + transform[1][1] + transform[2][2];
-    let sine = 0.5
-        * (transform[2][1] - transform[1][2])
-            .hypot(transform[0][2] - transform[2][0])
-            .hypot(transform[1][0] - transform[0][1]);
-    let angle = sine.atan2(((trace - 1.0) * 0.5).clamp(-1.0, 1.0));
-    if angle.abs() <= EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12 {
-        return None;
-    }
-    let (x, y, z) =
-        if (std::f64::consts::PI - angle).abs() <= EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E8 {
-            // The largest diagonal supplies a nonzero axis component at a half-turn.
-            // Recover the other signs from its row; the X component may be zero.
-            let pivot = (0..3).max_by(|&a, &b| transform[a][a].total_cmp(&transform[b][b]))?;
-            let mut axis = [0.0; 3];
-            axis[pivot] = ((transform[pivot][pivot] + 1.0) * 0.5).max(0.0).sqrt();
-            if axis[pivot] == 0.0 {
-                return None;
-            }
-            for other in 0..3 {
-                if other != pivot {
-                    axis[other] =
-                        (transform[pivot][other] + transform[other][pivot]) / (4.0 * axis[pivot]);
-                }
-            }
-            // Away from an exact half-turn the skew terms still state the
-            // orientation. The diagonal alone cannot distinguish opposite axes.
-            let skew = [
-                transform[2][1] - transform[1][2],
-                transform[0][2] - transform[2][0],
-                transform[1][0] - transform[0][1],
-            ];
-            if axis
-                .iter()
-                .zip(skew)
-                .map(|(axis, skew)| axis * skew)
-                .sum::<f64>()
-                < 0.0
-            {
-                axis = axis.map(|value| -value);
-            }
-            (axis[0], axis[1], axis[2])
-        } else {
-            let scale = 2.0 * angle.sin();
-            (
-                (transform[2][1] - transform[1][2]) / scale,
-                (transform[0][2] - transform[2][0]) / scale,
-                (transform[1][0] - transform[0][1]) / scale,
-            )
-        };
-    let norm = x.hypot(y).hypot(z);
-    (norm > EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12).then_some(AxisAngle {
-        direction: cadmpeg_ir::units::DirectionAboveEpsilon::new(Vector3::new(
-            x / norm,
-            y / norm,
-            z / norm,
-        ))?,
-        angle: Angle::new(angle)?,
-    })
-}
-
-const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E12: f64 = 1.0e-12;
-const EPS_FEATURE_PROJECT_MATRIX_AXIS_ANGLE_E8: f64 = 1.0e-8;

@@ -6,7 +6,7 @@ pub(super) mod bounded;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::geometry::{
     analytic::{ConeSurface, CylinderSurface},
-    nurbs::NurbsCurve,
+    nurbs::{arc::RationalArc, NurbsCurve},
     pcurve::PcurveGeometry,
     revolved::{RevolvedForm, RevolvedProfile},
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -308,35 +308,14 @@ fn equal_cylinder_curve(
         [false, true] => (start + sweep, -sweep),
         _ => return None,
     };
-    let radial = scale(
-        add(first_axis, scale(second_axis, branch)),
-        1.0 / denominator.sqrt(),
-    );
-    let point = |angle: f64, weight: f64| {
-        add(
-            center,
-            scale(
-                add(scale(radial, angle.cos()), scale(normal, angle.sin())),
-                radius / weight,
-            ),
+    let radial = add(first_axis, scale(second_axis, branch));
+    RationalArc::circular([start, start + sweep], [0.0, 1.0])?
+        .curve(
+            center.into(),
+            scale(radial, radius / denominator.sqrt()).into(),
+            scale(normal, radius).into(),
         )
-    };
-    let weight = (sweep / 2.0).cos();
-    (weight > 0.0).then_some(())?;
-    let poles = [
-        point(start, 1.0),
-        point(start + sweep / 2.0, weight),
-        point(start + sweep, 1.0),
-    ]
-    .map(|[x, y, z]| Point3::new(x, y, z));
-    NurbsCurve::from_lanes(
-        2,
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        poles.to_vec(),
-        Some(vec![1.0, weight, 1.0]),
-        false,
-    )
-    .ok()
+        .ok()
 }
 
 /// The image of a spline on a circular cylinder or cone, where the control
@@ -769,7 +748,6 @@ pub(super) fn carrier(
     };
     let curve = match (first, second) {
         (SolvedSurfaceGeometry::Cylinder(first), SolvedSurfaceGeometry::Cylinder(second)) => {
-            let last = record.samples.len().saturating_sub(1);
             let Some(samples) = mapped_samples(ctx, record, surfaces, |index, [first, second]| {
                 if agrees(first, second) {
                     return Some(first);
@@ -778,7 +756,7 @@ pub(super) fn carrier(
                 let solved = endpoints
                     .into_iter()
                     .find(|end| agrees(first, *end) || agrees(second, *end));
-                solved.filter(|_| index == 0 || index == last)
+                solved.filter(|_| index == 0 || index + 1 == record.samples.len())
             })?
             else {
                 return Ok(None);

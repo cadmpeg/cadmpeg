@@ -192,7 +192,8 @@ fn procedural_curve_stores_hold_their_admitted_construction_records() {
         role: ProjectionRole::Surf2,
     };
     let projection =
-        ProjectionCurvePayload::try_new(context.clone(), false, curve(), tail.clone()).unwrap();
+        ProjectionCurvePayload::try_new(context.clone(), false, curve(), tail.clone(), None)
+            .unwrap();
     assert_eq!(projection.tail().to_raw(), tail);
     for parameter_range in [[2.0, 0.0], [0.0, f64::INFINITY]] {
         assert_eq!(
@@ -205,6 +206,7 @@ fn procedural_curve_stores_hold_their_admitted_construction_records() {
                     parameter_range,
                     role: ProjectionRole::Surf2,
                 },
+                None,
             )
             .unwrap_err(),
             refusal("projection fields are not finite and ordered")

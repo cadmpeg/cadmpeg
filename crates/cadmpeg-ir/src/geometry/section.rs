@@ -312,14 +312,8 @@ fn ellipse(
     direction: Vector3,
     radii: [f64; 2],
 ) -> Option<SolvedCurveGeometry> {
-    let (direction, [major, minor]) = if radii[0] >= radii[1] {
-        (direction, radii)
-    } else {
-        (normal.cross(direction), [radii[1], radii[0]])
-    };
-    EllipseCurve::try_new(center, normal, direction, major, minor)
-        .ok()
-        .map(SolvedCurveGeometry::Ellipse)
+    let (ellipse, _) = EllipseCurve::try_from_semiaxes(center, normal, direction, radii).ok()?;
+    Some(SolvedCurveGeometry::Ellipse(ellipse))
 }
 
 #[cfg(test)]

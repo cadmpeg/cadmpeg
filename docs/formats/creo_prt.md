@@ -428,6 +428,22 @@ Every direct element must be a complete `unit_arr` object, and the array and
 all three selected fields must be unique. A missing, repeated, incomplete,
 non-finite, or conflicting record does not select a coordinate unit system.
 
+When the binary selector names no supported system and no legacy ASCII unit
+record is present, an expanded `UnitSystemDef_L03` section supplies the active
+length scale. Its `string_xar` name table supplies the length unit named by the
+string after `Offset` (`mm`, `cm`, `m`, `in`/`inch`, `ft`/`foot`, or
+`um`/`micron`), and its ten-scalar `double_xar` heap supplies the scale: the
+first scale-offset pair's first value is metres per stored length unit,
+compared as millimetres (`metres * 1000`). When both readings are present and
+disagree beyond a relative tolerance of `1e-9`, the stored heap scale is kept
+as the active scale and the disagreement is reported
+(`geometry.length-unit-assumed` for geometry, and `pmi.length-unit-assumed`
+for PMI lengths), naming both the length name and the stored scale. When only
+one reading is present it selects the scale. Known scales 1, 10, and 25.4
+select mmNs, CGS, and inLbmS; another finite positive scale selects a legacy
+length scale. A missing, non-finite, or non-positive heap value with no known
+length name selects no system.
+
 Unit-definition records can include inactive units. `history_scale` is a version/history array and does not scale coordinates.
 
 ## 2. PSB primitive encoding
@@ -5765,6 +5781,11 @@ revolution axis produces
 one closed circular edge with one seam vertex; the preceding and following
 faces form its two radial uses. A profile vertex on the axis collapses and
 produces no edge. Each face has one singleton loop for each off-axis endpoint.
+With the material to the left of the directed profile, the loop at the start of
+an entity leaves the section plane against the section normal, and the loop at
+its end leaves along it. The edge of a profile vertex turns about the
+revolution axis, so the sense of its coedges depends on the side of the axis
+that the profile lies on and on the direction of the profile.
 Planar, cylindrical, conical, spherical, and toroidal faces use their analytic
 parameterizations. Boundary pcurves traverse one full azimuth at constant
 axial, polar, or tube parameter; a planar boundary is an exact rational
@@ -5952,7 +5973,7 @@ evaluate to the seam vertex and no native pcurve candidate is present. Other
 periodic carriers and nonmatching endpoint pairs do not establish an edge
 interval by these rules.
 
-Evaluating one closed linear-sweep profile produces one side face per oriented profile entity. A line produces a planar side face, an arc produces a cylindrical side face, and an interpolation spline produces a ruled NURBS side face. Each profile vertex produces an edge parallel to the sweep direction. The exact signed area is the sum of line chord terms and circular-arc sector terms; a NURBS profile contribution is the signed line integral of its evaluated carrier over every nonzero knot span. Its sign selects the cap and side face senses. The two cap loops use the profile edges in opposite directions, and every cap or longitudinal edge has exactly two face uses. Cap-face pcurves are the section entities in the cap plane's `(u,v)` frame: lines remain lines, arcs become exact rational quadratic arcs, and interpolation splines retain their degree, intrinsic knot vector, control points, weights, and orientation. A planar side face uses profile distance and sweep offset as its parameters. A cylindrical side face uses profile angle and sweep offset. A ruled NURBS side face uses the profile's intrinsic parameter as `u` and normalized translation fraction `[0,1]` as `v`; its `u` degree, knot vector, control points, weights, and periodic flag are the profile's, its `v` degree is one with knot vector `[0,0,1,1]`, and each directrix pole is duplicated at the lower and upper cap translations with its weight duplicated. Its cap-edge pcurves hold the sweep offset constant and its longitudinal-edge pcurves hold the profile parameter constant. A multi-profile solid sweep has one outer profile that strictly contains every hole profile. Hole profiles are pairwise disjoint, unnested, and oriented opposite the outer profile. The stored section loops need not wind so: the reader turns a hole that winds like the outer profile.
+Evaluating one closed linear-sweep profile produces one side face per oriented profile entity. A line produces a planar side face, an arc produces a cylindrical side face, and an interpolation spline produces a ruled NURBS side face. Each profile vertex produces an edge parallel to the sweep direction. The exact signed area is the sum of line chord terms and circular-arc sector terms; a NURBS profile contribution is the signed line integral of its evaluated carrier over every nonzero knot span. The material lies to the left of each directed profile entity: the area of the outer profile is positive and the area of a hole profile is negative. The section normal points out of the upper cap and into the lower cap. The normal of a planar or a ruled NURBS side face is the entity direction crossed with the section normal, and points out of the material. The normal of a cylindrical side face points away from its axis, and out of the material only where the arc runs counterclockwise; the face over an arc that runs clockwise is reversed. The two cap loops use the profile edges in opposite directions, and every cap or longitudinal edge has exactly two face uses. Cap-face pcurves are the section entities in the cap plane's `(u,v)` frame: lines remain lines, arcs become exact rational quadratic arcs, and interpolation splines retain their degree, intrinsic knot vector, control points, weights, and orientation. A planar side face uses profile distance and sweep offset as its parameters. A cylindrical side face uses profile angle and sweep offset. A ruled NURBS side face uses the profile's intrinsic parameter as `u` and normalized translation fraction `[0,1]` as `v`; its `u` degree, knot vector, control points, weights, and periodic flag are the profile's, its `v` degree is one with knot vector `[0,0,1,1]`, and each directrix pole is duplicated at the lower and upper cap translations with its weight duplicated. Its cap-edge pcurves hold the sweep offset constant and its longitudinal-edge pcurves hold the profile parameter constant. A multi-profile solid sweep has one outer profile that strictly contains every hole profile. Hole profiles are pairwise disjoint, unnested, and oriented opposite the outer profile. The stored section loops need not wind so: the reader turns a profile whose area has the other sign.
 
 The cap loops produced from the outer profile are outer boundaries, cap loops
 produced from hole profiles are inner boundaries, and every single-loop side
@@ -6205,12 +6226,15 @@ preceding surface, and the named surface is the only result surface without a
 link among the producers of the named and the linked surfaces. Otherwise the selection is unread (DE-45). The `geoms_affected` identifiers take
 precedence.
 
-When every such link joins unique planar surfaces with opposite face senses,
-the carrier frame and stored face sense define each preceding outward
-normal. The signed separation along these outward normals gives the wall
-side: negative selects inside and positive selects outside. All magnitudes
-agree with the wall dimension. A missing, conflicting, or nonplanar link
-leaves direction unread.
+When such a link joins two planar surfaces with opposite face senses, the
+carrier frame and stored face sense define the preceding outward normal. The
+signed separation along the outward normal gives the wall side: negative
+selects inside and positive selects outside. At least one link joins planar
+surfaces, and all planar links agree in sign and in magnitude with the wall
+dimension. A link to a curved surface, or to a surface without a placed
+carrier, gives no separation, and the planar links decide. A link without a
+unique preceding or result surface, or a conflict between planar links, leaves
+direction unread.
 
 ### Flat sheet wall form
 
@@ -7427,8 +7451,11 @@ pair selects neutral attributes with matching `ref_id` and `ref_type`.
 datum-reference labels of the first tolerance segment. The corresponding
 `PTC_GTOL_2_DTM_*` fields state the second segment's labels. A hyphen joins
 labels in one common-datum compartment. A circled M or L after a label states
-its maximum- or least-material requirement. `PTC_GTOL_2_TOL_STRING` carries
-the displayed second-segment magnitude and its tolerance-zone symbols.
+its maximum- or least-material requirement. A segment with a label outside this
+grammar has no datum system: its tolerance states `unstated: members`, and the
+decoder counts the label in `pmi.datum-label-unresolved`.
+`PTC_GTOL_2_TOL_STRING` carries the displayed second-segment magnitude and its
+tolerance-zone symbols.
 
 `PTC_GTOL_ALLAROUND_SYMBOL` is a logical attribute. Integer `0` clears the
 all-around symbol and integer `1` enables it for the owning tolerance frame.
@@ -7446,7 +7473,10 @@ lower bound is the nominal minus the lower value and the upper bound is the
 nominal plus the upper value.
 `+- Symmetric` stores a deviation magnitude in `PTC_DIM_TOL_VALUE`.
 `Plus-Minus` stores deviation magnitudes in `PTC_DIM_LOWER_TOL_VALUE` and
-`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. Length values use
+`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. CADIR decision: a
+pair of equal values states no tolerance and stays native, and the deviation of
+a limit is the shortest decimal that gives the limit when it is added to the
+nominal. Length values use
 the model length unit. Angular numeric values use radians; the
 `PTC_DIM_ANGULARDIM_UNIT` field selects the display unit.
 

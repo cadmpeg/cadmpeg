@@ -17,7 +17,7 @@ use crate::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
-use crate::units::OrthonormalFrame3;
+use crate::units::{NonzeroPoint2, OrthonormalFrame3};
 
 /// The sine of a tilt that the admission of a frame does not resolve.
 const EPS_FRAME_TILT: f64 = 1.0e-9;
@@ -103,9 +103,16 @@ fn principal_start(start: f64, turn: f64, at: f64) -> f64 {
     start - turns * TAU
 }
 
+/// `direction` scaled to the length one.
+fn unit(direction: Point2) -> Point2 {
+    let length = (direction.u * direction.u + direction.v * direction.v).sqrt();
+    Point2::new(direction.u / length, direction.v / length)
+}
+
 impl PlaneSurface {
-    /// The image of `curve`: its orthogonal projection, with the shape and the
-    /// radii of the curve. `None` for a kind of curve without a closed form.
+    /// The image of `curve`: its orthogonal projection, with the shape, the
+    /// radii and the speed of the curve. `None` for a kind of curve without a
+    /// closed form, and for a line along the normal.
     ///
     /// The offset of a spline bounds its distance from the plane where all
     /// weights are positive.
@@ -120,7 +127,9 @@ impl PlaneSurface {
                 let normal = *self.frame().axis().as_raw();
                 let direction = *line.direction().as_raw();
                 let (origin, height) = self.project(line.origin().get());
-                let pcurve = LinePcurve::try_new(origin, self.project_direction(direction))
+                let along = self.project_direction(direction);
+                let pcurve = NonzeroPoint2::try_from(along)
+                    .and_then(|_| LinePcurve::try_new(origin, unit(along)))
                     .map(PcurveGeometry::Line);
                 let departure = Departure {
                     offset: height.abs(),
@@ -197,9 +206,7 @@ impl PlaneSurface {
     fn conic_frame(&self, center: Point3, frame: &OrthonormalFrame3) -> ([Point2; 3], Departure) {
         let normal = *self.frame().axis().as_raw();
         let axis = *frame.axis().as_raw();
-        let x = self.project_direction(*frame.reference().as_raw());
-        let length = (x.u * x.u + x.v * x.v).sqrt();
-        let x = Point2::new(x.u / length, x.v / length);
+        let x = unit(self.project_direction(*frame.reference().as_raw()));
         let y = if axis.dot(normal) < 0.0 {
             Point2::new(x.v, -x.u)
         } else {

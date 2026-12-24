@@ -695,6 +695,21 @@ fn side_zero(curve_id: u32) -> crate::topology::HalfEdgeId {
     }
 }
 
+#[test]
+fn a_curve_with_no_proved_interval_withholds_only_the_faces_it_bounds() {
+    let (first, second) = (side_zero_loop([10, 11]), side_zero_loop([11, 12]));
+    let mut eligible = BTreeMap::from([(1, vec![&first]), (2, vec![&second])]);
+    let mut losses = Vec::new();
+    crate::decode::sweep::revolution_carriers::retain_proved_boundaries(
+        &mut eligible,
+        &BTreeSet::from([10]),
+        &mut losses,
+    );
+    // Face 2 shares curve 11 with face 1, and none of its curves is refused.
+    assert_eq!(eligible.keys().copied().collect::<Vec<_>>(), [2]);
+    assert_eq!(losses.len(), 1);
+}
+
 /// A loop on face 5 that traverses side zero of each curve.
 fn side_zero_loop(curve_ids: impl IntoIterator<Item = u32>) -> crate::topology::Loop {
     crate::test_support::closed_loop(

@@ -23,10 +23,14 @@ const EPS_PLANAR_SUPPORT_MM: f64 = 1.0e-9;
 /// normal counts as perpendicular to a cylinder axis.
 const EPS_PARALLEL: f64 = 1.0e-9;
 
+/// Largest distance between a cylinder and a plane at which the two touch, as a
+/// part of the radius.
+const EPS_CONTACT: f64 = 1.0e-9;
+
 const CYLINDER_SECTION: CylinderSectionLimits = CylinderSectionLimits {
     parallel: EPS_PARALLEL,
     perpendicular: EPS_PARALLEL,
-    contact: 1.0e-9,
+    contact: EPS_CONTACT,
 };
 
 const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();

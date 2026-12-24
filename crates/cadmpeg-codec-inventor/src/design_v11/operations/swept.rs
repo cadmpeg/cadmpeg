@@ -105,7 +105,7 @@ fn source_mode(
     }
 }
 
-fn boolean(op: BodyBoolean) -> Boolean {
+pub(in crate::design_v11) fn boolean(op: BodyBoolean) -> Boolean {
     let apply = |op| Boolean::Apply {
         op,
         targets: Some(cadmpeg_ir::design::options::Targets::unread(

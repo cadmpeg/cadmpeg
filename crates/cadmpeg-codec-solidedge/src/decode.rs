@@ -11,13 +11,14 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
-    assembly, brep, container, dialect, embedded, features, loss::SolidEdgeLossCode, partition,
-    parts_lite, settings, sheet_metal,
+    assembly, brep, container, dialect, embedded, features, loss::SolidEdgeLossCode, material,
+    partition, parts_lite, settings, sheet_metal,
 };
+use cadmpeg_container::compound::ledger::unopened;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::PrimaryRecords;
@@ -99,6 +100,7 @@ pub(crate) fn decode(
             )?;
         }
         sheet_metal::complete_scope(&mut ir);
+        let mut mass_per_volume = None;
         let displays = match member.stream(parts_lite::STREAM) {
             Some(entry) => match member.open(ctx, entry) {
                 Ok(stream) => {
@@ -107,6 +109,7 @@ pub(crate) fn decode(
                             "PartsLiteData is present but empty; body display states are unread",
                         ));
                     }
+                    mass_per_volume = material::mass_per_volume(stream.window());
                     parts_lite::entries(stream.window())
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -222,6 +225,15 @@ pub(crate) fn decode(
                     displays.len(),
                 )));
         }
+        material::project(
+            ctx,
+            &member,
+            mass_per_volume,
+            &design_bodies,
+            &definition,
+            &mut ir,
+            &mut body.losses,
+        )?;
         if let Ok(cluster) = cluster {
             if design {
                 stored_bodies.sole =
@@ -238,18 +250,14 @@ pub(crate) fn decode(
             }
         }
         let mut layers = dialect::layers();
-        for message in cadmpeg_parasolid::push_extras(
-            &mut layers,
-            cadmpeg_parasolid::extra_layers(kernels, &[]),
-        ) {
+        let report = cadmpeg_parasolid::add_layers(&mut layers, kernels, &[]);
+        for message in report.collisions {
+            body.losses
+                .push(SolidEdgeLossCode::DialectLayerCollision.note(message));
+        }
+        for message in report.unverified {
             body.losses
                 .push(SolidEdgeLossCode::KernelUnverified.note(message));
-        }
-        for matched in layers.iter() {
-            if let Some(message) = cadmpeg_parasolid::unverified_message(matched) {
-                body.losses
-                    .push(SolidEdgeLossCode::KernelUnverified.note(message));
-            }
         }
         ir.source = Some(SourceMeta::classified(
             layers,
@@ -383,25 +391,19 @@ impl Partitions {
                 "primary partition supplies the saved body state; delta selection is unresolved",
             ));
         }
+        let stream_name = cadmpeg_ir::stream_name!("solidedge:").with_suffix(entry.path());
+        let part = |bytes| {
+            Part::at("solidedge", "partition", 0, bytes, [ArenaClass::Model])
+                .in_stream(stream_name.clone())
+        };
         let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
             Ok(source) => source,
             Err(error) => {
-                let stream = cadmpeg_ir::ids::Identity::compose(
-                    &cadmpeg_ir::identity_namespace!("solidedge", "container", "stream"),
-                    cadmpeg_ir::ids::IdentityKey::encode_key_text(entry.path()),
-                );
-                losses.push(
-                    GivenUpRecord::new(
-                        stream,
-                        Cause::Unreadable.of(&error),
-                        format_args!("partition stream does not open: {error}"),
-                    )
-                    .loss(),
-                );
+                let outcome = unopened(snapshot, entry, part, &error)?;
+                self.given_up.extend(outcome.give_up(ctx, false)?);
                 return Ok(None);
             }
         };
-        let stream_name = cadmpeg_ir::stream_name!("solidedge:").with_suffix(entry.path());
         let mut cause = Cause::Unreadable;
         let result = ctx.run_part(|| {
             let payload = partition::payload(source).map_err(CodecError::from)?;
@@ -478,7 +480,7 @@ impl Partitions {
                 cadmpeg_core::decode::u64_from_index(candidate.geometry.entity_count()),
                 "admit Solid Edge partition entities",
             )?;
-            let bodies = candidate
+            let bodies: Vec<_> = candidate
                 .geometry
                 .bodies
                 .iter()
@@ -492,11 +494,14 @@ impl Partitions {
                 |_| Ok(Ok::<_, CodecError>(())),
             )??;
             let (design, construction) = brep::body_roles(&records, displays);
-            if !primary && design > 0 {
-                partition_losses.push(SolidEdgeLossCode::BodyConstruction.note(
-                    "a construction partition holds a body without the construction role; each \
-                     of its bodies is a construction body, not design geometry",
-                ));
+            if !primary {
+                brep::construction_partition_losses(
+                    &records,
+                    stream,
+                    displays,
+                    &bodies,
+                    &mut partition_losses,
+                );
             }
             Ok::<_, CodecError>(Admitted {
                 keys: brep::body_keys(&records, stream),
@@ -515,15 +520,8 @@ impl Partitions {
                 Ok(Some(admitted))
             }
             Err(error) => {
-                let part = Part::at(
-                    "solidedge",
-                    "partition",
-                    0,
-                    source.window(),
-                    [ArenaClass::Model],
-                )
-                .in_stream(stream_name);
-                self.given_up.push(ctx.give_up_part(part, cause, error)?);
+                self.given_up
+                    .push(ctx.give_up_part(part(source.window()), cause, error)?);
                 Ok(None)
             }
         }

@@ -5,6 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_test_support::appearance::{shown_color, stated_color};
 
 use crate::loss::SolidcraftLossCode;
 use crate::SolidcraftCodec;
@@ -22,12 +23,16 @@ fn a_look_with_an_opacity_outside_the_unit_interval_is_opaque_and_is_named() {
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
     let geometry = &result.ir().geometry;
-    let body = geometry.bodies[0].color.unwrap();
+    let body = shown_color(result.ir(), &geometry.bodies[0].id).unwrap();
     assert_eq!(
         (body.r(), body.g(), body.b(), body.a()),
         (1.0, 0.0, 0.0, 1.0)
     );
-    let face = geometry.faces.iter().find_map(|face| face.color).unwrap();
+    let face = geometry
+        .faces
+        .iter()
+        .find_map(|face| stated_color(result.ir(), &face.id))
+        .unwrap();
     assert_eq!((face.b(), face.a()), (1.0, 0.25));
     let mut opacities: Vec<_> = result
         .ir()

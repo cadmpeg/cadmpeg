@@ -274,7 +274,6 @@ fn a_long_arena_keeps_its_order_and_the_first_refusal() {
             max_entities: 0,
             ..ResourceLimits::service()
         },
-        ..DecodePolicy::default()
     };
     let decode_arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &decode_arena, &policy).unwrap();

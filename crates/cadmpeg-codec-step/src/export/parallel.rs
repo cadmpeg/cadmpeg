@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{BodyKind, Region};
 use super::closed_surfaces::ClosedBound;
 use super::face_emit::{self, EmitStore, ModelTables};
 use super::implicit_outer::OuterBound;
-use super::{Builder, FastMap, Helices, WrittenAnalyticSurface, WrittenSurface};
+use super::{Builder, FastMap, Helices, RegionItem, WrittenAnalyticSurface, WrittenSurface};
 use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
@@ -46,18 +46,19 @@ impl<'a> Builder<'a> {
     /// resource refusal).
     pub(super) fn emit_shape_items_parallel(&mut self, context: Ref, workers: usize) -> Vec<Ref> {
         let ir = self.tables.ir;
-        let regions = ir.geometry.regions.as_slice();
+        let regions = self.region_items();
+        let regions = regions.as_slice();
         let deferred_parallel = workers > 1 && regions.len() >= 2;
         self.emitter
             .reserve_for_document(&ir.geometry, deferred_parallel);
         if !deferred_parallel {
-            return self.emit_shape_items_serial(context);
+            return self.emit_shape_items_serial(regions, context);
         }
 
         let plan = classify_regions(self, regions);
         let eligible_count = plan.iter().filter(|m| m.eligible).count();
         if eligible_count < 2 {
-            return self.emit_shape_items_serial(context);
+            return self.emit_shape_items_serial(regions, context);
         }
 
         let closed_regions: Vec<&[ShellId]> = plan
@@ -111,7 +112,7 @@ impl<'a> Builder<'a> {
 
         while cursor < regions.len() {
             if !plan[cursor].eligible {
-                self.emit_region_serial(&regions[cursor], &plan[cursor], context, &mut items);
+                self.emit_region_serial(regions[cursor].region, &plan[cursor], context, &mut items);
                 cursor += 1;
                 continue;
             }
@@ -131,7 +132,7 @@ impl<'a> Builder<'a> {
             }
 
             if wave_indices.len() < 2 {
-                self.emit_region_serial(&regions[cursor], &plan[cursor], context, &mut items);
+                self.emit_region_serial(regions[cursor].region, &plan[cursor], context, &mut items);
                 cursor += 1;
                 continue;
             }
@@ -157,7 +158,7 @@ impl<'a> Builder<'a> {
                         Some(emit_brep_region_chunk(
                             &sources,
                             fork_ctx,
-                            regions[reg_idx].id.as_str(),
+                            regions[reg_idx].region.id.as_str(),
                             meta.shells(),
                             meta.is_closed(),
                         ))
@@ -177,7 +178,12 @@ impl<'a> Builder<'a> {
             let mut refused_at = None;
             while cursor <= last_wave_reg {
                 if !plan[cursor].eligible {
-                    self.emit_region_serial(&regions[cursor], &plan[cursor], context, &mut items);
+                    self.emit_region_serial(
+                        regions[cursor].region,
+                        &plan[cursor],
+                        context,
+                        &mut items,
+                    );
                     cursor += 1;
                     continue;
                 }
@@ -191,7 +197,7 @@ impl<'a> Builder<'a> {
                 match &forked.value {
                     ChunkOutcome::NeedsSerial => {
                         self.emit_region_serial(
-                            &regions[cursor],
+                            regions[cursor].region,
                             &plan[cursor],
                             context,
                             &mut items,
@@ -205,7 +211,7 @@ impl<'a> Builder<'a> {
                             BatchCommitOutcome::Committed => {
                                 if let ChunkOutcome::Ready(chunk) = forked.value {
                                     self.stitch_brep_region_chunk(
-                                        &regions[cursor],
+                                        regions[cursor].region,
                                         &plan[cursor],
                                         *chunk,
                                         context,
@@ -216,7 +222,7 @@ impl<'a> Builder<'a> {
                             }
                             BatchCommitOutcome::ApproximatorMismatch => {
                                 self.emit_region_serial(
-                                    &regions[cursor],
+                                    regions[cursor].region,
                                     &plan[cursor],
                                     context,
                                     &mut items,
@@ -234,7 +240,7 @@ impl<'a> Builder<'a> {
 
             if let Some(start_serial) = refused_at {
                 for rem in start_serial..regions.len() {
-                    self.emit_region_serial(&regions[rem], &plan[rem], context, &mut items);
+                    self.emit_region_serial(regions[rem].region, &plan[rem], context, &mut items);
                 }
                 break;
             }
@@ -305,7 +311,13 @@ impl<'a> Builder<'a> {
                 return;
             }
         }
-        self.emit_brep_region_serial(region, region_shells, context, items);
+        self.emit_brep_region_serial(
+            region,
+            region_shells,
+            meta.complete.is_none(),
+            context,
+            items,
+        );
     }
 
     fn stitch_brep_region_chunk(
@@ -764,8 +776,9 @@ fn push_vertex_touch<'a>(
 
 fn classify_single_region<'a>(
     tables: &ModelTables<'a>,
-    region: &'a Region,
+    item: RegionItem<'a>,
 ) -> (RegionPlan<'a>, RegionTouches<'a>, bool) {
+    let region = item.region;
     let omitted = tables.omitted_prototype_bodies.contains(&region.body);
     if omitted {
         return (
@@ -780,7 +793,7 @@ fn classify_single_region<'a>(
             false,
         );
     }
-    let complete = tables.children.complete_shells(region);
+    let complete = item.complete_shells(&tables.children);
     let stated = if complete.is_some() {
         Vec::new()
     } else {
@@ -1127,7 +1140,7 @@ fn mark_dense_owner(owners: &mut [u32], idx: u32, reg_idx: u32, self_contained: 
     }
 }
 
-fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<RegionPlan<'a>> {
+fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Vec<RegionPlan<'a>> {
     let tables = &builder.tables;
     let workers = cadmpeg_core::parallelism();
     let entries: Vec<(RegionPlan<'a>, RegionTouches<'a>, bool)> =
@@ -1148,7 +1161,7 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<Reg
                     };
                     let out = chunk
                         .iter()
-                        .map(|region| classify_single_region(tables, region))
+                        .map(|item| classify_single_region(tables, *item))
                         .collect();
                     if let Ok(mut guard) = results[ci].lock() {
                         *guard = Some(out);
@@ -1162,13 +1175,13 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<Reg
             } else {
                 regions
                     .iter()
-                    .map(|region| classify_single_region(tables, region))
+                    .map(|item| classify_single_region(tables, *item))
                     .collect()
             }
         } else {
             regions
                 .iter()
-                .map(|region| classify_single_region(tables, region))
+                .map(|item| classify_single_region(tables, *item))
                 .collect()
         };
 

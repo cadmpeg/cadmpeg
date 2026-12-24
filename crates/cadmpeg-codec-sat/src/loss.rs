@@ -32,6 +32,12 @@ pub(crate) enum SatLossCode {
     GeometryProceduralSurfaceUntyped,
     /// A tolerant-coedge use curve has decreasing carrier endpoints.
     GeometryUseCurveIntervalInvalid,
+    /// An edge rests on a procedural curve record without a decoded carrier.
+    GeometryProceduralCurveUndecoded,
+    /// An edge carries a curve fitted to the intersection of its surfaces.
+    GeometryProceduralCurveApproximated,
+    /// A coedge names a pcurve record with no decodable 2D carrier.
+    GeometryPcurveUndecoded,
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
@@ -80,6 +86,9 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
+            Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
+            Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
+            Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
@@ -106,6 +115,9 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
             Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryUseCurveIntervalInvalid
+            | Self::GeometryProceduralCurveUndecoded
+            | Self::GeometryProceduralCurveApproximated
+            | Self::GeometryPcurveUndecoded
             | Self::GeometryHelixAxisAssumed
             | Self::GeometrySupportChartUnresolved
             | Self::EdgeToleranceUnresolved
@@ -131,6 +143,7 @@ impl SatLossCode {
             | Self::GeometryProceduralSurfaceUntyped
             | Self::HeaderToleranceUnresolved
             | Self::GeometryUseCurveIntervalInvalid
+            | Self::GeometryPcurveUndecoded
             | Self::GeometrySupportChartUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::VertexToleranceUnresolved
@@ -138,6 +151,9 @@ impl SatLossCode {
             | Self::HeaderLengthUnitUnresolved
             | Self::FramingRecordsUnread
             | Self::SourceStreamLayoutUnprojected => LossTaxonomy::GeometryNotTransferred,
+            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
+                LossTaxonomy::ProceduralReduced
+            }
             Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
@@ -238,6 +254,9 @@ mod tests {
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
                 "geometry.use-curve-interval-invalid",
+                "geometry.procedural-curve-undecoded",
+                "geometry.procedural-curve-approximated",
+                "geometry.pcurve-undecoded",
                 "geometry.helix-axis-assumed",
                 "geometry.support-chart-unresolved",
                 "vertex.tolerance-unresolved",

@@ -460,9 +460,11 @@ fn count(
     )
 }
 
-/// A circular pattern turns its seed about its center: over the whole turn
-/// where its angle is one turn and its instances divide it equally, else from
-/// the seed to the last instance through its angle.
+/// A circular pattern turns its seed about its center through its angle, from
+/// the seed to the last instance, or over a full turn that its instances
+/// divide equally, which the span states without the rounding of its angle. A
+/// full turn whose last instance lies on the seed states the step between its
+/// instances, because a span of a full turn is periodic.
 fn circular(
     pattern: &SketchCircularPattern,
     points: &Points<'_>,
@@ -471,23 +473,37 @@ fn circular(
     let total = pattern.angle.get();
     let first = pattern.instances.first()?.angle.get();
     let runs = pattern.instances.len() + 1;
-    let pitch = |divisor: usize| {
-        scalar_close(first * f64::from(u32::try_from(divisor).ok()?), total).then_some(())
+    let divides = |steps: usize| {
+        u32::try_from(steps).is_ok_and(|steps| scalar_close(first * f64::from(steps), total))
     };
+    let full = scalar_close(total.abs(), Angle::FULL_TURN.get());
+    let spans = full && divides(runs);
+    if !spans && !divides(runs - 1) {
+        return None;
+    }
     let count = count(dimension, pattern.count_parameter.as_ref(), runs)?;
-    let spacing = if scalar_close(total.abs(), Angle::FULL_TURN.get()) && pitch(runs).is_some() {
-        Spacing::Fit { count: Some(count) }
-    } else {
-        pitch(runs - 1)?;
+    let mut angle = |value: f64| {
+        quantity(
+            dimension,
+            pattern.angle_parameter.as_ref(),
+            ValueKind::Quantity(Quantity::ANGLE),
+            value,
+            Angle::new,
+        )
+    };
+    let spacing = if spans || !full {
         Spacing::Span {
             count: Some(count),
-            span: Some(quantity(
-                dimension,
-                pattern.angle_parameter.as_ref(),
-                ValueKind::Quantity(Quantity::ANGLE),
-                total,
-                Angle::new,
-            )?),
+            span: Some(angle(if full {
+                Angle::FULL_TURN.get().copysign(total)
+            } else {
+                total
+            })?),
+        }
+    } else {
+        Spacing::Pitch {
+            count: Some(count),
+            pitch: Some(angle(first)?),
         }
     };
     Some(SketchPattern {

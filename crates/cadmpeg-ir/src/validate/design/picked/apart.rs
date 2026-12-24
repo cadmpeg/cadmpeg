@@ -168,14 +168,13 @@ impl Sheet {
     fn of(topology: &StateTopology<'_>, face: &str) -> Option<Self> {
         let mut placement = held_by(topology.face_body(face))?;
         let surface = topology.faces.get(face)?.surface.as_str();
-        let mut geometry = topology.surfaces.get(surface)?.geometry.solved()?;
-        while let SolvedSurfaceGeometry::Transformed(placed) = geometry {
-            placement = within(placement, placed.transform())?;
-            geometry = placed.basis();
+        let geometry = topology.surfaces.get(surface)?.geometry.solved()?;
+        for transform in geometry.placements() {
+            placement = within(placement, transform)?;
         }
         let point = |at| point(placement, at);
         let vector = |along| vector(placement, along);
-        Some(match geometry {
+        Some(match geometry.unplaced() {
             SolvedSurfaceGeometry::Plane(plane) => Self::Plane {
                 origin: point(plane.origin().get())?,
                 normal: vector(*plane.frame().axis().as_raw())?,
@@ -355,13 +354,12 @@ impl Reach {
             return None;
         };
         let mut placement = body;
-        let mut geometry = topology.curves.get(curve.as_str())?.geometry.solved()?;
-        while let SolvedCurveGeometry::Transformed(placed) = geometry {
-            placement = within(placement, placed.transform())?;
-            geometry = placed.basis();
+        let geometry = topology.curves.get(curve.as_str())?.geometry.solved()?;
+        for transform in geometry.placements() {
+            placement = within(placement, transform)?;
         }
         let carried = |at| point(placement, at);
-        Some(match geometry {
+        Some(match geometry.unplaced() {
             SolvedCurveGeometry::Line(line) => match &record.ends {
                 // The ends are vertices of the body, placed by it alone.
                 Some(ends) => Self::Segment(

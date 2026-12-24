@@ -37,7 +37,6 @@ fn read(vertices: u8, rows: &[(&[u32], [usize; 2])], faces: &[&[&[u32]]]) -> Sto
     let table = BoundTable::bind(&table, &spine, &positions).expect("bound table");
     let uses = RowUses::read(&spine, &table, &owners);
     uses.into_boundaries(spine, &positions, &table)
-        .expect("bounded boundaries")
         .expect("closed boundaries")
 }
 
@@ -308,8 +307,7 @@ fn stored_vertices_with_one_coordinate_take_one_vertex_fan_each() {
         &faces,
         &[ends, second].concat(),
         &StoredPositions::new(&points),
-    )
-    .expect("bounded vertex fans");
+    );
     let mut apexes = [pairs[0][0], pairs[6][0]];
     assert_eq!([pairs[1][0], pairs[2][0]], [apexes[0]; 2]);
     assert_eq!([pairs[7][0], pairs[8][0]], [apexes[1]; 2]);

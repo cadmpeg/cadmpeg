@@ -16,7 +16,7 @@ use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point2, Point3, Vector3};
 
 /// A direction of the oblique frame that the surfaces of these tests share.
-fn direction(x: f64, y: f64, z: f64) -> Vector3 {
+fn direction([x, y, z]: [f64; 3]) -> Vector3 {
     Vector3::new(
         (2.0 * x - 2.0 * y + z) / 3.0,
         (x + 2.0 * y + 2.0 * z) / 3.0,
@@ -24,20 +24,20 @@ fn direction(x: f64, y: f64, z: f64) -> Vector3 {
     )
 }
 
-fn point(x: f64, y: f64, z: f64) -> Point3 {
-    Point3::new(5.0, -3.0, 2.0) + direction(x, y, z)
+fn point(at: [f64; 3]) -> Point3 {
+    Point3::new(5.0, -3.0, 2.0) + direction(at)
 }
 
 fn origin() -> Point3 {
-    point(0.0, 0.0, 0.0)
+    point([0.0, 0.0, 0.0])
 }
 
 fn axis() -> Vector3 {
-    direction(0.0, 0.0, 1.0)
+    direction([0.0, 0.0, 1.0])
 }
 
 fn reference() -> Vector3 {
-    direction(1.0, 0.0, 0.0)
+    direction([1.0, 0.0, 0.0])
 }
 
 fn plane() -> PlaneSurface {
@@ -80,15 +80,9 @@ fn circle(
     reference: [f64; 3],
     radius: f64,
 ) -> SolvedCurveGeometry {
-    let ([a, b, c], [d, e, f], [g, h, i]) = (center, axis, reference);
     SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            point(a, b, c),
-            direction(d, e, f),
-            direction(g, h, i),
-            radius,
-        )
-        .expect("circle"),
+        CircleCurve::try_new(point(center), direction(axis), direction(reference), radius)
+            .expect("circle"),
     )
 }
 
@@ -99,12 +93,11 @@ fn ellipse(
     major: f64,
     minor: f64,
 ) -> SolvedCurveGeometry {
-    let ([a, b, c], [d, e, f], [g, h, i]) = (center, axis, reference);
     SolvedCurveGeometry::Ellipse(
         EllipseCurve::try_new(
-            point(a, b, c),
-            direction(d, e, f),
-            direction(g, h, i),
+            point(center),
+            direction(axis),
+            direction(reference),
             major,
             minor,
         )
@@ -113,9 +106,8 @@ fn ellipse(
 }
 
 fn line(origin: [f64; 3], through: [f64; 3]) -> SolvedCurveGeometry {
-    let ([a, b, c], [d, e, f]) = (origin, through);
-    let start = point(a, b, c);
-    let along = point(d, e, f).vector_from(start).unit().expect("direction");
+    let start = point(origin);
+    let along = point(through).vector_from(start).unit().expect("direction");
     SolvedCurveGeometry::Line(LineCurve::try_new(start, along).expect("line"))
 }
 
@@ -416,7 +408,7 @@ fn a_curve_without_a_closed_form_has_no_image() {
 }
 
 fn spline(poles: &[[f64; 3]], weights: Option<Vec<f64>>, periodic: bool) -> NurbsCurve {
-    let poles: Vec<_> = poles.iter().map(|&[x, y, z]| point(x, y, z)).collect();
+    let poles: Vec<_> = poles.iter().copied().map(point).collect();
     let mut knots = vec![0.0; 3];
     for _ in 3..poles.len() {
         knots.push(knots[knots.len() - 1] + 1.0);
@@ -429,7 +421,7 @@ fn spline(poles: &[[f64; 3]], weights: Option<Vec<f64>>, periodic: bool) -> Nurb
 fn an_image_on_a_plane_is_the_orthogonal_projection() {
     let (level, below, oblique) = ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.6, 0.8, 0.0]);
     let at = |height: f64| [1.0, 2.0, height];
-    let conic = |height: f64| (point(1.0, 2.0, height), direction(0.0, 0.0, -1.0));
+    let conic = |height: f64| (point([1.0, 2.0, height]), direction([0.0, 0.0, -1.0]));
     let surface = SolvedSurfaceGeometry::Plane(plane());
     for height in [0.0, 0.25] {
         let (center, down) = conic(height);
@@ -456,6 +448,23 @@ fn an_image_on_a_plane_is_the_orthogonal_projection() {
 }
 
 #[test]
+fn the_image_of_a_line_on_a_plane_has_a_unit_direction() {
+    for rise in [0.0, 1.0e-4, 0.5] {
+        let curve = line([1.0, 2.0, 0.0], [4.0, 6.0, 5.0 * rise]);
+        let CurveImage { pcurve, departure } =
+            plane().image(&curve).expect("finite").expect("closed form");
+        let PcurveGeometry::Line(line) = pcurve else {
+            panic!("{pcurve:?} is not a line");
+        };
+        let along = line.direction().as_raw();
+        assert!((along.u - 0.6).abs() < 1.0e-14 && (along.v - 0.8).abs() < 1.0e-14);
+        assert!((departure.tilt - rise / (1.0 + rise * rise).sqrt()).abs() < 1.0e-12);
+    }
+    let upright = line([1.0, 2.0, 0.0], [1.0, 2.0, 3.0]);
+    assert!(plane().image(&upright).expect("finite").is_none());
+}
+
+#[test]
 fn a_spline_on_a_plane_keeps_its_knots_and_weights() {
     let curve = spline(
         &[[1.0, 0.0, 0.1], [2.0, 3.0, -0.2], [4.0, 5.0, 0.0]],
@@ -478,7 +487,7 @@ fn a_spline_on_a_plane_keeps_its_knots_and_weights() {
         .iter()
         .zip([[1.0, 0.0], [2.0, 3.0], [4.0, 5.0]])
     {
-        assert!(pole.get().distance(point(expected[0], expected[1], 0.0)) < 1.0e-12);
+        assert!(pole.get().distance(point([expected[0], expected[1], 0.0])) < 1.0e-12);
     }
     let far = NurbsCurve::from_lanes(
         1,

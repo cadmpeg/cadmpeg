@@ -209,6 +209,7 @@ pub(super) struct Context<'a> {
     pub(super) bodies: &'a BTreeMap<FeatureId, ContainerId>,
     pub(super) scope: &'a super::sketches::Scope<'a>,
     pub(super) targets: &'a super::sketches::Targets,
+    pub(super) texts: &'a super::text_outlines::TextOutlines,
     /// The current geometry, which holds the body that a feature stores.
     pub(super) geometry: &'a Topology,
 }
@@ -365,6 +366,12 @@ impl Stating<'_> {
     /// The picks of a profile link, and whether the design holds no sketch
     /// the link names.
     fn profile(&self, profile: &ReadProfile) -> (OrderedSelection, bool) {
+        if let Some(regions) = self.context.texts.profile(self.feature) {
+            let picks = regions.iter().map(|region| pick(region.clone(), None));
+            let mut selection = unread(None, &self.anchor);
+            selection.picks = Picks::Named(Members::new(picks.collect()).unwrap_or_default());
+            return (selection, false);
+        }
         match profile {
             ReadProfile::Sketch(id) if self.context.sketches.contains_key(id.as_str()) => {
                 (picked(PickTarget::Sketch(id.clone()), &self.anchor), false)
@@ -664,17 +671,25 @@ impl Stating<'_> {
                 feature: feature.clone(),
                 part: None,
             },
-            ReadTarget::Feature(_) => result,
+            ReadTarget::Feature(feature) => self
+                .context
+                .texts
+                .sketch(feature)
+                .map_or(result, |sketch| PickTarget::Sketch(sketch.clone())),
         })
     }
 
     /// A sub-element pick on `target`, typing sketch frame axes and datum frame
     /// parts where `FreeCAD` names them explicitly.
     fn subelement_pick(&self, link: &ReadLink, target: &ReadTarget, name: &str) -> Option<Picked> {
-        match target {
-            ReadTarget::Sketch { sketch, .. }
-                if self.context.sketches.contains_key(sketch.as_str()) =>
-            {
+        let sketch = match target {
+            ReadTarget::Sketch { sketch, .. } => Some(sketch),
+            ReadTarget::Feature(feature) => self.context.texts.sketch(feature),
+            ReadTarget::Datum(_) => None,
+        }
+        .filter(|sketch| self.context.sketches.contains_key(sketch.as_str()));
+        match (sketch, target) {
+            (Some(sketch), _) => {
                 let entity = match name {
                     "H_Axis" => Some(PrincipalEntity::XAxis),
                     "V_Axis" => Some(PrincipalEntity::YAxis),
@@ -691,7 +706,7 @@ impl Stating<'_> {
                     ));
                 }
             }
-            ReadTarget::Datum(feature) if self.context.is_frame(feature) => {
+            (None, ReadTarget::Datum(feature)) if self.context.is_frame(feature) => {
                 let entity = match name {
                     "X_Axis" | "XAxis" | "X" => Some(PrincipalEntity::XAxis),
                     "Y_Axis" | "YAxis" | "Y" => Some(PrincipalEntity::YAxis),
@@ -759,6 +774,51 @@ impl Stating<'_> {
         let mut selection = unread(Some(&read.property), &at);
         selection.picks = Picks::Named(picks);
         selection
+    }
+
+    /// The mirror plane `resolved` that `selection` picks. A sketch, picked
+    /// whole or by its normal, and a whole coordinate system mirror across
+    /// their own XY plane.
+    fn mirror_plane(
+        &self,
+        mut selection: OrderedSelection,
+        resolved: Option<PlaneValue>,
+    ) -> Construction<kinds::Plane> {
+        if let Picks::Named(picks) = &selection.picks {
+            let [only] = picks.as_slice() else {
+                let input = ConstructionInput {
+                    role: None,
+                    reference: Some(InputReference::Picks(selection)),
+                    value: None,
+                    reversed: None,
+                };
+                return Construction::new(vec![input], resolved);
+            };
+            let target = match &only.target {
+                PickTarget::Sketch(sketch)
+                | PickTarget::SketchFrame {
+                    sketch,
+                    entity: PrincipalEntity::ZAxis,
+                } => Some(PickTarget::SketchFrame {
+                    sketch: sketch.clone(),
+                    entity: PrincipalEntity::XyPlane,
+                }),
+                PickTarget::Datum {
+                    feature,
+                    part: None,
+                } if self.context.is_frame(feature) => Some(PickTarget::Datum {
+                    feature: feature.clone(),
+                    part: Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
+                }),
+                _ => None,
+            };
+            if let Some(target) = target {
+                let native = only.native.clone();
+                selection.picks =
+                    Picks::Named(Members::new(vec![pick(target, native)]).unwrap_or_default());
+            }
+        }
+        Construction::new(vec![ConstructionInput::coincident(selection)], resolved)
     }
 
     /// One loss per operand the design does not state as it is stored.
