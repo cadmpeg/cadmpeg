@@ -2389,11 +2389,28 @@ pub(crate) fn bind_parameter_companion_payloads<S: std::hash::BuildHasher>(
     bound
 }
 
-/// The number of companions of each stream scope whose interval passes a
+/// The number of bound companions of each stream scope whose payload holds a
 /// parameter (f3d-open-items.md DR-4322).
 pub(crate) fn companions_past_a_parameter<S: std::hash::BuildHasher>(
     companions: &[DesignParameterCompanion],
     inputs: &ParameterCompanionInputs<'_, S>,
+) -> std::collections::BTreeMap<String, usize> {
+    companions_past(companions, inputs, CompanionBounds::passes_a_parameter)
+}
+
+/// The number of bound companions of each stream scope whose payload holds a
+/// Position scope without ordered references (f3d-open-items.md DR-4471).
+pub(crate) fn companions_past_a_position<S: std::hash::BuildHasher>(
+    companions: &[DesignParameterCompanion],
+    inputs: &ParameterCompanionInputs<'_, S>,
+) -> std::collections::BTreeMap<String, usize> {
+    companions_past(companions, inputs, CompanionBounds::passes_a_position)
+}
+
+fn companions_past<'a, S: std::hash::BuildHasher>(
+    companions: &[DesignParameterCompanion],
+    inputs: &ParameterCompanionInputs<'a, S>,
+    passes: impl Fn(&CompanionBounds<'a>, &str, std::ops::Range<u64>) -> bool,
 ) -> std::collections::BTreeMap<String, usize> {
     let bounds = CompanionBounds::new(
         inputs.parameters,
@@ -2403,14 +2420,14 @@ pub(crate) fn companions_past_a_parameter<S: std::hash::BuildHasher>(
     );
     let mut counts = std::collections::BTreeMap::new();
     for companion in companions {
-        let Some(stream) = native_stream(companion.id()) else {
+        let payload = companion.payload().and_then(|payload| {
+            let start = payload.byte_offset();
+            Some(start..start.checked_add(payload.byte_length())?)
+        });
+        let (Some(stream), Some(payload)) = (native_stream(companion.id()), payload) else {
             continue;
         };
-        if inputs
-            .stream_lengths
-            .get(stream)
-            .is_some_and(|&length| bounds.interval_passes_a_parameter(companion, length))
-        {
+        if passes(&bounds, stream, payload) {
             *counts.entry(stream.to_owned()).or_insert(0) += 1;
         }
     }

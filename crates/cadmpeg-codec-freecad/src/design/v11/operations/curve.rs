@@ -13,6 +13,7 @@ use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpiralLaw,
 };
 use cadmpeg_ir::design::options::{Hand, NativeOptions, ProjectionDirection};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength};
 
 use crate::design::curve::{
@@ -22,7 +23,7 @@ use crate::design::curve::{
 use super::{
     datum, kinds, sloped, unresolved, Angle, Construction, ConstructionInput, Dimension,
     FeatureOperation, FinitePoint3, FrameValue, InputReference, Length, LossNote, NativeOption,
-    OperationFamily, Stating, UnitVector3, Vector3,
+    OperationFamily, Stating, UnitVector3,
 };
 
 const FULL_TURN_TOLERANCE: f64 = 1e-9;

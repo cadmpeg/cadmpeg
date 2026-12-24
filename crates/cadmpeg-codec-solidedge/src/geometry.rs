@@ -13,7 +13,7 @@ use cadmpeg_parasolid::records::primary::Node;
 
 pub(crate) type Nodes<'a> = BTreeMap<u32, Node<'a>>;
 
-pub(crate) fn analytic(node: Node<'_>) -> Option<Analytic> {
+fn analytic(node: Node<'_>) -> Option<Analytic> {
     let mut values = Vec::new();
     let vectors: &[&str] = match node.kind() {
         kind::LINE => &["pvec", "direction"],
@@ -144,7 +144,7 @@ pub(crate) fn b_curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<BCurve> {
 }
 
 pub(crate) fn surface(nodes: &Nodes<'_>, node: Node<'_>) -> Option<SurfaceGeometry> {
-    if let Some(Analytic::Surface { geometry, .. }) = analytic(node) {
+    if let Some(Analytic::Surface(geometry)) = analytic(node) {
         return Some(geometry);
     }
     if node.kind() != kind::B_SURFACE {

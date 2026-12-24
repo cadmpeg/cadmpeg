@@ -327,6 +327,9 @@ pub(crate) enum F3dLossCode {
     /// Projected Design assembly joints assumed active because no suppression
     /// byte of their motion record was read.
     AssemblyJointActivationAssumed,
+    /// Motion links whose joints are assumed to move in the positive sense of
+    /// their own motions, or in opposite senses where the link is reversed.
+    AssemblyMotionLinkDirectionAssumed,
     /// Rigid-group members whose stored pose disagrees with the frame that the
     /// other members share, placed in the shared frame.
     AssemblyRigidGroupMajorityAssumed,
@@ -453,6 +456,10 @@ pub(crate) enum F3dLossCode {
     /// No complete transition interval shows that a `DeleteFace` deletes the
     /// faces that its member selects.
     FeatureDeleteFaceUnconfirmed,
+    /// The members of a `DeleteFace` group that have no face from their recipes
+    /// select the remaining deleted faces, because the operation deletes as
+    /// many faces as the group has members.
+    FeatureDeleteFaceTransitionFacesAssumed,
     /// A complete Extrude profile boundary binds untagged prefix operands to the faces of the feature they name.
     FeatureFaceRecipeFeatureSideAssumed,
     /// An Extrude termination selects the sole changed predecessor of its first reference.
@@ -607,6 +614,9 @@ pub(crate) enum F3dLossCode {
     /// An operation of the design layer states an operand in the terms of the
     /// source alone.
     FeatureDesignOperandNative,
+    /// The reference table names a version of the source document of a derive,
+    /// and no stored field ties the stored results to this version.
+    FeatureDeriveSourceVersionAssumed,
     /// A Pattern or Remove Body selection whose group members are whole-body
     /// reference tails names body browser nodes that bind no body, so those
     /// picks stay native.
@@ -756,9 +766,18 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the flag byte of a nine-byte or ten-byte
     /// expression trailer that the decoder reads as the driven flag.
     ParameterDrivenFlagAssumed,
-    /// The payload of a parameter companion passes a parameter with the null
-    /// owner in the wide form.
+    /// The payload of a parameter companion holds a parameter with the null
+    /// owner in the wide form, or a Position scope without ordered references.
     ParameterCompanionPayloadAssumed,
+    /// Annotated dimension frames follow a parameter and a Position scope
+    /// without ordered references after it.
+    DimensionFrameIntervalAssumed,
+    /// Edge operands of terminal group members have a Position scope without
+    /// ordered references between their records.
+    FeatureEdgeOperandIntervalAssumed,
+    /// Position scopes without ordered references take no place in the order of
+    /// a stream without a timeline.
+    FeaturePositionOrderAssumed,
     /// Decoded parameter owners store a set final flag byte in the compact trailer.
     ParameterOwnerTrailerFlagUninterpreted,
     /// Decoded compact null-owner parameters have no owner binding.
@@ -809,6 +828,9 @@ pub(crate) enum F3dLossCode {
     /// Derived sketch entities whose source is the native selection record
     /// that follows their derivation record.
     DesignSketchDerivationSourceNative,
+    /// A sketch derivation whose selection record does not name one model
+    /// entity states the entity that projects to its solved results.
+    DesignSketchDerivationSourceAssumed,
     /// Derived sketch entities whose source is the match of a recipe in a
     /// history that the selection record does not settle.
     DesignSketchDerivationHistoryAssumed,
@@ -932,6 +954,9 @@ pub(crate) enum F3dLossCode {
     /// share.
     HistoricalEdgeSelectionFirstSidePairAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
+    /// An `EdgeFlange` member whose recipe names select no edge takes the one
+    /// boundary edge that the flange updates.
+    HistoricalEdgeSelectionUpdatedEdgeAssumed,
     /// A Chamfer face member keeps a loop edge of its face whose continuity
     /// with the adjacent face is undetermined, with the assumption that the
     /// edge is sharp.
@@ -1317,6 +1342,8 @@ pub(crate) enum F3dLossCode {
     FeatureMoveTransformPrefixAssumed,
     FeatureMoveTransformIdentityAssumed,
     PositionEnvelopeUnparsed,
+    /// A captured Position is read with an assumption on its frame: a version-4 or version-5 layout, a set flag byte, a joint list, a short suffix, or a fixed row place.
+    PositionFrameAssumed,
     FeatureAlignMotionAssumed,
     FeatureAlignIdentityAssumed,
     /// A projected `Modify` assumes that its unlisted body groups select the bodies of its listed groups.
@@ -1348,7 +1375,7 @@ pub(crate) enum F3dLossCode {
     FeatureSplitBodyFaceToolGroupAssumed,
     /// A Split tool stays native when its face or WorkPlane selection is unresolved.
     FeatureSplitToolFaceUnresolved,
-    /// A Split Body tool of Sketch curves is projected along the Sketch normal.
+    /// The Sketch curves of a Split Body tool, or the spatial Sketch curves of a Split Face tool, cut along the Sketch normal.
     FeatureSplitSketchNormalAssumed,
     /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
     FeatureSelectionSketchOrBodyAssumed,
@@ -1357,6 +1384,12 @@ pub(crate) enum F3dLossCode {
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
     FeaturePathPatternReorderedSettingsAssumed,
+    /// The lists or the owner references of a path-pattern settings record do
+    /// not agree with the place at which its controls are read.
+    FeaturePathPatternSettingsFrameAssumed,
+    /// The first placement distance of a path pattern with a start point is
+    /// read as the step between its instances in a form that is open.
+    FeaturePathPatternStartPlacementAssumed,
     /// A `SurfaceRuled` scope stores another property-block presence byte than
     /// `1`, and its controls are read where they fit.
     SurfaceRuledHeaderAssumed,
@@ -1435,7 +1468,7 @@ pub(crate) enum F3dLossCode {
     XrefPlacementLeadingTargetDiffersAssumed,
     /// A compact legacy placement with the ordinal prefix `1` is read like one with `0`.
     XrefPlacementOrdinalPrefixOneAssumed,
-    /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
+    /// A compact legacy carrier states only the insertion frame, and an instance keeps it as its pose.
     XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
     XrefOccurrenceUnplaced,
@@ -1909,6 +1942,7 @@ impl F3dLossCode {
             Self::AssemblyRigidGroupComponentOmitted => "assembly.rigid-group-component-omitted",
             Self::AssemblyRigidGroupOriginUnplaced => "assembly.rigid-group-origin-unplaced",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
+            Self::AssemblyMotionLinkDirectionAssumed => "assembly.motion-link-direction-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
             Self::AssemblyOccurrencePinStateAssumed => "assembly.occurrence-pin-state-assumed",
@@ -1957,6 +1991,9 @@ impl F3dLossCode {
                 "feature.delete-face-kept-candidate-dropped"
             }
             Self::FeatureDeleteFaceUnconfirmed => "feature.delete-face-unconfirmed",
+            Self::FeatureDeleteFaceTransitionFacesAssumed => {
+                "feature.delete-face-transition-faces-assumed"
+            }
             Self::FeatureFaceRecipePriorFeatureAssumed => {
                 "feature.face-recipe-prior-feature-assumed"
             }
@@ -2073,6 +2110,7 @@ impl F3dLossCode {
             }
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
+            Self::FeatureDeriveSourceVersionAssumed => "feature.derive-source-version-assumed",
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
@@ -2177,6 +2215,9 @@ impl F3dLossCode {
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
+            Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
+            Self::FeaturePositionOrderAssumed => "feature.position-order-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
                 "parameter.owner-trailer-flag-uninterpreted"
             }
@@ -2201,6 +2242,7 @@ impl F3dLossCode {
             Self::SketchSpatialConstructionAssumed => "sketch.spatial-construction-assumed",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchDerivationSourceNative => "design.sketch-derivation-source-native",
+            Self::DesignSketchDerivationSourceAssumed => "design.sketch-derivation-source-assumed",
             Self::DesignSketchDerivationHistoryAssumed => {
                 "design.sketch-derivation-history-assumed"
             }
@@ -2262,6 +2304,9 @@ impl F3dLossCode {
             }
             Self::HistoricalEdgeSelectionSideNeighborAssumed => {
                 "history.edge-selection-side-neighbor-assumed"
+            }
+            Self::HistoricalEdgeSelectionUpdatedEdgeAssumed => {
+                "history.edge-selection-updated-edge-assumed"
             }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
@@ -2568,6 +2613,7 @@ impl F3dLossCode {
             }
             Self::FeatureMoveTransformIdentityAssumed => "feature.move-transform-identity-assumed",
             Self::PositionEnvelopeUnparsed => "feature.position-envelope-unparsed",
+            Self::PositionFrameAssumed => "feature.position-frame-assumed",
             Self::FeatureAlignMotionAssumed => "feature.align-motion-assumed",
             Self::FeatureAlignIdentityAssumed => "feature.align-identity-assumed",
             Self::FeatureMoveTransformPrefixAssumed => "feature.move-transform-prefix-assumed",
@@ -2614,6 +2660,12 @@ impl F3dLossCode {
             }
             Self::FeaturePathPatternReorderedSettingsAssumed => {
                 "feature.path-pattern-reordered-settings-assumed"
+            }
+            Self::FeaturePathPatternSettingsFrameAssumed => {
+                "feature.path-pattern-settings-frame-assumed"
+            }
+            Self::FeaturePathPatternStartPlacementAssumed => {
+                "feature.path-pattern-start-placement-assumed"
             }
             Self::SurfaceRuledHeaderAssumed => "feature.surface-ruled-header-assumed",
             Self::SurfaceRuledInputAssumed => "feature.surface-ruled-input-assumed",
@@ -2874,6 +2926,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceKeptCandidateDropped
             | Self::FeatureDeleteFaceUnconfirmed
+            | Self::FeatureDeleteFaceTransitionFacesAssumed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -3062,6 +3115,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupComponentOmitted
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
+            | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
@@ -3133,6 +3187,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
+            | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
@@ -3206,6 +3261,9 @@ impl F3dLossCode {
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
+            | Self::DimensionFrameIntervalAssumed
+            | Self::FeatureEdgeOperandIntervalAssumed
+            | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -3265,6 +3323,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
+            | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -3459,6 +3518,7 @@ impl F3dLossCode {
             | Self::FeatureMoveTransformPrefixAssumed
             | Self::FeatureMoveTransformIdentityAssumed
             | Self::PositionEnvelopeUnparsed
+            | Self::PositionFrameAssumed
             | Self::FeatureAlignMotionAssumed
             | Self::FeatureAlignIdentityAssumed
             | Self::FeatureModifyUnlistedGroupsAssumed
@@ -3484,6 +3544,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
+            | Self::FeaturePathPatternStartPlacementAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
@@ -3583,6 +3645,7 @@ impl F3dLossCode {
             | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationSourceAssumed
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
@@ -3799,6 +3862,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceKeptCandidateDropped
             | Self::FeatureDeleteFaceUnconfirmed
+            | Self::FeatureDeleteFaceTransitionFacesAssumed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -3839,6 +3903,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
+            | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
@@ -3927,6 +3992,9 @@ impl F3dLossCode {
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
+            | Self::DimensionFrameIntervalAssumed
+            | Self::FeatureEdgeOperandIntervalAssumed
+            | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -3972,6 +4040,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
+            | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -4161,6 +4230,7 @@ impl F3dLossCode {
             | Self::FeatureMoveTransformPrefixAssumed
             | Self::FeatureMoveTransformIdentityAssumed
             | Self::PositionEnvelopeUnparsed
+            | Self::PositionFrameAssumed
             | Self::FeatureAlignMotionAssumed
             | Self::FeatureAlignIdentityAssumed
             | Self::FeatureModifyUnlistedGroupsAssumed
@@ -4186,6 +4256,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
+            | Self::FeaturePathPatternStartPlacementAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
@@ -4222,6 +4294,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupComponentOmitted
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
+            | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
@@ -4345,6 +4418,7 @@ impl F3dLossCode {
             | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationSourceAssumed
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
@@ -4627,6 +4701,7 @@ mod tests {
                 "assembly.joint-rest-unprojected",
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
+                "assembly.motion-link-direction-assumed",
                 "assembly.rigid-group-majority-assumed",
                 "assembly.rigid-joint-assumed",
                 "assembly.rigid-group-assumed",
@@ -4675,6 +4750,7 @@ mod tests {
                 "feature.surface-delete-face-unconfirmed",
                 "feature.delete-face-kept-candidate-dropped",
                 "feature.delete-face-unconfirmed",
+                "feature.delete-face-transition-faces-assumed",
                 "feature.face-recipe-feature-side-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
@@ -4749,6 +4825,7 @@ mod tests {
                 "feature.rectangular-pattern-construction-native",
                 "feature.design-operand-omitted",
                 "feature.design-operand-native",
+                "feature.derive-source-version-assumed",
                 "feature.body-tail-unbound",
                 "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
@@ -4820,6 +4897,9 @@ mod tests {
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
+                "dimension.frame-interval-assumed",
+                "feature.edge-operand-interval-assumed",
+                "feature.position-order-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",
                 "parameter.owner-unstored",
                 "parameter.owner-unrecognized",
@@ -4841,6 +4921,7 @@ mod tests {
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
                 "design.sketch-derivation-source-native",
+                "design.sketch-derivation-source-assumed",
                 "design.sketch-derivation-history-assumed",
                 "design.sketch-derivation-mode-native",
                 "sketch.derivation-undecoded",
@@ -4887,6 +4968,7 @@ mod tests {
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
                 "history.edge-selection-side-neighbor-assumed",
+                "history.edge-selection-updated-edge-assumed",
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
@@ -5082,6 +5164,7 @@ mod tests {
                 "feature.move-transform-prefix-assumed",
                 "feature.move-transform-identity-assumed",
                 "feature.position-envelope-unparsed",
+                "feature.position-frame-assumed",
                 "feature.align-motion-assumed",
                 "feature.align-identity-assumed",
                 "feature.modify-unlisted-groups-assumed",
@@ -5106,6 +5189,8 @@ mod tests {
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
                 "feature.path-pattern-reordered-settings-assumed",
+                "feature.path-pattern-settings-frame-assumed",
+                "feature.path-pattern-start-placement-assumed",
                 "feature.surface-ruled-header-assumed",
                 "feature.surface-ruled-input-assumed",
                 "feature.thicken-frame-assumed",

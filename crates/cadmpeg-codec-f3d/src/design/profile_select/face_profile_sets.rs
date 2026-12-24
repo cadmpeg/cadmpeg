@@ -33,6 +33,7 @@ type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::planar::segment::point_chord_distance;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -45,7 +46,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
-use crate::design::geometry::{point_in_polygon, point_segment_distance};
+use crate::design::geometry::point_in_polygon;
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
@@ -944,7 +945,7 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
         let clearance = rings
             .iter()
             .flat_map(|ring| (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()])))
-            .map(|segment| point_segment_distance(point, segment))
+            .map(|segment| point_chord_distance(point, segment))
             .fold(f64::INFINITY, f64::min);
         parity && clearance > tolerance
     };

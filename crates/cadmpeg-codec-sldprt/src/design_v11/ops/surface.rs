@@ -21,7 +21,7 @@ use cadmpeg_ir::design::options::{
     Solidify, Thickness,
 };
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
-use cadmpeg_ir::math::{portable::Portable, Vector3};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
@@ -419,39 +419,18 @@ fn helix_taper(reader: &mut Reader<'_>, angle: Angle) -> HelixTaper {
 /// A frame whose axis advances the fitted curve, and whose x axis places its
 /// first point at the source's stated start angle.
 fn fitted_frame(fit: &crate::resolved_features::helix::Fit) -> Option<FrameValue> {
-    let axis = if fit.pitch.get() < 0.0 {
-        Vector3::new(-fit.axis.x, -fit.axis.y, -fit.axis.z)
+    let axis = UnitVector3::normalized(fit.axis)?;
+    let z_axis = if fit.pitch.get() < 0.0 {
+        axis.negated()
     } else {
-        fit.axis
+        axis
     };
-    let axis_unit = UnitVector3::normalized(axis)?;
-    let z_raw = *axis_unit.as_raw();
-    let radial = Vector3::new(
-        fit.first.x - fit.origin.x,
-        fit.first.y - fit.origin.y,
-        fit.first.z - fit.origin.z,
-    );
-    let along = radial.dot(z_raw);
-    let radial = UnitVector3::normalized(Vector3::new(
-        radial.x - along * z_raw.x,
-        radial.y - along * z_raw.y,
-        radial.z - along * z_raw.z,
-    ))?;
-    let radial_axis = *radial.as_raw();
-    let cross_axis = z_raw.cross(radial_axis);
+    let radial =
+        UnitVector3::normalized(z_axis.perpendicular_part(fit.first.vector_from(fit.origin)))?;
+    let (radial, side) = (*radial.as_raw(), z_axis.as_raw().cross(*radial.as_raw()));
     let (sin, cos) = fit.start_angle.get().portable_sin_cos();
-    let start_axis = UnitVector3::normalized(Vector3::new(
-        radial_axis.x * cos - cross_axis.x * sin,
-        radial_axis.y * cos - cross_axis.y * sin,
-        radial_axis.z * cos - cross_axis.z * sin,
-    ))?;
-    let side_axis = UnitVector3::normalized(z_raw.cross(*start_axis.as_raw()))?;
-    Some(FrameValue {
-        origin: FinitePoint3::new(fit.origin)?,
-        x_axis: start_axis,
-        y_axis: side_axis,
-        z_axis: axis_unit,
-    })
+    let x_axis = UnitVector3::normalized(radial.scale(cos) - side.scale(sin))?;
+    FrameValue::from_axes(FinitePoint3::new(fit.origin)?, z_axis, x_axis)
 }
 
 #[cfg(test)]

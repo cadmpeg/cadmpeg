@@ -226,7 +226,7 @@ pub(super) fn select_terminal_feature_bodies(
 
 /// Drop the topology of every body outside `selected`. The host drops the
 /// carriers this leaves unreferenced through
-/// [`cadmpeg_parasolid::xt::project::prune_unreferenced_carriers`].
+/// [`cadmpeg_ir::geometry::carrier_use::drop_unused_carriers`].
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {
     ir.geometry
         .bodies

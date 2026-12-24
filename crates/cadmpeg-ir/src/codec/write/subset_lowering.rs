@@ -22,7 +22,7 @@ use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use crate::ids::{CoedgeId, CurveId, EdgeId, ProceduralCurveId};
 use crate::scalar::FiniteReal;
-use crate::topology::{IncreasingParameterInterval, ParameterInterval, Sense};
+use crate::topology::{IncreasingParameterInterval, ParameterInterval};
 
 /// The map from a subset's local parameter `s` onto its root source's
 /// parameter, `offset + s` or `offset - s`.
@@ -364,10 +364,7 @@ fn apply(ir: &mut CadIr, lowering: Lowering, index: &mut SubsetIndex<'_>) {
     for edge in reversed {
         for &i in index.coedges.get(&edge).into_iter().flatten() {
             let coedge = &mut ir.geometry.coedges[i];
-            coedge.sense = match coedge.sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            coedge.sense = coedge.sense.reversed();
         }
     }
     for &i in index.uses.get(&curve).into_iter().flatten() {
