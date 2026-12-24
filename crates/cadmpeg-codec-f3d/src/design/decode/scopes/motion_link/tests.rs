@@ -66,7 +66,7 @@ fn two_ordered_rotations(length: usize, shift: usize, joint_version: u32) {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let mut types = HashMap::from([
+    let mut types = crate::design::decode::meta::StreamTypes::from_iter([
         (u64::from(FIRST), (JOINT_TYPE_GUID, joint_version)),
         (u64::from(SECOND), (JOINT_TYPE_GUID, joint_version)),
         (u64::from(RELATION), (RELATION_TYPE, 2)),

@@ -2,7 +2,11 @@
 //! The edge that a constant-radius blend face replaces.
 
 use super::topology_rows::unique_rows;
-use crate::history_records::AsmHistoricalTopology;
+use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::{
+    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalTopology,
+};
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
@@ -33,7 +37,7 @@ pub(super) enum BlendSpine {
 }
 
 /// The axis row and midpoint tangent of one edge.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct EdgeGeometry {
     axis: Option<(Point3, Vector3)>,
     tangent: Option<Vector3>,
@@ -234,7 +238,10 @@ pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, Blend
             .iter()
             .map(|row| (row.surface, row.radius)),
     );
-    let mut spines = FastMap::default();
+    let mut spines = FastMap::with_capacity_and_hasher(
+        result.surfaces.len(),
+        std::hash::BuildHasherDefault::default(),
+    );
     for &surface in &result.surfaces {
         let spine = match (cylinders.get(&surface), unique(&axes, surface)) {
             (Some(Some(axis)), _) => axis.unit().map(|direction| BlendSpine::Line { direction }),
@@ -251,35 +258,35 @@ pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, Blend
     spines
 }
 
-/// The axis row and midpoint tangent of each edge in a preceding state.
-pub(super) fn edge_geometry(preceding: &AsmHistoricalTopology) -> FastMap<i64, EdgeGeometry> {
-    let curves = unique_rows(
-        preceding
-            .edge_curves
-            .iter()
-            .map(|row| (row.entity, row.carrier)),
-    );
-    let axes = unique_rows(
-        preceding
-            .curve_axes
-            .iter()
-            .map(|row| (row.curve, (row.origin, row.direction))),
-    );
-    let tangents = unique_rows(
-        preceding
-            .edge_samples
-            .iter()
-            .map(|row| (row.edge, row.tangent)),
-    );
-    let mut geometry = FastMap::default();
-    for &edge in &preceding.edges {
-        let axis = unique(&curves, edge)
-            .flatten()
-            .and_then(|curve| unique(&axes, curve));
-        let tangent = unique(&tangents, edge).flatten();
-        geometry.insert(edge, EdgeGeometry { axis, tangent });
+/// The rows of one state that hold the axis and the midpoint tangent of its
+/// edges.
+pub(super) struct EdgeRows<'a> {
+    curves: KeyedRows<'a, AsmHistoricalOptionalCarrierBinding>,
+    axes: KeyedRows<'a, AsmHistoricalCurveAxis>,
+    samples: KeyedRows<'a, AsmHistoricalEdgeSample>,
+}
+
+impl<'a> EdgeRows<'a> {
+    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+        Self {
+            curves: KeyedRows::new(&topology.edge_curves),
+            axes: KeyedRows::new(&topology.curve_axes),
+            samples: KeyedRows::new(&topology.edge_samples),
+        }
     }
-    geometry
+
+    /// The axis row and midpoint tangent of `edge`, each absent where the
+    /// state lacks or repeats a row that leads to it.
+    pub(super) fn geometry(&self, edge: i64) -> EdgeGeometry {
+        let axis = self
+            .curves
+            .sole(edge)
+            .and_then(|binding| binding.carrier)
+            .and_then(|curve| self.axes.sole(curve))
+            .map(|row| (row.origin, row.direction));
+        let tangent = self.samples.sole(edge).and_then(|sample| sample.tangent);
+        EdgeGeometry { axis, tangent }
+    }
 }
 
 fn parallel(left: Vector3, right: Vector3) -> bool {

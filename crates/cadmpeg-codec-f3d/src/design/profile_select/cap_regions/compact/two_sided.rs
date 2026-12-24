@@ -2,8 +2,8 @@
 //! Certify the two end sections and changed faces of a two-sided blind Join.
 
 use super::super::{
-    changed_planes, face_cap_indexed, oriented_loops_indexed, parallel_plane_indexed,
-    sample_regions, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step,
+    changed_planes, face_cap, oriented_loops, parallel_plane, sample_regions,
+    HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step,
 };
 use super::{changed_outline, deleted_sides, inserted_sides_agree};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
@@ -86,8 +86,8 @@ fn unchanged_face_indexed(
                 return None;
             }
         }
-        let old_loops = oriented_loops_indexed(&indexes[0], face)?;
-        let new_loops = oriented_loops_indexed(&indexes[1], face)?;
+        let old_loops = oriented_loops(&indexes[0], face)?;
+        let new_loops = oriented_loops(&indexes[1], face)?;
         if old_loops != new_loops {
             return None;
         }
@@ -186,9 +186,9 @@ pub(super) fn added_candidate(
     let tolerance = resolution.linear_tolerance;
     for (topology, index, changed) in [(before, &indexes[0], &old), (after, &indexes[1], &new)] {
         for face in changed {
-            match parallel_plane_indexed(index, *face, frame.normal) {
+            match parallel_plane(index, *face, frame.normal) {
                 ParallelPlane::At(_) => {
-                    if face_cap_indexed(&frame, index, *face, tolerance).is_none() {
+                    if face_cap(&frame, index, *face, tolerance).is_none() {
                         return Ok(None);
                     }
                 }
@@ -294,7 +294,7 @@ pub(super) fn added_candidate(
         .copied()
         .filter(|face| {
             matches!(
-                parallel_plane_indexed(&indexes[0], *face, frame.normal),
+                parallel_plane(&indexes[0], *face, frame.normal),
                 ParallelPlane::Elsewhere
             )
         })

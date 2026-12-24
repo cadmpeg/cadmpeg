@@ -4119,20 +4119,11 @@ fn inserted_cylindrical_profile_selection(
     linear_tolerance: f64,
     angular_tolerance: f64,
 ) -> Option<ResolvedProfileSelection> {
-    let mut carriers = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face);
-    let carrier = carriers.next().map(|binding| binding.carrier)?;
-    if carriers.next().is_some() {
-        return None;
-    }
-    let mut cylinders = topology
-        .surface_cylinders
-        .iter()
-        .filter(|cylinder| cylinder.surface == carrier);
-    let cylinder = cylinders.next()?;
-    if cylinders.next().is_some() || !cylinder.radius.is_finite() || cylinder.radius <= 0.0 {
+    let carrier = KeyedRows::new(&topology.face_surfaces)
+        .sole(face)
+        .map(|binding| binding.carrier)?;
+    let cylinder = KeyedRows::new(&topology.surface_cylinders).sole(carrier)?;
+    if !cylinder.radius.is_finite() || cylinder.radius <= 0.0 {
         return None;
     }
     let crate::design::sketches::SketchFrame {

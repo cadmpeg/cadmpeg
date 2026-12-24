@@ -29,10 +29,9 @@ pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C0
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use std::collections::HashMap;
 
 /// Record types of one Design stream by entity id: type GUID and version.
-pub(super) type StreamTypes<'a> = HashMap<u64, (&'a str, u32)>;
+pub(super) type StreamTypes<'a> = crate::design::decode::meta::StreamTypes<'a>;
 
 const RETAINED_BYTES_PER_SOURCE_BYTE: u64 = 16;
 pub(super) const POSITION_PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";

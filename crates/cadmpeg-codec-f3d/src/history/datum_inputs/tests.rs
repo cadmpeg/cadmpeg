@@ -47,9 +47,9 @@ fn tag(token: &str, face: i64) -> AsmHistoricalPersistentSubentityTag {
         entity_kind: AsmHistoricalEntityKind::Face,
         entity_ref: face,
         selector: 1,
-        token: token.to_owned(),
+        token: token.into(),
         token_integer: 0,
-        design_references: vec![301],
+        design_references: vec![301].into(),
         discriminator: 0,
         ordinal: 0,
     }
@@ -103,13 +103,7 @@ fn state() -> AsmHistoricalTopology {
         (2000, Point3::new(50.0, 30.0, 0.0)),
         (2002, Point3::new(40.0, 20.0, 0.0)),
     ]
-    .map(|(edge, interior)| AsmHistoricalEdgeSample {
-        edge,
-        interior,
-        tangent: None,
-        bounds: None,
-        carrier: None,
-    })
+    .map(|(edge, interior)| AsmHistoricalEdgeSample::compact(edge, interior, None))
     .to_vec()
     .into();
     topology.edge_curves = vec![AsmHistoricalOptionalCarrierBinding {
