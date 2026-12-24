@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::{
-    AnyConstruction, InputRole, Relation, ScalarDimension, Subject,
+    AnyConstruction, InputRole, PostStep, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
@@ -268,6 +268,8 @@ impl Layout<'_> {
         );
         if read.reversed {
             direction = direction.flipped(self.reversal(suffix));
+        } else {
+            direction.after = self.unreversed(suffix);
         }
         let spacing = self.spacing(
             read.spacing.as_ref(),
@@ -293,6 +295,8 @@ impl Layout<'_> {
         );
         if read.reversed {
             axis = axis.flipped(self.reversal(""));
+        } else {
+            axis.after = self.unreversed("");
         }
         Some(CircularLayout {
             axis,
@@ -379,6 +383,17 @@ impl Layout<'_> {
     fn dimension<Q>(&self, name: &str, value: Q, number: f64) -> Dimension<Q> {
         let parameters = self.stating.context.parameters;
         super::dimension(self.holder(), parameters, name, value, number)
+    }
+
+    /// The flips of a run that its flag does not reverse: one where the flag of
+    /// the properties that end with `suffix` has a parameter.
+    fn unreversed(&self, suffix: &str) -> Vec<PostStep> {
+        let name = format!("Reversed{suffix}");
+        let parameters = self.stating.context.parameters;
+        match super::flag(self.holder(), parameters, &name, false) {
+            Dimension::Literal(_) => Vec::new(),
+            bound => vec![PostStep::Flip(bound)],
+        }
     }
 
     /// The true flag that reverses the run whose properties end with `suffix`.

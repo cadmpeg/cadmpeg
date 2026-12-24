@@ -150,10 +150,10 @@ pub(super) fn direction(
     else {
         return Ok(None);
     };
-    let Some((guid, version)) = types.get(&u64::from(carrier)) else {
+    let Some((guid, version)) = types.get(u64::from(carrier)) else {
         return Ok(None);
     };
-    if !DesignRuledSurfaceDirection::carrier_type_holds(guid, *version) {
+    if !DesignRuledSurfaceDirection::carrier_type_holds(guid, version) {
         return Ok(None);
     }
     let mut frames = records.frames(carrier);
@@ -166,7 +166,7 @@ pub(super) fn direction(
         start,
         PointDirectionBoundary::Indexed(end),
         carrier,
-        *version,
+        version,
     )?
     else {
         return Ok(None);

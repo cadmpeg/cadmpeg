@@ -128,6 +128,62 @@ fn a_result_member_is_generated_by_its_feature_or_merged_from_its_features() {
     );
 }
 
+/// The name and the merge losses of the face that the results of both
+/// features hold, where the main line states `lineage` for it.
+fn shared_face(lineage: EntityLineage) -> (Option<TopoName>, usize) {
+    let (mut ir, mut history) = part();
+    let face = EntityRef::Face(ir.geometry.faces[1].id.clone());
+    history.lineages.insert(face.id().to_owned(), lineage);
+    let losses = project_history(&mut ir, &history);
+    let merged = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::NameMergedFromGroups.kind())
+        .count();
+    (name_of(&ir, &face), merged)
+}
+
+/// The maker of an entity generates it, and each later feature modifies it
+/// in main-line order.
+#[test]
+fn a_lineage_names_the_maker_and_each_later_modification() {
+    let (a, b) = (FeatureId::mint(A).unwrap(), FeatureId::mint(B).unwrap());
+    let lineage = EntityLineage {
+        maker: b.clone(),
+        modifiers: vec![a.clone()],
+        collectors: BTreeSet::new(),
+    };
+    let name = TopoName::Modified {
+        feature: a.clone(),
+        from: Box::new(generated(NameKind::Face, &b)),
+    };
+    assert_eq!(shared_face(lineage), (Some(name), 0));
+    let collected = EntityLineage {
+        maker: b.clone(),
+        modifiers: Vec::new(),
+        collectors: BTreeSet::from([a]),
+    };
+    assert_eq!(
+        shared_face(collected),
+        (Some(generated(NameKind::Face, &b)), 0)
+    );
+}
+
+/// A lineage that omits a feature whose result holds the entity, or that is
+/// longer than the longest stated name, leaves the entity merged.
+#[test]
+fn a_partial_or_overlong_lineage_stays_merged() {
+    let (a, b) = (FeatureId::mint(A).unwrap(), FeatureId::mint(B).unwrap());
+    for modifiers in [Vec::new(), vec![b; MAX_MODIFIERS + 1]] {
+        let (name, losses) = shared_face(EntityLineage {
+            maker: a.clone(),
+            modifiers,
+            collectors: BTreeSet::new(),
+        });
+        assert!(matches!(name, Some(TopoName::Merged { .. })), "{name:?}");
+        assert_eq!(losses, 1);
+    }
+}
+
 /// A face of no result keeps no name.
 #[test]
 fn a_member_of_no_result_is_unnamed() {

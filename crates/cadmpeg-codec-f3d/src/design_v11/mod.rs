@@ -61,6 +61,7 @@ pub(crate) mod pattern;
 mod pattern_layouts;
 mod place;
 mod primitive;
+mod profile_operands;
 mod read;
 pub(crate) mod records;
 mod revolve;

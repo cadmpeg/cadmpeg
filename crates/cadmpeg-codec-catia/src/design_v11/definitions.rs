@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use super::classes;
 use super::dimensions::degrees_to_radians;
 use super::operands::{value, Reader, Value};
-use super::placements::{against, definition_record, settled_definition, FACES};
+use super::placements::{against, definition_record, second_axis, settled_definition, FACES};
 use crate::native::named_records::NamedRecord;
 use crate::operation::{Definition, Input, Operands, Operation, Pick, Reference, ScalarKind};
 
@@ -106,7 +106,7 @@ impl<'a> Reader<'_, 'a> {
         let mut inputs = Inputs::default();
         let mut assumed = position.is_some_and(|position| position.assumed);
         if record.class() == classes::AXIS_SYSTEM {
-            assumed |= self.axis_system(record, &mut inputs)?;
+            self.axis_system(record, &mut inputs)?;
         } else {
             match definition_record(self.named, record) {
                 Some(definition) if definition.class() == EXPLICIT => {
@@ -172,13 +172,8 @@ impl<'a> Reader<'_, 'a> {
     }
 
     /// The inputs of the axis system `record`. An axis that selects a point
-    /// passes through it. Returns whether one does, which is an assumed reading.
-    fn axis_system(
-        &self,
-        record: &NamedRecord<'a>,
-        inputs: &mut Inputs,
-    ) -> Result<bool, CodecError> {
-        let mut through_point = false;
+    /// runs from the origin to it.
+    fn axis_system(&self, record: &NamedRecord<'a>, inputs: &mut Inputs) -> Result<(), CodecError> {
         let selection = axis_selection(record);
         inputs.unread |= selection.is_none() || record.fields().entity("RefAxisSystem").is_some();
         let selection = selection
@@ -192,7 +187,6 @@ impl<'a> Reader<'_, 'a> {
                 && entity_id
                     .and_then(|entity_id| self.named.record(self.graph, entity_id))
                     .is_some_and(|record| is_point(record.class()));
-            through_point |= point;
             let relation = if point {
                 Relation::Coincident
             } else {
@@ -229,7 +223,7 @@ impl<'a> Reader<'_, 'a> {
         } else {
             inputs.unread = true;
         }
-        Ok(through_point)
+        Ok(())
     }
 }
 
@@ -701,7 +695,7 @@ impl<'a> Reader<'_, 'a> {
     }
 
     /// The frame on a plane that the coordinates of a point on it are in: the
-    /// foot of the reference point, and the direction in the plane.
+    /// foot of the reference point, and the two directions in the plane.
     fn measured_on(&self, definition: &NamedRecord<'a>) -> Result<Option<Reference>, CodecError> {
         let Some(support) = self.on(definition, "Support", WHOLE_COINCIDENT)? else {
             return Ok(None);
@@ -712,7 +706,7 @@ impl<'a> Reader<'_, 'a> {
         let origin = self
             .reference(definition, "RefPoint")?
             .unwrap_or_else(|| Reference::Picks(vec![Pick::Principal(PrincipalEntity::Origin)]));
-        Ok(Some(Reference::Frame(vec![
+        let mut frame = vec![
             support,
             input((Subject::Origin, Relation::Projection), Some(origin), None),
             input(
@@ -720,7 +714,22 @@ impl<'a> Reader<'_, 'a> {
                 Some(direction),
                 None,
             ),
-        ])))
+        ];
+        frame.extend(second_axis(definition).and_then(|axis| {
+            let axis = axis.as_raw();
+            let [x, y, z] =
+                [axis.x, axis.y, axis.z].map(|at| FiniteReal::new(at).map(Dimension::Literal));
+            Some(input(
+                (Subject::YAxis, Relation::Coordinates),
+                None,
+                Some(ScalarDimension::Components {
+                    x: x?,
+                    y: y?,
+                    z: z?,
+                }),
+            ))
+        }));
+        Ok(Some(Reference::Frame(frame)))
     }
 }
 

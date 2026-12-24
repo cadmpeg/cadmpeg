@@ -125,6 +125,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A save of a design with two bodies, and a save after a later `Extrude` joins the second body to the first one, with the body-map pairs, the `BodiesRoot` list, and the browser node of the second body in each save.
 
+### DR-4237D. Display name in a body-presentation record with unread material members
+
+**Question.** Is the text after the scene-node reference of a body-presentation record always the display name of the body?
+
+**Known.** `f3d.md` §3.1 "The named-owner form uses" gives the material members and the display name that follows the scene-node reference. A record of type version `19` can store the reference to the B-rep container, the derive slot, the scene-node reference, and a text while its other material members are in no form of that section, for example with a material of a user library. The derive slot can name a record of another type. A record can also have no browser node and a scene node with another index than `E + 1`. The decoder gives the text to the body in the current model as its display name, unless another record names that body, and charges `design.body-display-name-assumed`. Two different texts in one record state no name and charge `design.body-display-name-ambiguous`. The decoder reads no display name from a record of a type version below `19`.
+
+**Need.** A save of a renamed body with a material of a user library, and a save of a renamed body in a record of a type version below `19`, each with the name that Fusion shows.
+
 ### DR-4320. Face entries with an inline type GUID, a shader family with an unexpected colour, or another library
 
 **Question.** Which appearance and which colour does Fusion show on a face whose entry has one of these forms?
@@ -466,6 +474,18 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Note.** The decoder reports `feature.timeline-owner-competing` or `feature.timeline-owner-unpaired` for the respective cases.
 
+### DR-4777. Body with a null key in a head with keyed bodies
+
+**Question.** Which record states that a body of a history head is a working body of the modeling kernel and no body of the Design?
+
+**Known.** `f3d.md` "**States of a document.**" gives the reading: a body that stores a null ASM body key, that the current geometry omits, and that no body-map pair names, beside a body that stores a key. A timeline item can add such a body to its state, and no later item removes it.
+
+**Need.** Designs with such a body from direct modeling, from mesh items, from sheet bodies, and in a history with the bodies of several components, with the bodies that Fusion lists after each timeline item. A design in which a body stores a key in one state and a null key in the head.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the key in the head. The states omit the body, and the decoder reports `history.kernel-working-body-omitted`, or `history.state-body-omitted` where an earlier state stores a key for the body. A body with a null key that an earlier state holds and the head does not hold stays in the states.
+
 ### DR-4490. Timeline item of a consuming scope without one owner
 
 **Question.** Which timeline item consumes a body when each consuming scope that selects the body is no timeline item and no one known timeline item owns it?
@@ -492,11 +512,11 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 ### DR-26. Sketch-text fields
 
-**Question.** What do the residual `txt_tag` style bits and four-byte style payload, its second post-height Boolean, the eight-byte lane after its anchor, the f64 and the two Boolean bytes after the control points of a class-version-2 outline curve, and the `textex_tag` orientation and auxiliary flags select?
+**Question.** What do the residual `txt_tag` style bits and four-byte style payload, its second post-height Boolean, the eight-byte lane after its anchor, the f64 and the two Boolean bytes after the control points of a class-version-2 outline curve, and the second and third flag bytes after the horizontal alignment of a `textex_tag` record select?
 
-**Known.** `f3d.md` §3.1 "In a `txt_tag` record the twenty-nine bytes" defines the bold bit, horizontal-flip Boolean, anchor coordinates, and versioned pre-string lane. "The `txt_tag` leading block names four frame lines" defines the leading and post-string references. "A `textex_tag` record's class tail opens" defines the cached natural width and its independence from frame width. "The legacy text presentation suffix" defines the default presentation payload and separates it from glyph colour. The first of the three bytes after horizontal alignment and the byte after vertical alignment can both be set. That paired state does not distinguish an axis-specific flip from an echoed flag. Alignment enums vary independently. The second `txt_tag` Boolean can be set with the first clear; its glyph-axis meaning remains unresolved. The eight-byte lane after the anchor is zero or `00 00 00 00 00 00 30 39` at class versions 2, 3, and 4. An outline curve stores the f64 `1e-12` and the Boolean bytes `01 01`. The numeric font weight does not assign a meaning to an auxiliary flag.
+**Known.** `f3d.md` §3.1 "In a `txt_tag` record the twenty-nine bytes" defines the bold bit, horizontal-flip Boolean, anchor coordinates, and versioned pre-string lane. "The `txt_tag` leading block names four frame lines" defines the leading and post-string references. "A `textex_tag` record's class tail opens" defines the cached natural width and its independence from frame width. "The legacy text presentation suffix" defines the default presentation payload and separates it from glyph colour. "A `textex_tag` record writes two optional parameter-reference members" defines its horizontal and vertical flip bytes. Its second and third flag bytes are zero with each combination of the two flips. Alignment enums vary independently. The second `txt_tag` Boolean can be set with the first clear; its glyph-axis meaning remains unresolved. The eight-byte lane after the anchor is zero or `00 00 00 00 00 00 30 39` at class versions 2, 3, and 4. An outline curve stores the f64 `1e-12` and the Boolean bytes `01 01`. The numeric font weight does not assign a meaning to an auxiliary flag.
 
-**Need.** Independently authored horizontal-only and vertical-only flips must distinguish the legacy orientation flags. An authoring control that changes the serialized style payload must identify each residual style bit or field. API text-style enum values alone do not assign serialized italic or underline bits.
+**Need.** A `txt_tag` text with a vertical flip alone must show what its second Boolean selects. An authoring control that changes the serialized style payload must identify each residual style bit or field. API text-style enum values alone do not assign serialized italic or underline bits.
 
 ### DR-1241. Final byte of a sketch relation
 
@@ -2294,7 +2314,7 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Question.** Which fields of the record that an entity-selection member's trailing reference names state the selected plane's frame, and does every plane selection store one? Which record binds the primary identity of a Revolve plane target to its `WorkPlane` scope, and which record binds the identity of an Extrude or a Hole plane when the record of that identity does not reference the scope?
 
-**Known.** The trailing reference of an entity-selection member that selects a plane names a record with type GUID `CC54ECAD-6DE8-4DE1-803D-BBE0E751975B`. The record stores the plane origin in centimetres and the unit u and v axes, each as three f64 values. A selection of the XY, XZ, or YZ origin plane stores the canonical origin-plane frame, and a `WorkPlane` selection stores the columns of the `WorkPlane` matrix. `f3d.md` §3.1 "A one-member `Extrude` termination group" gives the constructed plane entity that binds the identity `p` of an Extrude or a Hole target to the `WorkPlane` scope at record `p + 1`. When the record `p` does not reference that scope, the decoder reads the `WorkPlane` scope at record `p + 1` with `feature.revolve-plane-work-plane-assumed`. It does the same for a version-`1` plane entity whose collection reference follows the upper display corner directly, without a Design entity ID; the ordinal, the five zero bytes, and the reference of record `p + 1` follow that collection reference. The decoder takes an origin plane's frame from the canonical table by ordinal and does not read or compare the record. It states the frame of a Draft origin plane, and of a Revolve origin-plane or `WorkPlane` target, only when the scope's Design stream binds one component. It states the frame of a Mirror origin plane also for an origin of another component, in the frame of the Mirror's own component, with `feature.mirror-origin-plane-frame-assumed`. A Revolve target with no face-recipe member and one primary identity `p` that the Design type table rules out as an origin entity, and with exactly one `WorkPlane` scope at record `p + 1`, is read as that plane with `feature.revolve-plane-work-plane-assumed`.
+**Known.** The trailing reference of an entity-selection member that selects a plane names a record with type GUID `CC54ECAD-6DE8-4DE1-803D-BBE0E751975B`. The record stores the plane origin in centimetres and the unit u and v axes, each as three f64 values. A selection of the XY, XZ, or YZ origin plane stores the canonical origin-plane frame, and a `WorkPlane` selection stores the columns of the `WorkPlane` matrix. `f3d.md` §3.1 "A one-member `Extrude` termination group" gives the constructed plane entity that binds the identity `p` of an Extrude or a Hole target to the `WorkPlane` scope at record `p + 1`. When the record `p` does not reference that scope, the decoder reads the `WorkPlane` scope at record `p + 1` with `feature.revolve-plane-work-plane-assumed`. It does the same for a version-`1` plane entity whose collection reference follows the upper display corner directly, without a Design entity ID; the ordinal, the five zero bytes, and the reference of record `p + 1` follow that collection reference. The decoder takes an origin plane's frame from the canonical table by ordinal and does not read or compare the record. It states the frame of a Draft origin plane, and of a Revolve origin-plane or `WorkPlane` target, only when the scope's Design stream binds one component. It states the frame of a Mirror origin plane also for an origin of another component: through the relative placement of the plane group (`f3d.md` §3.1 "A Design Mirror scope"), and without one in the frame of the Mirror's own component, with `feature.mirror-origin-plane-frame-assumed`. It reads a Mirror `WorkPlane` in the same way, with `feature.mirror-work-plane-frame-assumed` where the plane group names two locators and no readable placement. A Revolve target with no face-recipe member and one primary identity `p` that the Design type table rules out as an origin entity, and with exactly one `WorkPlane` scope at record `p + 1`, is read as that plane with `feature.revolve-plane-work-plane-assumed`.
 
 **Need.** Saves with an angled `WorkPlane`, a `WorkPlane` moved after the selecting feature, and an origin plane of a non-root component, to type the remaining bytes of the record and its refresh rule.
 
@@ -2982,7 +3002,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** The decoder keeps both target groups in the native construction and projects a two-sided extent whose two terminations are unresolved.
+**Note.** The decoder states both targets as native options and projects a two-sided extent whose two terminations are unread.
 
 ### DR-172. Paired-locus dimension owner binding
 
@@ -3162,7 +3182,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** Which timeline item ends a hidden body that a `Combine`, `SurfaceStitch`, or join `Extrude` selects, when the consumed run of that scope omits the body, no companion `RemoveBody` scope of it names the body, and no other timeline item is known to consume it?
 
-**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude`, `Combine`, and `SurfaceStitch` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `SurfaceStitch` keeps no input surface: its consumed run or a companion `RemoveBody` scope names each one. A `Loft`, `Revolve`, `BoxPrimitive`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude`, `Combine`, `SurfaceStitch`, solid primitive, `CoilPrimitive`, and `Pipe` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `SurfaceStitch` keeps no input surface: its consumed run or a companion `RemoveBody` scope names each one. A `Loft`, `Revolve`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
 
 **Need.** The consumed runs of the other scope families, and a design whose hidden body is omitted by every one of these runs, with the bodies that Fusion shows after each item.
 
@@ -3418,6 +3438,16 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Known.** `f3d.md` §3.1 gives the marker-one form a 345-, 355-, or 367-byte token-independent frame, and the referenced-angle form, which shares the marker-one prologue through offset 32, a 351-, 361-, 373-, or 384-byte (9-reference boolean) frame; `350`, `361`, `372`, `379`, and `383` are handled as referenced-angle or unmarked-revolve constructions. The decoder reads a frame of another length with the marker-one field offsets and records `feature.revolve-layout-assumed`.
 
 **Need.** A Design stream with a marker-one `Revolve` scope of another token-independent length and the feature's parameters as the application shows them.
+
+**Note.** None.
+
+### DR-4613. Two Sides Revolve angles without a positive sum
+
+**Question.** Which span does a Two Sides `Revolve` scope store when the travel of side one is negative, or when the sum of the two travels is zero or negative?
+
+**Known.** `f3d.md` §3.1 "A Symmetric or Two Sides fixed-angle `Revolve` scope" gives the two angle owners and a negative opposite travel. The decoder reads a scope whose side-one travel and sum are positive, and records `feature.revolve-frame-unmatched` for the other scopes.
+
+**Need.** A Two Sides `Revolve` with a negative side-one angle, and one whose negative side-two angle is larger in magnitude than the side-one angle, each with the resulting body geometry.
 
 **Note.** None.
 
@@ -3984,11 +4014,11 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 ### DR-329. Extrude second-side face control
 
-**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control? Does the target word after the offset reference of a face target select between several places where the profile meets the target?
+**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control? Which place of the target does the target word `0` select, and does the word have the meaning of the first side with a face target on the second side, for a body target, and in the typed-reference and shifted spellings?
 
-**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`. The target word can be `0` or `1`. On a plane face, which the profile meets at one place, the side ends at that place with both values. On another target, the decoder reads both values as the selected target. The decoder retains the word of each target side in the native scope. It reports `feature.extrude-target-word-assumed` with the value for a nonzero word of a second side behind a distance or through-all first side, where the target is not one plane face. The neutral limit leaves unstated which of several places of the target ends the side.
+**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`. In the plain current spelling, target word `1` ends the first side at the nearest place where the profile meets a face target, and `2` at the farthest. The decoder reads both words of the second side, and of a body target, in the same way. The shifted reference-aware form stores `0` in both target words. The decoder reads word `0`, and each other value than `2`, as the nearest place. It reads `1` and `2` in the typed-reference and legacy shifted spellings as in the plain spelling. It reports `feature.extrude-target-word-assumed` for these readings where the target is not one plane face. A target side whose extent has no known offset reference after it leaves the place unstated.
 
-**Need.** Distance-to-face Extrudes that differ only in the second-side control. Extrudes to a curved face that the profile meets twice, one that ends at the first place and one at the last, each with its target word.
+**Need.** Distance-to-face Extrudes that differ only in the second-side control. Extrudes with target word `0`, or in a typed-reference or shifted spelling, to a curved face that the profile meets twice, with the body that they make. Two-sided Extrudes whose second side ends at such a face, one at the nearest place and one at the farthest. An Extrude to a body and one through the same body.
 
 **Conflict.** None.
 
@@ -4823,15 +4853,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder retains the uniquely registered point-direction carrier and its readable vector as the most likely interpretation, preserves the original qualifier, and records `feature.split-face-carrier-type-assumed`.
 
-### DR-780. Spatial Sketch frames without a nested region selection
+### DR-780. Sketch-profile frames without a nested region selection
 
-**Question.** Which profiles does an Extrude sketch-profile frame on a spatial Sketch select when the frame stores no nested region selection?
+**Question.** Which profiles does an Extrude sketch-profile frame on a spatial Sketch select when the frame stores no nested region selection? What does a selection record `N+3` that is neither a region selection nor a text selection select on a planar Sketch, and which profiles does a frame without a region selection select when its curve selections resolve to no region?
 
-**Known.** An Extrude frame on a spatial Sketch can store a nested region selection. Their selected regions include hole loops, loops of projected curves with nonzero secondary identities that bound no spatial profile and loops of two coincident full circles.
+**Known.** `f3d.md` §3.1 "A sketch-profile record `N` can carry a nested profile-region selection" gives the two known forms of the selection record. An Extrude frame on a spatial Sketch can store a nested region selection. Their selected regions include hole loops, loops of projected curves with nonzero secondary identities that bound no spatial profile and loops of two coincident full circles.
 
-**Need.** A frame on a spatial Sketch without a nested selection, and the stored body of its Extrude transition.
+**Need.** A frame on a spatial Sketch without a nested selection, and the stored body of its Extrude transition. A frame on a planar Sketch of several profiles whose selection record has another form, and the stored body of its feature.
 
-**Note.** On a Sketch with more than one profile, the decoder selects every distinct profile of such a frame only when the far caps of the Extrude transition certify their union; otherwise the frame stays a native spatial-Sketch selection with `feature.design-operand-native` and `feature.profile-region-unresolved`. On a Sketch with one profile, and for one profile that the selection groups or a nested region selection name, the decoder states the profile when the far caps do not certify it, with `feature.spatial-profile-transition-assumed`. A selection of several profiles stays a native pick with `feature.profile-region-unresolved`.
+**Note.** On a planar Sketch, the decoder takes the complete Sketch for both cases and reports `feature.profile-whole-sketch-assumed`. On a Sketch with more than one profile, the decoder selects every distinct profile of such a frame only when the far caps of the Extrude transition certify their union; otherwise the frame stays a native spatial-Sketch selection with `feature.design-operand-native` and `feature.profile-region-unresolved`. On a Sketch with one profile, and for one profile that the selection groups or a nested region selection name, the decoder states the profile when the far caps do not certify it, with `feature.spatial-profile-transition-assumed`. A selection of several profiles stays a native pick with `feature.profile-region-unresolved`.
 
 ### DR-4750. Start of an Extrude of a spatial Sketch
 

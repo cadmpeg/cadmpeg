@@ -41,6 +41,8 @@ struct Case<'a> {
     selected: Option<Selected>,
     /// The helper kind of the point record at sketch (0, 0).
     helper: Option<crate::design_read::sketches::Helper>,
+    /// Whether a line runs from the point at sketch (0, 0) to a fourth point.
+    line: bool,
 }
 
 /// What the decoder reads of the hole of a case.
@@ -215,10 +217,23 @@ fn seen(case: &Case<'_>) -> Seen {
         profiles: SketchProfiles::default(),
         native_ref: None,
     });
-    for (key, [u, v]) in [[10.0, 0.0], [0.0, 0.0], [0.0, 20.0]]
-        .into_iter()
-        .enumerate()
-    {
+    let points = [[10.0, 0.0], [0.0, 0.0], [0.0, 20.0], [30.0, 0.0]];
+    let points = &points[..if case.line { 4 } else { 3 }];
+    let native_point = |key: usize| format!("sldprt:native:marker#{key}");
+    if case.line {
+        let mut line = SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap(),
+            id.clone(),
+            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                start: Point2::new(0.0, 0.0),
+                end: Point2::new(30.0, 0.0),
+            })
+            .unwrap(),
+        );
+        line.endpoint_refs = vec![native_point(1), native_point(3)];
+        read.sketch_entities.push(line);
+    }
+    for (key, &[u, v]) in points.iter().enumerate() {
         let mut entity = SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:sketch-entity#{key}")).unwrap(),
             id.clone(),
@@ -227,6 +242,7 @@ fn seen(case: &Case<'_>) -> Seen {
             })
             .unwrap(),
         );
+        entity.native_ref = Some(native_point(key));
         if [u, v] == [0.0, 0.0] {
             entity.helper = case.helper;
         }
@@ -408,4 +424,31 @@ fn a_selected_face_starts_the_hole_only_where_it_is_a_parallel_plane() {
     });
     assert!(cylinder.hole.start.is_none());
     assert!(cylinder.unread.contains("the start face of a hole"));
+}
+
+/// Where the own faces of the hole pass through each point that no curve uses
+/// and through no other point, those points are its positions. A later feature
+/// does not change that. Another drilled set leaves the sketch as it is.
+#[test]
+fn the_free_points_that_the_hole_drills_are_its_positions() {
+    for (drilled, free) in [(TWO_OF_THREE, true), (&TWO_OF_THREE[..1], false)] {
+        let seen = seen(&Case {
+            drilled,
+            own: true,
+            later: Some("moICE_c"),
+            line: true,
+            ..Case::default()
+        });
+        assert_eq!(whole_sketch(&seen.hole.positions), !free);
+        assert_eq!(seen.witnessed, free);
+        assert_eq!(seen.unread.contains(UNSURE), !free);
+        let HolePositions::Points { points, centers } = &seen.hole.positions else {
+            panic!("points")
+        };
+        assert_eq!(centers.is_none(), free);
+        let Picks::Named(picks) = &points.picks else {
+            panic!("named points")
+        };
+        assert_eq!(picks.as_slice().len(), if free { 2 } else { 1 });
+    }
 }

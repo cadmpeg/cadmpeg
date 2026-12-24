@@ -1,6 +1,6 @@
 //! Face, edge, loop and vertex references.
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{before_named_string, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN};
 use crate::layout::identity_reference_header as header;
 
@@ -160,8 +160,8 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
         false
     };
     let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c") && r.eq(h + 20, &MARKER);
-    let [from, _] = r.hop_marks();
-    let result = ref_inner(r);
+    let [mut from, _] = r.hop_marks();
+    let result = ref_inner(r, &mut from);
     if edge && result.is_ok() {
         let entries = r.pu32(h + 8)?;
         r.note_edge_ref(h + 20, entries, from);
@@ -172,13 +172,20 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     result
 }
 
+/// The index of the entry of an edge reference that names the edge itself, after the two faces
+/// beside it and what lies at its two ends.
+const EDGE_IDENTITY_ENTRY: u32 = 4;
+
 /// Whether the body of a face, edge, loop or silhouette reference at `body` holds its marker.
 pub(crate) fn marker_at(r: &Reader<'_>, body: usize) -> bool {
     r.eq(body + 20, &MARKER)
 }
 
-fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
+/// The body of a reference, with `from` moved past the hops of a vertex that it holds before its
+/// own.
+fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
     let face = r.last_class().is_some_and(|c| &*c == "moFaceRef_c");
+    let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c");
     r.st.face = face;
     let h = r.p;
     let kind2 = r.eq(h, &[2, 0, 0, 0])
@@ -192,12 +199,25 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("count"));
     }
     if kind2 {
-        r.ptr(Some(&["moVertexRef_c"]))?;
+        // The hops after the counted ones of the vertex are the reference's own.
+        let [before, _] = r.hop_marks();
+        let vertex = r.ptr(Some(&["moVertexRef_c"]))?;
+        if let Ptr::Obj { value, .. } = &vertex {
+            let counted = value.as_int().and_then(|n| usize::try_from(n).ok());
+            *from += counted.unwrap_or(0);
+        } else {
+            // A pointer to an earlier vertex repeats its hops, which are not the reference's.
+            r.forget_hops(before);
+        }
     }
     let mut worded = false;
     let mut last_null = false;
-    for _ in 0..cnt {
+    for entry in 0..cnt {
+        let [before, _] = r.hop_marks();
         last_null = r.ptr(None)?.is_null();
+        if edge && entry == EDGE_IDENTITY_ENTRY {
+            r.note_edge_identity(h + 20, before);
+        }
         if r.eq(r.p, &HOP_WORD) && (hop_at(r, r.p + 4) || r.zeros(r.p + 4, 8)) {
             r.skip(HOP_WORD.len());
             worded = true;
