@@ -71,7 +71,10 @@ fn deviation(
 ) -> f64 {
     let curve = SolvedCurveGeometry::Nurbs(fit.curve.clone());
     let [start, end] = source.closed_traversal_range().unwrap().endpoints();
-    assert_eq!(curve.closed_traversal_range().unwrap().get(), [start, end]);
+    assert_eq!(
+        curve.closed_traversal_range().unwrap().endpoints(),
+        [start, end]
+    );
     let standard = EvaluationAdmission::Standard;
     (0..=count)
         .map(|step| {
