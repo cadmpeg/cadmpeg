@@ -44,6 +44,41 @@ pub fn orientation(a: Point2, b: Point2, p: Point2) -> Option<Ordering> {
     }
 }
 
+/// Whether the ray from `point` toward increasing `u` crosses the segment
+/// from `start` to `end`. The segment holds its lower end and not its upper
+/// end, so the ray through a corner of a ring crosses the ring once there where
+/// the ring passes the ray and an even number of times where it turns back. A
+/// point on the segment does not cross it.
+#[inline]
+pub fn ray_crosses(point: Point2, start: Point2, end: Point2) -> bool {
+    let side = match (start.v > point.v, end.v > point.v) {
+        (false, true) => Ordering::Greater,
+        (true, false) => Ordering::Less,
+        _ => return false,
+    };
+    orientation(start, end, point) == Some(side)
+}
+
+/// Whether the closed ring of `corners` encloses `point` by the even-odd rule.
+/// The side of a point on the ring itself is not defined.
+pub fn encloses(
+    corners: impl IntoIterator<Item = impl Into<Point2>>,
+    point: impl Into<Point2>,
+) -> bool {
+    let point = point.into();
+    let mut corners = corners.into_iter().map(Into::into);
+    let Some(first) = corners.next() else {
+        return false;
+    };
+    let mut start = first;
+    let mut inside = false;
+    for end in corners.chain(std::iter::once(first)) {
+        inside ^= ray_crosses(point, start, end);
+        start = end;
+    }
+    inside
+}
+
 /// Twice the signed area of a finite polygon. Exact products preserve small
 /// areas under translation and cancel intermediate products outside f64 range.
 pub fn polygon_area_twice(points: &[Point2]) -> Option<FiniteReal> {
@@ -563,9 +598,53 @@ pub fn circle_intersections(
 mod tests {
     use std::cmp::Ordering;
 
-    use super::{circle_intersections, line_circle_intersections, orientation, Point2};
+    use super::{
+        circle_intersections, encloses, line_circle_intersections, orientation, ray_crosses, Point2,
+    };
     use crate::scalar::FiniteReal;
     use crate::units::FinitePoint2;
+
+    #[test]
+    fn a_ring_encloses_by_the_even_odd_rule() {
+        let square = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
+        assert!(encloses(square, [1.0, 1.0]));
+        assert!(!encloses(square, [3.0, 1.0]));
+        assert!(!encloses(square, [1.0, -0.5]));
+        let reversed = square.into_iter().rev();
+        assert!(encloses(reversed, [1.0, 1.0]));
+        let bow = [[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 2.0]];
+        assert!(encloses(bow, [0.25, 1.0]));
+        assert!(!encloses(bow, [1.0, 0.25]));
+        assert!(!encloses([] as [[f64; 2]; 0], [0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_ray_through_a_corner_counts_it_once_or_as_a_pair() {
+        let diamond = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]];
+        assert!(encloses(diamond, [0.0, 0.0]));
+        assert!(!encloses(diamond, [-2.0, 0.0]));
+        assert!(!encloses(diamond, [-2.0, 1.0]));
+        assert!(!encloses(diamond, [-2.0, -1.0]));
+    }
+
+    /// The crossing of a flat side rounds onto the point, and the sign of the
+    /// orientation still tells the two sides apart.
+    #[test]
+    fn a_crossing_next_to_the_point_keeps_its_side() {
+        let (start, end) = (Point2::new(0.0, 0.0), Point2::new(1.0, 3.0));
+        let third = 1.0 / 3.0;
+        for (u, crosses) in [
+            (third.next_down(), true),
+            (third.next_up(), false),
+            (
+                third,
+                orientation(start, end, Point2::new(third, 1.0)) == Some(Ordering::Greater),
+            ),
+        ] {
+            assert_eq!(ray_crosses(Point2::new(u, 1.0), start, end), crosses);
+            assert_eq!(ray_crosses(Point2::new(u, 1.0), end, start), crosses);
+        }
+    }
 
     #[test]
     fn numerical_audit_projection_preserves_underflowed_product_ratio() {

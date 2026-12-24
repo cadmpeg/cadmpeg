@@ -18,6 +18,7 @@ use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEn
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::geometry::pcurve::PcurveNurbs;
+use crate::math::period::whole_periods;
 use crate::math::portable::Portable;
 use crate::math::Point2;
 use crate::scalar::PositiveLength;
@@ -1300,7 +1301,7 @@ impl Arrangement {
         let (low, high) = if matches!(curve, Curve::Arc { .. } | Curve::EllipticalArc { .. }) {
             let mid_domain = 0.5 * (first + last);
             let mid_interval = 0.5 * (low + high);
-            let shift = ((mid_domain - mid_interval) / TAU).round() * TAU;
+            let shift = whole_periods(mid_domain - mid_interval, TAU);
             (low + shift, high + shift)
         } else {
             (low, high)
@@ -1358,7 +1359,7 @@ impl Arrangement {
                 [before.interval[1], after.interval[0]]
             };
             let turns = if curve.closed() {
-                ((from - to) / TAU).round() * TAU
+                whole_periods(from - to, TAU)
             } else {
                 0.0
             };

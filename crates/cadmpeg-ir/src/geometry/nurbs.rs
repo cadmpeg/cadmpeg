@@ -7,6 +7,8 @@ pub mod bezier;
 pub mod bounds;
 /// Crossings, direction, and area of planar curves.
 pub mod crossings;
+#[doc(hidden)]
+pub mod sides;
 
 pub(super) mod admitted;
 
@@ -1736,6 +1738,16 @@ impl NurbsCurve {
     /// Number of poles.
     pub fn pole_count(&self) -> usize {
         self.inner.poles.count()
+    }
+
+    /// Each pole with its weight, one on a polynomial curve, in parameter
+    /// order.
+    pub fn weighted_poles(&self) -> impl Iterator<Item = (Point3, f64)> + '_ {
+        let poles = self.pole_rows();
+        (0..poles.count()).filter_map(|index| {
+            let weight = poles.weight_at(index).unwrap_or(1.0);
+            Some((poles.point_at(index)?.get(), weight))
+        })
     }
 
     /// Map pole positions in order after every result passes admission.
