@@ -10,8 +10,9 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_curve_parameter_domain};
-use cadmpeg_ir::geometry::{PlacedCurve, SolvedCurveGeometry};
+use cadmpeg_ir::eval::edge_range::{conic_angle, forward_range, model_curve_period, whole_range};
+use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::portable::Portable;
@@ -166,20 +167,6 @@ fn basis(geometry: &SolvedCurveGeometry) -> &SolvedCurveGeometry {
     }
 }
 
-/// The natural parameter domain of a curve and whether it is periodic.
-pub(crate) fn natural_domain(geometry: &SolvedCurveGeometry) -> Option<([f64; 2], bool)> {
-    match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some(([0.0, TAU], true))
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            nurbs_curve_parameter_domain(nurbs).map(|domain| (domain.endpoints(), nurbs.periodic()))
-        }
-        SolvedCurveGeometry::Transformed(placed) => natural_domain(PlacedCurve::basis(placed)),
-        _ => None,
-    }
-}
-
 /// The samples of `edge` to the `chord` and `angle` limits, under the
 /// edge's own work budget.
 pub(crate) fn samples<'t>(
@@ -265,17 +252,15 @@ impl Sampler<'_, '_> {
         if let Some(range) = edge.param_range() {
             return Ok(range.get());
         }
-        let geometry = self
-            .index
-            .curves(curve.as_str(), StandardIndex)
-            .and_then(|curve| curve.geometry.solved());
+        let carrier = self.index.curves(curve.as_str(), StandardIndex);
+        let geometry = carrier.and_then(|carrier| carrier.geometry.solved());
+        let whole = || {
+            carrier
+                .and_then(|carrier| whole_range(self.index, carrier))
+                .ok_or_else(|| Refusal::new(format!("the edge {} has no parameter range", edge.id)))
+        };
         let Some(ends) = &edge.ends else {
-            return geometry
-                .and_then(natural_domain)
-                .map(|(domain, _)| domain)
-                .ok_or_else(|| {
-                    Refusal::new(format!("the edge {} has no parameter range", edge.id))
-                });
+            return whole();
         };
         let start = self.vertex_point(&ends.start)?;
         let end = self.vertex_point(&ends.end)?;
@@ -285,26 +270,36 @@ impl Sampler<'_, '_> {
             let along = |point: Point3| dot(sub(point, origin), direction);
             return Ok([along(start), along(end)]);
         }
-        let (domain, periodic) = geometry
-            .and_then(natural_domain)
-            .ok_or_else(|| Refusal::new(format!("the edge {} has no parameter range", edge.id)))?;
-        let first = self
-            .nearest(curve, start, domain)?
-            .ok_or_else(|| Refusal::new(format!("the edge {} start is off its curve", edge.id)))?;
-        if ends.start == ends.end {
-            return Ok(if periodic {
-                [first, first + (domain[1] - domain[0])]
-            } else {
-                domain
-            });
+        let domain = whole()?;
+        let period = model_curve_period(self.index, curve);
+        let closed = ends.start == ends.end;
+        if closed && period.is_none() {
+            return Ok(domain);
         }
-        let mut last = self
-            .nearest(curve, end, domain)?
-            .ok_or_else(|| Refusal::new(format!("the edge {} end is off its curve", edge.id)))?;
-        if periodic && last <= first {
-            last += domain[1] - domain[0];
-        }
-        Ok([first, last])
+        // A construction has its own parameter, which the angle is not.
+        let conic = geometry.filter(|_| {
+            self.index
+                .procedural_curves_for_curve(curve.as_str(), StandardIndex)
+                .is_none()
+        });
+        let parameter = |point: Point3, place: &str| -> Result<f64, Refusal> {
+            let nearest = match conic.and_then(|conic| conic_angle(conic, point)) {
+                Some(angle) => Some(angle),
+                None => self.nearest(curve, point, domain)?,
+            };
+            nearest.ok_or_else(|| {
+                Refusal::new(format!("the edge {} {place} is off its curve", edge.id))
+            })
+        };
+        let first = parameter(start, "start")?;
+        let last = if closed {
+            first
+        } else {
+            parameter(end, "end")?
+        };
+        Ok(period
+            .and_then(|period| forward_range([first, last], period, 0.0))
+            .unwrap_or([first, last]))
     }
 
     /// The samples of `edge`, from the cache or sampled to the chord and
@@ -375,17 +370,11 @@ impl Sampler<'_, '_> {
         edge: &Edge,
         vertex: &cadmpeg_ir::ids::VertexId,
     ) -> Result<bool, Refusal> {
-        let degenerate = matches!(
-            self.index
-                .curves(curve.as_str(), StandardIndex)
-                .and_then(|curve| curve.geometry.solved())
-                .map(basis),
-            Some(SolvedCurveGeometry::Degenerate(_))
-        );
-        if !degenerate {
-            return Ok(false);
-        }
-        let Some(point) = self.curve_point(curve, 0.0)? else {
+        let Some(point) = self
+            .index
+            .curves(curve.as_str(), StandardIndex)
+            .and_then(|curve| curve.geometry.solved()?.single_point())
+        else {
             return Ok(false);
         };
         let at = self.vertex_point(vertex)?;

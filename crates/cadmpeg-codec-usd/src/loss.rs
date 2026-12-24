@@ -129,8 +129,14 @@ pub(crate) enum UsdLossCode {
     ExportVertexPrecision,
     /// A face with no writable NURBS surface did not mesh and was not written.
     ExportFaceNotWritten,
+    /// The mesh of a face reached a limit of the tessellator before it met the
+    /// writer's chord and angle limits.
+    ExportMeshCoarse,
     /// A curve with no NURBS form was not written.
     ExportCurveNotWritten,
+    /// A wire edge or a free curve was written over the whole of its NURBS
+    /// curve, past the range it runs over.
+    ExportCurveRangeNotWritten,
     /// Tessellation channels and texture assignments were not written.
     ExportChannelNotWritten,
     /// A display mesh was omitted.
@@ -172,6 +178,12 @@ pub(crate) enum UsdLossCode {
     /// An occurrence of an external definition that states no path has no
     /// reference.
     ExportReferenceNotWritten,
+    /// An edge with no stated range was written over one of several ranges its
+    /// vertices bound.
+    ExportEdgeRangeAssumed,
+    /// The tolerance of a vertex was raised to its distance from the end of
+    /// an edge's curve.
+    ExportVertexToleranceWidened,
 }
 }
 
@@ -365,8 +377,14 @@ impl UsdLossCode {
                 Warning,
                 T::GeometryNotTransferred,
             ),
+            Self::ExportMeshCoarse => ("export.mesh-coarse", Warning, T::GeometryNotTransferred),
             Self::ExportCurveNotWritten => (
                 "export.curve-not-written",
+                Warning,
+                T::GeometryNotTransferred,
+            ),
+            Self::ExportCurveRangeNotWritten => (
+                "export.curve-range-not-written",
                 Warning,
                 T::GeometryNotTransferred,
             ),
@@ -440,6 +458,14 @@ impl UsdLossCode {
                 Warning,
                 T::AssemblyComponentsExternal,
             ),
+            Self::ExportEdgeRangeAssumed => (
+                "export.edge-range-assumed",
+                Warning,
+                T::TopologyGaugeSubstituted,
+            ),
+            Self::ExportVertexToleranceWidened => {
+                ("export.vertex-tolerance-widened", Info, T::DecodeDiagnostic)
+            }
             Self::ExportDesignNotWritten => (
                 "export.design-not-written",
                 Warning,

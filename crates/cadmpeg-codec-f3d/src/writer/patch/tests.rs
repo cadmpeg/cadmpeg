@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 
 use crate::test_support::tokens_fixture::{t_dbl, t_end, t_ident, t_pos, t_vec};
-use crate::writer::patch::edits::encode_sketch_relation_state;
+use crate::writer::patch::edits::{encode_sketch_relation_state, NurbsCurveEdit};
 use crate::writer::patch::geometry::{patch_framed_geometry, GeometryEdits};
 use crate::writer::primitives::normalized_face_sense_to_native;
 use cadmpeg_asm::edit::AsmEditSet;
@@ -142,6 +143,54 @@ fn generated_straight_record_patches_by_token_boundaries() {
             origin == Point3::new(40.0, 50.0, 60.0)
                 && direction == Vector3::new(0.0, 1.0, 0.0)
         })
+    );
+}
+
+/// The record of the curve holds two poles, and the edit has three.
+#[test]
+fn a_refused_spline_edit_names_the_edited_curve() {
+    use cadmpeg_asm::test_support::carrier::{put_double, put_int, put_name};
+    let width = cadmpeg_asm::kernel_header::RefWidth::Eight;
+    let mut bytes = Vec::new();
+    put_name(&mut bytes, "intcurve");
+    t_ident(&mut bytes, "nubs");
+    for (tag, value) in [(0x04, 1), (0x15, 0), (0x04, 2)] {
+        put_int(&mut bytes, width, tag, value);
+    }
+    for knot in [0.0, 1.0] {
+        put_double(&mut bytes, knot);
+        put_int(&mut bytes, width, 0x04, 1);
+    }
+    for coordinate in [0.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+        put_double(&mut bytes, coordinate);
+    }
+    t_end(&mut bytes);
+    let poles = [0.0, 1.0, 2.0].map(|x| Point3::new(x, 0.0, 0.0)).to_vec();
+    let curve = NurbsCurve::from_lanes(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], poles, None, false)
+        .expect("degree, knots and control points agree");
+    let nurbs_curves = BTreeMap::from([(
+        "f3d:brep:entity#0".to_string(),
+        NurbsCurveEdit {
+            curve,
+            periodic: None,
+        },
+    )]);
+    let records = framed(&bytes);
+    let error = patch_framed_geometry(
+        &mut bytes,
+        &records,
+        &GeometryEdits {
+            nurbs_curves: &nurbs_curves,
+            ..NO_EDITS
+        },
+    )
+    .expect_err("the record has no room for a third pole");
+    assert!(
+        error.to_string().contains(
+            "edited F3D carrier f3d:brep:entity#0: \
+             edit changes the control-point count of spline record 0"
+        ),
+        "{error}"
     );
 }
 

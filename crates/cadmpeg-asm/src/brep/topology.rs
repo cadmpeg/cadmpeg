@@ -179,7 +179,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                     {
                         count_kind(
                             &mut out.stats.other_record_kinds,
-                            "procedural-surface-fields-unprojected",
+                            super::stats::SURFACE_FIELDS_UNPROJECTED,
                         );
                     }
                     procedural_surface_defs.insert(surf_ref, procedural);
@@ -213,7 +213,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                 {
                     count_kind(
                         &mut out.stats.other_record_kinds,
-                        "procedural-surface-fields-unprojected",
+                        super::stats::SURFACE_FIELDS_UNPROJECTED,
                     );
                 }
                 procedural_surface_defs.insert(surf_ref, procedural);
@@ -263,7 +263,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                         );
                         count_kind(
                             &mut out.stats.other_record_kinds,
-                            "cached-procedural-surface-untyped",
+                            super::stats::CACHED_SURFACE_UNTYPED,
                         );
                     }
                     surface_geo.insert(

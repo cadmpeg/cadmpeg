@@ -599,7 +599,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "4 FIN pcurve(s) whose ends miss the vertices of their curved edge are not attached to their coedges",
+        "message": "4 FIN pcurve(s) evaluate to ends that miss the vertices of their curved edge; the pcurve uses are not attached",
         "severity": "warning"
       },
       {

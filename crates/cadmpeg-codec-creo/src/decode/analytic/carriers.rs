@@ -12,6 +12,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
 use crate::container::ContainerScan;
@@ -376,16 +378,6 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     Ok(transferred)
 }
 
-fn rotate_about_axis(vector: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
-    let cosine = angle.cos();
-    let sine = angle.sin();
-    let cross = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(vector)));
-    let axial = dot(axis, vector);
-    std::array::from_fn(|index| {
-        vector[index] * cosine + cross[index] * sine + axis[index] * axial * (1.0 - cosine)
-    })
-}
-
 #[derive(Clone, Copy)]
 struct TopologyBoundCylinderFrame {
     origin: [f64; 3],
@@ -517,8 +509,8 @@ fn topology_bound_cylinder_frame(
             let radial_vector: [f64; 3] =
                 std::array::from_fn(|index| offset[index] - axial * axis[index]);
             let radial = normalize(radial_vector)?;
-            let reference = rotate_about_axis(radial, axis, -first[0]);
-            let reference = normalize(reference)?;
+            let turn = Turn::new(UnitVector3::normalized(Vector3::from(axis))?, -first[0]);
+            let reference = normalize(turn.vector(Vector3::from(radial)).into())?;
             let origin: [f64; 3] =
                 std::array::from_fn(|index| center0[index] + axis[index] * (axial - first[1]));
             let candidate = TopologyBoundCylinderFrame {

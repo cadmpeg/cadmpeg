@@ -19,9 +19,8 @@ use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveReal;
-use std::collections::HashMap;
 
-type Types<'a> = HashMap<u64, (&'a str, u32)>;
+type Types<'a> = crate::design::decode::meta::StreamTypes<'a>;
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const OFFSET_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
 

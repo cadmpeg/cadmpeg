@@ -239,7 +239,10 @@ pub(crate) fn bind_source_outputs(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let history_workers = if active_len < workers { workers } else { 1 };
-        let mut state_outputs = HashMap::<(usize, i64), Option<Vec<i64>>>::new();
+        let mut state_outputs = FastMap::<(usize, i64), Option<Vec<i64>>>::with_capacity_and_hasher(
+            output_states.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
         for (state_id, outputs) in output_bodies(&mut history, output_states, history_workers) {
             state_outputs
                 .entry((*history_index, state_id))
@@ -250,7 +253,7 @@ pub(crate) fn bind_source_outputs(
     })
     .into_iter()
     .flatten()
-    .collect::<HashMap<_, _>>();
+    .collect::<FastMap<_, _>>();
     let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
     let mut losses = Vec::new();
     let mut bodies = HashMap::new();
@@ -385,7 +388,7 @@ fn producer_outputs(
     producer: &Producer<'_>,
     placement: FeaturePlacement<'_>,
     (held, chain): (bool, Option<(usize, Vec<i64>)>),
-    state_outputs: &HashMap<(usize, i64), Option<Vec<i64>>>,
+    state_outputs: &FastMap<(usize, i64), Option<Vec<i64>>>,
     (histories, active): (&[AsmHistory], &super::stored_bodies::ActiveBodies<'_>),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<ProducerOutputs>, cadmpeg_core::CodecError> {

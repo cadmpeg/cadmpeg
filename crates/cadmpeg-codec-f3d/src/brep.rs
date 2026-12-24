@@ -187,20 +187,11 @@ fn model_graph(
     Ok(brep)
 }
 
-/// Decode a framed active slice into the IR B-rep graph.
+/// Decode a framed active slice into the IR B-rep graph, with `workers` threads
+/// for its NURBS carriers.
 ///
 /// `stream` names the source ZIP entry for provenance. Ids are minted as
 /// `<format>:brep:entity#<record-index>`, unique across the `RecordTable`.
-pub(crate) fn decode(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
-    bytes: &[u8],
-    stream: &str,
-    format: IdFormat,
-) -> Result<Brep, cadmpeg_core::CodecError> {
-    decode_with_workers(ctx, records, bytes, stream, format, 1)
-}
-
 pub(crate) fn decode_with_workers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
