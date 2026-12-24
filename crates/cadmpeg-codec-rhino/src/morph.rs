@@ -37,7 +37,7 @@ pub(crate) enum Control {
     },
     Cage {
         start_transform: Xform,
-        end: Cage,
+        end: Box<Cage>,
     },
 }
 
@@ -304,7 +304,7 @@ pub(crate) fn decode(
         return Ok(Morph {
             control: Control::Cage {
                 start_transform,
-                end,
+                end: Box::new(end),
             },
             captive_ids,
             localizers: Vec::new(),
@@ -337,9 +337,13 @@ pub(crate) fn decode(
                 "morph start control",
                 |reader| scaled_transform(reader, scale),
             )?,
-            end: control_child(data, &mut outer, archive, "morph end control", |reader| {
-                cage_at(expand, reader, scale, archive)
-            })?,
+            end: Box::new(control_child(
+                data,
+                &mut outer,
+                archive,
+                "morph end control",
+                |reader| cage_at(expand, reader, scale, archive),
+            )?),
         },
         _ => {
             return Err(GeometryError::malformed(

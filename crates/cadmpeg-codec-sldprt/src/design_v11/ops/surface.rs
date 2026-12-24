@@ -44,6 +44,7 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
             side: None,
         }),
+        join: None,
         boolean: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

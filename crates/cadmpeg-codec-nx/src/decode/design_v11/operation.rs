@@ -152,6 +152,7 @@ pub(super) fn state(
         } => Stated::partly_read(FeatureOperation::Thicken(Box::new(Thicken {
             faces: faces_selection(faces),
             thickness: thickness.map(|value| wall(value, *side)),
+            join: None,
             boolean: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
