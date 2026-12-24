@@ -366,7 +366,7 @@ fn project_hole<'a>(
         &datums,
         hops,
         objects,
-        ir.tolerances.angular.get(),
+        ir.tolerances,
     );
     let scope = super::super::typed::Scope {
         ctx: &ctx,

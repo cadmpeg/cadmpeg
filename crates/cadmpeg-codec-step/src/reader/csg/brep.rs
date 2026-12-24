@@ -24,7 +24,8 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::frame::{rotate_about, turn, unit, Frame};
 use super::profile::{Profile, Segment, PROFILE_RELATIVE_RESOLUTION};
@@ -391,9 +392,9 @@ fn sense_of(forward: bool) -> Sense {
 }
 
 fn plane(origin: Point3, normal: Vector3) -> Result<SolvedSurfaceGeometry, String> {
-    let normal = unit(normal).ok_or("a plane has a zero normal")?;
-    let reference = super::frame::perpendicular(normal).ok_or("a plane has no reference axis")?;
-    PlaneSurface::try_new(origin, normal, reference)
+    let normal = UnitVector3::normalized(normal).ok_or("a plane has a zero normal")?;
+    let reference = ReferenceRule::STEP_CSG.direction(normal);
+    PlaneSurface::try_new(origin, *normal.as_raw(), *reference.as_raw())
         .map(SolvedSurfaceGeometry::Plane)
         .map_err(str::to_owned)
 }

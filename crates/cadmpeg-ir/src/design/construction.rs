@@ -737,8 +737,22 @@ impl FrameValue {
         normal: FiniteVector3,
         u_axis: FiniteVector3,
     ) -> Option<Self> {
-        let z_axis = UnitVector3::normalized_nonzero(normal)?;
-        let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
+        Self::from_axes(
+            origin,
+            UnitVector3::normalized_nonzero(normal)?,
+            UnitVector3::normalized_nonzero(u_axis)?,
+        )
+    }
+
+    /// The right-handed frame of a z axis and an x axis perpendicular to it,
+    /// or `None` where the two are parallel. The y axis is computed; the
+    /// given axes keep their components.
+    #[must_use]
+    pub fn from_axes(
+        origin: FinitePoint3,
+        z_axis: UnitVector3,
+        x_axis: UnitVector3,
+    ) -> Option<Self> {
         let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
         Some(Self {
             origin,

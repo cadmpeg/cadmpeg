@@ -62,7 +62,7 @@ pub(super) fn hem_gap_length_form<'a>(
     if cylinders.next().is_some() {
         return None;
     }
-    if !same_axis_line((first.origin, first.axis), (second.origin, second.axis)) {
+    if !same_axis_line(first.axis_line()?, second.axis_line()?) {
         return None;
     }
     let [inner, outer] = if first.radius <= second.radius {
