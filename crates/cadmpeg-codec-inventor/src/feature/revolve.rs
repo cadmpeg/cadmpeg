@@ -265,7 +265,7 @@ pub(crate) fn operands<'a>(
         _ => None,
     };
     let op = property(0)
-        .and_then(|operation| operation.part_operation())
+        .and_then(PmDcFeatureProperty::part_operation)
         .and_then(BodyBoolean::from_code)
         .ok_or(NativeReason::Operation)?;
     if enumeration(9, PmDcFeatureEnumFamily::Auxiliary, 4).ok_or(NativeReason::Slot(9))? != 0 {

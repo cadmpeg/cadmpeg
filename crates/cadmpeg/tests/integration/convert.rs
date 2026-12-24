@@ -430,17 +430,27 @@ fn an_edge_on_the_offset_of_a_spline_keeps_its_body_in_every_format() {
 #73=CARTESIAN_POINT('',(5.,3.,0.));
 #74=CARTESIAN_POINT('',(7.,2.,0.));
 #75=CARTESIAN_POINT('',(10.,2.,0.));
-#76=TRIMMED_CURVE('',#16,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.)),.T.,.PARAMETER.);";
+";
+    let trim =
+        "#57=TRIMMED_CURVE('',#16,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.)),.T.,.PARAMETER.);
+";
+    let sheet = sheet
+        .replace("#16=LINE('',#3,#13);\n", offset)
+        .replace("#56=PCURVE('',#28,#55);\n", "");
+    let edge_curve = "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);\n";
     let dir = tempdir().unwrap();
     let count =
         |ir: &serde_json::Value, arena: &str| ir["geometry"][arena].as_array().unwrap().len();
-    for (name, curve) in [("offset", "#16"), ("trimmed", "#76")] {
+    for (name, source) in [
+        (
+            "offset",
+            sheet
+                .replace(edge_curve, "")
+                .replace("#6,#7,#57,", "#6,#7,#16,"),
+        ),
+        ("trimmed", sheet.replace(edge_curve, trim)),
+    ] {
         let input = dir.path().join(format!("{name}.step"));
-        let source = sheet
-            .replace("#16=LINE('',#3,#13);", offset)
-            .replace("'',#6,#7,#57,.T.", &format!("'',#6,#7,{curve},.T."))
-            .replace("#56=PCURVE('',#28,#55);\n", "")
-            .replace("#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);\n", "");
         fs::write(&input, source).unwrap();
         for extension in ["x_b", "sldprt", "f3d", "usda"] {
             let output = dir.path().join(format!("{name}.{extension}"));

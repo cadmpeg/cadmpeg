@@ -190,7 +190,7 @@ fn admit<'a>(
         return Err(NativeReason::Controls);
     }
     let code = property(slots[1])
-        .and_then(|operation| operation.part_operation())
+        .and_then(PmDcFeatureProperty::part_operation)
         .ok_or(NativeReason::Slot(1))?;
     let op = match (form, BodyBoolean::from_code(code)) {
         (Form::Solid, Some(op @ (BodyBoolean::NewBody | BodyBoolean::Join))) => op,

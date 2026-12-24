@@ -312,15 +312,13 @@ pub(super) fn region(
     else {
         return Ok(None);
     };
-    let allowed = RingAssumptions {
-        coincident: matches!(coincident, Coincident::Assumed),
-        ..RingAssumptions::PIECES
-    };
-    if !selected.assumptions.within(allowed) {
+    let coincident = matches!(coincident, Coincident::Assumed);
+    let allowed = RingAssumptions::PIECE_PARTITION | RingAssumptions::COINCIDENT.when(coincident);
+    if !allowed.holds(selected.assumptions) {
         return Ok(None);
     }
     let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
-    if region.is_some() && selected.assumptions.coincident {
+    if region.is_some() && selected.assumptions.holds(RingAssumptions::COINCIDENT) {
         work.note_coincident_direction_assumed();
     }
     Ok(region)

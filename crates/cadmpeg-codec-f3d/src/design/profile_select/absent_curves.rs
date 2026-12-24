@@ -608,7 +608,7 @@ fn enclosed(
     let Some(selected) = selected? else {
         return Ok(None);
     };
-    if assumed || selected.assumptions != RingAssumptions::default() {
+    if assumed || selected.assumptions != RingAssumptions::NONE {
         return Ok(None);
     }
     Ok(sole_region(
