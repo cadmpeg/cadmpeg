@@ -906,6 +906,7 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
 #[test]
 fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::topology::Sense;
     use cadmpeg_parasolid::test_support::pcurve::{coedge_ends, edge_line_pcurves_cube};
 
@@ -927,7 +928,7 @@ fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
                 .expect("the read-back pcurve");
             let [first, last] = use_
                 .parameter_range
-                .map_or([0.0, 1.0], |range| range.endpoints());
+                .map_or([0.0, 1.0], DirectedParameterRange::endpoints);
             let [start, end] = coedge_ends(decoded.ir(), index).expect("the coedge ends");
             let expected = match coedge.sense {
                 Sense::Forward => [start, end],
