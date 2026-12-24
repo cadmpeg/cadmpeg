@@ -79,6 +79,11 @@ fn rod() -> HistoricalFaceSurface {
     HistoricalFaceSurface::Cylinder(CylinderSurface::try_new(CENTER, Z, X, 8.0).unwrap())
 }
 
+/// A whole ring around `axis`.
+fn ring(axis: Vector3, reference: Vector3) -> HistoricalFaceSurface {
+    HistoricalFaceSurface::Torus(TorusSurface::try_new(CENTER, axis, reference, 10.0, 2.0).unwrap())
+}
+
 fn sample(face: i64, surface: HistoricalFaceSurface) -> AsmHistoricalFaceSample {
     AsmHistoricalFaceSample {
         face,
@@ -146,6 +151,28 @@ fn a_piece_must_fix_the_plane_and_have_a_read_outline() {
     assert!(!is_planar_cut(&before, &cut, Z));
 }
 
+#[test]
+fn a_ring_is_cut_by_the_plane_of_its_outline_along_its_axis_alone() {
+    let before = state(1, &[SPHERE]);
+    let along = capped(&ring(Z, X), 2, [Some(0.0); 2]);
+    let across = capped(&ring(X, Z), 2, [Some(0.0); 2]);
+    assert!(is_planar_cut(&before, &along, Z));
+    assert!(!is_planar_cut(&before, &across, Z));
+}
+
+#[test]
+fn an_inclined_flat_face_neither_fixes_nor_blocks_the_plane() {
+    let before = state(1, &[SPHERE]);
+    let normal = (X + Z).unit().unwrap();
+    let reference = (X - Z).unit().unwrap();
+    let flat =
+        HistoricalFaceSurface::Plane(PlaneSurface::try_new(CENTER, normal, reference).unwrap());
+    let mut cut = capped(&flat, 2, [Some(0.0); 2]);
+    assert!(!is_planar_cut(&before, &cut, Z));
+    cut.face_samples = vec![sample(16, ball()), sample(20, flat)].into();
+    assert!(is_planar_cut(&before, &cut, Z));
+}
+
 /// `surface` has an outline along `direction` in the plane through `through`
 /// with a normal along `along`.
 fn assert_outline(
@@ -171,7 +198,8 @@ fn an_outline_lies_where_the_normal_is_perpendicular_to_the_direction() {
     let slanted = X + Z;
     let base = HistoricalFaceSurface::Plane(PlaneSurface::try_new(CENTER, Z, X).unwrap());
     assert_eq!(outline(&base, X), Outline::Everywhere);
-    assert_eq!(outline(&base, Z), Outline::Unread);
+    assert_eq!(outline(&base, Z), Outline::Nowhere);
+    assert_eq!(outline(&base, slanted.unit().unwrap()), Outline::Nowhere);
 
     assert_outline(&ball(), slanted, CENTER, slanted);
 
@@ -198,9 +226,8 @@ fn an_outline_lies_where_the_normal_is_perpendicular_to_the_direction() {
     );
     assert_eq!(outline(&cone(0.5), X), Outline::Unread);
 
-    let ring =
-        HistoricalFaceSurface::Torus(TorusSurface::try_new(CENTER, Z, X, 10.0, 2.0).unwrap());
+    let ring = ring(Z, X);
     assert_outline(&ring, Z, CENTER, Z);
-    assert_outline(&ring, X, CENTER, X);
+    assert_eq!(outline(&ring, X), Outline::Unread);
     assert_eq!(outline(&ring, slanted.unit().unwrap()), Outline::Unread);
 }
