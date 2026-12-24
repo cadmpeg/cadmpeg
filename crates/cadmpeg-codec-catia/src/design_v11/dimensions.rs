@@ -28,7 +28,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::definitions::support_element;
 use super::names::{Names, Stated};
-use super::operands::{listed_reads, sketch_curves, Open, Reader};
+use super::operands::{listed_reads, sketch_curves, BodyIdentities, Open, Reader};
 use super::placements::{Placements, Sketched};
 use super::tree::{Item, SetKind, Tree};
 use super::{classes, Records};
@@ -149,6 +149,7 @@ pub(super) fn read<'n>(
         graph_offset: tree.graph_offset,
         scope,
         sketches: &sketches,
+        identities: body_identities(tree),
         curves: sketch_curves(&sketches),
         reads: listed_reads(entities.len()),
         read_refused: std::cell::Cell::new(false),
@@ -275,6 +276,33 @@ impl<'s, 'a> OwningFeatures<'s, 'a> {
             owner(id).map_or(ControlFlow::Break(None), ControlFlow::Continue)
         })
     }
+}
+
+/// The persistent identities that the `_FtrList` of each body of `tree` states.
+fn body_identities(tree: &Tree<'_>) -> BodyIdentities {
+    let mut identities = BodyIdentities::default();
+    let mut open = tree.sets.iter().collect::<Vec<_>>();
+    while let Some(set) = open.pop() {
+        for item in &set.members {
+            if let Item::Set(nested) = item {
+                open.push(nested);
+            }
+        }
+        if set.kind != SetKind::Body {
+            continue;
+        }
+        let features = set.members.iter().filter_map(|item| match item {
+            Item::Feature { entity_id, .. } => Some(*entity_id),
+            Item::Unread { .. } | Item::Set(_) => None,
+        });
+        let members = set.container.members().unwrap_or_default().iter();
+        identities.add(
+            set.container.entity_id,
+            features,
+            members.map(|member| (member.entity_id, member.persistent_id)),
+        );
+    }
+    identities
 }
 
 /// The sketches that `listed` holds, by their entity.
