@@ -2,28 +2,16 @@
 
 use super::super::resolved_marker_locus;
 use super::super::single_marker_line_entity;
-use super::super::unique_profile_axis_distance_locus;
-use super::super::unique_profile_axis_distance_pair;
-use super::super::unique_profile_distance_loci_pair;
-use super::super::unique_profile_line_angle_entity;
-use super::super::unique_profile_line_angle_pair;
-use super::super::unique_profile_line_distance_entity;
-use super::super::unique_profile_line_distance_pair;
-use super::super::unique_profile_line_point_locus;
-use super::super::unique_profile_point_line_entity;
-use super::super::unique_profile_point_line_pair;
-use super::super::unique_repaired_profile_line_angle_pair;
-use super::super::unique_repaired_profile_line_distance_pair;
-use super::super::unique_repaired_profile_point_line_pair;
-use super::dimension_parameter;
+use super::{dimension_parameter, marked_definition, static_relation, unmarked_definition};
 use crate::design_read::parameters::{Parameter, ParameterValue};
-use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-use crate::records::{SketchInputKind, SketchInputLink, SketchRelationKind};
+use crate::records::{
+    FeatureInputRelationFamily, SketchInputKind, SketchInputLink, SketchRelationKind,
+};
 use crate::resolved_features::transforms::tests::marker;
 use crate::resolved_features::transforms::ProfileAxis;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
-use crate::resolved_features::typed_relations::binary_relation_matches_evaluated_geometry;
 use crate::resolved_features::typed_relations::marker_relation_contradicts_geometry;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
 use crate::resolved_features::typed_relations::unique_axis_aligned_linked_loci;
@@ -31,6 +19,7 @@ use crate::test_support::design::{line_entity, point_entity};
 use crate::test_support::sketch_records::marker_links;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::HashMap;
@@ -92,6 +81,21 @@ fn binary_relations_require_matching_evaluated_geometry() {
     let coradial_circle = circle("synthetic:test:id#coradial-circle", 0.0, 2.0, 2.0);
     let unrelated_circle = circle("synthetic:test:id#unrelated-circle", 8.0, 8.0, 3.0);
 
+    let contradicted = |kind, first: &SketchEntity, second: &SketchEntity| {
+        let entities = [first.clone(), second.clone()];
+        let [first, second] = [first.id().clone(), second.id().clone()];
+        let definition = match kind {
+            Parallel => SketchConstraintDefinitionInput::Parallel { first, second },
+            Perpendicular => SketchConstraintDefinitionInput::Perpendicular { first, second },
+            Collinear => SketchConstraintDefinitionInput::Collinear { first, second },
+            Equal => SketchConstraintDefinitionInput::Equal { first, second },
+            Concentric => SketchConstraintDefinitionInput::Concentric { first, second },
+            Tangent => SketchConstraintDefinitionInput::Tangent { first, second },
+            Coradial => SketchConstraintDefinitionInput::Coradial { first, second },
+            other => panic!("{other:?} is not a relation of two entities"),
+        };
+        marker_relation_contradicts_geometry(&definition, &entities)
+    };
     for (kind, first, second) in [
         (Parallel, &horizontal, &parallel),
         (Perpendicular, &horizontal, &perpendicular),
@@ -102,9 +106,7 @@ fn binary_relations_require_matching_evaluated_geometry() {
         (Tangent, &horizontal, &first_circle),
         (Tangent, &first_circle, &equal_circle),
     ] {
-        assert!(binary_relation_matches_evaluated_geometry(
-            kind, first, second
-        ));
+        assert!(!contradicted(kind, first, second), "{kind:?}");
     }
     for kind in [
         Parallel,
@@ -115,11 +117,10 @@ fn binary_relations_require_matching_evaluated_geometry() {
         Tangent,
         Coradial,
     ] {
-        assert!(!binary_relation_matches_evaluated_geometry(
-            kind,
-            &horizontal,
-            &unrelated_circle,
-        ));
+        assert!(
+            contradicted(kind, &horizontal, &unrelated_circle),
+            "{kind:?}"
+        );
     }
 }
 
@@ -419,11 +420,9 @@ fn locus_relations_require_matching_evaluated_geometry() {
         SketchConstraintDefinitionInput::CoincidentLoci { .. }
     ));
     assert!(marker_relation_contradicts_geometry(
-        &coincident,
         &definition,
         &[first.clone(), second.clone(), line.clone(), arc.clone()],
-    )
-    .unwrap());
+    ));
     first.clone_from(&entity(
         "synthetic:test:id#first",
         SketchGeometry::try_from(SketchGeometryDefinition::Point {
@@ -492,45 +491,67 @@ fn locus_relations_require_matching_evaluated_geometry() {
     ));
 }
 
+fn five_millimetres() -> Parameter {
+    Parameter {
+        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
+        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
+        ..dimension_parameter("5mm", ParameterValue::Length(Length::new(5.0).unwrap()))
+    }
+}
+
+/// `entity` as operand `index` of the relation states it.
+fn operand_point(entity: &SketchEntity, index: usize) -> SketchEntity {
+    let geometry_ref = format!("relation:operand:{index}");
+    entity.clone().with_geometry_ref(Some(geometry_ref))
+}
+
+/// `entity` as the solver line `index` of the feature.
+fn solver_line(entity: &SketchEntity, index: u16) -> SketchEntity {
+    let geometry_ref = format!("feature:solver-line:{index}");
+    entity.clone().with_geometry_ref(Some(geometry_ref))
+}
+
 #[test]
 fn distance_pair_fallback_requires_one_pair_in_the_complete_sketch() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, u: f64, v: f64| point_entity(id, &sketch, Point2::new(u, v));
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ..dimension_parameter("5mm", ParameterValue::Length(Length::new(5.0).unwrap()))
-    };
+    let parameter = five_millimetres();
+    let relation = static_relation(FeatureInputRelationFamily::PointPointDistance, [0, 1]);
+    let distance =
+        |entities: &[SketchEntity]| unmarked_definition(&relation, &parameter, &sketch, entities);
     let first = point("synthetic:test:id#first", 0.0, 0.0);
     let coincident_first = point("synthetic:test:id#z-coincident-first", 0.0, 0.0);
     let second = point("synthetic:test:id#second", 3.0, 4.0);
     let unrelated = point("synthetic:test:id#unrelated", 20.0, 20.0);
+    let expected = Some(SketchConstraintDefinitionInput::DistanceLoci {
+        first: SketchLocus::Entity(first.id().clone()),
+        second: SketchLocus::Entity(second.id().clone()),
+        parameter: parameter.id.clone(),
+    });
     assert_eq!(
-        unique_profile_distance_loci_pair(
-            &sketch,
-            &parameter,
-            &[
-                first.clone(),
-                coincident_first,
-                second.clone(),
-                unrelated.clone(),
-            ],
-        ),
-        Some((
-            SketchLocus::Entity(first.id().clone()),
-            SketchLocus::Entity(second.id().clone()),
-        ))
+        distance(&[
+            first.clone(),
+            coincident_first,
+            second.clone(),
+            unrelated.clone(),
+        ]),
+        expected
+    );
+    assert_eq!(
+        distance(&[operand_point(&first, 0), second.clone()]),
+        expected
+    );
+    assert_eq!(
+        distance(&[
+            operand_point(&first, 0),
+            second.clone(),
+            point("synthetic:test:id#opposite", -3.0, -4.0),
+        ]),
+        None
     );
 
     let ambiguous = point("synthetic:test:id#ambiguous", 23.0, 24.0);
-    assert_eq!(
-        unique_profile_distance_loci_pair(
-            &sketch,
-            &parameter,
-            &[first, second, unrelated, ambiguous],
-        ),
-        None
-    );
+    assert_eq!(distance(&[first, second, unrelated, ambiguous]), None);
 }
 
 #[test]
@@ -540,39 +561,29 @@ fn axis_distance_fallback_requires_one_pair_in_the_complete_sketch() {
     let first = point("synthetic:test:id#first", 0.0, 0.0);
     let second = point("synthetic:test:id#second", 5.0, 20.0);
     let unrelated = point("synthetic:test:id#unrelated", 100.0, 100.0);
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ..dimension_parameter("5mm", ParameterValue::Length(Length::new(5.0).unwrap()))
-    };
-    let first_locus = SketchLocus::Entity(first.id().clone());
-    let second_locus = SketchLocus::Entity(second.id().clone());
-    let entities = [first.clone(), second.clone(), unrelated.clone()];
+    let parameter = five_millimetres();
+    let relation = static_relation(
+        FeatureInputRelationFamily::PointPointHorizontalDistance,
+        [0, 1],
+    );
+    let distance =
+        |entities: &[SketchEntity]| unmarked_definition(&relation, &parameter, &sketch, entities);
+    let expected = Some(SketchConstraintDefinitionInput::HorizontalDistance {
+        first: SketchLocus::Entity(first.id().clone()),
+        second: SketchLocus::Entity(second.id().clone()),
+        parameter: parameter.id.clone(),
+    });
     assert_eq!(
-        unique_profile_axis_distance_locus(
-            &sketch,
-            &first_locus,
-            &parameter,
-            &entities,
-            ProfileAxis::U,
-        ),
-        Some(second_locus.clone())
+        distance(&[operand_point(&first, 0), second.clone(), unrelated.clone(),]),
+        expected
     );
     assert_eq!(
-        unique_profile_axis_distance_pair(&sketch, &parameter, &entities, ProfileAxis::U),
-        Some((first_locus, second_locus))
+        distance(&[first.clone(), second.clone(), unrelated.clone()]),
+        expected
     );
 
     let ambiguous = point("synthetic:test:id#ambiguous", 10.0, 30.0);
-    assert_eq!(
-        unique_profile_axis_distance_pair(
-            &sketch,
-            &parameter,
-            &[first, second, unrelated, ambiguous],
-            ProfileAxis::U,
-        ),
-        None
-    );
+    assert_eq!(distance(&[first, second, unrelated, ambiguous]), None);
 }
 
 #[test]
@@ -594,82 +605,21 @@ fn line_distance_fallback_requires_one_parallel_pair_in_the_complete_sketch() {
         Point2::new(20.0, 20.0),
         Point2::new(21.0, 21.0),
     );
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ..dimension_parameter("5mm", ParameterValue::Length(Length::new(5.0).unwrap()))
-    };
-    let entities = [first.clone(), second.clone(), unrelated.clone()];
+    let parameter = five_millimetres();
+    let relation = static_relation(FeatureInputRelationFamily::LineLineDistance, [0, 1]);
+    let distance =
+        |entities: &[SketchEntity]| unmarked_definition(&relation, &parameter, &sketch, entities);
+    let expected = Some(SketchConstraintDefinitionInput::Distance {
+        entities: vec![first.id().clone(), second.id().clone()],
+        parameter: parameter.id.clone(),
+    });
     assert_eq!(
-        unique_profile_line_distance_entity(&sketch, first.id(), &parameter, &entities),
-        Some(second.id().clone())
-    );
-    assert_eq!(
-        unique_profile_line_distance_pair(&sketch, &parameter, &entities),
-        Some((first.id().clone(), second.id().clone()))
-    );
-
-    let wrong = line(
-        "synthetic:test:id#wrong",
-        Point2::new(0.0, 2.0),
-        Point2::new(10.0, 2.0),
+        distance(&[solver_line(&first, 0), second.clone(), unrelated.clone()]),
+        expected
     );
     assert_eq!(
-        unique_repaired_profile_line_distance_pair(
-            &sketch,
-            first.id(),
-            wrong.id(),
-            &parameter,
-            &[
-                first.clone(),
-                wrong.clone(),
-                second.clone(),
-                unrelated.clone(),
-            ],
-        ),
-        Some((first.id().clone(), second.id().clone()))
-    );
-
-    let other_solved = line(
-        "synthetic:test:id#other-solved",
-        Point2::new(0.0, -5.0),
-        Point2::new(10.0, -5.0),
-    );
-    assert_eq!(
-        unique_repaired_profile_line_distance_pair(
-            &sketch,
-            first.id(),
-            wrong.id(),
-            &parameter,
-            &[first.clone(), wrong.clone(), second.clone(), other_solved,],
-        ),
-        None
-    );
-
-    let unrelated_first = line(
-        "synthetic:test:id#unrelated-first",
-        Point2::new(20.0, 20.0),
-        Point2::new(30.0, 20.0),
-    );
-    let unrelated_second = line(
-        "synthetic:test:id#unrelated-second",
-        Point2::new(20.0, 25.0),
-        Point2::new(30.0, 25.0),
-    );
-    assert_eq!(
-        unique_repaired_profile_line_distance_pair(
-            &sketch,
-            first.id(),
-            wrong.id(),
-            &parameter,
-            &[
-                first.clone(),
-                wrong.clone(),
-                unrelated_first,
-                unrelated_second,
-            ],
-        ),
-        None
+        distance(&[first.clone(), second.clone(), unrelated.clone()]),
+        expected
     );
 
     let ambiguous = line(
@@ -677,14 +627,7 @@ fn line_distance_fallback_requires_one_parallel_pair_in_the_complete_sketch() {
         Point2::new(0.0, 10.0),
         Point2::new(10.0, 10.0),
     );
-    assert_eq!(
-        unique_profile_line_distance_pair(
-            &sketch,
-            &parameter,
-            &[first, second, unrelated, ambiguous],
-        ),
-        None
-    );
+    assert_eq!(distance(&[first, second, unrelated, ambiguous]), None);
 }
 
 #[test]
@@ -714,35 +657,28 @@ fn line_angle_fallback_requires_one_pair_in_the_complete_sketch() {
             ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_2).unwrap()),
         )
     };
+    let relation = static_relation(FeatureInputRelationFamily::Angle, [0, 1]);
     let entities = [horizontal.clone(), vertical.clone(), diagonal.clone()];
+    let expected = Some(SketchConstraintDefinitionInput::Angle {
+        first: horizontal.id().clone(),
+        second: vertical.id().clone(),
+        parameter: parameter.id.clone(),
+    });
+    let mut known = marker("known-line", None);
+    known.reclassify(SketchInputKind::LineOrCircle);
+    let mut half_known = relation.clone();
+    half_known.operands[0].entity_ref = Some(known.id().to_string());
+    let loci = HashMap::from([(
+        known.id().to_string(),
+        vec![SketchLocus::Entity(horizontal.id().clone())],
+    )]);
     assert_eq!(
-        unique_profile_line_angle_entity(&sketch, horizontal.id(), &parameter, &entities),
-        Some(vertical.id().clone())
+        marked_definition(&half_known, &parameter, &sketch, &entities, &[known], &loci),
+        expected
     );
     assert_eq!(
-        unique_profile_line_angle_pair(&sketch, &parameter, &entities),
-        Some((horizontal.id().clone(), vertical.id().clone()))
-    );
-
-    let wrong = line(
-        "synthetic:test:id#wrong",
-        Point2::new(0.0, 0.0),
-        Point2::new(3.0_f64.sqrt(), 1.0),
-    );
-    assert_eq!(
-        unique_repaired_profile_line_angle_pair(
-            &sketch,
-            horizontal.id(),
-            wrong.id(),
-            &parameter,
-            &[
-                horizontal.clone(),
-                wrong.clone(),
-                vertical.clone(),
-                diagonal.clone(),
-            ],
-        ),
-        Some((horizontal.id().clone(), vertical.id().clone()))
+        unmarked_definition(&relation, &parameter, &sketch, &entities),
+        expected
     );
 
     let ambiguous = line(
@@ -751,50 +687,10 @@ fn line_angle_fallback_requires_one_pair_in_the_complete_sketch() {
         Point2::new(5.0, 10.0),
     );
     assert_eq!(
-        unique_repaired_profile_line_angle_pair(
-            &sketch,
-            horizontal.id(),
-            wrong.id(),
+        unmarked_definition(
+            &relation,
             &parameter,
-            &[
-                horizontal.clone(),
-                wrong.clone(),
-                vertical.clone(),
-                ambiguous.clone(),
-            ],
-        ),
-        None
-    );
-
-    let unrelated_first = line(
-        "synthetic:test:id#unrelated-first",
-        Point2::new(0.0, 0.0),
-        Point2::new(0.5, 3.0_f64.sqrt() * 0.5),
-    );
-    let unrelated_second = line(
-        "synthetic:test:id#unrelated-second",
-        Point2::new(0.0, 0.0),
-        Point2::new(-3.0_f64.sqrt() * 0.5, 0.5),
-    );
-    assert_eq!(
-        unique_repaired_profile_line_angle_pair(
             &sketch,
-            horizontal.id(),
-            wrong.id(),
-            &parameter,
-            &[
-                horizontal.clone(),
-                wrong.clone(),
-                unrelated_first,
-                unrelated_second,
-            ],
-        ),
-        None
-    );
-    assert_eq!(
-        unique_profile_line_angle_pair(
-            &sketch,
-            &parameter,
             &[horizontal, vertical, diagonal, ambiguous],
         ),
         None
@@ -816,107 +712,64 @@ fn point_line_fallback_requires_one_pair_in_the_complete_sketch() {
         Point2::new(100.0, 20.0),
         Point2::new(100.0, 30.0),
     );
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ..dimension_parameter("5mm", ParameterValue::Length(Length::new(5.0).unwrap()))
-    };
-    let point_locus = SketchLocus::Entity(point.id().clone());
-    let entities = [point.clone(), horizontal.clone(), unrelated.clone()];
-    assert_eq!(
-        unique_profile_point_line_entity(&sketch, &point_locus, &parameter, &entities),
-        Some(horizontal.id().clone())
-    );
-    assert_eq!(
-        unique_profile_line_point_locus(&sketch, horizontal.id(), &parameter, &entities),
-        Some(point_locus.clone())
-    );
-    assert_eq!(
-        unique_profile_point_line_pair(&sketch, &parameter, &entities),
-        Some((point_locus, horizontal.id().clone()))
-    );
-
-    let wrong = line(
-        "synthetic:test:id#wrong",
-        Point2::new(0.0, 2.0),
-        Point2::new(10.0, 2.0),
-    );
-    assert_eq!(
-        unique_repaired_profile_point_line_pair(
-            &sketch,
-            &SketchLocus::Entity(point.id().clone()),
-            wrong.id(),
-            &parameter,
-            &[
-                point.clone(),
-                wrong.clone(),
-                horizontal.clone(),
-                unrelated.clone(),
-            ],
-        ),
-        Some((
-            SketchLocus::Entity(point.id().clone()),
-            horizontal.id().clone(),
-        ))
-    );
+    let parameter = five_millimetres();
+    let relation = static_relation(FeatureInputRelationFamily::PointLineDistance, [0, 1]);
+    let distance =
+        |entities: &[SketchEntity]| unmarked_definition(&relation, &parameter, &sketch, entities);
+    let expected = Some(SketchConstraintDefinitionInput::DistanceLoci {
+        first: SketchLocus::Entity(point.id().clone()),
+        second: SketchLocus::Entity(horizontal.id().clone()),
+        parameter: parameter.id.clone(),
+    });
+    for entities in [
+        [
+            operand_point(&point, 0),
+            horizontal.clone(),
+            unrelated.clone(),
+        ],
+        [
+            point.clone(),
+            solver_line(&horizontal, 1),
+            unrelated.clone(),
+        ],
+        [point.clone(), horizontal.clone(), unrelated.clone()],
+    ] {
+        assert_eq!(distance(&entities), expected);
+    }
 
     let ambiguous = line(
         "synthetic:test:id#ambiguous",
         Point2::new(0.0, 10.0),
         Point2::new(10.0, 10.0),
     );
-    assert_eq!(
-        unique_repaired_profile_point_line_pair(
-            &sketch,
-            &SketchLocus::Entity(point.id().clone()),
-            wrong.id(),
-            &parameter,
-            &[
-                point.clone(),
-                wrong.clone(),
-                horizontal.clone(),
-                ambiguous.clone(),
-            ],
-        ),
-        None
-    );
+    assert_eq!(distance(&[point, horizontal, unrelated, ambiguous]), None);
+}
 
-    let unrelated_point = point_entity(
-        "synthetic:test:id#unrelated-point",
-        &point.sketch,
-        Point2::new(20.0, 25.0),
-    )
-    .with_construction(point.construction)
-    .with_native_ref(point.native_ref.clone())
-    .with_geometry_ref(point.geometry_ref.clone())
-    .with_endpoint_refs(point.endpoint_refs.clone());
-    let unrelated_line = line(
-        "synthetic:test:id#unrelated-line",
-        Point2::new(20.0, 20.0),
-        Point2::new(30.0, 20.0),
+#[test]
+fn a_corner_is_one_point_of_a_point_line_distance() {
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let line = |id: &str, start: Point2, end: Point2| line_entity(id, &sketch, start, end);
+    let apex = Point2::new(4.0, 5.0);
+    let left = line("synthetic:test:id#left", Point2::new(0.0, 0.0), apex);
+    let right = line("synthetic:test:id#right", apex, Point2::new(9.0, 0.0));
+    let base = line(
+        "synthetic:test:id#base",
+        Point2::new(9.0, 0.0),
+        Point2::new(0.0, 0.0),
     );
+    let parameter = five_millimetres();
     assert_eq!(
-        unique_repaired_profile_point_line_pair(
-            &sketch,
-            &SketchLocus::Entity(point.id().clone()),
-            wrong.id(),
+        unmarked_definition(
+            &static_relation(FeatureInputRelationFamily::PointLineDistance, [0, 1]),
             &parameter,
-            &[
-                point.clone(),
-                wrong.clone(),
-                unrelated_point,
-                unrelated_line,
-            ],
-        ),
-        None
-    );
-    assert_eq!(
-        unique_profile_point_line_pair(
             &sketch,
-            &parameter,
-            &[point, horizontal, unrelated, ambiguous],
+            &[left.clone(), right, solver_line(&base, 1)],
         ),
-        None
+        Some(SketchConstraintDefinitionInput::DistanceLoci {
+            first: SketchLocus::End(left.id().clone()),
+            second: SketchLocus::Entity(base.id().clone()),
+            parameter: parameter.id.clone(),
+        })
     );
 }
 

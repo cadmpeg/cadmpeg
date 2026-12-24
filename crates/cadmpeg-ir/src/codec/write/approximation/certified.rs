@@ -200,7 +200,7 @@ pub(super) fn conic(
             .cross(*frame.reference().as_raw())
             .scale(minor),
     );
-    let center = crate::eval::projected_curve::project(surface, center)?.get();
+    let center = surface.nearest_point(center)?.get();
     let angle = 0.5 * (2.0 * u.dot(v)).portable_atan2(u.dot(u) - v.dot(v));
     let (sin, cos) = angle.portable_sin_cos();
     let direction = u.scale(cos) + v.scale(sin);

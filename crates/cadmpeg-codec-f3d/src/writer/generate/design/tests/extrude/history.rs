@@ -5,7 +5,9 @@
 //! (f3d.md §3.1, "Feature item tail").
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::MissingStateForm;
+use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase, StateDelta};
@@ -19,11 +21,13 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::export::{ExportReport, LoweringOutcome};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
 
+use super::super::configurations::configuration;
 use super::super::sketch::{
     feature, feature_id, frame, picked, point2, principal, sketch_id, unread, Source,
 };
@@ -141,6 +145,35 @@ fn the_run_is_written_with_its_state_and_the_later_features_follow_the_marker() 
 /// The export note of a history-true request written in the geometry-true
 /// form.
 const GEOMETRY_TRUE: &str = "in the geometry-true form and not the history-true form";
+
+#[test]
+fn a_feature_that_the_active_configuration_suppresses_changes_no_state() {
+    let mut ir = sketch_and_extrude(blind(), false);
+    let fillet = with_fillet(&mut ir);
+    let mut active = configuration("Active");
+    active.overrides.features.insert(
+        fillet,
+        FeatureStateOverride {
+            suppressed: Some(true),
+            definition: None,
+        },
+    );
+    ir.design.scopes[0].active_configuration = Some(active.id.clone());
+    ir.design.configurations.push(active);
+    for form in [
+        MissingStateForm::GeometryTrue,
+        MissingStateForm::HistoryTrue,
+    ] {
+        let (report, decoded, _) = write_bytes_as(&ir, form);
+        assert_eq!(
+            kinds(&decoded),
+            ["sketch", "extrude"],
+            "{:#?}",
+            report.losses
+        );
+        assert_eq!(decoded.geometry.bodies.len(), 1);
+    }
+}
 
 #[test]
 fn a_history_true_write_notes_the_geometry_true_form_only_where_it_writes_it() {
@@ -350,6 +383,75 @@ pub(super) fn roll_back_before_a_second_extrude(ir: &mut CadIr) -> FeatureId {
     *rollback = Some(Rollback::Before(Member::Feature(second_id.clone())));
     ir.design.scopes[0].current[0].at = Position::After(Member::Feature(extrude_id));
     second_id
+}
+
+/// The report names the timeline items of each written feature. A Base
+/// Feature stands for the features with no item, for which the fillet, whose
+/// family the writer does not write, is the trigger; it severs them from the
+/// sketch, which stays an item.
+#[test]
+fn the_report_names_the_items_of_each_feature_and_what_the_base_feature_holds() {
+    let rows = |report: &ExportReport| {
+        let lowering = report.lowering().expect("the write states a lowering");
+        lowering
+            .features
+            .iter()
+            .map(|row| {
+                let names = row.target_features.iter().map(NonBlankString::as_str);
+                (
+                    row.source_feature.to_string(),
+                    row.outcome,
+                    names.map(str::to_owned).collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let row = |id: &str, outcome, names: &[&str]| {
+        let names = names.iter().map(|name| (*name).to_owned());
+        (id.to_owned(), outcome, names.collect::<Vec<_>>())
+    };
+    let later = feature_id("later");
+    let sketch = feature_id("profile");
+
+    let mut ir = sketch_and_extrude(blind(), true);
+    let fillet = with_fillet(&mut ir);
+    let (report, _, _) = write_bytes_as(&ir, MissingStateForm::GeometryTrue);
+    let written = rows(&report);
+    for expected in [
+        row(sketch.as_str(), LoweringOutcome::Editable, &["Sketch1"]),
+        row(EXTRUDE, LoweringOutcome::Frozen, &["Base Feature1"]),
+        row(later.as_str(), LoweringOutcome::Editable, &["Sketch2"]),
+        row(fillet.as_str(), LoweringOutcome::Frozen, &["Base Feature1"]),
+    ] {
+        assert!(written.contains(&expected), "{expected:?} in {written:#?}");
+    }
+    assert_eq!(written.len(), ir.design.features.len());
+    let [boundary] = report
+        .lowering()
+        .expect("the write states a lowering")
+        .freeze_boundaries
+        .as_slice()
+    else {
+        panic!("one boundary");
+    };
+    let extrude = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    assert_eq!(boundary.trigger_feature, fillet);
+    assert_eq!(boundary.frozen_features, [extrude, fillet]);
+    assert_eq!(boundary.severed_features, std::slice::from_ref(&sketch));
+
+    let (ir, later, fillet) = rolled_back_after_the_extrude();
+    let (report, _, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
+    let written = rows(&report);
+    for expected in [
+        row(sketch.as_str(), LoweringOutcome::Editable, &["Sketch1"]),
+        row(EXTRUDE, LoweringOutcome::Editable, &["Extrude1"]),
+        row(later.as_str(), LoweringOutcome::Editable, &["Sketch2"]),
+        row(fillet.as_str(), LoweringOutcome::Omitted, &[]),
+    ] {
+        assert!(written.contains(&expected), "{expected:?} in {written:#?}");
+    }
+    let lowering = report.lowering().expect("the write states a lowering");
+    assert!(lowering.freeze_boundaries.is_empty());
 }
 
 /// The unit cube as `Sketch` and `Extrude`, then a second `Extrude` of the

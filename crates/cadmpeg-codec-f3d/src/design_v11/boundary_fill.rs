@@ -43,7 +43,7 @@ pub(super) fn boundary_fill(
     if boolean.is_none() {
         source.unstated("the result operation");
     }
-    if matches!(boolean, Some(Some(_))) {
+    if matches!(boolean, Some(Some(_))) && !source.scope.enters_empty_state() {
         source.unread.push("the target bodies");
     }
     let tools_after = operands

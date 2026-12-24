@@ -111,7 +111,8 @@ fn a_cone_offset_moves_each_point_along_the_normal_of_the_support() {
     let mut cone = Vec::new();
     scalars(&mut cone, &[0.0, 0.0, 0.0]);
     scalars(&mut cone, &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-    scalars(&mut cone, &[half_angle, 0.0, 0.0, TAU, 2.0, 10.0]);
+    let radial_angle = FRAC_PI_2 - half_angle;
+    scalars(&mut cone, &[radial_angle, 0.0, 0.0, TAU, 2.0, 10.0]);
     scalars(&mut cone, &[angular_scale, 1.0, 0.0, 0.0, TAU]);
     let cone = b2_frame(0x29, 0x05, &cone);
     let (sine, cosine) = half_angle.sin_cos();
@@ -155,5 +156,43 @@ fn a_sphere_takes_both_angles_on_its_construction_radius() {
             [construction_radius * FRAC_PI_2, construction_radius * 0.5],
         ),
         [0.0, radius * cosine, radius * sine],
+    );
+}
+
+/// The stored angle of a torus or cone record runs from its first transverse
+/// direction to its second, which can be on either side of the axis.
+#[test]
+fn a_left_handed_frame_turns_the_angle_the_other_way() {
+    let left_handed = [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0];
+    let (major_scale, minor_scale) = (14.0, 4.0);
+    let mut torus = Vec::new();
+    scalars(&mut torus, &[0.0, 0.0, 0.0]);
+    scalars(&mut torus, &left_handed);
+    scalars(&mut torus, &[7.0, 2.0, 0.0, TAU, 0.0, TAU]);
+    scalars(
+        &mut torus,
+        &[0.0, TAU, 0.0, TAU, major_scale, minor_scale, 0.0],
+    );
+    assert_close(
+        point_on_last_record(
+            &b2_frame(0x2b, 0x05, &torus),
+            [major_scale * FRAC_PI_2, minor_scale * FRAC_PI_2],
+        ),
+        [0.0, -7.0, 2.0],
+    );
+
+    let (slope, radius, angular_scale, slant) = (0.4_f64, 4.0, 3.0, 6.0);
+    let mut cone = Vec::new();
+    scalars(&mut cone, &[0.0, 0.0, 0.0]);
+    scalars(&mut cone, &left_handed);
+    scalars(&mut cone, &[slope, radius, 0.0, TAU, 2.0, 10.0]);
+    scalars(&mut cone, &[angular_scale, 1.0, 0.0, 0.0, TAU]);
+    let (sine, cosine) = slope.sin_cos();
+    assert_close(
+        point_on_last_record(
+            &b2_frame(0x29, 0x05, &cone),
+            [angular_scale * FRAC_PI_2, slant],
+        ),
+        [0.0, -(radius + slant * cosine), slant * sine],
     );
 }

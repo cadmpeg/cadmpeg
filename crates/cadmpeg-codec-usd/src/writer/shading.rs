@@ -354,6 +354,10 @@ impl<'ir> Writer<'ir, '_> {
             );
         }
         if let (Some((module, mdl)), Some(mdl_inputs)) = (mdl, mdl_inputs) {
+            // The MDL search path finds a bare name.
+            if module.contains(['/', '\\']) && !crate::layers::is_absolute(&module) {
+                self.unwritten.external_files.insert(module.clone());
+            }
             self.shader(
                 "Mdl",
                 &[

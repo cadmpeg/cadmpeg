@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::design::sketch_curve::SketchLocus;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::graph::{closing_edges, cycles, dependency_order};
 use cadmpeg_core::text::NonBlankString;
@@ -14,6 +13,7 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::design::{
     ids::SpreadsheetId,
@@ -284,7 +284,7 @@ pub(crate) fn transfer(
         &in_cycle,
         &attachment_owners,
     );
-    let starts_body = first_feature::starting_members(objects, &properties_by_owner);
+    let starts_body = first_feature::starting_members(ctx, objects, &properties_by_owner)?;
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -2158,7 +2158,7 @@ fn mirrors(loci: &[SketchLocus], entities: &EntityIndex<'_>) -> bool {
     let [_, _, third] = loci else {
         return false;
     };
-    let Some(entity) = entities.by_id.get(locus_entity(third)) else {
+    let Some(entity) = entities.by_id.get(third.entity()) else {
         return false;
     };
     match third {
@@ -2208,12 +2208,10 @@ fn read_alignment(
     resolved: &[SketchLocus],
     entities: &EntityIndex<'_>,
 ) -> Option<StoredAlignment> {
-    let helper = locus_entity(resolved.first()?).clone();
-    let parent = locus_entity(resolved.get(1)?).clone();
-    let turned = entities
-        .by_id
-        .get(&parent)
-        .is_some_and(|entity| entity.geometry.is_turned_ellipse());
+    let helper = resolved.first()?.entity().clone();
+    let parent = resolved.get(1)?.entity().clone();
+    let curve = &entities.by_id.get(&parent)?.geometry;
+    let turned = curve.is_turned_ellipse();
     let kind = match int_attr(node, "InternalAlignmentType")? {
         1 if turned => 2,
         2 if turned => 1,
@@ -2236,7 +2234,7 @@ fn read_alignment(
             (
                 "BSplineControlPoint",
                 Some(index),
-                DefiningRole::Pole(index),
+                DefiningRole::Pole(curve.pole_index(index)?),
             )
         }
         10 => {
@@ -2244,7 +2242,11 @@ fn read_alignment(
                 .attribute("InternalAlignmentIndex")?
                 .parse::<u32>()
                 .ok()?;
-            ("BSplineKnotPoint", Some(index), DefiningRole::Knot(index))
+            (
+                "BSplineKnotPoint",
+                Some(index),
+                DefiningRole::Knot(curve.knot_index(index)?),
+            )
         }
         11 => (
             "ParabolaFocalAxis",
@@ -2826,6 +2828,7 @@ fn parse_constraints(
                         .filter(|name| first_named.get(name) == Some(&index))
                         .and_then(|name| binding(&format!(".Constraints.{name}")));
                     let expression = match (indexed, named) {
+                        (Some(indexed), Some((_, named))) if indexed.1 == named => Some(indexed),
                         (Some(_), Some(_)) => {
                             losses.push(
                                 crate::loss::FreecadLossCode::SketchConstraintBindingConflict.note(
@@ -2956,7 +2959,7 @@ fn parse_constraints(
 /// The locus a stored operand names, where the entity it names is in `entities`.
 fn operand_locus(target: &OperandTarget, entities: &EntityIndex<'_>) -> Option<SketchLocus> {
     match target {
-        OperandTarget::Locus(locus) => Some(copy_constraint_locus(locus)),
+        OperandTarget::Locus(locus) => Some(locus.clone()),
         OperandTarget::Frame(principal) => {
             let suffix = match principal {
                 PrincipalEntity::XAxis => ":reference-horizontal-axis",
@@ -3392,25 +3395,6 @@ fn resolve_operand(
         return Ok(None);
     };
     Ok(entity.geometry.locus(entity.id.clone(), position))
-}
-
-fn locus_entity(locus: &SketchLocus) -> &SketchEntityId {
-    match locus {
-        SketchLocus::Entity(entity)
-        | SketchLocus::Start(entity)
-        | SketchLocus::End(entity)
-        | SketchLocus::Center(entity) => entity,
-    }
-}
-
-fn copy_constraint_locus(locus: &SketchLocus) -> SketchLocus {
-    let entity = locus_entity(locus).clone();
-    match locus {
-        SketchLocus::Entity(_) => SketchLocus::Entity(entity),
-        SketchLocus::Start(_) => SketchLocus::Start(entity),
-        SketchLocus::End(_) => SketchLocus::End(entity),
-        SketchLocus::Center(_) => SketchLocus::Center(entity),
-    }
 }
 
 fn constraint_kind(kind: i64) -> &'static str {

@@ -440,7 +440,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 ordinal: 0,
             },
             PersistentSubentityTag {
-                id: "tag-dropped".into(),
+                id: "f3d:design:persistent-subentity-tag#3:0".into(),
                 target: target(3),
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("97").unwrap(),
@@ -450,6 +450,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 ordinal: 0,
             },
         ],
+        replaced_subentity_tags: Vec::new(),
         creation_timestamps: vec![
             CreationTimestamp {
                 id: "time-retained".into(),
@@ -468,14 +469,30 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
         ordinal_blobs: std::collections::BTreeSet::new(),
     };
 
-    with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([10]), false))
-        .expect("retain body graph");
+    let past = with_context(|ctx| {
+        brep.retain_current_bodies(ctx, &HashSet::from([10]), &[10, 20].into(), false)
+    })
+    .expect("retain body graph");
 
     assert_eq!(brep.sketch_curve_links.len(), 1);
     assert_eq!(brep.persistent_design_links.len(), 1);
     assert_eq!(brep.persistent_subentity_tags.len(), 1);
     assert_eq!(brep.creation_timestamps.len(), 1);
     assert_eq!(brep.persistent_subentity_tags[0].id, "tag-retained");
+    let ids = past.iter().map(|tag| tag.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids, ["f3d:design:past-subentity-tag#3:0"]);
+    assert!(past[0].is_past());
+
+    // A current tag with the same name takes the place of a past one.
+    let mut shadowed = past.clone();
+    shadowed[0].design_references = vec![1];
+    brep.add_past_tags(shadowed);
+    assert_eq!(brep.persistent_subentity_tags.len(), 1);
+    let mut partly = past;
+    partly[0].design_references = vec![1, 3];
+    brep.add_past_tags(partly);
+    assert_eq!(brep.persistent_subentity_tags.len(), 2);
+    assert_eq!(brep.persistent_subentity_tags[1].design_references, [3]);
 }
 
 #[test]

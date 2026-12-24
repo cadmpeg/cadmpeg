@@ -467,7 +467,7 @@ fn resolve_support_surface_and_chart<'a>(
                 (ConsolidatedFamily::B, 0x29) => {
                     if let Some(cone) = env.cones.get(&support_rec.byte_offset()) {
                         if let SurfaceGeometry::Solved(solved) = b2_cone_geometry(cone) {
-                            return Some((solved, ConsolidatedCarrierChart::cone(cone), false));
+                            return Some((solved, ConsolidatedCarrierChart::Cone { cone }, false));
                         }
                     }
                 }
@@ -1218,7 +1218,7 @@ pub(in crate::families) fn attach_with_journal(
         let curve = &ir.geometry.curves[curve_index];
         let CurveGeometry::Procedural {
             construction,
-            cache: Some(SolvedCurveGeometry::Unknown { .. }),
+            cache: None | Some(SolvedCurveGeometry::Unknown { .. }),
         } = &curve.geometry
         else {
             continue;
@@ -2419,7 +2419,7 @@ mod tests {
             id: curve_id,
             geometry: CurveGeometry::Procedural {
                 construction: proc_id,
-                cache: Some(SolvedCurveGeometry::Unknown { record: None }),
+                cache: None,
             },
             parameter_range: None,
             source_object: None,

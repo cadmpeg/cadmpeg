@@ -15,6 +15,7 @@ use crate::design::feature::{builds_tool_body, Feature, FeatureOperation};
 use crate::design::ids::ConfigurationId;
 use crate::design::refs::Position;
 use crate::design::selection::OccurrencePath;
+use crate::design::state_chain::ArenaChains;
 use crate::products::{ProductDefinition, Storage};
 use crate::report::check::Finding;
 use crate::tessellation::Meshed;
@@ -184,22 +185,8 @@ pub(super) fn check_evaluations(
     max_chain_depth: u64,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    let StateChains { cyclic, depths } = state_chains(index).unwrap_or_else(|id| {
-        super::error(
-            findings,
-            id,
-            crate::rule!(
-                "design.depth-evaluation-chain-state-bases-overflows",
-                "the depth of the evaluation's chain of state bases overflows"
-            ),
-        );
-        StateChains::default()
-    });
-    if let Some(refusal) = depths
-        .values()
-        .max()
-        .and_then(|&deepest| crate::validate::state_chain_refusal(max_chain_depth, deepest))
-    {
+    let chains = ArenaChains::of_evaluations(&index.ir.design.evaluations);
+    if let Some(refusal) = chains.refusal(max_chain_depth) {
         return Err(CodecError::ResourceLimit(refusal));
     }
     let mut keys = BTreeMap::new();
@@ -419,7 +406,7 @@ pub(super) fn check_evaluations(
                 Some(_) => {}
             },
         }
-        if cyclic.contains(id) {
+        if chains.is_own_ancestor(id) {
             super::error(
                 findings,
                 id,
@@ -431,98 +418,6 @@ pub(super) fn check_evaluations(
         }
     }
     Ok(())
-}
-
-/// The chains of state bases: the evaluations on a cycle, and the depth of
-/// every other evaluation as a reader counts it. An evaluation without
-/// content has depth zero; one with content has depth one more than the
-/// evaluation its base names, or one where its base is another arm or names
-/// no evaluation. The walk is iterative.
-#[derive(Default)]
-pub(in crate::validate) struct StateChains<'a> {
-    pub(in crate::validate) cyclic: BTreeSet<&'a str>,
-    pub(in crate::validate) depths: BTreeMap<&'a str, u64>,
-}
-
-/// Walks every chain of state bases. Returns the evaluation whose depth
-/// overflows, if one does.
-pub(in crate::validate) fn state_chains<'a>(
-    index: &DesignRecords<'a>,
-) -> Result<StateChains<'a>, &'a str> {
-    #[derive(Clone, Copy)]
-    enum Mark {
-        OnChain,
-        Depth(u64),
-    }
-    enum Link<'a> {
-        Unstored,
-        Base(&'a str),
-        Below,
-    }
-    let link = |id: &str| -> Link<'a> {
-        let Some(content) = index
-            .evaluations
-            .get(id)
-            .and_then(|evaluation| evaluation.content.as_ref())
-        else {
-            return Link::Unstored;
-        };
-        match &content.base {
-            StateBase::Evaluation(base) => index
-                .evaluations
-                .get_key_value(base.as_str())
-                .map_or(Link::Below, |(key, _)| Link::Base(key)),
-            StateBase::Empty | StateBase::Current(_) => Link::Below,
-        }
-    };
-    let mut marks: BTreeMap<&str, Mark> = BTreeMap::new();
-    let mut cyclic = BTreeSet::new();
-    for &start in index.evaluations.keys() {
-        let mut chain = Vec::new();
-        let mut at = start;
-        let tail = loop {
-            match marks.get(at) {
-                Some(Mark::Depth(depth)) => break Some(*depth),
-                Some(Mark::OnChain) => {
-                    let from = chain
-                        .iter()
-                        .position(|listed| *listed == at)
-                        .unwrap_or_default();
-                    cyclic.extend(chain[from..].iter().copied());
-                    break None;
-                }
-                None => {}
-            }
-            match link(at) {
-                Link::Unstored => {
-                    marks.insert(at, Mark::Depth(0));
-                    break Some(0);
-                }
-                Link::Below => {
-                    chain.push(at);
-                    break Some(0);
-                }
-                Link::Base(base) => {
-                    marks.insert(at, Mark::OnChain);
-                    chain.push(at);
-                    at = base;
-                }
-            }
-        };
-        let mut depth = tail.unwrap_or_default();
-        for id in chain.into_iter().rev() {
-            depth = depth.checked_add(1).ok_or(id)?;
-            marks.insert(id, Mark::Depth(if tail.is_some() { depth } else { 0 }));
-        }
-    }
-    let depths = marks
-        .into_iter()
-        .filter_map(|(id, mark)| match mark {
-            Mark::Depth(depth) if !cyclic.contains(id) => Some((id, depth)),
-            Mark::Depth(_) | Mark::OnChain => None,
-        })
-        .collect();
-    Ok(StateChains { cyclic, depths })
 }
 
 /// `CadIr::is_stateless(f, c)` (§5.4, D34, D35), decided where the document

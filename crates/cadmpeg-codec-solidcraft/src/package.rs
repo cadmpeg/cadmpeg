@@ -22,6 +22,10 @@ use crate::loss::SolidcraftLossCode;
 pub(crate) const MARKER_MEMBER: &str = "container.json";
 /// The design document member.
 pub(crate) const DOCUMENT_MEMBER: &str = "document.json";
+/// Whether `name` is the container marker or the design document.
+pub(crate) fn is_design_member(name: &str) -> bool {
+    name == MARKER_MEMBER || name == DOCUMENT_MEMBER
+}
 /// The drawing document member of a drawing container.
 pub(crate) const DRAWING_MEMBER: &str = "drawing.json";
 /// The marker format of version 1 containers.

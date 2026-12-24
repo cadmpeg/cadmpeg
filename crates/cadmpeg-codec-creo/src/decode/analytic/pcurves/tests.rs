@@ -620,10 +620,9 @@ fn sampled_carrier_evaluation_refusal_has_a_distinct_loss() {
     let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
     let outcome = crate::decode::with_service_context(|ctx| {
         let carrier = super::linear_pcurve_carrier(
-            ctx,
             &ir.geometry.surfaces[0].geometry,
             [[0.0, 0.0], [1.0, 0.0]],
-        )?
+        )
         .expect("line on a plane");
         super::sampled_pcurve_carrier_matches(ctx, &unknown, &carrier, &samples, 0, 1.0e-7)
     })
@@ -1367,21 +1366,17 @@ fn linear_pcurve_carrier_accepts_near_constant_torus_and_sphere_endpoints() {
         [1.0, 0.0, 0.0],
         2.0,
     ));
-    crate::decode::with_service_context(|ctx| {
-        for (surface, endpoints) in [
-            (&torus, [[0.0, 0.5], [1.0, 0.5 + 1.0e-9]]),
-            (&sphere, [[0.0, 0.5], [0.5, 0.5 + 1.0e-9]]),
-        ] {
-            let carrier = super::linear_pcurve_carrier(ctx, surface, endpoints)?
-                .expect("near-constant angular endpoint produces a ring circle");
-            assert!(matches!(
-                carrier,
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-            ));
-        }
-        Ok::<(), cadmpeg_core::CodecError>(())
-    })
-    .expect("linear pcurve carriers evaluate");
+    for (surface, endpoints) in [
+        (&torus, [[0.0, 0.5], [1.0, 0.5 + 1.0e-9]]),
+        (&sphere, [[0.0, 0.5], [0.5, 0.5 + 1.0e-9]]),
+    ] {
+        let carrier = super::linear_pcurve_carrier(surface, endpoints)
+            .expect("near-constant angular endpoint produces a ring circle");
+        assert!(matches!(
+            carrier,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        ));
+    }
 }
 
 /// A plane whose origin is the largest finite x coordinate: the pcurve

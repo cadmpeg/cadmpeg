@@ -3,7 +3,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{
     arc_runs_forward, bounded_domain, canonical_conic_range, canonical_periodic_range, conic_angle,
-    conic_angle_within, forward_range, snap_to_domain, vertex_parameters,
+    conic_angle_within, forward_arc, forward_range, seam_allowance, snap_to_domain,
+    vertex_parameters,
 };
 use crate::geometry::analytic::{CircleCurve, EllipseCurve};
 use crate::geometry::nurbs::NurbsCurve;
@@ -70,6 +71,27 @@ fn a_start_within_the_seam_is_the_lower_end() {
 
     assert_eq!(forward_range([below, 1.0], TURN, 1.0e-9), Some([0.0, 1.0]));
     assert_eq!(forward_range([below; 2], TURN, 1.0e-9), Some([0.0, TAU]));
+}
+
+#[test]
+fn an_arc_starts_at_zero_on_either_side_of_the_seam() {
+    for start in [-1.0e-15, 0.0, 1.0e-15] {
+        let [first, last] = forward_arc([start, 1.0]).expect("range");
+        assert!(first.abs() < EPS_PARAMETER && (last - 1.0).abs() < EPS_PARAMETER);
+        let [first, last] = forward_arc([start; 2]).expect("range");
+        assert!(first.abs() < EPS_PARAMETER && (last - TAU).abs() < EPS_PARAMETER);
+    }
+    let [first, _] = forward_arc([-1.0e-6, 1.0]).expect("range");
+    assert!((first - (TAU - 1.0e-6)).abs() < EPS_PARAMETER);
+}
+
+#[test]
+fn the_seam_allowance_is_the_same_part_of_every_period() {
+    let period = IncreasingParameterInterval::new([-1.0, 3.0]).expect("increasing");
+    let ratio = seam_allowance(period) / seam_allowance(TURN);
+    assert!((ratio - 4.0 / TAU).abs() < EPS_PARAMETER);
+    let widest = IncreasingParameterInterval::new([-f64::MAX, f64::MAX]).expect("increasing");
+    assert!(seam_allowance(widest).is_finite());
 }
 
 #[test]
@@ -225,4 +247,50 @@ fn nonperiodic_nurbs_endpoint_seed_selects_the_terminal_branch() {
         .expect("both vertices lie on the spline");
     assert!(start.abs() < EPS_PARAMETER);
     assert!((end - 1.0).abs() < EPS_PARAMETER);
+}
+
+/// The first place of a spline within the allowance of a vertex is not the end
+/// of the edge. The end is the place nearest to the vertex, also where a knot
+/// lies within the allowance of both vertices. A vertex on the knot keeps the knot.
+#[test]
+fn an_edge_on_a_spline_ends_at_the_feet_of_its_vertices() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+    let half = unit_circle().to_nurbs([0.0, PI], 2).expect("two arcs");
+    assert!(half.knots().contains(&FRAC_PI_2));
+    let beside_the_knot = [FRAC_PI_2 - 0.003, FRAC_PI_2 + 0.003];
+    let on_the_knot = [FRAC_PI_2, 2.1];
+    for (height, expected) in [
+        (1.001, [0.3, 1.1]),
+        (1.001, beside_the_knot),
+        (1.0 + 1.0e-12, on_the_knot),
+    ] {
+        let id = crate::ids::CurveId::mint("test:model:curve#c").expect("identity grammar");
+        let mut ir = crate::CadIr::empty();
+        ir.geometry.curves.push(Curve {
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(half.clone())),
+            parameter_range: None,
+            source_object: None,
+        });
+        let index = crate::index::ModelIndex::new_model_only(&ir);
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let ends = expected.map(|parameter| {
+            let at = crate::eval::decode::nurbs_curve_point_at(&ctx, &half, parameter)
+                .expect("a point of the spline")
+                .get();
+            (Point3::new(height * at.x, height * at.y, 0.0), 1.0e-2)
+        });
+        let ranges = vertex_parameters(&ctx, &index, &id, ends)
+            .expect("no resource limit")
+            .expect("both vertices lie near the spline");
+        assert_eq!(ranges[0] == FRAC_PI_2, expected == on_the_knot);
+        for (parameter, expected) in ranges.into_iter().zip(expected) {
+            assert!(
+                (parameter - expected).abs() < 1.0e-9,
+                "{parameter}, not {expected}"
+            );
+        }
+    }
 }

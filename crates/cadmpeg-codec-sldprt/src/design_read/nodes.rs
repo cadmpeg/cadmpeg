@@ -15,7 +15,6 @@ use cadmpeg_ir::units::{FinitePoint3, OrthogonalPlaneFrame};
 
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
-use crate::history::literals::parse_vector3;
 use crate::history::project::{
     neutral_feature_id,
     pattern::{pattern_form, NativePatternClass},
@@ -25,7 +24,7 @@ use crate::history::project::{
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::component_paths::{adjacent_extrusion_profiles, sketch_block_hosts};
-use crate::resolved_features::datums::{Datums, OffsetReference};
+use crate::resolved_features::datums::{Datums, OffsetReference, Plane as DatumPlane};
 use crate::resolved_features::terminations::sweep_reference_paths;
 
 /// A history record that states a feature.
@@ -313,19 +312,10 @@ impl Lookup<'_> {
                 Some(OffsetReference::Face(_)) => Some(PlaneReference::Face),
                 None => None,
             };
-            let property = |name: &str| {
-                feature
-                    .properties
-                    .get(name)
-                    .and_then(|value| parse_vector3(value))
-            };
             return Ok(Some(Plane::Offset {
                 reference,
                 distance: offset.distance,
-                stored: object
-                    .and_then(|object| object.frame)
-                    .map(|(_, normal, u_axis)| (normal, u_axis))
-                    .or_else(|| Some((property("Normal")?, property("UAxis")?))),
+                stored: object.and_then(DatumPlane::axes),
             }));
         }
         if let Some(plane) = self.principal_planes.of(feature) {

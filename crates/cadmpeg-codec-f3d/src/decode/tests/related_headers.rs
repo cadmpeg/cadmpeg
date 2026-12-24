@@ -55,7 +55,7 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
         &[(55, 228)],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(meta_name, stored).unwrap();
     zip.write_all(&meta).unwrap();
