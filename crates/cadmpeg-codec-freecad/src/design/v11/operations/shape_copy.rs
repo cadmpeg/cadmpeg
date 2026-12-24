@@ -18,9 +18,8 @@ use crate::design::shape_copy::{ReadFactors, ReadMirror, ReadOffset, ReadOffsetE
 
 use super::dressup::{face_meeting, offset_join, offset_settings};
 use super::{
-    kinds, plane, unresolved, Boolean, Construction, ConstructionInput, Dimension, EntityRef,
-    FeatureOperation, FinitePoint3, InputReference, Length, LossNote, Members, NativeOption,
-    OperationFamily, Stating,
+    kinds, plane, unresolved, Boolean, Construction, Dimension, EntityRef, FeatureOperation,
+    FinitePoint3, Length, LossNote, Members, NativeOption, OperationFamily, Stating,
 };
 
 /// The design mirror of `read`, and whether a stored operand is not in it.

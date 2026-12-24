@@ -264,7 +264,8 @@ impl Layout<'_> {
         if read.direction.is_none() {
             self.dropped.push("pattern direction");
         }
-        let mut direction = Construction::new(self.reference(&read.reference), read.direction);
+        let mut direction =
+            Construction::<kinds::Direction>::new(self.reference(&read.reference), read.direction);
         if read.reversed {
             direction = direction.flipped(self.reversal(suffix));
         }
@@ -283,7 +284,7 @@ impl Layout<'_> {
     fn polar(&mut self, read: &ReadPolar) -> Option<CircularLayout> {
         let angle = |degrees: f64| Angle::new(degrees.to_radians());
         let spacing = self.spacing(read.spacing.as_ref(), read.count, ("Angle", ""), angle)?;
-        let mut axis = Construction::new(
+        let mut axis = Construction::<kinds::Axis>::new(
             self.reference(&read.reference),
             Some(AxisValue {
                 origin: read.origin,

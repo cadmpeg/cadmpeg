@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operations of patterns and mirrors.
 
-use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::truncate_f64_to_u32;
@@ -313,14 +312,15 @@ impl Reader<'_> {
         let reversed =
             direction.and_then(|direction| walked.map(|flags| flags[index]).or(direction.reversed));
         let resolved = direction.map(|direction| direction.line);
-        let mut construction = match self.direction_edge(operands, index) {
-            Some(edge) => {
-                let mut construction = picks::construction(edge);
-                construction.resolved = resolved;
-                construction
-            }
-            None => self.placed("the direction references of a linear pattern", resolved),
-        };
+        let mut construction: Construction<kinds::Direction> =
+            match self.direction_edge(operands, index) {
+                Some(edge) => {
+                    let mut construction = picks::construction(edge);
+                    construction.resolved = resolved;
+                    construction
+                }
+                None => self.placed("the direction references of a linear pattern", resolved),
+            };
         if let Some(segment) = direction.and_then(|direction| direction.segment) {
             // The direction before its flip runs with the line; an unread
             // flag leaves the sense of the direction unstated.

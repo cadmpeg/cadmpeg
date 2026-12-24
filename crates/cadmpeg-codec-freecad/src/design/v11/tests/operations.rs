@@ -394,7 +394,7 @@ fn a_mirror_plane_of_a_frame_is_its_xy_plane() {
             target => panic!("{plane}.{part}: {target:?}"),
         };
         assert_eq!(picked, entity, "{plane}.{part}");
-        let report = cadmpeg_ir::validate(&ir, None).unwrap();
+        let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
         assert!(report.is_ok(), "{plane}.{part}: {report:#?}");
     }
 }

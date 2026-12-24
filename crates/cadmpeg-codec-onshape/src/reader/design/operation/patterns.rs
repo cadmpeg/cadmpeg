@@ -2,9 +2,9 @@
 //! Linear and circular Part Studio patterns.
 
 use super::{
-    axis_construction, bound, features, pick, picks, selection, Angle, Construction, Context,
-    Dimension, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget, Reading, Source,
-    UnitVector3, Value,
+    axis_construction, bound, features, kinds, pick, picks, selection, Angle, Construction,
+    Context, Dimension, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget,
+    Reading, Source, UnitVector3, Value,
 };
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
@@ -167,7 +167,8 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
     };
     let resolved = linear_direction(source, context, direction)?;
     source.usage.account(&[direction]);
-    let mut direction = Construction::new(inputs(source, direction)?, Some(resolved));
+    let mut direction =
+        Construction::<kinds::Direction>::new(inputs(source, direction)?, Some(resolved));
     if source.flag(opposite)? {
         direction = direction.flipped(Dimension::Literal(true));
     }

@@ -863,7 +863,7 @@ fn a_plane_reference_that_does_not_prove_the_plane_stays_native() {
     for (name, (fixture, source)) in cases {
         assert_eq!(
             mirror_plane_reference(&fixture, &source),
-            Some(fixture.planes[0].id()),
+            fixture.planes[0].id(),
             "{name}"
         );
     }

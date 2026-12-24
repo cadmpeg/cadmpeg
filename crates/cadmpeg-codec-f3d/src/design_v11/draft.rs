@@ -178,7 +178,7 @@ fn plane(
 
 /// The normal of `plane`.
 fn direction(plane: &Construction<kinds::Plane>, flipped: bool) -> Construction<kinds::Direction> {
-    let normal = Construction::new(
+    let normal = Construction::<kinds::Direction>::new(
         plane
             .inputs
             .iter()
