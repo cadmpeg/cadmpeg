@@ -3090,6 +3090,19 @@ impl<'ir> Writer<'ir, '_> {
                 self.unwritten.body_physics.join(", ")
             )));
         }
+        let inertias = &self.physics.unwritten_inertias;
+        if !inertias.is_empty() {
+            losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
+                "the moments of inertia of {} mass properties are about axes that no rotation \
+                 gives and were not written: {}",
+                inertias.len(),
+                inertias
+                    .iter()
+                    .map(|id| id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
         let primitives = self.physics.unwritten_primitives();
         if !primitives.is_empty() {
             losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(

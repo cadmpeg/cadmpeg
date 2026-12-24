@@ -172,6 +172,19 @@ impl Transform {
         Some((rigid, scale))
     }
 
+    /// The placement of a component that this transform states with a rounding
+    /// of at most `tolerance`, measured by [`Similarity::deviation`].
+    ///
+    /// A rounded rigid placement becomes its
+    /// [nearest rigid transform](Self::nearest_rigid). A placement that
+    /// mirrors or scales uniformly is returned as it is. One that shears,
+    /// scales unequally or has no volume is none.
+    #[must_use]
+    pub fn component_placement(self, tolerance: f64) -> Option<Self> {
+        self.similarity(tolerance)?;
+        Some(self.nearest_rigid(tolerance).map_or(self, Self::from))
+    }
+
     /// The Gram matrix of the linear part divided by `2^exponent`, which puts
     /// its largest coefficient in `[0.5, 1)`, and that exponent. A zero linear
     /// part has none.

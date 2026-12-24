@@ -1679,18 +1679,14 @@ fn transform(placement: &Placement) -> Result<Transform, String> {
         .axes
         .map(|axis| axis.map(|value| value * placement.scale));
     let [ox, oy, oz] = placement.origin;
-    let stored = Transform::affine([
+    Transform::affine([
         [x[0], y[0], z[0], ox],
         [x[1], y[1], z[1], oy],
         [x[2], y[2], z[2], oz],
     ])
-    .ok_or("a value is not finite")?;
-    if stored.similarity(AXIS_TOLERANCE).is_none() {
-        return Err("the images of the axes are not orthogonal and equally long".to_owned());
-    }
-    Ok(stored
-        .nearest_rigid(AXIS_TOLERANCE)
-        .map_or(stored, Transform::from))
+    .ok_or("a value is not finite")?
+    .component_placement(AXIS_TOLERANCE)
+    .ok_or_else(|| "the images of the axes are not orthogonal and equally long".to_owned())
 }
 
 #[cfg(test)]

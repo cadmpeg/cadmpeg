@@ -32,8 +32,9 @@ use crate::ol::{MemberGeometry, Mesh};
 use crate::pvs::{DefinitionRole, Placement, Structure};
 
 /// Largest rounding of the three placement basis vectors (§3.10), as
-/// [`Transform::similarity`] measures it.
-const EPS_BASIS_SIMILARITY: f64 = 1e-5;
+/// [`Transform::similarity`] measures it: an error `e` in the length of a
+/// vector is a deviation of `2e`.
+const EPS_BASIS_SIMILARITY: f64 = 2e-5;
 /// Distance of a basis length from 1 below which the placement is rigid.
 const EPS_UNIT_SCALE: f64 = 1e-6;
 /// Operation that charges the text a definition carries into the model.

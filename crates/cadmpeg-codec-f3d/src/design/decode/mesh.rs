@@ -350,12 +350,9 @@ impl MeshBody {
             texture_ids,
             attributes,
         } = container;
-        let refused = |error: &dyn std::fmt::Display| {
-            CodecError::malformed(format_args!("F3D mesh placement: {error}"))
-        };
         let placement = transform
             .placement()
-            .ok_or_else(|| refused(&"the transform in millimetres is not finite"))?;
+            .ok_or_else(|| CodecError::malformed("the placement in millimetres is not finite"))?;
         let mut unresolved_attributes = BTreeMap::new();
         let channels = mesh_attribute_channels(
             &attributes,
@@ -366,7 +363,7 @@ impl MeshBody {
         let corner_normals =
             corner_normals.map(|normals| normals.into_iter().map(FiniteVector3::from).collect());
         let mesh = TessellationMesh::from_corner_lanes(vertices, triangles, corner_normals)
-            .map_err(|error| refused(&error))?;
+            .map_err(CodecError::malformed)?;
         let triangle_groups = triangle_groups
             .into_iter()
             .map(|group| TessellationTriangleGroup::new(Some(group.source_id), group.triangles))
@@ -379,9 +376,9 @@ impl MeshBody {
         )
         .and_then(|mesh| mesh.with_feature_edges(feature_edges))
         .and_then(|mesh| mesh.with_triangle_groups(triangle_groups))
-        .map_err(|error| refused(&error))?
+        .map_err(CodecError::malformed)?
         .placed(placement)
-        .map_err(|error| refused(&error))?;
+        .map_err(CodecError::malformed)?;
         Ok(Self {
             tessellation,
             texture_ids,

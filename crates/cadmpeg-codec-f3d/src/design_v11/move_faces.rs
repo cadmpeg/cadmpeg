@@ -14,6 +14,9 @@ use cadmpeg_ir::units::UnitVector3;
 use super::bodies::assume_references;
 use super::body::Source;
 use cadmpeg_ir::math::{Point3, Vector3};
+/// Largest rounding of a motion that is stated again as a turn or a distance:
+/// of an axis image, and of a translation relative to the lengths it comes
+/// from.
 const EPS_MOVE_FACE_MOTION_ROUNDING: f64 = 32.0 * f64::EPSILON;
 use crate::design::components::neutral_affine;
 use crate::history::face_motion::FaceMotion;
@@ -158,7 +161,13 @@ pub(super) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> 
             if let Some(axis_origin) = FinitePoint3::new(Point3::new(center.x, center.y, center.z))
             {
                 let turned = Turn::new(axis, angle.get()).transform(axis_origin.get());
-                if turned.is_some_and(|turned| motion_preserved(rows, turned.affine_rows())) {
+                if turned.is_some_and(|turned| {
+                    transform.agrees_with(
+                        turned.into(),
+                        EPS_MOVE_FACE_MOTION_ROUNDING * (translation.norm() + center.norm()),
+                        EPS_MOVE_FACE_MOTION_ROUNDING,
+                    )
+                }) {
                     return Some(FaceMotion::Rotate {
                         axis_origin,
                         axis_dir: DirectionAboveEpsilon::from(axis),
@@ -194,15 +203,6 @@ pub(super) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> 
         }
     }
     Some(FaceMotion::Transform { transform })
-}
-
-/// Whether each coefficient of `rebuilt` is that of `source` to rounding.
-fn motion_preserved(source: [[f64; 4]; 3], rebuilt: [[f64; 4]; 3]) -> bool {
-    source
-        .iter()
-        .flatten()
-        .zip(rebuilt.iter().flatten())
-        .all(|(source, rebuilt)| move_face_component_preserved(*source, *rebuilt))
 }
 
 fn move_face_component_preserved(source: f64, rebuilt: f64) -> bool {

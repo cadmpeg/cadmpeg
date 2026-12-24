@@ -147,6 +147,26 @@ fn a_rounded_scaled_rotation_gives_the_nearest_rotation() {
 }
 
 #[test]
+fn a_component_placement_is_a_rounded_similarity() {
+    let rounded = map(turned(1.0).map(|row| row.map(|value| (value * 1.0e8).round() / 1.0e8)));
+    assert!(!rounded.is_proper_rigid());
+    let placement = rounded
+        .component_placement(1.0e-6)
+        .expect("a rounded rotation");
+    assert!(placement.is_proper_rigid());
+    for kept in [map(turned(-1.0)), map(turned(2.0)), map(turned(-2.0))] {
+        assert_eq!(kept.component_placement(1.0e-6), Some(kept));
+    }
+    for refused in [
+        [[1.0, 0.1, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [[0.0; 3]; 3],
+    ] {
+        assert!(map(refused).component_placement(1.0e-6).is_none());
+    }
+}
+
+#[test]
 fn a_mirrored_map_has_no_nearest_rigid_transform() {
     assert_eq!(
         map(turned(-1.0)).rigid_deviation(),

@@ -70,6 +70,9 @@ const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
 const METRES_TO_MILLIMETRES: f64 = 1000.0;
 /// Largest admitted deviation of the matrix column that must be `(0, 0, 0, 1)`.
 const EPS_HOMOGENEOUS_COLUMN: f64 = 1e-9;
+/// Largest rounding of the axes of an `swTransform`, as
+/// [`Transform::similarity`] measures it.
+const EPS_PLACEMENT_SIMILARITY: f64 = 1e-6;
 
 /// Product definitions, occurrences, and losses projected from one assembly.
 #[derive(Debug)]
@@ -1748,7 +1751,7 @@ pub(crate) fn placement(text: &str) -> Option<Transform> {
         }
         row[3] = values[12 + i] * METRES_TO_MILLIMETRES;
     }
-    Transform::affine(rows)
+    Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
 }
 
 #[cfg(test)]

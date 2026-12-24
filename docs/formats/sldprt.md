@@ -4655,7 +4655,7 @@ The decoder records one link for each sub-assembly definition, in the native are
 
 ### 11.2 Instance placement
 
-`swTransform` is 16 decimal numbers: a 4x4 matrix `M` in row-major order for row vectors, `p' = p M`. Rows 0 to 2 hold the rotation, with a fourth column of `0`. Row 3 holds the translation in metres, then `1`. The column-vector rotation is the transpose of the upper-left 3x3 block. The translation converts to millimetres by a factor of `1000` (§9). The decoder keeps each such matrix as the placement, one that mirrors included.
+`swTransform` is 16 decimal numbers: a 4x4 matrix `M` in row-major order for row vectors, `p' = p M`. Rows 0 to 2 hold the rotation, with a fourth column of `0`. Row 3 holds the translation in metres, then `1`. The column-vector rotation is the transpose of the upper-left 3x3 block. The translation converts to millimetres by a factor of `1000` (§9). A placement that mirrors or scales uniformly is admitted. A matrix whose rows 0 to 2 are not orthogonal and equally long within rounding, or are zero, states no placement; the decoder gives up its instance with `record.undecoded`.
 
 The placement is relative to the assembly model that contains the `swReference`. The world placement of an occurrence is the product of the placements on its path from the root model.
 
