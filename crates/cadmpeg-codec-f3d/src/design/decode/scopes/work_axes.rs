@@ -685,10 +685,7 @@ pub(super) fn decode_work_axis(
         .filter_map(|candidate| candidate.record_index)
         .collect::<HashSet<_>>();
     for (ordinal, record_index) in scope.reference_members().values().enumerate() {
-        let registered = registrations
-            .entities
-            .get(&u64::from(*record_index))
-            .copied();
+        let registered = registrations.entities.get(u64::from(*record_index));
         if registered.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
         {
             continue;
@@ -758,7 +755,7 @@ pub(super) fn decode_work_axis(
                     let Ok(target) = u32::try_from(target) else {
                         continue;
                     };
-                    let registered = registrations.entities.get(&u64::from(target)).copied();
+                    let registered = registrations.entities.get(u64::from(target));
                     if registered
                         .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DATA_TYPE_GUID))
                         || inline

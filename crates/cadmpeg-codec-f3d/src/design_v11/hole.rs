@@ -768,4 +768,4 @@ fn sole_body<'a>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::design_v11) mod tests;

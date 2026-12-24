@@ -196,7 +196,7 @@ pub(super) fn exact_point_data<'a>(
             // A class tag is `256` plus an index into the segment's own type
             // table, so it names a different class in every segment and cannot
             // select the point-data class. The type GUID can.
-            let stored = stream_types.get(&u64::from(*record_index)).copied();
+            let stored = stream_types.get(u64::from(*record_index));
             if stored.is_some_and(|(type_guid, _)| type_guid != POINT_DATA_TYPE_GUID) {
                 continue;
             }

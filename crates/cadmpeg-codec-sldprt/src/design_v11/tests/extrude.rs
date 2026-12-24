@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::brep::attrib::NativeIdentity;
 use crate::test_support::tessellation::open_top_mesh;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -26,9 +27,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 
-use super::{
-    no_ids, noted, objects, part_with_history, timeline_feature, typed_timeline_with_read,
-};
+use super::{no_ids, noted, objects, part_with_history, timeline_feature, typed_timeline_with_ids};
 use crate::design_v11::parameters::Entries;
 use crate::design_v11::read::objects::Objects;
 use crate::design_v11::read::selections::Hops;
@@ -174,6 +173,17 @@ fn boss_with_read(
     solid: Option<Solid>,
     change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
 ) -> Boss {
+    boss_with_faces(dimensions, solid, change, |_| Vec::new())
+}
+
+/// [`boss_with_read`], where `name` changes the solid and gives the stored
+/// lists of its faces.
+fn boss_with_faces(
+    dimensions: &[(&'static str, &str)],
+    solid: Option<Solid>,
+    change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
+    name: impl FnOnce(&mut Topology) -> Vec<NativeIdentity<cadmpeg_ir::ids::FaceId>>,
+) -> Boss {
     let mut listed = String::new();
     for (name, value) in dimensions {
         write!(listed, r#"<Dimension Name="{name}">{value}</Dimension>"#).unwrap();
@@ -196,7 +206,12 @@ fn boss_with_read(
     }
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     change(&mut objects, &record.id, &mut stated);
-    let (timeline, entries, typed) = typed_timeline_with_read(&ir, &native, None, objects, &stated);
+    let persistent = crate::design_v11::Persistent {
+        faces: Box::leak(name(&mut ir.geometry).into_boxed_slice()),
+        ..no_ids()
+    };
+    let (timeline, entries, typed) =
+        typed_timeline_with_ids(&ir, &native, None, objects, &stated, None, persistent);
     let feature = timeline_feature(&timeline, "Boss");
     let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
         panic!("expected typed extrude");
@@ -852,6 +867,83 @@ fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
 
     let boss = ended(&[("D3", "10")], Some(Termination::ThroughAll));
     assert!(boss.unread("the draft of an extrude"));
+}
+
+/// The solid can show the draft of the second direction where the text of the
+/// first one is no angle. That one stays unread.
+#[test]
+fn a_first_draft_that_is_no_angle_is_unread_beside_a_second_one() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    // The cube lies below the profile, on the side of the second direction.
+    let solid = Solid {
+        start: 10.0,
+        faces: Faces::Whole,
+    };
+    let dimensions = [("D1", "10"), ("D2", "10"), ("D3", "slope"), ("D4", "10deg")];
+    let blind = || Termination::Blind { depth_m: None };
+    let boss = boss_with_faces(
+        &dimensions,
+        Some(solid),
+        |objects, record, _| {
+            let mut spec = end_spec(Some(blind()), Some(false), None);
+            spec.second = Some(SecondEnd::Read(blind()));
+            objects.end_specs.insert(record.to_owned(), spec);
+        },
+        |geometry| {
+            let (sine, cosine) = 10.0_f64.to_radians().sin_cos();
+            let mut named = Vec::new();
+            for face in &geometry.faces {
+                let mut surfaces = geometry.surfaces.iter_mut();
+                let surface = surfaces.find(|row| row.id == face.surface).unwrap();
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
+                    &mut surface.geometry
+                else {
+                    panic!("a cube has planes")
+                };
+                let normal = *plane.frame().axis().as_raw();
+                if normal.z.abs() > 0.5 {
+                    continue;
+                }
+                let tilted = Vector3::new(cosine * normal.x, cosine * normal.y, -sine);
+                let along = Vector3::new(-normal.y, normal.x, 0.0);
+                *plane = PlaneSurface::try_new(plane.origin().get(), tilted, along).unwrap();
+                let local = u32::try_from(named.len()).unwrap();
+                named.push(NativeIdentity {
+                    target: face.id.clone(),
+                    values: vec![74, 7, 100, 0, local],
+                });
+            }
+            named
+        },
+    );
+    let draft = boss.extrude.draft.as_ref().expect("the second draft");
+    assert!(draft.start.is_some() && draft.end.is_none(), "{draft:?}");
+    assert!(boss.unread("the draft of an extrude"));
+}
+
+/// A cut whose sketch is unread takes its side from its reversal flag.
+#[test]
+fn a_cut_without_a_sketch_keeps_the_side_of_its_flag() {
+    let boss = boss_with_read(&[("D1", "10")], None, |objects, record, stated| {
+        objects.profiles.remove(record);
+        let mut nodes = stated.nodes.iter_mut();
+        let node = nodes.find(|node| node.name.as_deref() == Some("Boss"));
+        node.unwrap().role =
+            crate::design_read::nodes::Role::Extrude(crate::design_read::nodes::Profile::Unread);
+        objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+        let blind = Termination::Blind { depth_m: None };
+        let spec = end_spec(Some(blind), Some(false), None);
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    assert_eq!(boss.extrude.profile.picks, Picks::Unread);
+    assert_eq!(
+        boss.extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        })
+    );
 }
 
 /// The solid takes a reversal back where it contradicts it, the end caps of

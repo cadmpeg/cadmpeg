@@ -28,6 +28,7 @@ fn convert(
         color: None,
         positions,
         triangles,
+        groups: None,
     };
     let summary = add_mesh_body(&mut ir, &input, MeshBrepOptions::default())?;
     ir.finalize();
@@ -384,6 +385,7 @@ fn hostile_inputs_are_refused_without_panic() {
             color: None,
             positions: &positions,
             triangles: &triangles,
+            groups: None,
         };
         let options = MeshBrepOptions {
             weld_tolerance_mm: tolerance,
@@ -448,12 +450,71 @@ fn several_bodies_share_one_model() {
             color: None,
             positions: &positions,
             triangles: &triangles,
+            groups: None,
         };
         add_mesh_body(&mut ir, &input, MeshBrepOptions::default()).unwrap();
     }
     ir.finalize();
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_valid(&ir);
+}
+
+#[test]
+fn triangle_groups_stop_planar_merging_and_survive_split_and_reversal() {
+    // Reversed cube: top face (+Z) is split into two coplanar triangles with
+    // distinct groups (1 and 2); all other faces are group 0.
+    let (positions, mut triangles) = cube();
+    for tri in &mut triangles {
+        tri.swap(1, 2);
+    }
+    let mut groups = vec![0_u32; triangles.len()];
+    groups[2] = 1;
+    groups[3] = 2;
+    let mut ir = CadIr::empty();
+    let input = MeshInput {
+        scope: "grouped",
+        name: Some("grouped"),
+        color: None,
+        positions: &positions,
+        triangles: &triangles,
+        groups: Some(&groups),
+    };
+    let summary = add_mesh_body(&mut ir, &input, MeshBrepOptions::default()).unwrap();
+    ir.finalize();
+    assert!(summary.reversed);
+    assert_eq!(summary.faces, 7);
+    assert_eq!(summary.face_groups.len(), 7);
+    assert_eq!(summary.face_groups.iter().filter(|&&g| g == 1).count(), 1);
+    assert_eq!(summary.face_groups.iter().filter(|&&g| g == 2).count(), 1);
+    assert_eq!(summary.face_groups.iter().filter(|&&g| g == 0).count(), 5);
+    assert_valid(&ir);
+
+    // Open two-triangle square where a T-junction vertex splits the shared
+    // edge of group 7; both split halves must keep group 7.
+    let split_pos = vec![
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [5.0, 0.0, 0.0],
+        [5.0, -5.0, 0.0],
+    ];
+    let split_tris = vec![[0, 1, 2], [0, 4, 3]];
+    let split_groups = vec![7_u32, 9_u32];
+    let mut ir2 = CadIr::empty();
+    let input2 = MeshInput {
+        scope: "split-grouped",
+        name: Some("split-grouped"),
+        color: None,
+        positions: &split_pos,
+        triangles: &split_tris,
+        groups: Some(&split_groups),
+    };
+    let s2 = add_mesh_body(&mut ir2, &input2, MeshBrepOptions::default()).unwrap();
+    ir2.finalize();
+    assert_eq!(s2.t_junction_splits, 1);
+    assert_eq!(s2.face_groups.iter().filter(|&&g| g == 7).count(), 1);
+    assert_eq!(s2.face_groups.iter().filter(|&&g| g == 9).count(), 1);
+    assert_valid(&ir2);
 }
 
 #[test]
@@ -692,15 +753,15 @@ fn repair_stops_at_the_probe_budget() {
     // Long edges next to many short ones: sampling the long edges exceeds the
     // budget before the last one, which holds a T-junction vertex.
     let mut positions: Vec<[f64; 3]> = Vec::new();
-    let mut triangles: Vec<[usize; 3]> = Vec::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
     let long = 2000_u32;
     for k in 0..long {
         let y = f64::from(k);
-        let base = positions.len();
+        let base = index(positions.len());
         positions.extend([[0.0, y, 0.0], [1.0e5, y, 0.0], [0.0, y, 1.0]]);
         triangles.push([base, base + 1, base + 2]);
     }
-    let on_last = positions.len();
+    let on_last = index(positions.len());
     positions.extend([
         [5.0e4, f64::from(long - 1), 0.0],
         [5.0e4, 5.0e3, 0.0],
@@ -709,13 +770,32 @@ fn repair_stops_at_the_probe_budget() {
     triangles.push([on_last, on_last + 1, on_last + 2]);
     for k in 0..4000 {
         let x = 2.0e6 + f64::from(k) * 0.1;
-        let base = positions.len();
+        let base = index(positions.len());
         positions.extend([[x, 0.0, 0.0], [x + 0.05, 0.0, 0.0], [x, 0.05, 0.0]]);
         triangles.push([base, base + 1, base + 2]);
     }
     let repaired = repair::split_t_junctions(&positions, &triangles, 0.01).unwrap();
     assert_eq!(repaired.splits, 0);
     assert_eq!(repaired.tris, triangles);
+}
+
+#[test]
+fn double_sided_quad_becomes_single_sided_sheet_with_open_edges() {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [0.0, 10.0, 0.0],
+    ];
+    let triangles = [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]];
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert_eq!(summary.deduped_double_sided_triangles, 2);
+    assert_eq!(summary.triangles, 2);
+    assert_eq!(summary.faces, 1);
+    assert_eq!(summary.open_edges, 4);
+    assert!(!summary.closed);
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
 }
 
 #[test]
@@ -877,15 +957,16 @@ fn solid_inside_a_cavity_is_a_second_region() {
 }
 
 #[test]
-fn closed_component_without_volume_is_dropped() {
+fn double_sided_zero_volume_component_becomes_single_sided_sheet() {
     let (mut positions, mut triangles) = cube();
     let base = index(positions.len());
     positions.extend([[50.0, 0.0, 0.0], [51.0, 0.0, 0.0], [50.0, 1.0, 0.0]]);
     triangles.extend([[base, base + 1, base + 2], [base, base + 2, base + 1]]);
     let (ir, summary) = convert(&positions, &triangles).unwrap();
-    assert_eq!(summary.dropped_component_triangles, 2);
-    assert_eq!((summary.faces, ir.geometry.regions.len()), (6, 1));
-    assert!(summary.closed);
+    assert_eq!(summary.deduped_double_sided_triangles, 1);
+    assert_eq!((summary.faces, ir.geometry.regions.len()), (7, 2));
+    assert!(!summary.closed);
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
     assert_valid(&ir);
 }
 
@@ -893,7 +974,7 @@ fn closed_component_without_volume_is_dropped() {
 fn region_without_a_unique_outer_loop_splits_into_triangles() {
     let (positions, triangles) = box_mesh([10.0, 10.0, 10.0]);
     let welded = weld::weld(&positions, &triangles, 1.0e-3).unwrap();
-    let mesh = super::mesh::Mesh::build(welded, &triangles).unwrap();
+    let mesh = super::mesh::Mesh::build(welded, &triangles, None).unwrap();
     let adjacency = super::adjacency::build(&mesh.tris).unwrap();
     let mut regions = super::regions::build(&mesh, &adjacency.twin).unwrap();
     let mut loops = super::loops::trace(&mesh, &adjacency.twin, &regions).unwrap();
@@ -920,15 +1001,16 @@ fn region_without_a_unique_outer_loop_splits_into_triangles() {
 }
 
 #[test]
-fn cavity_thinner_than_the_plane_tolerance_is_dropped() {
+fn cavity_thinner_than_the_plane_tolerance_is_kept() {
     let (mut positions, mut triangles) = (Vec::new(), Vec::new());
     add_cube(&mut positions, &mut triangles, [0.0; 3], 10.0, false);
     // A cube of 10 micrometres: its volume is below twice the plane tolerance
-    // times its area, so merging into planes can change its sign.
+    // times its area, so it keeps its geometry and skips reversal.
     add_cube(&mut positions, &mut triangles, [3.0; 3], 0.01, true);
     let (ir, summary) = convert(&positions, &triangles).unwrap();
-    assert_eq!(summary.dropped_component_triangles, 12);
-    assert_eq!(shells_of_regions(&ir), [1]);
+    assert_eq!(summary.triangles, 24);
+    assert_eq!(shells_of_regions(&ir), [2]);
+    assert!(!summary.reversed);
     assert_valid(&ir);
 }
 
@@ -1016,7 +1098,7 @@ fn collapsing_a_digon_pairs_the_coedges_across_it() {
 }
 
 #[test]
-fn closed_shell_of_two_faces_has_no_volume_and_is_dropped() {
+fn closed_shell_of_two_faces_is_kept_as_a_sheet() {
     use super::runs::{Run, RunSet};
     let run = |start, end, partner| Run {
         start,
@@ -1030,7 +1112,7 @@ fn closed_shell_of_two_faces_has_no_volume_and_is_dropped() {
     for k in 0..4 {
         runs.push(run(2 + k, 3 + k, if k % 2 == 0 { 3 + k } else { 1 + k }));
     }
-    let mut set = RunSet {
+    let set = RunSet {
         runs,
         rings: vec![
             vec![vec![0]],
@@ -1041,9 +1123,8 @@ fn closed_shell_of_two_faces_has_no_volume_and_is_dropped() {
             vec![vec![5]],
         ],
     };
-    assert_eq!(set.drop_flat_shells(&[0, 0, 1, 1, 1, 1]).unwrap(), 1);
-    assert!(set.rings[0].is_empty() && set.rings[1].is_empty());
-    assert!(set.rings[2..].iter().all(|r| !r.is_empty()));
+    assert!(set.has_flat_closed_shell(&[0, 0, 1, 1, 1, 1]).unwrap());
+    assert!(set.rings.iter().all(|r| !r.is_empty()));
 }
 
 /// Component analysis of `triangles` over `positions`, without the repair
@@ -1053,34 +1134,39 @@ fn nesting_of(
     triangles: &[[u32; 3]],
 ) -> (super::mesh::Mesh, super::nesting::Nesting) {
     let welded = weld::weld(positions, triangles, 0.001).unwrap();
-    let mesh = super::mesh::Mesh::build(welded, triangles).unwrap();
+    let mesh = super::mesh::Mesh::build(welded, triangles, None).unwrap();
     let adjacency = super::adjacency::build(&mesh.tris).unwrap();
     let nesting = super::nesting::components(&mesh, &adjacency.twin).unwrap();
     (mesh, nesting)
 }
 
 #[test]
-fn open_sliver_beside_a_solid_is_dropped_and_counted() {
+fn open_sliver_beside_a_solid_is_kept() {
     let (mut positions, mut triangles) = cube();
     let base = index(positions.len());
     positions.extend([[30.0, 0.0, 0.0], [30.01, 0.0, 0.0], [30.0, 0.01, 0.0]]);
     triangles.push([base, base + 1, base + 2]);
     let (mesh, nesting) = nesting_of(&positions, &triangles);
-    assert_eq!(nesting.components.iter().filter(|c| c.sliver()).count(), 1);
-    let rewrite = nesting.rewrite(&mesh).unwrap().unwrap();
-    assert_eq!(rewrite.dropped_sliver_components, 1);
-    assert_eq!(rewrite.dropped_triangles, 1);
-    assert_eq!(rewrite.tris.len(), 12);
+    assert!(nesting.rewrite(&mesh).unwrap().is_none());
+
+    // A narrow open sliver (5e-5 mm^2) whose edges exceed the crack tolerance
+    // survives end to end.
+    let (mut positions, mut triangles) = cube();
+    let base = index(positions.len());
+    positions.extend([[30.0, 0.0, 0.0], [30.05, 0.0, 0.0], [30.025, 0.002, 0.0]]);
+    triangles.push([base, base + 1, base + 2]);
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert_eq!(summary.triangles, 13);
+    assert_eq!(summary.faces, 7);
+    assert!(!summary.closed);
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
 }
 
 #[test]
 fn a_mesh_of_only_slivers_keeps_them() {
     let positions = vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]];
     let (mesh, nesting) = nesting_of(&positions, &[[0, 1, 2]]);
-    assert!(nesting
-        .components
-        .iter()
-        .all(super::nesting::Component::sliver));
     assert!(nesting.rewrite(&mesh).unwrap().is_none());
 }
 
@@ -1091,7 +1177,6 @@ fn open_part_larger_than_a_sliver_is_kept() {
     positions.extend([[30.0, 0.0, 0.0], [31.0, 0.0, 0.0], [30.0, 1.0, 0.0]]);
     triangles.push([base, base + 1, base + 2]);
     let (mesh, nesting) = nesting_of(&positions, &triangles);
-    assert!(nesting.components.iter().all(|c| !c.sliver()));
     assert!(nesting.rewrite(&mesh).unwrap().is_none());
 }
 
@@ -1122,4 +1207,268 @@ fn nested_shells_in_a_row_take_the_innermost_shell_around_them() {
             (level + 1 < sizes.len()).then_some(position + 1)
         );
     }
+}
+
+#[test]
+fn coincident_opposite_pair_on_solid_edge_closes() {
+    // Two cubes placed face-to-face share degree-4 edges with coincident
+    // opposite-direction triangles on the touching face; pairing closes both
+    // lobes into solids with combined volume 2000 mm^3.
+    let mut positions = cube_corners([0.0; 3], 10.0);
+    let mut triangles = quads_to_triangles(&CUBE_QUADS);
+    let offset = index(positions.len());
+    positions.extend(cube_corners([10.0, 0.0, 0.0], 10.0));
+    triangles.extend(
+        quads_to_triangles(&CUBE_QUADS)
+            .into_iter()
+            .map(|t| t.map(|i| i + offset)),
+    );
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert!(summary.closed, "{summary:?}");
+    assert_eq!(summary.non_manifold_edges, 0);
+    assert!((summary.signed_volume_mm3 - 2000.0).abs() < 1e-6);
+    assert_eq!(body_kind(&ir), BodyKind::Solid);
+    assert_valid(&ir);
+}
+
+#[test]
+fn double_sided_zero_volume_sheet_stays_a_sheet() {
+    // Two coincident open boxes facing opposite ways share degree-4 edges and
+    // enclose zero volume; pairing coincident faces must not collapse the body.
+    let positions = cube_corners([0.0; 3], 10.0);
+    let mut triangles = quads_to_triangles(&CUBE_QUADS[..5]);
+    let opposite: Vec<[u32; 3]> = triangles.iter().map(|&[a, b, c]| [a, c, b]).collect();
+    triangles.extend(opposite);
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert!(!summary.closed, "{summary:?}");
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
+}
+
+#[test]
+fn fine_weld_is_skipped_when_extent_raises_it_above_requested() {
+    // At extent 2000 mm, 8 * f32::EPSILON * extent (~1.9e-3 mm) exceeds the
+    // default 1e-3 mm weld tolerance, so coarse and fine tolerances are equal.
+    let positions = vec![[2000.0, 0.0, 0.0], [2010.0, 0.0, 0.0], [2000.0, 10.0, 0.0]];
+    let (ir, summary) = convert(&positions, &[[0, 1, 2]]).unwrap();
+    assert!(!summary.closed);
+    assert!(!summary.fine_weld);
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
+}
+
+#[test]
+fn nesting_ray_budget_stops_box_tree_and_uses_bbox_fallback() {
+    // Build a closed L-shaped voxel shell (> 128 triangles) spanning [0..4]^3
+    // with an empty corner pocket containing an inner cube at [2.2..2.8]^3.
+    let occupied = |x: i32, y: i32, z: i32| {
+        (0..4).contains(&x) && (0..4).contains(&y) && (0..4).contains(&z) && (x == 0 || y == 0)
+    };
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    let dirs: [([i32; 3], [[i32; 3]; 4]); 6] = [
+        ([1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]),
+        ([-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]),
+        ([0, 1, 0], [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]]),
+        ([0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]),
+        ([0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]),
+        ([0, 0, -1], [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]]),
+    ];
+    for x in 0..4 {
+        for y in 0..4 {
+            for z in 0..4 {
+                if !occupied(x, y, z) {
+                    continue;
+                }
+                for (d, quad) in dirs {
+                    if occupied(x + d[0], y + d[1], z + d[2]) {
+                        continue;
+                    }
+                    let base = index(positions.len());
+                    for corner in quad {
+                        positions.push([
+                            f64::from(x + corner[0]),
+                            f64::from(y + corner[1]),
+                            f64::from(z + corner[2]),
+                        ]);
+                    }
+                    triangles.push([base, base + 1, base + 2]);
+                    triangles.push([base, base + 2, base + 3]);
+                }
+            }
+        }
+    }
+    assert!(triangles.len() > 128, "triangles={}", triangles.len());
+    add_cube(&mut positions, &mut triangles, [2.2, 2.2, 1.5], 0.6, false);
+
+    let (mesh, mut generous) = nesting_of(&positions, &triangles);
+    generous.nest(&mesh).unwrap();
+    assert_eq!(generous.components.len(), 2);
+    let inner = generous
+        .components
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| a.volume.abs().total_cmp(&b.volume.abs()))
+        .map(|(i, _)| i)
+        .unwrap();
+    assert_eq!(generous.components[inner].depth, 0);
+    assert_eq!(generous.components[inner].parent, None);
+
+    // A small budget must stop the tree traversal (counting visited nodes)
+    // and fall back to bounding-box plus larger-volume containment.
+    let (_, mut limited) = nesting_of(&positions, &triangles);
+    limited.nest_with_budget(&mesh, 5).unwrap();
+    assert_eq!(limited.components[inner].depth, 1);
+    assert!(limited.components[inner].parent.is_some());
+}
+
+#[test]
+fn fast_hasher_spreads_power_of_two_spaced_cells() {
+    use std::hash::{BuildHasher, Hasher};
+    let builder = super::geom::FastBuildHasher;
+    let table_size = 65_536_usize;
+    for case in [[1_i64, 0, 0], [0, 0, 1]] {
+        let mut counts = vec![0_usize; table_size];
+        for i in 0..32_768_i64 {
+            let mut hasher = builder.build_hasher();
+            for axis in case {
+                hasher.write_i64(axis * i * 65_536);
+            }
+            let slot = usize::try_from(hasher.finish() & 65_535).unwrap();
+            counts[slot] += 1;
+        }
+        let occupied = counts.iter().filter(|&&c| c > 0).count();
+        let max_bucket = counts.iter().copied().max().unwrap_or(0);
+        assert!(
+            occupied > 20_000 && max_bucket <= 16,
+            "poor low-bit spread for {case:?}: occupied={occupied}/{table_size}, max_bucket={max_bucket}"
+        );
+    }
+}
+
+#[test]
+fn regions_build_isolates_seed_after_max_regrows() {
+    // Chain of K triangle pairs connected across shared edges: triangle 0 lies
+    // flat at z = 0, while each following pair has uniform width 0.3 mm,
+    // strictly increasing height and area, and alternating z in {0, 0.0009} mm
+    // so triangle 0 initially reaches the whole strip while each largest
+    // triangle rejects triangle 0 and claims only its own end of the strip.
+    let k = 600_usize;
+    let mut positions: Positions = Vec::new();
+    let mut triangles: Triangles = Vec::new();
+    // Flat anchor triangle 0 along x = [0, 0.3], y = [0, 10].
+    positions.push([0.0, 0.0, 0.0]);
+    positions.push([0.0, 10.0, 0.0]);
+    positions.push([0.3, 0.0, 0.0]);
+    triangles.push([0, 2, 1]);
+    // Connect a strip of thin triangles along x, keeping |z| <= 0.0009 mm.
+    let mut prev_a = 1_u32;
+    let mut prev_b = 2_u32;
+    for i in 1..=k {
+        let i_f = f64::from(u32::try_from(i).unwrap());
+        let x = i_f * 0.3;
+        let len = 10.0 + i_f * 0.01;
+        let z_a = if i % 2 == 1 { 0.000_9 } else { 0.0 };
+        let z_b = if i % 2 == 1 { 0.0 } else { 0.000_9 };
+        let a = index(positions.len());
+        positions.push([x, len, z_a]);
+        let b = index(positions.len());
+        positions.push([x + 0.3, 0.0, z_b]);
+        triangles.push([prev_a, prev_b, a]);
+        triangles.push([a, prev_b, b]);
+        prev_a = a;
+        prev_b = b;
+    }
+    let welded = weld::weld(&positions, &triangles, 1.0e-6).unwrap();
+    let mesh = super::mesh::Mesh::build(welded, &triangles, None).unwrap();
+    let adj = super::adjacency::build(&mesh.tris).unwrap();
+    let regions = super::regions::build(&mesh, &adj.twin).unwrap();
+    assert!(!regions.list.is_empty());
+    // Every triangle must be assigned to a region and stay intact.
+    assert!(regions.region_of.iter().all(|&r| r != super::geom::NONE));
+    // After MAX_SEED_REGROWS (8) misses on triangle 0, each miss created one
+    // region before triangle 0 became its own single-triangle region.
+    let expected_prior_regions = 8_u32;
+    let seed_region = regions.region_of[0];
+    assert_eq!(seed_region, expected_prior_regions);
+    let prior_regions = regions
+        .region_of
+        .iter()
+        .copied()
+        .filter(|&r| r < seed_region)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        prior_regions.len(),
+        usize::try_from(expected_prior_regions).unwrap()
+    );
+    assert_eq!(
+        regions
+            .region_of
+            .iter()
+            .filter(|&&r| r == seed_region)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn douglas_peucker_keeps_tail_after_reaching_evaluation_budget() {
+    let run = |tooth_end: usize| {
+        let n = 4_000_usize;
+        let mut positions: Positions = Vec::with_capacity(n);
+        for i in 0..n {
+            let i_f = f64::from(u32::try_from(i).unwrap());
+            let y = if (1..=tooth_end).contains(&i) && i % 2 == 1 {
+                100.0 - 0.01 * i_f
+            } else {
+                0.0
+            };
+            positions.push([i_f, y, 0.0]);
+        }
+        let chain: Vec<u32> = (0..n).map(index).collect();
+        let mut keep = vec![false; n];
+        keep[0] = true;
+        keep[n - 1] = true;
+        let mesh = super::mesh::Mesh {
+            pos: positions,
+            tris: Vec::new(),
+            groups: Vec::new(),
+            normal: Vec::new(),
+            area: Vec::new(),
+            min_cos: Vec::new(),
+            dropped: 0,
+            signed_volume: 0.0,
+        };
+        let mut stack = Vec::new();
+        super::simplify::douglas_peucker(&mesh, &chain, &mut keep, &mut stack).unwrap();
+        keep
+    };
+
+    // 200 alternating tooth and valley points before a straight y = 0 tail
+    // need ~200 * 3,900 evaluations without a cap, exceeding the 64 * n =
+    // 256,000 budget so the straight tail stays kept.
+    let bounded_tooth_end = 200_usize;
+    let bounded = run(bounded_tooth_end);
+    assert!(
+        bounded[bounded_tooth_end + 1..bounded.len() - 1]
+            .iter()
+            .all(|&k| k),
+        "expected straight tail to stay kept after reaching the evaluation budget"
+    );
+
+    // Control: with 10 tooth and valley points, evaluations stay below the
+    // budget, so the teeth stay kept and the straight tail is dropped.
+    let control_tooth_end = 10_usize;
+    let control = run(control_tooth_end);
+    assert!(
+        control[..=control_tooth_end].iter().all(|&k| k),
+        "expected control tooth and valley vertices to stay kept"
+    );
+    assert!(
+        control[control_tooth_end + 1..control.len() - 1]
+            .iter()
+            .all(|&k| !k),
+        "expected control straight tail to be dropped"
+    );
+    assert!(control[control.len() - 1]);
 }

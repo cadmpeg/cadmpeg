@@ -65,15 +65,6 @@ pub(crate) fn is_recipe(data: &SegmentTypeData) -> bool {
     has_type(data, RECIPE_GUID, SELECTION_BASE, &[2, 3])
 }
 
-/// Whether a Pipe's operation has an assigned construction-group role sequence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PipeRoleAssessment {
-    /// `NewBody`, `Join` or `Cut` groups follow their assigned role sequence.
-    Assigned,
-    /// Intersect keeps its generic group relations.
-    UnassignedIntersect,
-}
-
 /// Native records a Pipe relation joins, keyed by Design segment and record index.
 pub(crate) struct PipeIndex<'a> {
     types: HashMap<(&'a str, u32), Option<&'a SegmentType>>,
@@ -172,12 +163,13 @@ impl<'a> PipeIndex<'a> {
     /// Check the complete native relation of one Pipe scope.
     ///
     /// Returns `None` when any reference, type, owner, group, member, or point
-    /// relation is missing, ambiguous, or out of place.
+    /// relation is missing, ambiguous, or out of place, or when the groups do
+    /// not have the role sequence of the operation.
     pub(crate) fn check_relation(
         &self,
         scope: &DesignParameterScope,
         pipe: &DesignPipeConstruction,
-    ) -> Option<PipeRoleAssessment> {
+    ) -> Option<()> {
         let segment = design_segment(&scope.id)?;
         let (data, header) = self.typed(segment, scope.record_index)?;
         if !is_pipe(data)
@@ -315,16 +307,15 @@ impl<'a> PipeIndex<'a> {
             DesignExtrudeOperation::NewBody => {
                 matches!(groups.as_slice(), [path] if role(path) == DesignOperandRole::ROLE_0X5)
             }
-            DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut => matches!(
+            DesignExtrudeOperation::Join
+            | DesignExtrudeOperation::Cut
+            | DesignExtrudeOperation::Intersect => matches!(
                 groups.as_slice(),
                 [body, path] if matches!(role(body), DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B)
                     && role(path) == DesignOperandRole::ROLE_0X5
             ),
-            DesignExtrudeOperation::Intersect => {
-                return Some(PipeRoleAssessment::UnassignedIntersect)
-            }
         };
-        assigned.then_some(PipeRoleAssessment::Assigned)
+        assigned.then_some(())
     }
 }
 

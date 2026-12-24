@@ -723,7 +723,11 @@ fn a_place_on_an_edge_is_compared_with_the_ends_of_the_edge() {
 /// A whole-body recipe operand of the hole at `record`, named by the scope
 /// reference at `ordinal`, whose reference has the candidate and preceding
 /// faces `faces`.
-fn body_recipe(record: u32, ordinal: u32, faces: &[u32]) -> DesignBodyRecipeOperand {
+pub(in crate::design_v11) fn body_recipe(
+    record: u32,
+    ordinal: u32,
+    faces: &[u32],
+) -> DesignBodyRecipeOperand {
     body_recipe_with(record, ordinal, &[faces])
 }
 

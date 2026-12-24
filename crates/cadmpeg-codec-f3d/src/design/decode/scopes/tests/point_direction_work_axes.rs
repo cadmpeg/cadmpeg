@@ -205,8 +205,8 @@ fn read(bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>) -> R
     .unwrap();
     let mut scope = work_axis_scope();
     let mut parts = Vec::new();
-    let carrier_version = types.get(&u64::from(CARRIER)).map_or(1, |(_, v)| *v);
-    let point_version = types.get(&u64::from(FIRST_INPUT)).map_or(1, |(_, v)| *v);
+    let carrier_version = types.get(u64::from(CARRIER)).map_or(1, |(_, v)| v);
+    let point_version = types.get(u64::from(FIRST_INPUT)).map_or(1, |(_, v)| v);
     let classes = HashMap::from([
         (421, (POINT_DIRECTION_TYPE_GUID, carrier_version)),
         (443, (POINT_DIRECTION_TYPE_GUID, carrier_version)),
