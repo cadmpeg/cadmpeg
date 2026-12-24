@@ -146,7 +146,6 @@ pub(super) fn exact_direct_face_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    losses: &mut Vec<LossNote>,
 ) -> Option<DesignDirectFaceOperation> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     match design_feature_family(&scope.kind())? {
@@ -161,7 +160,7 @@ pub(super) fn exact_direct_face_operation(
                 },
             ))
         }
-        DesignFeatureFamily::Shell => exact_shell_wall_slots(bytes, records, scope, losses),
+        DesignFeatureFamily::Shell => exact_shell_wall_slots(bytes, records, scope),
         _ => None,
     }
 }

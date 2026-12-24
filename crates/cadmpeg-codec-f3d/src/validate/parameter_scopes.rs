@@ -8,7 +8,9 @@ use super::assembly::{
     valid_class_363_operand_path_link, valid_component_insert_role,
     valid_component_pattern_occurrences,
 };
-use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
+use super::work_geometry::{
+    valid_work_axis_sketch_points, valid_work_plane_construction, valid_work_point_construction,
+};
 use super::{
     design_stream, push_constant_finding, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
     EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8,
@@ -1674,9 +1676,17 @@ pub(super) fn validate_parameter_scopes(
                             == assembly.byte_offset().checked_add(25)
                 })
             });
-            inline || assembly_operand || single_operand_assembly
+            let placement = design::decode::placement_construction::joint_origins::solved_frame(
+                scope,
+                &native.design_placement_constructions,
+            );
+            inline
+                || assembly_operand
+                || single_operand_assembly
+                || placement.as_ref() == Some(origin)
         });
         let work_point_link = valid_work_point_construction(ctx, scope, native_stream)?;
+        let work_axis_link = valid_work_axis_sketch_points(ctx, scope, native_stream);
         let work_plane_link = valid_work_plane_construction(ctx, scope, native_stream);
         let record_offset = |index| {
             records_by_index
@@ -2667,6 +2677,7 @@ pub(super) fn validate_parameter_scopes(
             && design::assembly::joint_code_holds(scope)
             && work_point_link
             && work_plane_link
+            && work_axis_link
             && super::sketch_scope::placement_link(ctx, scope)
             && scope.extrude_side_controls().is_none_or(|controls| {
                 scope.extrude_prologue().is_some_and(|prologue| {

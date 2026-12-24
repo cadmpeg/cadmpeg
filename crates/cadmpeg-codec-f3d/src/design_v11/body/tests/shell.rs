@@ -2,7 +2,7 @@
 
 use super::{face_at, group, picks, scope, state, Document};
 use crate::loss::F3dLossCode;
-use crate::records::feature::direct_face::{DesignShellOperation, DesignShellWallSlots};
+use crate::records::feature::direct_face::DesignShellOperation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::ReferenceRun;
 use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
@@ -27,8 +27,9 @@ fn shell_removed_face_group_selection_supplies_input_witness_and_sides() {
         thickness_offset: 0,
         outward: false,
         outward_offset: 0,
-        wall_slots: None,
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: None,
+        outside: None,
         auxiliary_references: Vec::new(),
     });
     shell_scope
@@ -100,8 +101,9 @@ fn body_shell() -> Document {
         thickness_offset: 0,
         outward: false,
         outward_offset: 0,
-        wall_slots: None,
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: None,
+        outside: None,
         auxiliary_references: Vec::new(),
     });
     Document::new([shell_scope]).groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)])
@@ -120,28 +122,25 @@ fn a_shell_of_named_bodies_without_a_removed_face_group_removes_no_face() {
 
 #[test]
 fn a_shell_with_several_removed_face_groups_leaves_its_removed_faces_unread() {
-    for chain in [None, Some(true), Some(false)] {
+    for tangent_chain in [true, false] {
         let mut document = body_shell().groups([
             group(1, 102, &[103], DesignOperandRole::ROLE_0X10),
             group(2, 104, &[105], DesignOperandRole::ROLE_0X10),
         ]);
-        if let Some(tangent_chain) = chain {
-            let DesignScopePayloadMut::Shell(Some(stored)) =
-                document.records.design_parameter_scopes[0].payload_mut()
-            else {
-                panic!("shell scope")
-            };
-            stored.wall_slots = Some(DesignShellWallSlots {
-                tangent_chain,
-                rounded_corners: false,
-                outside: None,
-            });
-        }
+        let DesignScopePayloadMut::Shell(Some(stored)) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("shell scope")
+        };
+        stored.tangent_chain = tangent_chain;
         let stated = document.stated();
         let FeatureOperation::Shell(shell) = stated.operation else {
             panic!("expected a shell")
         };
-        assert!(matches!(shell.removed.picks, Picks::Unread), "{chain:?}");
+        assert!(
+            matches!(shell.removed.picks, Picks::Unread),
+            "{tangent_chain}"
+        );
         let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
         assert!(stated.losses.iter().any(
             |loss| loss.code == omitted && loss.message.contains("the removed faces (DR-3805)")

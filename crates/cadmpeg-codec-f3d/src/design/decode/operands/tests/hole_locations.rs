@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::operands::work_constructions::bind_hole_construction_sketch_points;
+use crate::design::decode::operands::work_constructions::{
+    axis_sketch_points, bind_hole_construction_sketch_points,
+};
 use crate::design::test_support::selection_envelope_head;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::hole::DesignHoleConstruction;
@@ -182,4 +184,34 @@ fn a_hole_location_input_binds_the_sketch_point_of_a_compact_identity() {
         bound_point_in(&envelope(&compact_identity()), &[header()], &points),
         Some(point.id)
     );
+}
+
+#[test]
+fn a_work_axis_input_binds_the_one_sketch_point_its_envelope_names() {
+    let bound = |bytes: &[u8], points: &[SketchPoint]| {
+        axis_sketch_points(
+            bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+            STREAM,
+            &[INPUT - 1, INPUT, INPUT + 4].into(),
+            points,
+        )
+        .into_iter()
+        .map(|named| (named.record_index, named.point_native_id))
+        .collect::<Vec<_>>()
+    };
+    let point = sketch_point(STREAM, 7, SKETCH, POINT);
+    let points = [sketch_point(STREAM, 8, SKETCH, POINT + 1), point.clone()];
+    for identity in [marked_identity(), compact_identity()] {
+        assert_eq!(
+            bound(&envelope(&identity), &points),
+            [(INPUT, point.id.clone())]
+        );
+    }
+    let bytes = envelope(&compact_identity());
+    assert!(bound(&bytes, &points[..1]).is_empty());
+    assert!(bound(&bytes, &[point, sketch_point(STREAM, 8, SKETCH, POINT)]).is_empty());
+    let mut other_identity = compact_identity();
+    other_identity[0] = 1;
+    assert!(bound(&envelope(&other_identity), &points).is_empty());
 }

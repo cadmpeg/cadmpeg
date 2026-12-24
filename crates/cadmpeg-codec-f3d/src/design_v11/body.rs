@@ -1483,7 +1483,13 @@ fn assume_table(
         .reference_members()
         .values()
         .copied()
-        .filter(|record| ![group.record_index, stored.thickness_record_index].contains(record));
+        .filter(|record| {
+            ![group.record_index, stored.thickness_record_index].contains(record)
+                && stored
+                    .outside
+                    .as_ref()
+                    .is_none_or(|outside| outside.thickness_record_index != *record)
+        });
     if !table.eq(group.members().iter().map(|member| member.value)) {
         source.assume(
             F3dLossCode::FeatureShellTableMembersAssumed,
@@ -1500,8 +1506,7 @@ fn shell(
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let mm = stored.thickness.get() * MM_PER_CM;
-    let slots = stored.wall_slots.as_ref();
-    let thickness = match slots.and_then(|slots| slots.outside.as_ref()) {
+    let thickness = match stored.outside.as_ref() {
         None => Thickness::OneSide {
             value: Some(source.owned(
                 PositiveLength::new(mm)?,
@@ -1537,9 +1542,7 @@ fn shell(
     let removed = source.group(DesignOperandRole::ROLE_0X10);
     let mut native_options = NativeOptions::new();
     let bodies = body_group.map(|group| source.members(Some(group), "the shelled bodies"));
-    if slots.is_none() {
-        assume_table(stored, removed.or(body_group), source);
-    }
+    assume_table(stored, removed.or(body_group), source);
     if body_group.is_some() && removed.is_some() {
         source.assume(
             F3dLossCode::FeatureShellGroupRolesAssumed,
@@ -1561,10 +1564,7 @@ fn shell(
                 "the removed faces"
             };
             let removed = source.members(removed, operand);
-            match slots {
-                Some(slots) => expanded(removed, slots.tangent_chain, &mut native_options),
-                None => removed,
-            }
+            expanded(removed, stored.tangent_chain, &mut native_options)
         }
     };
     Some(FeatureOperation::Shell(Box::new(ShellFeature {
@@ -1572,8 +1572,8 @@ fn shell(
         removed,
         thickness: Some(thickness),
         faces: Vec::new(),
-        join: slots.map(|slots| {
-            if slots.rounded_corners {
+        join: stored.rounded_corners.map(|rounded| {
+            if rounded {
                 OffsetJoin::Round
             } else {
                 OffsetJoin::Sharp

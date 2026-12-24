@@ -1000,8 +1000,9 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
         thickness_offset: 0,
         outward: true,
         outward_offset: 0,
-        wall_slots: None,
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: None,
+        outside: None,
         auxiliary_references: Vec::new(),
     });
     let document =
@@ -1020,11 +1021,7 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
         else {
             panic!("shell scope")
         };
-        stored.wall_slots = Some(crate::records::feature::direct_face::DesignShellWallSlots {
-            tangent_chain: true,
-            rounded_corners: false,
-            outside: None,
-        });
+        stored.tangent_chain = true;
     };
     assert!(document
         .stated()
@@ -1072,18 +1069,15 @@ fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
         thickness_offset: 0,
         outward: false,
         outward_offset: 0,
-        wall_slots: Some(crate::records::feature::direct_face::DesignShellWallSlots {
-            tangent_chain: false,
-            rounded_corners: false,
-            outside: Some(
-                crate::records::feature::direct_face::DesignShellOutsideWall {
-                    thickness: cadmpeg_ir::scalar::PositiveReal::new(0.5).unwrap(),
-                    thickness_record_index: 94,
-                    thickness_offset: 0,
-                },
-            ),
-        }),
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: Some(false),
+        outside: Some(
+            crate::records::feature::direct_face::DesignShellOutsideWall {
+                thickness: cadmpeg_ir::scalar::PositiveReal::new(0.5).unwrap(),
+                thickness_record_index: 94,
+                thickness_offset: 0,
+            },
+        ),
         auxiliary_references: Vec::new(),
     });
     let stated = Document::new([scope])
@@ -1633,7 +1627,7 @@ pub(in crate::design_v11) fn face_operand(
 }
 
 /// The face `slot` of a state, on the plane at height `z`.
-fn face_at(slot: i64, z: f64) -> DesignInputEntity {
+pub(in crate::design_v11) fn face_at(slot: i64, z: f64) -> DesignInputEntity {
     use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
     let plane = PlaneSurface::try_new(
         Point3::new(0.0, 0.0, z),

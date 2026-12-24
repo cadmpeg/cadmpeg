@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coils in the v11 design layer (§6.3).
 
-use cadmpeg_ir::design::construction::{kinds, Construction};
+use cadmpeg_ir::design::construction::{kinds, Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -142,19 +142,19 @@ fn placement(
         .placement
         .as_ref()
         .map(|placement| placement.selection_record_index);
-    let resolved = stored
+    let frame = stored
         .placement
         .as_ref()
         .map(|placement| *placement.transform())
         .or_else(|| stored.transform.as_ref().map(|stored| stored.transform))
-        .and_then(|matrix| {
-            let frame = Frame::from(matrix);
-            if reversed {
-                frame.turned_about_x().coordinate_system()
-            } else {
-                frame.coordinate_system()
-            }
-        });
+        .map(Frame::from);
+    let resolved = frame.and_then(|frame| {
+        if reversed {
+            frame.turned_about_x().coordinate_system()
+        } else {
+            frame.coordinate_system()
+        }
+    });
     if reversed && resolved.is_some() {
         source.mark("value.helix.placement.resolved", Exactness::Derived);
     }
@@ -165,11 +165,16 @@ fn placement(
                 .as_ref()
                 .and_then(|placement| source.read.coil_support(source.scope, placement));
             Some(match pick {
-                Some(pick) => {
-                    source.assume(
-                        F3dLossCode::CoilSupportSelectionAssumed,
-                        "the placement selection's sole persistent identity is read as its registered origin plane",
-                    );
+                Some((pick, plane)) => {
+                    if !frame
+                        .and_then(Frame::plane)
+                        .is_some_and(|base| coplanar(&base, &plane))
+                    {
+                        source.assume(
+                            F3dLossCode::CoilSupportSelectionAssumed,
+                            "the placement selection's sole persistent identity is read as its registered origin plane although the stored frame does not lie on that plane (DR-4065H)",
+                        );
+                    }
                     source.selection(vec![pick], "the placement")
                 }
                 None => source.records([support], "the placement"),
@@ -185,6 +190,21 @@ fn placement(
             .collect(),
         resolved,
     )
+}
+
+/// Whether two planes are the same plane, with either sense of the normal.
+fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
+    const EPS_NORMAL: f64 = 1.0e-9;
+    const EPS_DISTANCE_MM: f64 = 1.0e-6;
+    let normal = *right.normal.as_raw();
+    left.normal.as_raw().cross(normal).norm() <= EPS_NORMAL
+        && left
+            .origin
+            .get()
+            .vector_from(right.origin.get())
+            .dot(normal)
+            .abs()
+            <= EPS_DISTANCE_MM
 }
 
 /// A driving length of the helix: the parameter of a positive value, else the

@@ -119,11 +119,19 @@ fn draft_flags(
     let length = usize::try_from(scope.frame_length()).map_err(|_| ())?;
     let end = start.checked_add(length).ok_or(())?.min(bytes.len());
     let frame = bytes.get(start..end).ok_or(())?;
+    let property_block = match frame.get(prefix::PROPERTY_PRESENCE) {
+        Some(0) => 0,
+        Some(1) if View::u32_le_at(frame, prefix::PROPERTY_PRESENCE + 1) == Some(0) => 4,
+        _ => return Ok(None),
+    };
+    if frame.get(prefix::ZERO_RUN_9..prefix::PROPERTY_PRESENCE) != Some(&[0; 9]) {
+        return Ok(None);
+    }
+    let frame = frame.get(property_block..).ok_or(())?;
     let Some(form @ 1..=3) = View::u32_le_at(frame, prefix::ANCHOR_KIND) else {
         return Ok(None);
     };
-    let names_lanes = frame.get(prefix::ZERO_RUN_10..prefix::FORM) == Some(&[0; 10])
-        && View::u32_le_at(frame, prefix::FORM) == Some(prefix::FORM_VALUE)
+    let names_lanes = View::u32_le_at(frame, prefix::FORM) == Some(prefix::FORM_VALUE)
         && marked_record_reference(frame, prefix::ANGLE_REFERENCE) == Some(angle_record_index)
         && marked_record_reference(frame, prefix::OPPOSITE_ANGLE_REFERENCE)
             == Some(opposite_angle_record_index);
@@ -138,7 +146,7 @@ fn draft_flags(
     let mode = View::u32_le_at(frame, prefix::MODE).ok_or(())?;
     if form != 1 {
         return Ok(
-            parting_groups(frame, scope, form, mode).and_then(|parting| {
+            parting_groups(frame, property_block, scope, form, mode).and_then(|parting| {
                 Some(DesignDraftFlags {
                     flipped: flag(prefix::FLIPPED)?,
                     tangent_chain: flag(prefix::TANGENT_CHAIN)?,
@@ -162,8 +170,11 @@ fn draft_flags(
     }))
 }
 
+/// The parting controls of `frame`, which starts `property_block` bytes after
+/// the scope and so holds each prologue field at its offset without a block.
 fn parting_groups(
     frame: &[u8],
+    property_block: usize,
     scope: &DesignParameterScope,
     form: u32,
     mode: u32,
@@ -174,7 +185,7 @@ fn parting_groups(
             .checked_sub(scope.byte_offset())?,
     )
     .ok()?;
-    let bytes = frame.get(..count_at)?;
+    let bytes = frame.get(..count_at.checked_sub(property_block)?)?;
     let prefix_scalars = [
         FiniteReal::new(View::f64_le_at(bytes, parting_prefix::FIRST_SCALAR)?)?,
         FiniteReal::new(View::f64_le_at(bytes, parting_prefix::SECOND_SCALAR)?)?,
@@ -193,7 +204,9 @@ fn parting_groups(
                 .any(|member| *member == value))
         .then_some(Located {
             value,
-            offset: scope.byte_offset().checked_add(u64_from_index(offset))?,
+            offset: scope
+                .byte_offset()
+                .checked_add(u64_from_index(property_block.checked_add(offset)?))?,
         })
     };
     let fixed_edges_at = parting_prefix::FIXED_EDGES_PRESENT;

@@ -12,11 +12,13 @@ use crate::design::decode::placement_construction::work_planes::{
 };
 use crate::design::decode::record::{recover, DesignRecord};
 use crate::ids::native_stream;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::hole::DesignHoleConstruction;
 use crate::records::feature::scope::{
     DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
 };
+use crate::records::feature::work_axes::DesignWorkAxisSketchPoint;
 use crate::records::feature::work_geometry::{
     DesignWorkPlaneConstruction, DesignWorkPointInputCarrier, DesignWorkPointOriginPlaneSelection,
     DesignWorkPointOriginPlaneSelectionDraft, DesignWorkPointPlaneSelection, DesignWorkPointRule,
@@ -31,7 +33,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Read-only decoded tables consulted while binding `WorkPoint` input carriers.
 #[derive(Clone, Copy)]
@@ -342,7 +344,12 @@ pub(crate) fn bind_work_plane_input_selections(
             .filter_map(|header| {
                 if ref_type == ANGLE_REF_TYPE {
                     return work_plane_input_selection(bytes, &registrations, header)
-                        .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity);
+                        .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity)
+                        .or_else(|| {
+                            work_plane_path_curve_selection(bytes, &registrations, header).map(
+                                crate::records::feature::scope::DesignWorkPlaneInput::SketchCurve,
+                            )
+                        });
                 }
                 if ref_type
                     == crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE
@@ -620,6 +627,74 @@ fn work_plane_path_curve_selection(
     )
 }
 
+/// Bind each input of a `WorkAxis` that is a direct sketch-point envelope to
+/// the sketch point it names.
+pub(crate) fn bind_work_axis_sketch_points(
+    scan: &ContainerScan,
+    scopes: &mut [DesignParameterScope],
+    sketch_points: &[SketchPoint],
+) -> Result<(), CodecError> {
+    for scope in scopes.iter_mut() {
+        let Some(stream) = native_stream(&scope.id).map(ToOwned::to_owned) else {
+            continue;
+        };
+        let Some(axis) = scope.work_axis_construction_mut() else {
+            continue;
+        };
+        let inputs = axis.input_records();
+        if inputs.is_empty() {
+            continue;
+        }
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, &stream)
+        else {
+            continue;
+        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let records = scan.design_record_offsets(&entry.name)?;
+        axis.sketch_points = axis_sketch_points(bytes, &records, &stream, &inputs, sketch_points);
+    }
+    Ok(())
+}
+
+/// The sketch point of each of the axis inputs `inputs` that is a direct
+/// sketch-point envelope.
+pub(super) fn axis_sketch_points(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    stream: &str,
+    inputs: &BTreeSet<u32>,
+    sketch_points: &[SketchPoint],
+) -> Vec<DesignWorkAxisSketchPoint> {
+    inputs
+        .iter()
+        .filter_map(|&record_index| {
+            let start = u64::try_from(*records.offsets(record_index).first()?).ok()?;
+            let frame = parse_work_point_sketch_point_frame(bytes, record_index, start)?;
+            Some(DesignWorkAxisSketchPoint {
+                record_index,
+                point_native_id: named_sketch_point(&frame, stream, sketch_points)?
+                    .id
+                    .clone(),
+            })
+        })
+        .collect()
+}
+
+/// The one decoded sketch point of `stream` that `frame` names by its Sketch
+/// record and persistent id.
+fn named_sketch_point<'a>(
+    frame: &WorkPointSketchPointFrame,
+    stream: &str,
+    sketch_points: &'a [SketchPoint],
+) -> Option<&'a SketchPoint> {
+    let mut matches = sketch_points.iter().filter(|point| {
+        native_stream(&point.id) == Some(stream)
+            && point.owner_reference == Some(frame.sketch_record_index)
+            && point.persistent_id() == Some(frame.point_persistent_id)
+    });
+    matches.next().filter(|_| matches.next().is_none())
+}
+
 /// Bind each vertex-rule input of a `Hole` location that is a direct
 /// sketch-point envelope to the sketch point it names.
 pub(crate) fn bind_hole_location_sketch_points(
@@ -729,18 +804,13 @@ pub(super) fn resolve_sketch_point_selection(
     stream: &str,
     sketch_points: &[SketchPoint],
 ) -> Result<Option<DesignWorkPointSketchPointSelection>, CodecError> {
+    let Some(point) = named_sketch_point(&frame, stream, sketch_points) else {
+        return Ok(None);
+    };
     let (Ok(asset_id), Ok(context_id)) = (
         crate::records::mesh::DesignRelaxedGuidText::try_from(frame.asset_id),
         crate::records::mesh::DesignRelaxedGuidText::try_from(frame.context_id),
     ) else {
-        return Ok(None);
-    };
-    let mut point_matches = sketch_points.iter().filter(|point| {
-        native_stream(&point.id) == Some(stream)
-            && point.owner_reference == Some(frame.sketch_record_index)
-            && point.persistent_id() == Some(frame.point_persistent_id)
-    });
-    let (Some(point), None) = (point_matches.next(), point_matches.next()) else {
         return Ok(None);
     };
     DesignWorkPointSketchPointSelection::try_new(

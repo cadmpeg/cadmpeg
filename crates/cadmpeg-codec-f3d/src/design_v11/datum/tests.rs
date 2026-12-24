@@ -52,11 +52,12 @@ fn codes(losses: &[LossNote]) -> Vec<&str> {
     losses.map(|loss| loss.code.local_code()).collect()
 }
 
+mod compact_angle_plane;
 mod path_work_plane;
 mod work_point_origin_plane;
 
 #[test]
-fn a_joint_origin_states_its_frame_and_names_the_record_that_constructs_it() {
+fn a_joint_origin_states_its_frame_and_leaves_its_input_unread() {
     let scope = with_members(origin_scope(ROWS, Some(42)), vec![11, 12]);
     let stated = Document::new([scope]).stated();
     assert!(!stated.marked);
@@ -88,17 +89,7 @@ fn a_joint_origin_states_its_frame_and_names_the_record_that_constructs_it() {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         panic!("a selection")
     };
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("a named pick")
-    };
-    let [pick] = picks.as_slice() else {
-        panic!("one pick")
-    };
-    assert_eq!(pick.target, PickTarget::Native { within: None });
-    assert_eq!(
-        pick.native.as_ref().map(|name| &name.value),
-        Some(&NativeNameValue::Integers(vec![42]))
-    );
+    assert!(matches!(selection.picks, Picks::Unread));
 }
 
 #[test]
@@ -138,6 +129,116 @@ fn a_joint_origin_without_a_right_handed_frame_is_not_stated() {
             stated.operation,
             FeatureOperation::Unresolved { .. }
         ));
+    }
+}
+
+#[test]
+fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
+    use crate::bytes::reference_fields::ReadField;
+    use crate::records::feature::work_axes::{
+        AxisReference, AxisReferenceRun, DesignWorkAxisCandidate, DesignWorkAxisConstruction,
+        DesignWorkAxisSketchPoint, DesignWorkAxisSource,
+    };
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let point_native_id = "f3d:Design/BulkStream.dat:sketch-point#7";
+    let real = |value: f64| ReadField::Value(FiniteReal::new(value).unwrap());
+    let input = |record: u32| AxisReference {
+        complete: true,
+        present: ReadField::Value(1),
+        target: ReadField::Value(u64::from(record)),
+        inline_type_guid: ReadField::Absent,
+        cross_document: ReadField::Value(0),
+        different_segment: ReadField::Value(0),
+        segment: ReadField::Absent,
+        asset_guid: ReadField::Absent,
+        same_document: ReadField::Absent,
+        target_type_guid: ReadField::Absent,
+        link_name: ReadField::Absent,
+        versioned: ReadField::Absent,
+        version_key_guid: ReadField::Absent,
+        version_urn: ReadField::Absent,
+    };
+    let entity =
+        cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:test:sketch-entity#point")
+            .unwrap();
+    for (named, targets) in [
+        (
+            Some(43),
+            [
+                PickTarget::Native { within: None },
+                PickTarget::SketchEntity(entity.clone()),
+            ],
+        ),
+        (None, [(); 2].map(|()| PickTarget::Native { within: None })),
+    ] {
+        let mut scope = scope(DesignFeatureKind::WorkAxis);
+        let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
+            panic!("axis payload")
+        };
+        *slot = Some(DesignWorkAxisConstruction {
+            candidates: vec![DesignWorkAxisCandidate {
+                origin: [real(1.0), real(2.0), real(0.0)],
+                displacement: [real(0.0), real(0.0), real(1.0)],
+                source: Some(DesignWorkAxisSource::PointDirection {
+                    bounding_box_index: ReadField::Value(8),
+                    point_parameters: [real(0.0), real(0.0)],
+                    reference_type: ReadField::Value(18),
+                    tangent_prefix: ReadField::Value(0),
+                    tangent: [real(0.0), real(0.0), real(0.0)],
+                    inputs: AxisReferenceRun {
+                        declared: ReadField::Value(2),
+                        references: vec![input(42), input(43)],
+                    },
+                }),
+                ..Default::default()
+            }],
+            sketch_points: named
+                .map(|record_index| DesignWorkAxisSketchPoint {
+                    record_index,
+                    point_native_id: point_native_id.to_owned(),
+                })
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        });
+        let mut document = Document::new([scope]);
+        document.sketches.entities.push(SketchEntity {
+            id: entity.clone(),
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap(),
+            definition: EntityDefinition::Free(PlanarCurve::Point(
+                cadmpeg_ir::units::FinitePoint2::new(Point2::new(10.0, 20.0)).unwrap(),
+            )),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: cadmpeg_ir::native::native_record_id(point_native_id),
+        });
+        let FeatureOperation::Datum(datum) = document.stated().operation else {
+            panic!("expected a datum")
+        };
+        let DatumElement::Axis(axis) = datum.element else {
+            panic!("expected an axis")
+        };
+        let found: Vec<_> = axis
+            .inputs
+            .iter()
+            .map(|input| {
+                let Some(InputReference::Picks(selection)) = &input.reference else {
+                    panic!("a selection")
+                };
+                let Picks::Named(picks) = &selection.picks else {
+                    panic!("a named pick")
+                };
+                picks.as_slice()[0].target.clone()
+            })
+            .collect();
+        assert_eq!(found, targets);
     }
 }
 

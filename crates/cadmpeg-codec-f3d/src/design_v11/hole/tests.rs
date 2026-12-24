@@ -1427,8 +1427,8 @@ fn a_non_distance_hole_whose_end_is_unproven_stays_unread() {
 }
 
 /// A hole whose face selection is a record of its own, with the face slot that
-/// its placement selects.
-fn selecting_document(placement: Option<i64>) -> Document {
+/// its placement selects and whether the transition of the hole states it.
+fn selecting_document(placement: Option<(i64, bool)>) -> Document {
     let mut scope = hole_scope(extent());
     let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
         panic!("hole scope")
@@ -1442,18 +1442,20 @@ fn selecting_document(placement: Option<i64>) -> Document {
             "primary_identity": 18044, "primary_identity_offset": 0,
             "next_record_index": 104, "next_byte_offset": 0
     });
-    if let Some(face) = placement {
-        selection["placement_face_slot"] = face.into();
+    if let Some((slot, drilled)) = placement {
+        selection["placement_face"] = cadmpeg_core::json!({"slot": slot, "drilled": drilled});
     }
     construction.face_selection = Some(json::from_value(selection).unwrap());
     Document::new([scope])
 }
 
 #[test]
-fn a_start_face_that_the_placement_selects_is_noted() {
-    let placed = selecting_document(Some(3)).stated();
-    assert!(placed.noted(F3dLossCode::HoleStartFaceAssumed));
-    assert_eq!(names(hole(&placed).start.as_ref().unwrap()), [100]);
+fn a_start_face_that_only_the_placement_selects_is_noted() {
+    for drilled in [false, true] {
+        let placed = selecting_document(Some((3, drilled))).stated();
+        assert_eq!(placed.noted(F3dLossCode::HoleStartFaceAssumed), !drilled);
+        assert_eq!(names(hole(&placed).start.as_ref().unwrap()), [100]);
+    }
     let unplaced = selecting_document(None).stated();
     assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
 }
@@ -1464,7 +1466,7 @@ fn sketch_selecting_document(identity: u64) -> Document {
     use crate::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
-    let mut document = selecting_document(Some(3));
+    let mut document = selecting_document(Some((3, false)));
     document
         .records
         .design_sketch_placements

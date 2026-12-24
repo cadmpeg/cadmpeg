@@ -1906,6 +1906,7 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 mod body_tail_resolution;
 mod consumed_face_slots;
 mod datum_elements;
+mod datum_faces;
 mod ordered_feature_paths;
 mod paged_bits;
 mod pattern_edge_source;

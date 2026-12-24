@@ -79,10 +79,6 @@ pub(super) fn joint_origin(
             ))
         })
         .collect::<NativeOptions>();
-    let reference = stored.reference.as_ref().and_then(|reference| {
-        let pick = source.read.pick(scope, reference.joint_origin_reference);
-        selections::selection(vec![pick]).ok()
-    });
     losses.push(F3dLossCode::CoordinateSystemConstructionNative.note(format!(
         "feature {feature} transfers its solved coordinate frame; construction references and parameter expressions retain their source meanings"
     )));
@@ -91,7 +87,7 @@ pub(super) fn joint_origin(
             "feature {feature} reads the frame of a carrier with {inputs} inputs by the layout of the carriers with one and two inputs"
         )));
     }
-    let input = body::input(reference.unwrap_or_else(selections::unread), None);
+    let input = body::input(selections::unread(), None);
     Some(datum(
         DatumElement::Frame(Construction::new(vec![input], Some(resolved))),
         native_options,
@@ -738,6 +734,51 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
     )))
 }
 
+/// The pick of the one selection of a compact angle plane, by the identity
+/// that the selection stores: an origin axis, the record of a sketch curve, or
+/// a sketch with the persistent id of its curve. The curve's sketch precedes
+/// the plane.
+fn compact_angle_axis(
+    source: &Source<'_>,
+    record: u32,
+) -> Option<cadmpeg_ir::design::selection::Picked> {
+    use crate::design::decode::meta::OriginEntity;
+    use crate::records::feature::scope::DesignWorkPlaneInput;
+    let mut named = source
+        .scope
+        .work_plane_frame()?
+        .input_selections
+        .as_deref()?
+        .iter()
+        .filter(|selection| selection.record_index() == record);
+    let selection = named.next().filter(|_| named.next().is_none())?;
+    let target = match selection {
+        DesignWorkPlaneInput::Entity(selection) => {
+            if let Some(entity @ OriginEntity::Axis(_)) = source
+                .read
+                .origin_entity(source.scope, selection.primary_identity)
+            {
+                return Some(read::origin_pick(record, entity));
+            }
+            source.read.sketch_curve_record_target(
+                source.scope,
+                selection.primary_identity,
+                source.feature,
+            )?
+        }
+        DesignWorkPlaneInput::SketchCurve(curve) => source.read.sketch_curve_target(
+            source.scope,
+            curve.sketch_placement_record,
+            curve.curve_identity,
+            source.feature,
+        )?,
+        DesignWorkPlaneInput::Recipe(_) | DesignWorkPlaneInput::SketchProfile(_) => return None,
+    };
+    Some(read::named(target, record))
+}
+
+/// The inputs of a `refType` 3 work plane whose reference table is its
+/// `RotateAngle` owner, one entity selection, and the placement.
 fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
@@ -800,7 +841,11 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?
             .id
             .clone();
-        Ok((ANGLE_REF_TYPE, vec![body::input(source.records([*axis], "the axis of the plane"), Some((Subject::Whole, Relation::Coincident))), ConstructionInput {
+        let axis = match compact_angle_axis(source, *axis) {
+            Some(pick) => source.selection(vec![pick], "the axis of the plane"),
+            None => source.records([*axis], "the axis of the plane"),
+        };
+        Ok((ANGLE_REF_TYPE, vec![body::input(axis, Some((Subject::Whole, Relation::Coincident))), ConstructionInput {
             value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
             ..body::input(selections::unread(), Some((Subject::Whole, Relation::Angle)))
         }], Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame".to_owned())))
@@ -1394,12 +1439,52 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     ))
 }
 
+/// Sets the target of an axis input to the sketch point that its selection
+/// names.
+fn name_sketch_point(source: &Source<'_>, input: &mut ConstructionInput) {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::selection::{Members, Picks};
+    let Some(axis) = source.scope.work_axis_construction() else {
+        return;
+    };
+    let Some(InputReference::Picks(selection)) = &mut input.reference else {
+        return;
+    };
+    let Picks::Named(members) = &mut selection.picks else {
+        return;
+    };
+    let [pick] = members.as_slice() else {
+        return;
+    };
+    let Some(NativeNameValue::Integers(record)) = pick.native.as_ref().map(|name| &name.value)
+    else {
+        return;
+    };
+    let Some(target) = axis
+        .sketch_points
+        .iter()
+        .find(|named| record.as_slice() == [i64::from(named.record_index)])
+        .and_then(|named| source.read.sketch_entity(&named.point_native_id))
+    else {
+        return;
+    };
+    let mut pick = pick.clone();
+    pick.target = target;
+    if let Ok(named) = Members::new(vec![pick]) {
+        *members = named;
+    }
+}
+
 /// A work axis with the references of its one stored reading.
 pub(super) fn axis(
     ctx: &DecodeContext<'_>,
     source: &mut Source<'_>,
 ) -> Result<Option<FeatureOperation>, CodecError> {
-    let axis = axis::read(ctx, source.scope, &mut source.assumed)?;
+    let mut axis = axis::read(ctx, source.scope, &mut source.assumed)?;
+    for input in &mut axis.inputs {
+        name_sketch_point(source, input);
+    }
     if axis.line.is_none() && axis.inputs.is_empty() {
         return Ok(None);
     }

@@ -15,6 +15,7 @@ use cadmpeg_core::CodecError;
 pub(crate) mod coils;
 pub(crate) mod cylinders;
 mod fields;
+pub(crate) mod joint_origins;
 pub(crate) mod spheres;
 pub(crate) mod work_planes;
 

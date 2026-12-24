@@ -1019,6 +1019,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_record_headers,
         &design.design_placement_constructions,
     )?;
+    crate::design::decode::placement_construction::joint_origins::bind(
+        &mut design.design_parameter_scopes,
+        &design.design_placement_constructions,
+    );
     if placements.unparsed != 0 {
         push_loss_vec(
             &mut losses,
@@ -1083,6 +1087,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_placement_constructions,
         ),
     );
+    crate::design::decode::operands::work_constructions::bind_work_axis_sketch_points(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.sketch_points,
+    )?;
     crate::design::decode::operands::work_constructions::bind_hole_location_sketch_points(
         scan,
         &mut design.design_parameter_scopes,

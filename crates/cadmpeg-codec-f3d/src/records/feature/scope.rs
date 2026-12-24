@@ -4842,6 +4842,13 @@ impl DesignParameterScope {
         }
     }
 
+    pub(crate) fn work_axis_construction_mut(&mut self) -> Option<&mut DesignWorkAxisConstruction> {
+        match &mut self.payload {
+            DesignScopePayload::WorkAxis(value) => value.as_mut(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn work_point_construction(&self) -> Option<&DesignWorkPointConstruction> {
         match &self.payload {
             DesignScopePayload::WorkPoint(value) => value.as_ref(),

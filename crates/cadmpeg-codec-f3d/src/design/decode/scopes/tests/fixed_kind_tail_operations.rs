@@ -412,7 +412,7 @@ pub(super) fn fixed_kind_tail_operations(
         })
         .unwrap();
     assert!(matches!(
-        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope, &mut Vec::new()),
+        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope),
         Some(DesignDirectFaceOperation::OffsetFaces(
             crate::records::feature::direct_face::DesignOffsetFacesOperation {
                 distance,
@@ -433,7 +433,6 @@ pub(super) fn fixed_kind_tail_operations(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &distance_first_scope,
-        &mut Vec::new()
     )
     .is_none());
 
@@ -466,7 +465,7 @@ pub(super) fn fixed_kind_tail_operations(
         })
         .unwrap();
     assert!(matches!(
-        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope, &mut Vec::new()),
+        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope),
         Some(DesignDirectFaceOperation::OffsetFaces(
             crate::records::feature::direct_face::DesignOffsetFacesOperation {
                 distance,
@@ -510,7 +509,6 @@ pub(super) fn fixed_kind_tail_operations(
                     bytes,
                     &crate::design::test_support::indexed_record_offsets_for_test(bytes),
                     scope,
-                    &mut Vec::new(),
                 )
             };
         assert!(matches!(
@@ -625,8 +623,9 @@ pub(super) fn fixed_kind_tail_operations(
             thickness_offset: 0,
             outward: true,
             outward_offset: 0,
-            wall_slots: None,
-            prefix_flag: None,
+            tangent_chain: false,
+            rounded_corners: None,
+            outside: None,
             auxiliary_references: Vec::new(),
         });
     }
@@ -655,8 +654,9 @@ pub(super) fn fixed_kind_tail_operations(
             thickness_offset: 0,
             outward: true,
             outward_offset: 0,
-            wall_slots: None,
-            prefix_flag: None,
+            tangent_chain: false,
+            rounded_corners: None,
+            outside: None,
             auxiliary_references: Vec::new(),
         });
     }
@@ -669,7 +669,6 @@ pub(super) fn fixed_kind_tail_operations(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &offset_scope,
-            &mut Vec::new(),
         );
         match (offset_scope.payload_mut(), construction) {
             (
