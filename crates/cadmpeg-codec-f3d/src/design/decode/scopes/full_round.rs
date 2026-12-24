@@ -191,16 +191,16 @@ fn face(
         return None;
     }
     let [u, v] = View::finite_f64s_le_at::<2>(frame, face_pick::PARAMETERS)?;
-    let [x, y, z] = View::finite_f64s_le_at::<3>(frame, face_pick::POINT)?;
+    let point = View::finite_f64s_le_at::<3>(frame, face_pick::POINT)?;
     Some(DesignFullRoundFace {
         record_index,
         byte_offset: u64::try_from(start).ok()?,
         recipe_record_index,
         parameters: [FiniteReal::new(u)?, FiniteReal::new(v)?],
         point: [
-            FiniteReal::new(x)?,
-            FiniteReal::new(y)?,
-            FiniteReal::new(z)?,
+            FiniteReal::new(point[0])?,
+            FiniteReal::new(point[1])?,
+            FiniteReal::new(point[2])?,
         ],
     })
 }

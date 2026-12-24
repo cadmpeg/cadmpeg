@@ -212,7 +212,11 @@ fn a_prefix_with_compatibility_word_two_names_its_full_rounds_in_list_order() {
         assert_eq!(round.selection.center.record_index, member + 4);
         assert_eq!(round.selection.center.recipe_record_index, member + 3);
         assert_eq!(
-            round.selection.center.point.map(|value| value.get()),
+            round
+                .selection
+                .center
+                .point
+                .map(cadmpeg_ir::scalar::FiniteReal::get),
             [f64::from(ordinal), 0.0, 1.0]
         );
         assert_eq!(
