@@ -124,7 +124,7 @@ fn a_stream_that_its_header_does_not_bound_is_a_fault() {
         (0, 0, "the byte-order mark is not FFFE"),
         (24, 3, "the section list lies outside the stream"),
         (48, u32::MAX, "the section lies outside the stream"),
-        (52, 2, "the property list lies outside its section"),
+        (52, 3, "the property list lies outside its section"),
     ] {
         let mut bytes = good.clone();
         put(&mut bytes, offset, stored);
