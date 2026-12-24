@@ -82,6 +82,9 @@ const HIDDEN_FLAG: u32 = 0x2;
 /// The bit of a structure item's detail word that marks a property list after
 /// the item's head (§9.4).
 const PROPERTY_LIST_FLAG: u32 = 0x1_0000;
+/// The bit of a leaf structure entry's detail word that marks two trailing
+/// words after the 12-byte head (§9.4).
+const EXTRA_WORDS_FLAG: u32 = 0x0040_0000;
 /// The state word of a grounded occurrence (§9.2).
 const STATE_GROUNDED: u32 = 2;
 /// The state words of an occurrence that is not grounded (§9.2).
@@ -376,32 +379,38 @@ fn structure_item(
     let Some(first) = View::u32_le_at(bytes, at) else {
         return Ok(None);
     };
-    let head = if first == occurrence_structure_node::MARKER_VALUE {
+    let leaf = first != occurrence_structure_node::MARKER_VALUE;
+    let head = if leaf {
+        (
+            at.checked_add(occurrence_structure_entry::DETAIL),
+            at.checked_add(occurrence_structure_entry::OBJECT),
+            at.checked_add(occurrence_structure_node::LEN),
+        )
+    } else {
         (
             at.checked_add(occurrence_structure_node::DETAIL),
             at.checked_add(occurrence_structure_node::OBJECT),
             at.checked_add(occurrence_structure_node::LEN),
         )
-    } else {
-        (
-            at.checked_add(occurrence_structure_entry::DETAIL),
-            at.checked_add(occurrence_structure_entry::OBJECT),
-            at.checked_add(occurrence_structure_entry::LEN),
-        )
     };
     let (Some(detail), Some(object), Some(mut next)) = head else {
         return Ok(None);
     };
-    let leaf = first != occurrence_structure_node::MARKER_VALUE;
-    if leaf && next > bytes.len() {
-        return Ok(None);
-    }
     let (Some(detail), Some(object)) = (
         View::u32_le_at(bytes, detail),
         View::u32_le_at(bytes, object),
     ) else {
         return Ok(None);
     };
+    if leaf && detail & EXTRA_WORDS_FLAG != 0 {
+        let Some(end) = at.checked_add(occurrence_structure_entry::LEN) else {
+            return Ok(None);
+        };
+        if end > bytes.len() {
+            return Ok(None);
+        }
+        next = end;
+    }
     if detail & PROPERTY_LIST_FLAG != 0 {
         let Some(end) = property_list_end(bytes, next) else {
             return Ok(None);

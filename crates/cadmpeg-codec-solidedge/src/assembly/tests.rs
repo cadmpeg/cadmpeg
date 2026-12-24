@@ -1155,3 +1155,45 @@ fn unread_assembly_storage_keeps_the_decode() {
         assert_eq!(count(&result, "feature.storage-unread"), 1);
     }
 }
+
+#[test]
+fn compact_structure_entries_stay_in_step_with_and_without_properties() {
+    // Leaf without extra words and without a property list (12 bytes).
+    let mut plain = Vec::new();
+    plain.extend_from_slice(&0x4000_0000_u32.to_le_bytes());
+    plain.extend_from_slice(&0_u32.to_le_bytes());
+    plain.extend_from_slice(&20_u32.to_le_bytes());
+    // Leaf without extra words and with a property list (12 + 4 + 8 = 24 bytes).
+    let mut with_props = Vec::new();
+    with_props.extend_from_slice(&0x4000_0002_u32.to_le_bytes());
+    with_props.extend_from_slice(&0x0001_0000_u32.to_le_bytes());
+    with_props.extend_from_slice(&21_u32.to_le_bytes());
+    with_props.extend_from_slice(&1_u32.to_le_bytes());
+    with_props.extend_from_slice(&7_u32.to_le_bytes());
+    with_props.extend_from_slice(&0_u32.to_le_bytes());
+    // Node whose child has extra words (0x0040_0000) holding 0x8000_0080 at offset 12.
+    let mut child = Vec::new();
+    child.extend_from_slice(&0x4000_0041_u32.to_le_bytes());
+    child.extend_from_slice(&0x0040_0000_u32.to_le_bytes());
+    child.extend_from_slice(&20_u32.to_le_bytes());
+    child.extend_from_slice(&0x8000_0080_u32.to_le_bytes());
+    child.extend_from_slice(&1_u32.to_le_bytes());
+    let node = structure_node(22, None, &[child]);
+    let stream = structure_items(&[plain, with_props, node]);
+    let specs = [20, 21, 22].map(|id| OccurrenceSpec::at_identity(id, SITE));
+    let result = decode(assembly_document_with_structure(
+        &[20, 21, 22],
+        &specs,
+        &[site()],
+        Some(stream),
+    ));
+    let found = occurrences(&result);
+    assert_eq!(found.len(), 3);
+    assert_eq!(found[0].suppressed, Some(false));
+    assert_eq!(found[0].visible, Some(true));
+    assert_eq!(found[1].suppressed, Some(false));
+    assert_eq!(found[1].visible, Some(false));
+    assert_eq!(found[2].suppressed, Some(false));
+    assert_eq!(found[2].visible, None);
+    assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+}

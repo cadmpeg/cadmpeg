@@ -189,7 +189,7 @@ pub(crate) fn structure_stream(entries: &[(u32, u32)]) -> Vec<u8> {
     bytes.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
     for (flags, object) in entries {
         bytes.extend_from_slice(&flags.to_le_bytes());
-        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&0x0040_0000_u32.to_le_bytes());
         bytes.extend_from_slice(&object.to_le_bytes());
         bytes.extend_from_slice(&[0; 8]);
     }

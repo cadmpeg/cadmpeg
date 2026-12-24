@@ -1810,7 +1810,10 @@ entry is 20 bytes:
 | 16 | `u32` |
 
 A property list is a `u32` count `p` and `p` pairs of two `u32`.
-The second value of a pair is `0`.
+The second value of a pair is `0`. A leaf entry stores the two words at offsets
+12 and 16 where bit `0x400000` of its detail word is set. When bit `0x400000`
+is clear, the leaf entry ends after its 12-byte head and its optional property
+list follows directly.
 
 An occurrence of a subassembly is a node. A node has a 12-byte head:
 
