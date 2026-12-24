@@ -4355,11 +4355,11 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Question.** What assigns section semantics to the role-`0x43` group, and what distinguishes a profile carrier from its separate selection group? Which source control encodes linearization?
 
-**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Complete homogeneous output bindings establish the result family when the source operation is known. A two-lane Sweep, a six-lane Sweep of another prologue or of other bytes after its result operation, and a six-lane Sweep whose solid flag stores another value or that an output body or the result operation contradicts, takes its result family by inference with `feature.sweep-result-mode-inferred`, which preserves a known Boolean operation.
+**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Complete homogeneous output bindings establish the result family when the source operation is known. A two-lane Sweep, a six-lane Sweep of another prologue or of other bytes after its result operation, a short six-lane Sweep whose lead flag is `0` or whose references carry a type GUID, and a six-lane Sweep whose solid flag stores another value or that an output body or the result operation contradicts, takes its result family by inference with `feature.sweep-result-mode-inferred`, which preserves a known Boolean operation.
 
 **Need.** Controlled changes of the section representation, region membership and linearization, with the remaining selections and scalar values held fixed.
 
-**Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`.
+**Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`. The decoder does not read guide faces from a role-`0x0000000500000000` group: the design states such a group as a guide rail, and reports the orientation and the profile scaling with `feature.design-operand-omitted`.
 
 ### DR-4231. Turn of a Sweep section with a guide rail
 
