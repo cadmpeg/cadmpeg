@@ -4666,7 +4666,7 @@ The decoder records one link for each sub-assembly definition, in the native are
 
 ### 11.2 Instance placement
 
-`swTransform` is 16 decimal numbers: a 4x4 matrix `M` in row-major order for row vectors, `p' = p M`. Rows 0 to 2 hold the rotation, with a fourth column of `0`. Row 3 holds the translation in metres, then `1`. The column-vector rotation is the transpose of the upper-left 3x3 block. The translation converts to millimetres by a factor of `1000` (§9).
+`swTransform` is 16 decimal numbers: a 4x4 matrix `M` in row-major order for row vectors, `p' = p M`. Rows 0 to 2 hold the rotation, with a fourth column of `0`. Row 3 holds the translation in metres, then `1`. The column-vector rotation is the transpose of the upper-left 3x3 block. The translation converts to millimetres by a factor of `1000` (§9). A placement that mirrors or scales uniformly is admitted. A matrix whose rows 0 to 2 are not orthogonal and equally long within rounding, or are zero, states no placement; the decoder gives up its instance with `record.undecoded`.
 
 The placement is relative to the assembly model that contains the `swReference`. The world placement of an occurrence is the product of the placements on its path from the root model.
 
@@ -4676,7 +4676,7 @@ An instance that the Mirror Components command makes is a `swReference` with a p
 - An opposite-hand part names a model whose geometry is the mirror image: a model of a separate part document, or a model of another configuration of the source part document (`swConfigurationName`).
 - An opposite-hand sub-assembly can name a model of a separate assembly document, whose instances name opposite-hand part documents.
 
-An instance with a valid, unrepeated identity is given up by its occurrence id. The loss is `record.undecoded` when it names no model or when its `swTransform` is not a proper rigid motion. The loss is `record.unreadable` when its model is not defined, when its model contains the instance, or when its model has no valid identity. Where the model of a given-up instance has no valid identity, the `record.unreadable` loss lists as dropped the instances that this model places. Every other model of a given-up or omitted sub-assembly instance is kept as a definition that no occurrence places, with the instances it places. An instance with no valid identity, an instance that repeats an earlier identity, and an instance with a mirrored placement are omitted, and the loss `assembly.placement-unresolved` records each of them.
+An instance with a valid, unrepeated identity is given up by its occurrence id. The loss is `record.undecoded` when it names no model or when its `swTransform` has another form. The loss is `record.unreadable` when its model is not defined, when its model contains the instance, or when its model has no valid identity. Where the model of a given-up instance has no valid identity, the `record.unreadable` loss lists as dropped the instances that this model places. Every other model of a given-up or omitted sub-assembly instance is kept as a definition that no occurrence places, with the instances it places. An instance with no valid identity and an instance that repeats an earlier identity are omitted, and the loss `assembly.placement-unresolved` records each of them.
 
 ### 11.3 Mate lists
 

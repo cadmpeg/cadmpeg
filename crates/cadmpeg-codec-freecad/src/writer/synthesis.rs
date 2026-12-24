@@ -257,6 +257,12 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         .occurrences
         .iter()
         .enumerate()
+        .filter(|(_, occurrence)| {
+            occurrence
+                .transform
+                .as_ref()
+                .is_none_or(Transform::is_proper_rigid)
+        })
         .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
         .collect::<BTreeMap<_, _>>();
     for definition in &ir.model.product_definitions {
@@ -290,7 +296,14 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         );
     }
     for occurrence in &ir.model.occurrences {
-        let name = &occurrences[&occurrence.id];
+        let Some(name) = occurrences.get(&occurrence.id) else {
+            dropped(
+                &mut losses,
+                occurrence.id.as_str(),
+                "its placement mirrors, scales or shears; an FCStd placement is a rotation and a translation",
+            );
+            continue;
+        };
         let Some(prototype) = definitions.get(&occurrence.prototype) else {
             return Err(CodecError::Malformed(
                 "occurrence prototype is absent".to_owned(),

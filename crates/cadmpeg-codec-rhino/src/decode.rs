@@ -1954,26 +1954,9 @@ impl<'a> DecodeContext<'a> {
             .added_mut::<cadmpeg_ir::SubdSurface>(ir)
             .ok_or_else(|| "instance decode removed existing subdivision surfaces".to_string())?
         {
-            subd.cage
-                .edit_vertices(|vertices| {
-                    budget.copy_entity(vertices.len()).map_err(|_| {
-                        cadmpeg_ir::subd::SubdError::EditRefused(
-                            COPY_ELEMENT_BUDGET_EXCEEDED.to_owned(),
-                        )
-                    })?;
-                    for vertex in vertices {
-                        let moved =
-                            transform.apply_point(vertex.point().get()).ok_or_else(|| {
-                                cadmpeg_ir::subd::SubdError::EditRefused(
-                                "instance cage vertex transform produced a non-finite coordinate"
-                                    .to_string(),
-                            )
-                            })?;
-                        vertex.set_point(moved);
-                    }
-                    Ok(())
-                })
-                .map_err(|error| error.to_string())?;
+            budget.copy_entity(subd.cage.vertices().len())?;
+            subd.cage =
+                crate::subd::placed(&subd.cage, transform).map_err(|error| error.to_string())?;
 
             let id = subd.id.as_str().to_string();
             links.push(id);

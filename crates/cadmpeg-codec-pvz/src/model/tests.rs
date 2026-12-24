@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use super::{definitions, display_geometry, occurrences, placement, Placed};
@@ -105,15 +106,22 @@ fn basis_vectors_are_matrix_columns_and_their_length_is_the_scale() {
 }
 
 #[test]
-fn a_unit_basis_keeps_its_stored_values() {
+fn a_rounded_unit_basis_gives_the_nearest_rigid_transform() {
     let turn = [0.6, 0.8, 0.0, -0.8, 0.6, 0.0, 0.0, 0.0, 1.000_000_1];
-    let (rows, scale) = rows(&placement(&Placement {
+    let Placed::Similarity(rigid, scale) = placement(&Placement {
         translation: None,
         basis: Some(turn),
-    }));
-    assert_eq!(rows[0], [0.6, -0.8, 0.0, 0.0]);
-    assert_eq!(rows[2], [0.0, 0.0, 1.000_000_1, 0.0]);
-    assert_eq!(scale, 1.0);
+    }) else {
+        panic!("a rounded rotation");
+    };
+    let exact = Transform::affine([
+        [0.6, -0.8, 0.0, 0.0],
+        [0.8, 0.6, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    assert!(rigid.agrees_with(exact, 0.0, 1.0e-9));
+    assert_eq!(scale.get(), 1.0);
 }
 
 #[test]
@@ -574,6 +582,7 @@ fn placement_defects_and_deep_chains_are_reported() {
     let (ir, losses) = expand(&structure(vec![root, definition("LEAF", &[])]));
     // §8.1: the root definition owns its two children; it has no occurrence.
     assert_eq!(ir.model.occurrences.len(), 2);
+    assert_eq!(ir.model.occurrences[1].transform, None);
     assert_eq!(
         losses,
         [
