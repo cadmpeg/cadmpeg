@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::decode;
-use crate::test_support::procedural_support::{helix_intersection, revolution_intersection};
+use crate::test_support::procedural_support::{
+    helix_intersection, helix_intersection_over, revolution_intersection,
+};
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -128,11 +130,53 @@ fn intersection_on_linear_helix_support_states_the_surface_of_its_pcurve() {
                 !validation.findings.iter().any(|finding| finding
                     .entity
                     .as_deref()
-                    .is_some_and(|entity| entity.contains(":support"))),
+                    .is_some_and(|entity| entity.contains(":support"))
+                    || finding.message.contains("endpoint distance contract")),
                 "{:#?}",
                 validation.findings
             );
         }
+    }
+}
+
+#[test]
+fn a_refused_intersection_leaves_no_helix_support_behind() {
+    let states_helix = |ir: &CadIr| {
+        ir.geometry.procedural_surfaces.iter().any(|procedural| {
+            matches!(
+                procedural.definition(),
+                ProceduralSurfaceDefinition::Helix { .. }
+            )
+        })
+    };
+    for referenced in [false, true] {
+        let over = |interval| {
+            decode(f3d_with_smbh(&helix_intersection_over(
+                false,
+                referenced,
+                0,
+                Some(interval),
+            )))
+        };
+        let kept = over([0.0, 1.0]);
+        assert_pcurve_on_curve(kept.ir(), 0);
+        assert!(states_helix(kept.ir()));
+        // A decreasing interval refuses the construction and keeps the curve.
+        let refused = over([1.0, 0.0]);
+        assert!(!states_helix(refused.ir()));
+        assert!(!refused
+            .ir()
+            .geometry
+            .procedural_curves
+            .iter()
+            .any(|curve| matches!(
+                curve.definition(),
+                ProceduralCurveDefinition::Intersection { .. }
+            )));
+        assert_eq!(
+            refused.ir().geometry.curves.len(),
+            kept.ir().geometry.curves.len()
+        );
     }
 }
 

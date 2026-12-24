@@ -40,7 +40,7 @@ pub(crate) fn revolution_intersection(
     definition.extend(revolution_cache());
     t_dbl(&mut definition, 0.0);
     definition.push(0x10);
-    intersection(&definition, [7.0, 11.0], referenced, side, has_pcurve)
+    intersection(&definition, [7.0, 11.0], referenced, side, has_pcurve, None)
 }
 
 /// The intersection of [`revolution_intersection`] on a cacheless helix
@@ -48,6 +48,16 @@ pub(crate) fn revolution_intersection(
 /// the profile line runs along the axis, so `S(u, t) = C(t) + u Z`. The curve
 /// is that surface at `t = pi / 6` for `u` from 6 to 10.
 pub(crate) fn helix_intersection(circular: bool, referenced: bool, side: usize) -> Vec<u8> {
+    helix_intersection_over(circular, referenced, side, None)
+}
+
+/// [`helix_intersection`] with the stored parameter `interval`.
+pub(crate) fn helix_intersection_over(
+    circular: bool,
+    referenced: bool,
+    side: usize,
+    interval: Option<[f64; 2]>,
+) -> Vec<u8> {
     let mut definition = vec![0x0f];
     t_ident(
         &mut definition,
@@ -84,17 +94,19 @@ pub(crate) fn helix_intersection(circular: bool, referenced: bool, side: usize) 
         t_pos(&mut definition, [0.0, 0.0, 1.0]);
     }
     definition.push(0x10);
-    intersection(&definition, [6.0, 10.0], referenced, side, true)
+    intersection(&definition, [6.0, 10.0], referenced, side, true, interval)
 }
 
 /// An intersection whose support `side` is the spline subtype `definition`,
-/// with a linear pcurve from `u[0]` to `u[1]` at `v = pi / 6`.
+/// with a linear pcurve from `u[0]` to `u[1]` at `v = pi / 6` and the stored
+/// parameter `interval`, or none.
 fn intersection(
     definition: &[u8],
     pcurve_u: [f64; 2],
     referenced: bool,
     side: usize,
     has_pcurve: bool,
+    interval: Option<[f64; 2]>,
 ) -> Vec<u8> {
     let mut bytes = synthetic_geometry_with_procedural_curve_smbh();
     let records = solved_records(&bytes);
@@ -150,7 +162,15 @@ fn intersection(
             t_ident(&mut curve, "nullbs");
         }
     }
-    curve.extend([0x0b; 2]);
+    match interval {
+        None => curve.extend([0x0b; 2]),
+        Some(bounds) => {
+            for bound in bounds {
+                curve.push(0x0a);
+                t_dbl(&mut curve, bound);
+            }
+        }
+    }
     for _ in 0..4 {
         t_long(&mut curve, 0);
     }

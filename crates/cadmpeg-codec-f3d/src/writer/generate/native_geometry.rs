@@ -5953,12 +5953,15 @@ fn native_helix_surface_subtype(
     Ok(())
 }
 
-/// The construction of `surface` when it is a `helix_spl_line`, a support that
-/// only the cache-first curve context holds: it has no cache.
+/// The construction of `surface` when it is a `helix_spl_line` without a
+/// solved cache, a support that only the cache-first curve context holds.
 fn helix_line_support<'a>(
     target: &'a CadIr,
     surface: &cadmpeg_ir::geometry::Surface,
 ) -> Option<&'a HelixSurfaceConstruction> {
+    if surface.geometry.solved().is_some() {
+        return None;
+    }
     let id = surface.geometry.procedural_construction()?;
     let procedural = target
         .geometry

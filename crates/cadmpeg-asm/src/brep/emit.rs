@@ -3239,6 +3239,7 @@ fn emit_carrier_curve_dense(
     });
     let surface_start = out.surfaces.len();
     let curve_start = out.curves.len();
+    let construction_start = out.procedural_surfaces.len();
     let mut helix_axis_assumed = false;
     let procedural = match procedural_curve_defs.remove(&i) {
         Some(super::ProceduralCurveSource::Cached {
@@ -3561,6 +3562,7 @@ fn emit_carrier_curve_dense(
         Err(CarrierCurveError::Invalid(cause)) => {
             out.surfaces.truncate(surface_start);
             out.curves.truncate(curve_start);
+            out.procedural_surfaces.truncate(construction_start);
             count_kind(&mut out.stats.procedural_curve_kinds, cause);
         }
     }
