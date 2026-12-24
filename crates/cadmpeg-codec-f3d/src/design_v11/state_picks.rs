@@ -6301,7 +6301,7 @@ impl FeatureWalker<'_, '_> {
                             self.selection("kind.value.fixed", fixed, ExpectedKind::Face);
                         }
                         if let Some(BendSet::Selected(bends)) = bends {
-                            self.selection("kind.value.bends.value", bends, ExpectedKind::Face);
+                            self.selection("kind.value.bends", bends, ExpectedKind::Face);
                         }
                     }
                     SheetMetalKind::Convert(convert) => {

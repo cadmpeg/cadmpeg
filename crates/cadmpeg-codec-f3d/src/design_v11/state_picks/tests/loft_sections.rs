@@ -18,7 +18,7 @@ use crate::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeIdentityOperandDraft,
 };
 
-fn cube_topology_with_slots() -> Topology {
+pub(super) fn cube_topology_with_slots() -> Topology {
     let mut topo = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
     for (idx, body) in topo.bodies.iter_mut().enumerate() {
         let id = format!("f3d:brep:entity#{}", idx + 1);

@@ -34,7 +34,7 @@ fn an_unfold_states_its_stationary_face_and_both_faces_of_each_bend() {
         let along = plane["normal"][normal].as_f64().expect("a normal");
         assert!((along.abs() - 1.0).abs() < 1e-9, "{plane}");
         assert_eq!(unfold["bends"]["kind"], "selected", "{sheet}");
-        let bends = picks(&unfold["bends"]["value"]);
+        let bends = picks(&unfold["bends"]);
         assert_eq!(bends.len(), faces, "{sheet}");
         for bend in bends {
             assert_eq!(bend["witness"]["surface"]["kind"], "cylinder", "{sheet}");
