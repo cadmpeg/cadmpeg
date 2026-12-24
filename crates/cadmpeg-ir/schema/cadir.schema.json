@@ -64119,6 +64119,10 @@
         "height": {
           "description": "Font em size in millimetres, when the source states one.",
           "$ref": "#/$defs/PositiveLength"
+        },
+        "field": {
+          "description": "The name of the title-block field of this template whose value the\ntext shows. Absent for a text that shows no field.",
+          "$ref": "#/$defs/NonBlankString"
         }
       },
       "additionalProperties": false,

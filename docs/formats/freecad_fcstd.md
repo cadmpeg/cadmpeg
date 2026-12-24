@@ -2362,7 +2362,9 @@ balloon's text is `Text`, and a weld symbol's `TailText`. `Font` is the family o
 A file that an annotation includes (a picture, the files of a symbol) is an asset, which the
 presentation names. A file that a drawing record includes (a template's file, the pattern of a
 hatch) is an asset, which the drawing names. A file that the archive does not hold, or that is
-inline, is not an asset and stays with its property. A symbol's `Symbol` text is named in `drawing.fact-unstated`.
+inline, is not an asset and stays with its property. A symbol's `Symbol` text
+that holds SVG markup is named in `drawing.fact-unstated`. A text without markup, such as
+`cc0_template.svg` in `techdraw_annotations.FCStd`, is a native option.
 
 Neither a persisted TechDraw dimension nor its presentation has a scalar measurement property; the
 measurement is computed from the references, so decode does not select `Value`, `Measurement`,
@@ -2977,8 +2979,8 @@ A `drawing.sheet-not-transferred` loss identifies an SVG carrier without an
 admitted size. `EditableTexts`, an `App::PropertyMap`, contains a counted `Map`
 of `Item` elements. Each `key` names a title-block field and each `value` gives
 its text. Neutral sheet fields retain this order and empty values; names must be
-nonblank and unique. A blank field name has a `drawing.title-block-not-transferred`
-loss. A sheet obtains its size through its template. A template with no admitted SVG size has
+nonblank and unique. A blank or repeated field name has a `drawing.title-block-not-transferred`
+loss, and the first field of a name stays. A sheet obtains its size through its template. A template with no admitted SVG size has
 the size its `Width` and `Height` state; where both state one and they differ, the properties are
 source settings.
 
@@ -3008,7 +3010,19 @@ to the two stored branch points. Other curve gates are the cosmetic-edge gates.
 Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
-per record. Empty lists emit no loss. A model view stores its model references
+per record. Each of these losses names the record by its index in its list. Empty lists emit no
+loss.
+
+A view states the fields of these records that no member holds in `native_options`, one list for
+each field, under the property name and the field name: `fcstd:CosmeticEdges.Weight` holds the
+`Weight` of each `CosmeticEdge`. The entries follow record order. The fields are `Style`, `Weight`,
+`Color`, and the line number of each edge, center line, and geometry format; the adjustment fields,
+`Mode`, `Type`, and the reference lists of a center line; `GeomIndex` and `Visible` of a geometry
+format; and `Point`, `PermaPoint`, `HLRVisible`, `IsCenter`, `LinkGeom`, `Color`, `Size`, `Style`,
+`Visible`, and `Tag` of a cosmetic vertex. A record that lacks a field that another record stores has
+the empty text there. A value that does not read, a number that is not finite included, is its
+stored text. No field that no record stores is listed. The remaining fields stay in the native
+record. A model view stores its model references
 and view parameters, without projected hidden-line edges. Source B-rep edges and selected dimension caches are not complete projected
 visible/hidden edge collections.
 
@@ -3071,7 +3085,9 @@ medium size. Plain text and unpositioned `tspan` children form one
 string. Each `EditableTexts` key replaces the content of a `text` element whose
 `freecad:editable` attribute equals that key. The attribute namespace is
 `http://www.freecadweb.org/wiki/index.php?title=Svg_Namespace`. Replacement text
-keeps its baseline and em height. An editable element requires a matching key.
+keeps its baseline and em height. An editable element requires a matching key. Such a text
+names the key as its `field`, so its baseline is the place of that title-block field. A
+`drawing.template-not-transferred` loss of an editable text names its key.
 Stroke, fill, and remaining font appearance are separate from these primitives.
 
 ### Orthographic view placement
