@@ -114,13 +114,13 @@ that identify the side of the travel.
 
 **Need.** A saved document with expressions referencing `VarSet` or dynamic properties, showing how FreeCAD stores the object and property target tokens in the expression tree.
 
-## EX-4065A. Sketch constraints referencing unplaced curve loci
+## EX-4065A. Sketch constraints at positions that a curve does not store
 
-**Question.** How should a sketch constraint encode a reference to a curve's start, end, or center when the referenced geometry record stores no explicit coordinate for that locus?
+**Question.** Which point does a sketch constraint name at the start or end position of a full circle or ellipse, at the mid position of a line segment, and at the mid position of a parabola?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs:459,465` emits `fcstd/design.sketch-locus-unplaced` when a constraint names a start, end, or center absent from the curve record, and `fcstd/design.sketch-relation-native` when the stored operands have no typed neutral relation.
+**Known.** Positions 1, 2, and 3 are the start, the end, and the center of an open curve or a conic. Stored constraints name the ends of lines and circular arcs and the centers of circles, and their operands agree with the stored coordinates. The ends of bounded ellipses, hyperbolas, and parabolas and of splines have a position from the curve and its bounds. The decoder states the vertex for the mid position of a parabola and emits `fcstd/design.sketch-locus-assumed`. For the other positions it states the curve and emits `fcstd/design.sketch-locus-unplaced`.
 
-**Need.** Saved sketches containing constraints on endpoints or centers of non-line curves (arcs, conics, B-splines, or external geometry), recording which locus selector index identifies each implicit point.
+**Need.** Saved sketches with a constraint at each of these positions, with stored geometry that identifies the point.
 
 ## EX-4065B. Sketch attachment modes without a mapped input role
 

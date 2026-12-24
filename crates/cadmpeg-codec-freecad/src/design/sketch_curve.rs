@@ -22,7 +22,7 @@ pub(crate) enum SketchLocus {
     Start(SketchEntityId),
     /// Stored end point of a bounded entity.
     End(SketchEntityId),
-    /// Center of a circle, arc, or ellipse.
+    /// Center of a circle, arc, ellipse, or hyperbola, or vertex of a parabola.
     Center(SketchEntityId),
 }
 
@@ -275,6 +275,8 @@ impl ReadGeometry {
                     SketchCurve::Circle { .. }
                         | SketchCurve::Arc { .. }
                         | SketchCurve::Ellipse { .. }
+                        | SketchCurve::Hyperbola { .. }
+                        | SketchCurve::Parabola { .. }
                         | SketchCurve::Native { .. }
                 )
         )

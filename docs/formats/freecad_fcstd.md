@@ -2306,7 +2306,9 @@ list, and point-on-object retains the point locus separately from its supporting
 The third operand of a symmetry relation is either a whole line, which is the mirror axis, or a
 vertex, which is the center of point symmetry. A vertex is a start or end position of an open
 curve, the mid position of a conic, a point entity, or the root point. A line segment has no
-neutral mid locus, so a relation about a line's mid position remains native. Refraction retains its two curve loci,
+neutral mid locus, so a relation about a line's mid position remains native. A parabola stores its vertex
+in `CenterX` and `CenterY`. CADIR decision: a constraint on the mid position of a parabola states a point
+at the vertex, whose role is `fcstd:parabola_vertex`, and charges `design.sketch-locus-assumed`. Refraction retains its two curve loci,
 interface entity, and dimensionless index ratio. Spline weights remain dimensionless parameters,
 and internal-alignment helpers retain their conic or spline family plus control-point or knot index.
 Group relations retain their ordered handle and member loci. Text relations additionally decode

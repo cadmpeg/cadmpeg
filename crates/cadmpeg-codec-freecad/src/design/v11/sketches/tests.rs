@@ -1406,6 +1406,73 @@ fn a_native_constraint_names_the_fact_it_lacks() {
     }
 }
 
+/// The stored geometry of each bounded conic is that of
+/// `corpus/freecad_fcstd/fixtures/sketch_conics.FCStd`.
+#[test]
+fn a_constraint_names_the_ends_and_the_center_of_each_conic() {
+    const EPS_POINT: f64 = 1.0e-9;
+    let rotated = |[x, y]: [f64; 2], angle: f64, origin: [f64; 2]| {
+        [
+            origin[0] + x * angle.cos() - y * angle.sin(),
+            origin[1] + x * angle.sin() + y * angle.cos(),
+        ]
+    };
+    let ellipse = |t: f64| rotated([11.0 * t.cos(), 4.0 * t.sin()], 0.53, [30.0, 0.0]);
+    let hyperbola = |t: f64| rotated([7.0 * t.cosh(), 3.0 * t.sinh()], 0.47, [30.0, 30.0]);
+    let parabola = |t: f64| rotated([t * t / 16.0, t], 0.67, [60.0, 20.0]);
+    for (curve, positions) in [
+        (
+            r#"<Geometry type="Part::GeomArcOfEllipse"><ArcOfEllipse CenterX="30" CenterY="0" NormalX="0" NormalY="0" NormalZ="1" MajorRadius="11" MinorRadius="4" AngleXU="0.53" StartAngle="-0.42" EndAngle="1.37"/><Construction value="0"/></Geometry>"#,
+            [ellipse(-0.42), ellipse(1.37), [30.0, 0.0]],
+        ),
+        (
+            r#"<Geometry type="Part::GeomArcOfHyperbola"><ArcOfHyperbola CenterX="30" CenterY="30" NormalX="0" NormalY="0" NormalZ="1" MajorRadius="7" MinorRadius="3" AngleXU="0.47" StartAngle="-0.63" EndAngle="0.88"/><Construction value="0"/></Geometry>"#,
+            [hyperbola(-0.63), hyperbola(0.88), [30.0, 30.0]],
+        ),
+        (
+            r#"<Geometry type="Part::GeomArcOfParabola"><ArcOfParabola CenterX="60" CenterY="20" NormalX="0" NormalY="0" NormalZ="1" Focal="4" AngleXU="0.67" StartAngle="-2.1" EndAngle="2.4"/><Construction value="0"/></Geometry>"#,
+            [parabola(-2.1), parabola(2.4), [60.0, 20.0]],
+        ),
+    ] {
+        for (position, (name, expected)) in
+            ["start", "end", "center"].into_iter().zip(positions).enumerate()
+        {
+            let document = with_constraint(
+                &[curve],
+                &format!(
+                    r#"<Constrain Name="" Type="14" First="0" FirstPos="1" Second="1" SecondPos="2" Third="3" ThirdPos="{}"/>"#,
+                    position + 1
+                ),
+            );
+            let ir = decode(&document);
+            let held = entity(&ir, &format!("4:{name}"));
+            let EntityDefinition::Free(PlanarCurve::Point(at)) = &held.definition else {
+                panic!("{name}: {held:?}")
+            };
+            assert!((at.get().u - expected[0]).abs() < EPS_POINT, "{held:?}");
+            assert!((at.get().v - expected[1]).abs() < EPS_POINT, "{held:?}");
+            assert!(relations(&ir).iter().any(|relation| matches!(
+                relation,
+                SketchRelation::Symmetric { about, .. } if *about == point(&format!("4:{name}"))
+            )));
+            let vertex = name == "center" && curve.contains("Parabola");
+            assert_eq!(
+                charges(
+                    &document,
+                    crate::loss::FreecadLossCode::DesignSketchLocusAssumed,
+                    "fcstd:design:sketch-constraint#Sketch:8"
+                ),
+                vertex
+            );
+            assert!(!charges(
+                &document,
+                crate::loss::FreecadLossCode::SketchNativeConstraint,
+                ""
+            ));
+        }
+    }
+}
+
 #[test]
 fn a_constraint_on_a_point_the_curve_does_not_store_states_the_curve() {
     let document = BODY_SKETCH

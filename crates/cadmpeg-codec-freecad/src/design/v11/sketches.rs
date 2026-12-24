@@ -477,6 +477,12 @@ fn sketch(
                     constraint.id
                 )));
             }
+            if view.names_vertex(constraint) {
+                losses.push(FreecadLossCode::DesignSketchLocusAssumed.note(format!(
+                    "sketch constraint {} names the center position of a parabola; it states the vertex, which the parabola stores as its center",
+                    constraint.id
+                )));
+            }
             stated
         };
         if let Some(orientation) = constraint.orientation.filter(|value| *value != 0) {
@@ -779,6 +785,17 @@ impl View<'_> {
             ) => self.points.operand(locus).is_none(),
             _ => false,
         }
+    }
+
+    /// Whether `stored` names the center position of a parabola.
+    fn names_vertex(&self, stored: &StoredConstraint) -> bool {
+        stored.operands.iter().any(|operand| {
+            matches!(
+                &operand.target,
+                OperandTarget::Locus(SketchLocus::Center(id))
+                    if matches!(self.curve(id), Some(PlanarCurve::Parabola { .. }))
+            )
+        })
     }
 }
 
@@ -2305,6 +2322,14 @@ fn hold(
         DefiningRole::Center => "center",
         _ => return Ok(None),
     };
+    // A parabola has no center: its center position is its vertex.
+    let vertex = matches!(role, DefiningRole::Center)
+        && matches!(curve_entity.planar, Some(PlanarCurve::Parabola { .. }));
+    let role = if vertex {
+        DefiningRole::Native(cadmpeg_core::nonblank_literal!("fcstd:parabola_vertex"))
+    } else {
+        role
+    };
     let entity = SketchEntityId::mint(format!("{}:{}", curve_id.as_str(), name))
         .ok()
         .filter(|id| !entities.contains_key(id));
@@ -2393,6 +2418,7 @@ fn closed_form_position(curve: &PlanarCurve, locus: &SketchLocus) -> Option<Fini
             | PlanarCurve::Hyperbola { center, .. },
             SketchLocus::Center(_),
         ) => Some(*center),
+        (PlanarCurve::Parabola { vertex, .. }, SketchLocus::Center(_)) => Some(*vertex),
         (
             PlanarCurve::Arc {
                 center,
