@@ -727,7 +727,7 @@ pub(super) fn project(
             continue;
         };
         if scope.enters_empty_state() {
-            first_solid(&mut operation);
+            first_body(&mut operation);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -742,25 +742,25 @@ pub(super) fn project(
     })
 }
 
-/// A join of a solid with the empty state makes a new body.
-fn first_solid(operation: &mut FeatureOperation) {
-    let Some(SolidOutput {
-        body: Some(BodyForm::Solid),
-        boolean: Some(boolean),
-    }) = operation.solid_output_mut()
-    else {
-        return;
+/// A join with the empty state makes a new body.
+fn first_body(operation: &mut FeatureOperation) {
+    let boolean = match operation {
+        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
+        _ => match operation.solid_output_mut() {
+            Some(output) => &mut output.boolean,
+            None => return,
+        },
     };
     if !matches!(
         boolean,
-        Boolean::Apply {
+        Some(Boolean::Apply {
             op: BooleanOp::Join,
             ..
-        }
+        })
     ) {
         return;
     }
-    *boolean = Boolean::NewBody;
+    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
@@ -1317,9 +1317,7 @@ fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
 /// of the stored planes of these Sketches. A split of faces is assumed to cut
 /// with this sweep (DR-4065G).
 fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod> {
-    let mut normals = picks.iter().map(|pick| read.spatial_curve_normal(pick));
-    let normal = normals.next()??;
-    normals.all(|other| other == Some(normal)).then(|| {
+    read.spatial_curves_normal(picks).map(|normal| {
         SplitMethod::Project(Box::new(ProjectionDirection::Along(Construction::<
             kinds::Direction,
         >::new(

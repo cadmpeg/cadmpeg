@@ -3,8 +3,7 @@
 
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
-    CompoundClassId, CompoundDeviation, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
-    CompoundStreamEntry,
+    CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
@@ -107,11 +106,8 @@ pub(crate) fn reports<'a>(
     streams.inventory_rest(snapshot, stream_part)?;
     let damaged = streams.damaged().collect::<Vec<_>>();
     let losses = snapshot
-        .deviations()
-        .filter(|deviation| {
-            !matches!(deviation, CompoundDeviation::StreamChainBroken(id) if damaged.contains(id))
-        })
-        .map(|deviation| IronCadLossCode::ContainerNoncanonical.note(deviation.description()))
+        .deviation_notes(|id| damaged.contains(&id))
+        .map(|note| IronCadLossCode::ContainerNoncanonical.note(note))
         .collect();
     Ok((losses, streams.give_ups(ctx, true)?))
 }

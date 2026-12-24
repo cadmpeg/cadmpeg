@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::ResourceLimits;
 
-use super::super::states::{apply_map, reach_counted, State};
+use super::super::states::{apply_map, State};
 use super::super::EditError;
 use super::chains::StateChains;
 use super::{ResolvedState, StateResolutionError};
-use crate::design::evaluation::StateDelta;
+use crate::design::evaluation::{Evaluation, StateDelta};
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Position, RecordRef};
@@ -296,19 +296,6 @@ macro_rules! shared_topology_impl {
                 Self {
                     $($field: SharedArena::from_vec(topology.$field),)*
                 }
-            }
-
-            fn select_where(topology: &Topology, mut keep: impl FnMut(&str) -> bool) -> Self {
-                let mut selected = Self::default();
-                $(
-                    let filtered: Vec<_> = topology.$field
-                        .iter()
-                        .filter(|record| keep(record.record_identity()))
-                        .cloned()
-                        .collect();
-                    selected.$field = SharedArena::from_vec(filtered);
-                )*
-                selected
             }
 
             fn to_topology(&self) -> Topology {
@@ -916,6 +903,47 @@ impl<'a> EvaluationResolver<'a> {
         self.resolve_internal(id, None, limits)
     }
 
+    /// Resolves each evaluation for which `wanted` holds, once and after its
+    /// base, and gives each result to `visit` with the evaluation's place in
+    /// `design.evaluations`.
+    ///
+    /// A state resolved after its base costs its own delta. In another order
+    /// a chain longer than the session cache is replayed.
+    pub fn resolve_each(
+        &mut self,
+        limits: &ResourceLimits,
+        wanted: impl Fn(&Evaluation) -> bool,
+        mut visit: impl FnMut(usize, Result<ResolvedState, StateResolutionError>),
+    ) {
+        let ir = self.ir;
+        let evaluations = &ir.design.evaluations;
+        let mut reached = vec![false; evaluations.len()];
+        let mut chain = Vec::new();
+        for (start, evaluation) in evaluations.iter().enumerate() {
+            let mut next = wanted(evaluation).then_some(start);
+            while let Some(index) = next.filter(|&index| !reached[index]) {
+                reached[index] = true;
+                chain.push(index);
+                next = self.chains.walk(index).base;
+            }
+            while let Some(index) = chain.pop() {
+                if wanted(&evaluations[index]) {
+                    visit(index, self.resolve(&evaluations[index].id, limits));
+                }
+            }
+        }
+    }
+
+    /// [`Self::resolve`] without the owner of each body and occurrence that
+    /// the state gives none.
+    pub(in crate::design::edit) fn state(
+        &mut self,
+        id: &EvaluationId,
+        limits: &ResourceLimits,
+    ) -> Result<State, StateResolutionError> {
+        Ok(self.stored_state(id, None, limits)?.1)
+    }
+
     /// Resolves `id` under `limits`, reusing `parent` (previously resolved for
     /// `parent_id`) when `parent_id` lies on `id`'s checked ancestry chain and
     /// no closer state is already cached.
@@ -939,6 +967,18 @@ impl<'a> EvaluationResolver<'a> {
         parent_hint: Option<(&EvaluationId, &ResolvedState)>,
         limits: &ResourceLimits,
     ) -> Result<ResolvedState, StateResolutionError> {
+        let (index, state) = self.stored_state(id, parent_hint, limits)?;
+        let scope = &self.ir.design.evaluations[index].scope;
+        Ok(self.finish_resolved_state(scope, state))
+    }
+
+    /// The place and the state of the evaluation `id`.
+    fn stored_state(
+        &mut self,
+        id: &EvaluationId,
+        parent_hint: Option<(&EvaluationId, &ResolvedState)>,
+        limits: &ResourceLimits,
+    ) -> Result<(usize, State), StateResolutionError> {
         self.stats.evaluation_lookups += 1;
         self.stats.hashed_identities += 1;
         let Some(target_idx) = self.chains.index(id.as_str()) else {
@@ -959,17 +999,14 @@ impl<'a> EvaluationResolver<'a> {
             .filter(|entry| entry.key == target_key)
         {
             self.stats.cache_hits += 1;
-            let state = cursor.working.shared.to_state();
-            let scope = &self.ir.design.evaluations[target_idx].scope;
-            return Ok(self.finish_resolved_state(scope, state));
+            return Ok((target_idx, cursor.working.shared.to_state()));
         }
         if let Some((shared, depth)) = self.cache.take_snapshot(target_key) {
             self.stats.cache_hits += 1;
             let state = shared.to_state();
             self.cache
                 .set_cursor(target_key, depth, WorkingState::from_shared(shared));
-            let scope = &self.ir.design.evaluations[target_idx].scope;
-            return Ok(self.finish_resolved_state(scope, state));
+            return Ok((target_idx, state));
         }
 
         let parent_hint_match = parent_hint.and_then(|(pid, parent_state)| {
@@ -1000,12 +1037,12 @@ impl<'a> EvaluationResolver<'a> {
             if let Some(shared) = self.cache.touch_and_clone_snapshot(key) {
                 break StartSource::Snapshot(Box::new(shared));
             }
-            let parent = self.chains.base(idx);
-            suffix.push((idx, self.chains.depth(idx)));
-            if parent.is_some() {
+            let chain = self.chains.walk(idx);
+            suffix.push((idx, chain.depth));
+            if chain.base.is_some() {
                 self.stats.traversed_links += 1;
             }
-            cur = parent;
+            cur = chain.base;
         };
 
         let mut working = match source {
@@ -1095,8 +1132,7 @@ impl<'a> EvaluationResolver<'a> {
         } else {
             working.shared.into_state()
         };
-        let scope = &self.ir.design.evaluations[target_idx].scope;
-        Ok(self.finish_resolved_state(scope, state))
+        Ok((target_idx, state))
     }
 
     fn find_current_state(
@@ -1129,74 +1165,26 @@ impl<'a> EvaluationResolver<'a> {
                 ..SharedState::default()
             });
         }
-        let (reached, hashed) = match reach_counted(&self.ir.geometry, &current.bodies) {
-            Ok(res) => res,
-            Err(err) => {
-                self.extent_errors
-                    .insert((scope_idx, current_idx), err.clone());
-                return Err(StateResolutionError::Composition(err));
-            }
-        };
-        self.stats.hashed_identities += hashed;
-        let records = SharedTopology::select_where(&self.ir.geometry, |id| {
-            self.stats.hashed_identities += 1;
-            reached.contains(id)
-        });
-        let names: BTreeMap<EntityRef, NameEntry> = self
-            .ir
-            .design
-            .names
-            .entries()
-            .iter()
-            .filter(|(entity, _)| {
-                self.stats.hashed_identities += 1;
-                reached.contains(entity.id())
-            })
-            .map(|(entity, entry)| (entity.clone(), entry.clone()))
-            .collect();
-        let mut owners = BTreeMap::new();
-        if !current.bodies.is_empty() {
-            let mut hashed_owner_lookups = 0_usize;
-            {
-                let body_owners = self.ensure_body_owners();
-                for body in &current.bodies {
-                    hashed_owner_lookups += 1;
-                    if let Some(&owner) = body_owners.get(body) {
-                        if owner != scope {
-                            owners.insert(body.clone(), owner.clone());
-                        }
-                    }
-                }
-            }
-            self.stats.hashed_identities += hashed_owner_lookups;
-        }
-        let bodies: BTreeSet<&BodyId> = current.bodies.iter().collect();
+        self.ensure_body_owners();
         self.ensure_spanned_for(scope);
-        let spanned = &self.spanned_defs[scope.as_str()];
-        let instance_bodies: BTreeMap<OccurrencePath, Vec<BodyId>> = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(|definition| &definition.instance_bodies)
-            .filter_map(|entry| {
-                let kept: Vec<BodyId> = entry
-                    .bodies
-                    .iter()
-                    .filter(|body| bodies.contains(body))
-                    .cloned()
-                    .collect();
-                (!kept.is_empty()).then(|| (entry.occurrence.clone(), kept))
-            })
-            .collect();
+        let body_owners = self.body_owners.as_ref();
+        let extent =
+            self.ir
+                .extent_with(scope, current, &self.spanned_defs[scope.as_str()], |body| {
+                    body_owners?.get(body).copied()
+                });
+        let extent = extent.map_err(|error| {
+            self.extent_errors
+                .insert((scope_idx, current_idx), error.clone());
+            StateResolutionError::Composition(error)
+        })?;
+        self.stats.hashed_identities += extent.hashed;
         Ok(SharedState {
-            records,
-            names: Arc::new(names),
-            owners: Arc::new(owners),
-            members: Arc::default(),
-            instance_bodies: Arc::new(instance_bodies),
-            poses: Arc::new(current.poses.clone()),
+            records: match extent.records {
+                Cow::Borrowed(records) => SharedTopology::from_topology_ref(records),
+                Cow::Owned(records) => SharedTopology::from_topology(records),
+            },
+            ..SharedState::from_state(extent.state)
         })
     }
 

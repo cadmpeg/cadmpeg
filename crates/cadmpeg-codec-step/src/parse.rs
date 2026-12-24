@@ -6,7 +6,6 @@
 //! A statement that cannot be read is given up as one part, and the records
 //! that need it are named as dropped by that part.
 
-use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -14,8 +13,9 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::part21::lex::{BinaryValue, LexError, Lexer, LiteralAdmission, Token, TokenKind};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -23,11 +23,11 @@ use self::implementation_level::{DeclaredImplementationLevel, ImplementationLeve
 
 pub(crate) mod implementation_level;
 
-use crate::lex::{BinaryValue, LexError, Lexer, LiteralAdmission, Token, TokenKind};
 use crate::parse::schema_identifier::{
     split_schema_identifier, valid_schema_identifier, AdmittedSchemaIdentifier,
 };
 
+mod expansion;
 mod metadata;
 mod parallel;
 mod parameters;
@@ -36,6 +36,10 @@ mod recovery;
 pub(crate) mod schema_identifier;
 mod short_names;
 
+use self::expansion::{
+    anchor_values, expand_items, null_circular_anchor_references, AnchorResolver,
+    ExpansionOmissions, ReferenceResolver,
+};
 use self::parameters::{ParameterValues, RecordParameters};
 pub(crate) use self::records::Records;
 use self::records::{DataRecords, RecordTable};
@@ -217,82 +221,6 @@ fn try_clone_value(value: &Value, budget: &DecodeContext<'_>) -> Result<Value, C
             Value::Typed(name.to_owned(), Box::new(try_clone_value(nested, budget)?))
         }
     })
-}
-
-/// Octets of string, binary and name text that a copy of `value`'s own node
-/// allocates, excluding nested values.
-fn node_payload(value: &Value) -> u64 {
-    let octets = match value {
-        Value::ConstantEntity(text)
-        | Value::ExpressValueConstant(text)
-        | Value::Enumeration(text)
-        | Value::Resource(text) => text.len(),
-        Value::Typed(name, _) => name.len(),
-        Value::String(bytes) => bytes.len(),
-        Value::Binary(binary) => binary.data().len(),
-        Value::Reference(_)
-        | Value::ExternalReference(_)
-        | Value::Integer(_)
-        | Value::Real(_)
-        | Value::UninterpretedLiteral(_)
-        | Value::Omitted
-        | Value::Derived
-        | Value::List(_) => 0,
-    };
-    u64_from_index(octets)
-}
-
-/// Payload octets that one anchor or REFERENCE expansion pass may copy out
-/// of anchors for each input byte, on top of [`EXPANDED_PAYLOAD_BASE`].
-// resource-cap: MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE = 4
-const MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE: u64 = 16;
-/// Payload octets that one expansion pass may copy out of anchors at any
-/// input size.
-const EXPANDED_PAYLOAD_BASE: u64 = 16 * 1024 * 1024;
-
-/// Payload octets that one expansion pass may still copy out of anchors.
-/// Copies that a bounded item discards stay charged, so the allowance bounds
-/// the copying work as well as the memory the pass holds.
-#[derive(Debug)]
-struct PayloadAllowance {
-    limit: u64,
-    remaining: u64,
-}
-
-impl PayloadAllowance {
-    /// The allowance of an input of `input_len` bytes, or `None` when it
-    /// does not fit in `u64`.
-    fn limit_for_input(input_len: usize) -> Option<u64> {
-        MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE
-            .checked_mul(u64_from_index(input_len))?
-            .checked_add(EXPANDED_PAYLOAD_BASE)
-    }
-
-    fn new(limit: u64) -> Self {
-        Self {
-            limit,
-            remaining: limit,
-        }
-    }
-
-    /// Charges `octets` before they are copied; false leaves the allowance
-    /// unchanged.
-    fn charge(&mut self, octets: u64) -> bool {
-        match self.remaining.checked_sub(octets) {
-            Some(rest) => {
-                self.remaining = rest;
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn bound(&self, expansion: &str) -> String {
-        format!(
-            "{expansion} expansion exceeds {} payload bytes (MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE)",
-            self.limit
-        )
-    }
 }
 
 /// An entity name, shared by every partial that states it.
@@ -707,7 +635,7 @@ impl Exchange {
     pub(crate) fn decode_string(
         &self,
         bytes: &[u8],
-    ) -> Result<String, crate::strings::StringError> {
+    ) -> Result<String, cadmpeg_ir::part21::strings::StringError> {
         crate::strings::decode(bytes, self.implementation_level.level())
     }
 
@@ -964,23 +892,22 @@ pub(crate) fn parse_inner(
     parser.exchange()
 }
 
-/// Parse as [`parse_inner`] does, with every DATA section on one thread.
-#[cfg(test)]
-pub(crate) fn parse_inner_serial(
-    input: &[u8],
-    budget: &DecodeContext<'_>,
-) -> Result<(Exchange, Vec<ParseDiagnostic>), ParseError> {
-    let mut parser = Parser::new(input, budget);
-    parser.parallel_data = false;
-    parser.current = parser.lex_next()?;
-    parser.exchange()
+/// The lexer of an exchange structure, in the grammar that its magic selects.
+pub(crate) fn exchange_lexer<'input, 'ctx, 'arena>(
+    input: &'input [u8],
+    budget: &'ctx DecodeContext<'arena>,
+) -> Lexer<'input, 'ctx, 'arena> {
+    match crate::codec::draft_exchange_offset(input) {
+        Some(at) => Lexer::draft(input, budget, at),
+        None => Lexer::new(input, budget),
+    }
 }
 
 impl<'input, 'ctx, 'arena> Parser<'input, 'ctx, 'arena> {
     fn new(input: &'input [u8], budget: &'ctx DecodeContext<'arena>) -> Self {
         Self {
             current: None,
-            lexer: Lexer::new(input, budget),
+            lexer: exchange_lexer(input, budget),
             last_end: 0,
             diagnostics: Vec::new(),
             given_up: Vec::new(),
@@ -990,7 +917,6 @@ impl<'input, 'ctx, 'arena> Parser<'input, 'ctx, 'arena> {
             defer_lexical_errors: false,
             entity_names: std::collections::HashSet::new(),
             list_values: Vec::new(),
-            parallel_data: true,
             budget,
         }
     }
@@ -1026,8 +952,6 @@ struct Parser<'input, 'ctx, 'arena> {
     /// Values of the parameter lists still open, outermost first; each list
     /// moves its values out at its exact length when it closes.
     list_values: Vec<Value>,
-    /// Whether long DATA sections are parsed on several threads.
-    parallel_data: bool,
     budget: &'ctx DecodeContext<'arena>,
 }
 
@@ -1493,40 +1417,21 @@ impl Parser<'_, '_, '_> {
         {
             return self.err("external value instance collides with a DATA instance");
         }
-        let Some(payload_limit) = PayloadAllowance::limit_for_input(self.lexer.input().len())
-        else {
+        let Some(payload_limit) = expansion::payload_limit(self.lexer.input().len()) else {
             return self.err("input length overflows the expansion payload allowance");
         };
         let mut omissions = ExpansionOmissions::default();
         if !anchors.is_empty() {
             null_circular_anchor_references(&mut anchors);
-            let mut anchor_bindings = BTreeMap::new();
-            for anchor in &anchors {
-                let value = try_clone_value(&anchor.value, self.budget)?;
-                anchor_bindings.insert(anchor.name.clone(), value);
-            }
-            if anchor_bindings.len() != anchors.len() {
+            let values = anchor_values(&anchors, self.budget)?;
+            if values.len() != anchors.len() {
                 return self.err("duplicate anchor name");
             }
-            let mut bounded = BoundedExpansions::default();
-            let mut resolver = AnchorResolver::new(&anchor_bindings, payload_limit, self.budget);
-            for anchor in &mut anchors {
-                if let Some(bound) = resolver
-                    .resolve_item(anchor.values_mut())
-                    .map_err(|error| error.into_parse_error(0))?
-                {
-                    bounded.anchors.insert(anchor.name.clone(), bound);
-                }
-            }
-            for (id, record) in records.iter_mut() {
-                let offset = record.span.start;
-                if let Some(bound) = resolver
-                    .resolve_item(record.values_mut())
-                    .map_err(|error| error.into_parse_error(offset))?
-                {
-                    bounded.records.insert(id, bound);
-                }
-            }
+            let bounded = expand_items(
+                &mut AnchorResolver::new(&values, payload_limit, self.budget),
+                &mut anchors,
+                &mut records,
+            )?;
             self.omit_bounded_expansions(
                 bounded,
                 &mut anchors,
@@ -1558,22 +1463,28 @@ impl Parser<'_, '_, '_> {
                             })
                         })
                 });
-        let bounded = resolve_local_references(
-            &mut anchors,
-            &mut records,
-            &reference_entries,
-            &omissions.anchors,
-            payload_limit,
-            self.budget,
-        )?;
-        self.omit_bounded_expansions(
-            bounded,
-            &mut anchors,
-            &mut anchor_spans,
-            &mut records,
-            &mut omitted_spans,
-            &mut omissions,
-        );
+        if !reference_entries.is_empty() {
+            let values = anchor_values(&anchors, self.budget)?;
+            let bounded = expand_items(
+                &mut ReferenceResolver::new(
+                    &reference_entries,
+                    &values,
+                    &omissions.anchors,
+                    payload_limit,
+                    self.budget,
+                ),
+                &mut anchors,
+                &mut records,
+            )?;
+            self.omit_bounded_expansions(
+                bounded,
+                &mut anchors,
+                &mut anchor_spans,
+                &mut records,
+                &mut omitted_spans,
+                &mut omissions,
+            );
+        }
         for (id, record) in records.iter_mut() {
             if record.partials.len() == 1 && omitted_entity_name(&record.partials[0]) {
                 let parameters = &mut record.partials[0].parameters;
@@ -2832,895 +2743,6 @@ fn is_anchor_item(value: &Value) -> bool {
         Value::List(values) => values.iter().all(is_anchor_item),
         Value::Derived | Value::Typed(_, _) | Value::UninterpretedLiteral(_) => false,
     }
-}
-
-#[derive(Debug)]
-enum ResolveError {
-    Syntax(String),
-    /// A value-node or payload limit stopped the expansion; the message
-    /// names the bound.
-    Bounded(String),
-    Resource(CodecError),
-}
-
-impl ResolveError {
-    fn into_parse_error(self, offset: usize) -> ParseError {
-        match self {
-            Self::Syntax(message) | Self::Bounded(message) => {
-                ParseError::Syntax { offset, message }
-            }
-            Self::Resource(error) => ParseError::Resource(error),
-        }
-    }
-}
-
-/// Anchors and instances whose expansion passed a value-node limit, each with
-/// the bound that stopped it.
-#[derive(Default)]
-struct BoundedExpansions {
-    anchors: BTreeMap<String, String>,
-    records: BTreeMap<u64, String>,
-}
-
-/// Anchors and instances that a value-node limit removed from the
-/// interpreted graph.
-#[derive(Default)]
-struct ExpansionOmissions {
-    anchors: BTreeSet<String>,
-    records: BTreeSet<u64>,
-}
-
-impl From<String> for ResolveError {
-    fn from(message: String) -> Self {
-        Self::Syntax(message)
-    }
-}
-
-impl From<&str> for ResolveError {
-    fn from(message: &str) -> Self {
-        Self::Syntax(message.into())
-    }
-}
-
-impl From<CodecError> for ResolveError {
-    fn from(error: CodecError) -> Self {
-        Self::Resource(error)
-    }
-}
-
-/// What an item's expansion is known to do before it copies anything.
-enum KnownOutcome {
-    /// The item names nothing to expand, so its values stay as they are.
-    Unchanged,
-    /// Every expansion in the item fits the remaining nodes.
-    Fits,
-    /// The item stops at this bound.
-    Bounded(String),
-    /// Only a full expansion decides the item.
-    Unknown,
-}
-
-/// The bounds that one top-level expansion met before. An expansion that
-/// starts from an empty reference stack checks the same bounds in the same
-/// order at every budget, so a node-limit bound recurs at every smaller
-/// budget and any other bound, met before the node limit, recurs at every
-/// larger budget.
-#[derive(Default)]
-struct ExpansionBounds {
-    /// The largest budget at which the expansion passed the node limit.
-    node_limit_at: Option<usize>,
-    /// The smallest budget at which the expansion met another bound, with
-    /// that bound.
-    other_at: Option<(usize, String)>,
-}
-
-impl ExpansionBounds {
-    fn record(&mut self, budget: usize, bound: &str, node_limit: &str) {
-        if bound == node_limit {
-            self.node_limit_at = Some(self.node_limit_at.map_or(budget, |at| at.max(budget)));
-        } else if self.other_at.as_ref().is_none_or(|(at, _)| budget < *at) {
-            self.other_at = Some((budget, bound.to_owned()));
-        }
-    }
-
-    fn bound_at(&self, budget: usize, node_limit: &str) -> Option<String> {
-        if self.node_limit_at.is_some_and(|at| budget <= at) {
-            return Some(node_limit.to_owned());
-        }
-        self.other_at
-            .as_ref()
-            .filter(|(at, _)| *at <= budget)
-            .map(|(_, bound)| bound.clone())
-    }
-}
-
-/// The anchor that the resource `uri` names in this exchange.
-fn local_anchor(uri: &str, anchors: &BTreeMap<&str, usize>) -> Option<usize> {
-    anchors.get(uri.strip_prefix('#')?).copied()
-}
-
-/// Sets each circular reference between anchor values to `$`, as ISO
-/// 10303-21:2016 clause 10.2 requires. A reference is circular when the
-/// anchor that it names leads back to the anchor that holds it.
-fn null_circular_anchor_references(anchors: &mut [AnchorEntry]) {
-    fn targets(value: &Value, anchors: &BTreeMap<&str, usize>, found: &mut Vec<usize>) {
-        match value {
-            Value::Resource(uri) => found.extend(local_anchor(uri, anchors)),
-            Value::List(values) => {
-                for value in values {
-                    targets(value, anchors, found);
-                }
-            }
-            Value::Typed(_, value) => targets(value, anchors, found),
-            _ => {}
-        }
-    }
-    fn null(value: &mut Value, circular: &impl Fn(&str) -> bool) {
-        match value {
-            Value::Resource(uri) if circular(uri) => *value = Value::Omitted,
-            Value::List(values) => {
-                for value in values {
-                    null(value, circular);
-                }
-            }
-            Value::Typed(_, value) => null(value, circular),
-            _ => {}
-        }
-    }
-    let names = anchors
-        .iter()
-        .map(|anchor| anchor.name.clone())
-        .collect::<Vec<_>>();
-    let indices = names
-        .iter()
-        .enumerate()
-        .map(|(index, name)| (name.as_str(), index))
-        .collect::<BTreeMap<_, _>>();
-    let edges = anchors
-        .iter()
-        .map(|anchor| {
-            let mut found = Vec::new();
-            targets(&anchor.value, &indices, &mut found);
-            found
-        })
-        .collect::<Vec<_>>();
-    let components = strong_components(&edges);
-    for (index, anchor) in anchors.iter_mut().enumerate() {
-        null(&mut anchor.value, &|uri| {
-            local_anchor(uri, &indices)
-                .is_some_and(|target| components[target] == components[index])
-        });
-    }
-}
-
-/// The strongly connected component of each node of the graph whose node `i`
-/// leads to the nodes `edges[i]`. Two nodes have the same component when each
-/// leads to the other.
-fn strong_components(edges: &[Vec<usize>]) -> Vec<Option<usize>> {
-    let mut entered = edges.iter().map(|_| None).collect::<Vec<Option<usize>>>();
-    let mut lowest = edges.iter().map(|_| 0).collect::<Vec<usize>>();
-    let mut components = edges.iter().map(|_| None).collect::<Vec<Option<usize>>>();
-    let mut open = Vec::new();
-    let mut walk = Vec::new();
-    let mut count = 0;
-    for root in 0..edges.len() {
-        if entered[root].is_some() {
-            continue;
-        }
-        walk.push((root, 0));
-        while let Some((node, edge)) = walk.pop() {
-            if edge == 0 {
-                entered[node] = Some(count);
-                lowest[node] = count;
-                count += 1;
-                open.push(node);
-            }
-            if let Some(target) = edges[node].get(edge).copied() {
-                walk.push((node, edge + 1));
-                match entered[target] {
-                    None => walk.push((target, 0)),
-                    Some(at) if components[target].is_none() => {
-                        lowest[node] = lowest[node].min(at);
-                    }
-                    Some(_) => {}
-                }
-                continue;
-            }
-            if let Some((parent, _)) = walk.last() {
-                lowest[*parent] = lowest[*parent].min(lowest[node]);
-            }
-            if entered[node] == Some(lowest[node]) {
-                while let Some(member) = open.pop() {
-                    components[member] = Some(node);
-                    if member == node {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    components
-}
-
-struct AnchorResolver<'a, 'ctx, 'arena> {
-    anchors: &'a BTreeMap<String, Value>,
-    /// Each expanded anchor with its value nodes and payload octets.
-    memo: BTreeMap<&'a str, (Value, usize, u64)>,
-    bounds: BTreeMap<&'a str, ExpansionBounds>,
-    remaining_nodes: usize,
-    /// Value nodes that omitted items may still copy; `None` once spent.
-    discard_allowance: Option<usize>,
-    /// Value nodes that the current item has copied or counted.
-    item_nodes: usize,
-    payload: PayloadAllowance,
-    budget: &'ctx DecodeContext<'arena>,
-}
-
-impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
-    /// Value nodes that anchor expansion may copy across the whole exchange.
-    // resource-cap: MAX_EXPANDED_NODES = 4
-    const MAX_EXPANDED_NODES: usize = 1_000_000;
-    /// Value nodes that items omitted at the node limit may copy across the
-    /// whole exchange before their expansion stopped.
-    // resource-cap: MAX_DISCARDED_EXPANDED_NODES = 4
-    const MAX_DISCARDED_EXPANDED_NODES: usize = 16 * Self::MAX_EXPANDED_NODES;
-
-    fn new(
-        anchors: &'a BTreeMap<String, Value>,
-        payload_limit: u64,
-        budget: &'ctx DecodeContext<'arena>,
-    ) -> Self {
-        Self {
-            anchors,
-            memo: BTreeMap::new(),
-            bounds: BTreeMap::new(),
-            remaining_nodes: Self::MAX_EXPANDED_NODES,
-            discard_allowance: Some(Self::MAX_DISCARDED_EXPANDED_NODES),
-            item_nodes: 0,
-            payload: PayloadAllowance::new(payload_limit),
-            budget,
-        }
-    }
-
-    /// Resolves every value of one anchor or instance. A value that passes
-    /// the node limit leaves the item unresolved, returns the bound, and
-    /// gives back the nodes that the item's earlier values used.
-    fn resolve_item<'v>(
-        &mut self,
-        values: impl Iterator<Item = &'v mut Value>,
-    ) -> Result<Option<String>, ResolveError> {
-        let values = values.collect::<Vec<_>>();
-        match self.known_outcome(&values) {
-            KnownOutcome::Unchanged => return Ok(None),
-            KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
-            KnownOutcome::Unknown if self.discard_allowance.is_none() => {
-                return Ok(Some(Self::discard_limit_bound()));
-            }
-            KnownOutcome::Fits | KnownOutcome::Unknown => {}
-        }
-        let remaining = self.remaining_nodes;
-        self.item_nodes = 0;
-        for value in values {
-            match self.resolve_root(value) {
-                Ok(resolved) => *value = resolved,
-                Err(ResolveError::Bounded(bound)) => {
-                    self.remaining_nodes = remaining;
-                    self.discard_allowance = self
-                        .discard_allowance
-                        .and_then(|allowance| allowance.checked_sub(self.item_nodes));
-                    return Ok(Some(bound));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(None)
-    }
-
-    /// Decides the item from earlier expansions of its top-level
-    /// references, without copying.
-    fn known_outcome(&self, values: &[&mut Value]) -> KnownOutcome {
-        let node_limit = Self::node_limit_bound();
-        let mut budget = self.remaining_nodes;
-        let mut payload = self.payload.remaining;
-        let mut changes = false;
-        let mut pending = values
-            .iter()
-            .rev()
-            .map(|value| &**value)
-            .collect::<Vec<_>>();
-        while let Some(value) = pending.pop() {
-            match value {
-                Value::Resource(name) => {
-                    let Some(name) = name
-                        .strip_prefix('#')
-                        .filter(|name| self.anchors.contains_key(*name))
-                    else {
-                        continue;
-                    };
-                    changes = true;
-                    if let Some((_, nodes, octets)) = self.memo.get(name) {
-                        let Some(rest) = budget.checked_sub(*nodes) else {
-                            return KnownOutcome::Bounded(node_limit);
-                        };
-                        let Some(rest_payload) = payload.checked_sub(*octets) else {
-                            return KnownOutcome::Bounded(self.payload.bound("anchor"));
-                        };
-                        budget = rest;
-                        payload = rest_payload;
-                    } else if let Some(bound) = self
-                        .bounds
-                        .get(name)
-                        .and_then(|bounds| bounds.bound_at(budget, &node_limit))
-                    {
-                        return KnownOutcome::Bounded(bound);
-                    } else {
-                        return KnownOutcome::Unknown;
-                    }
-                }
-                Value::List(values) => {
-                    pending.extend(values.iter().rev());
-                }
-                Value::Typed(_, value) => pending.push(value),
-                _ => {}
-            }
-        }
-        if changes {
-            KnownOutcome::Fits
-        } else {
-            KnownOutcome::Unchanged
-        }
-    }
-
-    fn resolve_root(&mut self, value: &Value) -> Result<Value, ResolveError> {
-        let (value, _, expanded_nodes) = self.resolve(value, false, self.remaining_nodes)?;
-        self.remaining_nodes = self
-            .remaining_nodes
-            .checked_sub(expanded_nodes)
-            .ok_or_else(Self::node_limit_error)?;
-        Ok(value)
-    }
-
-    fn node_limit_bound() -> String {
-        format!(
-            "anchor expansion exceeds {} value nodes",
-            Self::MAX_EXPANDED_NODES
-        )
-    }
-
-    fn node_limit_error() -> ResolveError {
-        ResolveError::Bounded(Self::node_limit_bound())
-    }
-
-    fn discard_limit_bound() -> String {
-        format!(
-            "anchor expansions omitted at the node limit already copied {} value nodes",
-            Self::MAX_DISCARDED_EXPANDED_NODES
-        )
-    }
-
-    fn count_item_nodes(&mut self, nodes: usize) -> Result<(), ResolveError> {
-        self.item_nodes = self
-            .item_nodes
-            .checked_add(nodes)
-            .ok_or_else(Self::node_limit_error)?;
-        Ok(())
-    }
-
-    fn charge_payload(&mut self, octets: u64) -> Result<(), ResolveError> {
-        if self.payload.charge(octets) {
-            Ok(())
-        } else {
-            Err(ResolveError::Bounded(self.payload.bound("anchor")))
-        }
-    }
-
-    /// Resolves `value`, which is the value of an anchor or a part of one
-    /// when `in_anchor`.
-    fn resolve(
-        &mut self,
-        value: &Value,
-        in_anchor: bool,
-        budget: usize,
-    ) -> Result<(Value, usize, usize), ResolveError> {
-        let _nested = self.budget.enter_nested("step_anchor_reference")?;
-        self.count_item_nodes(1)?;
-        if let Value::Resource(name) = value {
-            if let Some((name, source)) = name
-                .strip_prefix('#')
-                .and_then(|name| self.anchors.get_key_value(name))
-            {
-                let name = name.as_str();
-                if let Some((value, nodes, octets)) = self.memo.get(name) {
-                    if *nodes > budget {
-                        return Err(Self::node_limit_error());
-                    }
-                    if !self.payload.charge(*octets) {
-                        return Err(ResolveError::Bounded(self.payload.bound("anchor")));
-                    }
-                    let (value, nodes) = (try_clone_value(value, self.budget)?, *nodes);
-                    self.count_item_nodes(nodes)?;
-                    return Ok((value, nodes, nodes));
-                }
-                let expanded = self.expand(name, source, budget);
-                if !in_anchor {
-                    if let Err(ResolveError::Bounded(bound)) = &expanded {
-                        self.bounds.entry(name).or_default().record(
-                            budget,
-                            bound,
-                            &Self::node_limit_bound(),
-                        );
-                    }
-                }
-                return expanded;
-            }
-        }
-        match value {
-            Value::List(values) => {
-                let mut nodes = 1usize;
-                let mut expanded_nodes = 0usize;
-                let mut resolved = Vec::new();
-                for value in values {
-                    let remaining = budget
-                        .checked_sub(expanded_nodes)
-                        .ok_or_else(Self::node_limit_error)?;
-                    let (value, child_nodes, child_expanded_nodes) =
-                        self.resolve(value, in_anchor, remaining)?;
-                    nodes = nodes
-                        .checked_add(child_nodes)
-                        .ok_or_else(Self::node_limit_error)?;
-                    expanded_nodes = expanded_nodes
-                        .checked_add(child_expanded_nodes)
-                        .ok_or_else(Self::node_limit_error)?;
-                    resolved.push(value);
-                }
-                Ok((Value::List(resolved.into()), nodes, expanded_nodes))
-            }
-            Value::Typed(name, nested) => {
-                if in_anchor {
-                    self.charge_payload(node_payload(value))?;
-                }
-                let (value, nodes, expanded_nodes) = self.resolve(nested, in_anchor, budget)?;
-                let value = Value::Typed(name.to_owned(), Box::new(value));
-                Ok((
-                    value,
-                    nodes.checked_add(1).ok_or_else(Self::node_limit_error)?,
-                    expanded_nodes,
-                ))
-            }
-            value => {
-                if in_anchor {
-                    self.charge_payload(node_payload(value))?;
-                }
-                Ok((try_clone_value(value, self.budget)?, 1, 0))
-            }
-        }
-    }
-
-    /// Expands anchor `name`, which is not memoized.
-    fn expand(
-        &mut self,
-        name: &'a str,
-        source: &Value,
-        budget: usize,
-    ) -> Result<(Value, usize, usize), ResolveError> {
-        let counted = value_node_count(source, Self::MAX_EXPANDED_NODES, self.budget);
-        self.count_item_nodes(
-            counted
-                .as_ref()
-                .map_or(Self::MAX_EXPANDED_NODES, |nodes| *nodes),
-        )?;
-        counted?;
-        let payload_before = self.payload.remaining;
-        let (value, nodes, _) = self.resolve(source, true, budget)?;
-        if nodes > budget {
-            return Err(Self::node_limit_error());
-        }
-        let octets = payload_before - self.payload.remaining;
-        let memo = try_clone_value(&value, self.budget)?;
-        self.memo.insert(name, (memo, nodes, octets));
-        Ok((value, nodes, nodes))
-    }
-}
-
-/// The end of the bound of an item that names an anchor omitted at its
-/// expansion limit.
-const OMITTED_ANCHOR_TAIL: &str = ">, omitted at its expansion limit";
-
-/// The anchor that `bound` names when the item needs that omitted anchor.
-fn omitted_anchor_named(bound: &str) -> Option<&str> {
-    let (_, anchor) = bound
-        .strip_suffix(OMITTED_ANCHOR_TAIL)?
-        .rsplit_once(" names anchor <")?;
-    Some(anchor)
-}
-
-struct ReferenceResolver<'a, 'ctx, 'arena> {
-    bindings: BTreeMap<ReferenceName, &'a str>,
-    anchors: &'a BTreeMap<String, Value>,
-    omitted_anchors: &'a BTreeSet<String>,
-    stack: Vec<ReferenceName>,
-    /// Value nodes and payload octets that each top-level occurrence used
-    /// when it expanded.
-    used: BTreeMap<ReferenceName, (usize, u64)>,
-    bounds: BTreeMap<ReferenceName, ExpansionBounds>,
-    remaining_nodes: usize,
-    /// Value nodes that omitted items may still copy; `None` once spent.
-    discard_allowance: Option<usize>,
-    /// Value nodes that the current item has copied.
-    item_nodes: usize,
-    payload: PayloadAllowance,
-    budget: &'ctx DecodeContext<'arena>,
-}
-
-impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
-    /// Value nodes that REFERENCE expansion may copy across the whole
-    /// exchange.
-    // resource-cap: MAX_MATERIALIZED_NODES = 4
-    const MAX_MATERIALIZED_NODES: usize = 1_000_000;
-    /// Value nodes that items omitted at the node limit may copy across the
-    /// whole exchange before their expansion stopped.
-    // resource-cap: MAX_DISCARDED_MATERIALIZED_NODES = 4
-    const MAX_DISCARDED_MATERIALIZED_NODES: usize = 16 * Self::MAX_MATERIALIZED_NODES;
-
-    fn new(
-        references: &'a [ReferenceEntry],
-        anchors: &'a BTreeMap<String, Value>,
-        omitted_anchors: &'a BTreeSet<String>,
-        payload_limit: u64,
-        budget: &'ctx DecodeContext<'arena>,
-    ) -> Self {
-        let bindings = references
-            .iter()
-            .map(|reference| (reference.name, reference.uri.as_str()))
-            .collect();
-        Self {
-            bindings,
-            anchors,
-            omitted_anchors,
-            stack: Vec::new(),
-            used: BTreeMap::new(),
-            bounds: BTreeMap::new(),
-            remaining_nodes: Self::MAX_MATERIALIZED_NODES,
-            discard_allowance: Some(Self::MAX_DISCARDED_MATERIALIZED_NODES),
-            item_nodes: 0,
-            payload: PayloadAllowance::new(payload_limit),
-            budget,
-        }
-    }
-
-    fn node_limit_bound() -> String {
-        format!(
-            "external reference expansion exceeds {} value nodes",
-            Self::MAX_MATERIALIZED_NODES
-        )
-    }
-
-    fn node_limit_error() -> ResolveError {
-        ResolveError::Bounded(Self::node_limit_bound())
-    }
-
-    fn omitted_anchor_bound(key: ReferenceName, fragment: &str) -> String {
-        format!("REFERENCE {key} names anchor <{fragment}{OMITTED_ANCHOR_TAIL}")
-    }
-
-    fn discard_limit_bound() -> String {
-        format!(
-            "external reference expansions omitted at the node limit already copied {} value nodes",
-            Self::MAX_DISCARDED_MATERIALIZED_NODES
-        )
-    }
-
-    /// Resolves every value of one anchor or instance. A value that passes
-    /// the node limit leaves the item unresolved, returns the bound, and
-    /// gives back the nodes that the item's earlier values used.
-    fn resolve_item<'v>(
-        &mut self,
-        values: impl Iterator<Item = &'v mut Value>,
-    ) -> Result<Option<String>, ResolveError> {
-        let values = values.collect::<Vec<_>>();
-        match self.known_outcome(&values) {
-            KnownOutcome::Unchanged => return Ok(None),
-            KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
-            KnownOutcome::Unknown if self.discard_allowance.is_none() => {
-                return Ok(Some(Self::discard_limit_bound()));
-            }
-            KnownOutcome::Fits | KnownOutcome::Unknown => {}
-        }
-        let remaining = self.remaining_nodes;
-        self.item_nodes = 0;
-        for value in values {
-            match self.resolve_value(value) {
-                Ok(resolved) => *value = resolved,
-                Err(ResolveError::Bounded(bound)) => {
-                    self.remaining_nodes = remaining;
-                    self.discard_allowance = self
-                        .discard_allowance
-                        .and_then(|allowance| allowance.checked_sub(self.item_nodes));
-                    return Ok(Some(bound));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(None)
-    }
-
-    /// Decides the item from earlier expansions of its top-level
-    /// occurrences, without copying.
-    fn known_outcome(&self, values: &[&mut Value]) -> KnownOutcome {
-        let node_limit = Self::node_limit_bound();
-        let mut budget = self.remaining_nodes;
-        let mut payload = self.payload.remaining;
-        let mut changes = false;
-        let mut pending = values
-            .iter()
-            .rev()
-            .map(|value| &**value)
-            .collect::<Vec<_>>();
-        while let Some(value) = pending.pop() {
-            let key = match value {
-                Value::Reference(id) => ReferenceName::Entity(*id),
-                Value::ExternalReference(id) => ReferenceName::Value(*id),
-                Value::List(values) => {
-                    pending.extend(values.iter().rev());
-                    continue;
-                }
-                Value::Typed(_, value) => {
-                    pending.push(value);
-                    continue;
-                }
-                _ => continue,
-            };
-            changes |= self.bindings.contains_key(&key);
-            let Some(fragment) = self
-                .bindings
-                .get(&key)
-                .and_then(|uri| uri.split_once('#'))
-                .and_then(|(path, fragment)| path.is_empty().then_some(fragment))
-            else {
-                continue;
-            };
-            if self.omitted_anchors.contains(fragment) {
-                return KnownOutcome::Bounded(Self::omitted_anchor_bound(key, fragment));
-            }
-            if !self.anchors.contains_key(fragment) {
-                continue;
-            }
-            if let Some((nodes, octets)) = self.used.get(&key) {
-                let Some(rest) = budget.checked_sub(*nodes) else {
-                    return KnownOutcome::Bounded(node_limit);
-                };
-                let Some(rest_payload) = payload.checked_sub(*octets) else {
-                    return KnownOutcome::Bounded(self.payload.bound("external reference"));
-                };
-                budget = rest;
-                payload = rest_payload;
-            } else if let Some(bound) = self
-                .bounds
-                .get(&key)
-                .and_then(|bounds| bounds.bound_at(budget, &node_limit))
-            {
-                return KnownOutcome::Bounded(bound);
-            } else {
-                return KnownOutcome::Unknown;
-            }
-        }
-        if changes {
-            KnownOutcome::Fits
-        } else {
-            KnownOutcome::Unchanged
-        }
-    }
-
-    fn clone_leaf(&mut self, value: &Value) -> Result<Value, ResolveError> {
-        self.consume_materialized_node(value)?;
-        Ok(try_clone_value(value, self.budget)?)
-    }
-
-    fn resolve_value(&mut self, value: &Value) -> Result<Value, ResolveError> {
-        let _nested = self.budget.enter_nested("step_reference_expansion")?;
-        self.item_nodes = self
-            .item_nodes
-            .checked_add(1)
-            .ok_or_else(Self::node_limit_error)?;
-        match value {
-            Value::Reference(id) => self.resolve_occurrence(ReferenceName::Entity(*id), value),
-            Value::ExternalReference(id) => {
-                self.resolve_occurrence(ReferenceName::Value(*id), value)
-            }
-            Value::List(values) => {
-                self.consume_materialized_node(value)?;
-                if !self.stack.is_empty() && values.len() > self.remaining_nodes {
-                    return Err(Self::node_limit_error());
-                }
-                let mut resolved = Vec::new();
-                for value in values {
-                    resolved.push(self.resolve_value(value)?);
-                }
-                Ok(Value::List(resolved.into()))
-            }
-            Value::Typed(name, nested) => {
-                self.consume_materialized_node(value)?;
-                let resolved = self.resolve_value(nested)?;
-                Ok(Value::Typed(name.to_owned(), Box::new(resolved)))
-            }
-            _ => self.clone_leaf(value),
-        }
-    }
-
-    fn resolve_occurrence(
-        &mut self,
-        key: ReferenceName,
-        original: &Value,
-    ) -> Result<Value, ResolveError> {
-        let Some(uri) = self.bindings.get(&key).copied() else {
-            return self.clone_leaf(original);
-        };
-        let Some((path, fragment)) = uri.split_once('#') else {
-            return self.clone_leaf(&Value::Omitted);
-        };
-        if !path.is_empty() {
-            return self.clone_leaf(original);
-        }
-        if self.stack.contains(&key) {
-            return self.clone_leaf(&Value::Omitted);
-        }
-        if self.omitted_anchors.contains(fragment) {
-            return Err(ResolveError::Bounded(Self::omitted_anchor_bound(
-                key, fragment,
-            )));
-        }
-        let Some(anchor) = self.anchors.get(fragment) else {
-            return if is_guid_hyphenated(fragment) {
-                self.clone_leaf(original)
-            } else {
-                self.clone_leaf(&Value::Omitted)
-            };
-        };
-        let top_level = self.stack.is_empty();
-        let remaining = self.remaining_nodes;
-        let payload_before = self.payload.remaining;
-        self.stack.push(key);
-        let resolved = self.resolve_value(anchor);
-        self.stack.pop();
-        if top_level {
-            match &resolved {
-                Ok(_) => {
-                    if let Some(nodes) = remaining.checked_sub(self.remaining_nodes) {
-                        let octets = payload_before - self.payload.remaining;
-                        self.used.insert(key, (nodes, octets));
-                    }
-                }
-                Err(ResolveError::Bounded(bound)) => {
-                    self.bounds.entry(key).or_default().record(
-                        remaining,
-                        bound,
-                        &Self::node_limit_bound(),
-                    );
-                }
-                Err(_) => {}
-            }
-        }
-        let resolved = resolved?;
-        if let Value::Resource(uri) = &resolved {
-            return if uri.contains('#') {
-                self.clone_leaf(original)
-            } else {
-                self.clone_leaf(&Value::Omitted)
-            };
-        }
-        if !reference_target_matches(key, &resolved) {
-            return self.clone_leaf(&Value::Omitted);
-        }
-        Ok(resolved)
-    }
-
-    /// Charges the node and payload octets that copying `value`'s own node
-    /// out of an anchor costs.
-    fn consume_materialized_node(&mut self, value: &Value) -> Result<(), ResolveError> {
-        if !self.stack.is_empty() {
-            self.remaining_nodes = self
-                .remaining_nodes
-                .checked_sub(1)
-                .ok_or_else(Self::node_limit_error)?;
-            if !self.payload.charge(node_payload(value)) {
-                return Err(ResolveError::Bounded(
-                    self.payload.bound("external reference"),
-                ));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Resolves local REFERENCE occurrences and returns the anchors and instances
-/// whose expansion passed the value-node or payload limit.
-fn resolve_local_references(
-    anchors: &mut [AnchorEntry],
-    records: &mut RecordTable,
-    references: &[ReferenceEntry],
-    omitted_anchors: &BTreeSet<String>,
-    payload_limit: u64,
-    budget: &DecodeContext<'_>,
-) -> Result<BoundedExpansions, ParseError> {
-    let mut bounded = BoundedExpansions::default();
-    if references.is_empty() {
-        return Ok(bounded);
-    }
-
-    let mut anchor_bindings = BTreeMap::new();
-    for anchor in anchors.iter() {
-        let value = try_clone_value(&anchor.value, budget)?;
-        anchor_bindings.insert(anchor.name.clone(), value);
-    }
-    let mut resolver = ReferenceResolver::new(
-        references,
-        &anchor_bindings,
-        omitted_anchors,
-        payload_limit,
-        budget,
-    );
-    for anchor in anchors {
-        if let Some(bound) = resolver
-            .resolve_item(anchor.values_mut())
-            .map_err(|error| error.into_parse_error(0))?
-        {
-            bounded.anchors.insert(anchor.name.clone(), bound);
-        }
-    }
-    for (id, record) in records.iter_mut() {
-        let offset = record.span.start;
-        if let Some(bound) = resolver
-            .resolve_item(record.values_mut())
-            .map_err(|error| error.into_parse_error(offset))?
-        {
-            bounded.records.insert(id, bound);
-        }
-    }
-    Ok(bounded)
-}
-
-fn reference_target_matches(name: ReferenceName, value: &Value) -> bool {
-    match name {
-        ReferenceName::Entity(_) => matches!(value, Value::Reference(_) | Value::ConstantEntity(_)),
-        ReferenceName::Value(_) => !matches!(
-            value,
-            Value::Reference(_) | Value::ConstantEntity(_) | Value::Resource(_)
-        ),
-    }
-}
-
-/// Count the value nodes of `value` before anchor expansion copies it. A
-/// value larger than `limit` nodes is [`ResolveError::Bounded`].
-fn value_node_count(
-    value: &Value,
-    limit: usize,
-    budget: &DecodeContext<'_>,
-) -> Result<usize, ResolveError> {
-    fn visit(
-        value: &Value,
-        remaining: &mut usize,
-        limit: usize,
-        budget: &DecodeContext<'_>,
-    ) -> Result<(), ResolveError> {
-        let _depth_guard = budget.enter_nested("step_value_node_count")?;
-        *remaining = remaining.checked_sub(1).ok_or_else(|| {
-            ResolveError::Bounded(format!("anchor value exceeds {limit} value nodes"))
-        })?;
-        match value {
-            Value::List(values) => {
-                for child in values {
-                    visit(child, remaining, limit, budget)?;
-                }
-            }
-            Value::Typed(_, child) => visit(child, remaining, limit, budget)?,
-            _ => {}
-        }
-        Ok(())
-    }
-
-    let mut remaining = limit;
-    visit(value, &mut remaining, limit, budget)?;
-    Ok(limit - remaining)
 }
 
 fn references(

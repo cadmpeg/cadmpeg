@@ -10,7 +10,8 @@ use serde_json::Value as Json;
 
 use super::EditError;
 use crate::design::configuration::{
-    Arrangement, DesignConfiguration, Overrides, ParameterCaches, ParameterOverride, Stated,
+    Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterCaches, ParameterOverride,
+    Stated,
 };
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition};
@@ -46,24 +47,22 @@ impl Design {
         &self,
         configuration: &ConfigurationId,
     ) -> Result<Vec<&DesignConfiguration>, EditError> {
-        let mut chain: Vec<&DesignConfiguration> = Vec::new();
-        let mut next = Some(configuration);
-        while let Some(id) = next {
-            if chain.iter().any(|seen| &seen.id == id) {
-                return Err(EditError::ConfigurationCycle(id.clone()));
-            }
-            let found = self
-                .configurations
+        let held = |id: &ConfigurationId| {
+            self.configurations
                 .iter()
                 .find(|candidate| &candidate.id == id)
-                .ok_or_else(|| EditError::UnknownConfiguration(id.clone()))?;
-            if found.unstated.is_some() {
-                return Err(EditError::Unstated(id.as_str().to_owned()));
-            }
-            chain.push(found);
-            next = found.parent.as_ref();
+        };
+        let chain = held(configuration)
+            .ok_or_else(|| EditError::UnknownConfiguration(configuration.clone()))?
+            .chain(held);
+        if let Some(marked) = chain.marked() {
+            return Err(EditError::Unstated(marked.id.as_str().to_owned()));
         }
-        Ok(chain)
+        match chain.end {
+            ChainEnd::Base => Ok(chain.levels),
+            ChainEnd::Cycle(id) => Err(EditError::ConfigurationCycle(id.clone())),
+            ChainEnd::Missing(id) => Err(EditError::UnknownConfiguration(id.clone())),
+        }
     }
 
     /// The arrangements in force in a configuration of a scope, at most one
@@ -521,6 +520,27 @@ impl CadIr {
         }
         let definition = self.feature_definition_in(feature, configuration)?;
         Ok(definition.operation.cannot_change_state())
+    }
+
+    /// The last of `features` that is not stateless in the configuration
+    /// (§5.4), after which the state of all of them is evaluated, or `None`
+    /// where each is stateless.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error as [`Self::is_stateless`] does for a feature it
+    /// reads.
+    pub fn last_state_change<'f>(
+        &self,
+        features: impl DoubleEndedIterator<Item = &'f FeatureId>,
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<Option<&'f FeatureId>, EditError> {
+        for feature in features.rev() {
+            if !self.is_stateless(feature, configuration)? {
+                return Ok(Some(feature));
+            }
+        }
+        Ok(None)
     }
 }
 

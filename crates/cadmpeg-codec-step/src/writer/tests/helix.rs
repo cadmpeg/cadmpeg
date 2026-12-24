@@ -44,7 +44,9 @@ fn helix_edge_doc(cache: bool) -> CadIr {
     );
     ir.geometry.edges[0].ends.as_mut().unwrap().end =
         ir.geometry.edges[0].ends.as_ref().unwrap().start.clone();
-    let fitted = cadmpeg_ir::eval::helix_nurbs::helix_nurbs(&helix, ir.tolerances.linear).unwrap();
+    let fitted = cadmpeg_ir::eval::helix_nurbs::helix_nurbs(&helix, ir.tolerances.linear)
+        .unwrap()
+        .curve;
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: curve_id.clone(),

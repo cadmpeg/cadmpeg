@@ -28,6 +28,7 @@ pub(crate) mod profile_select;
 pub(crate) mod profiles;
 mod relation_kinds;
 pub(crate) mod revolutions;
+pub(crate) mod sketch_curves;
 pub(crate) mod sketch_names;
 pub(crate) mod sketch_project;
 pub(crate) mod sketch_text_extrude;
@@ -237,5 +238,3 @@ pub(crate) const fn construction_recipe_family_name_len(kind: ConstructionRecipe
         ConstructionRecipeKind::Vertex => b"vertex_recipe_data".len(),
     }
 }
-
-mod json_value;

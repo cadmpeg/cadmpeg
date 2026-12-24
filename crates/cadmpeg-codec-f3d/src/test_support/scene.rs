@@ -52,7 +52,7 @@ pub(crate) fn with_world(bytes: Vec<u8>, world: &[u8]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(bytes)).unwrap();
     zip.start_file(
         "FusionAssetName[Active]/OGS.BlobFolder/OGS/DefaultScene/world",
-        crate::zip_write::file_options(zip::CompressionMethod::Deflated),
+        cadmpeg_container::member_options(zip::CompressionMethod::Deflated),
     )
     .unwrap();
     zip.write_all(world).unwrap();

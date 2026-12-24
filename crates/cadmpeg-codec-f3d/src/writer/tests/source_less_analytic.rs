@@ -1587,7 +1587,7 @@ fn geometry_edit_in_a_multi_brep_archive_is_not_reported_as_a_patch() {
 
     let smbh = synthetic_geometry_smbh();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     for name in ["first", "second"] {
         zip.start_file(

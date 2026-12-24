@@ -616,19 +616,17 @@ fn hole_circle_intervals_require_owned_paired_samples() {
         ));
         let frame = scan.planes.datum_cylinders[0].frame;
         let shifted_pi = f64::from_bits(std::f64::consts::PI.to_bits() + 2);
-        let mut generator = super::HoleGeneratorProof {
-            curve_id: 9,
-            offset: 13,
-            frames: [frame; 2],
-            bounds: [
-                [[0., std::f64::consts::PI], [0., 4.]],
-                [[std::f64::consts::PI, std::f64::consts::TAU], [0., 4.]],
-            ],
-            paths: [[[std::f64::consts::PI, 0.], [shifted_pi, 4.]]; 2],
-        };
+        let mut patches = [
+            [0., std::f64::consts::PI],
+            [std::f64::consts::PI, std::f64::consts::TAU],
+        ]
+        .map(|angular| super::CylinderPatch {
+            frame,
+            bounds: [angular, [0., 4.]],
+        });
+        let mut paths = [[[std::f64::consts::PI, 0.], [shifted_pi, 4.]]; 2];
         let points = [[-3., -2., 0.], [-3., -2., 4.]];
-        let line = generator
-            .geometry(points)
+        let line = super::hole_generator((9, 13), &patches, paths, points)
             .expect("shared boundary generator");
         assert!(matches!(
             line,
@@ -645,18 +643,17 @@ fn hole_circle_intervals_require_owned_paired_samples() {
                 .zip(expected)
                 .all(|(a, b)| (a - b).abs() < 1.0e-12));
         }
-        generator.bounds[1][0] = [0., std::f64::consts::TAU];
-        let loss = generator
-            .geometry(points)
+        patches[1].bounds[0] = [0., std::f64::consts::TAU];
+        let loss = super::hole_generator((9, 13), &patches, paths, points)
             .expect_err("full cylinder domain refusal");
         assert_eq!(
             loss.code,
             crate::loss::CreoLossCode::HoleGeneratorUnresolved.kind()
         );
         assert!(loss.message.contains("Hole curve 9 at byte 13"));
-        generator.bounds[1][0] = [std::f64::consts::PI, std::f64::consts::TAU];
-        generator.paths[1][1][0] += std::f64::consts::TAU;
-        assert!(generator.geometry(points).is_err());
+        patches[1].bounds[0] = [std::f64::consts::PI, std::f64::consts::TAU];
+        paths[1][1][0] += std::f64::consts::TAU;
+        assert!(super::hole_generator((9, 13), &patches, paths, points).is_err());
         Ok(())
     })
     .expect("sampled hole interval proof");
