@@ -11,6 +11,9 @@ use crate::records::topology::face::{
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+
 mod mixed_nodes;
 
 // resource-cap: MAX_FACE_RECIPE_MATCH_WORK = 4
@@ -110,12 +113,12 @@ struct BoundaryRecipe<'a> {
 }
 
 pub(super) struct FaceRecipeIndex {
-    boundaries: HashMap<i64, Vec<i64>>,
-    loops: HashMap<i64, Vec<std::ops::Range<usize>>>,
-    edge_faces: HashMap<i64, Vec<i64>>,
-    endpoints: HashMap<i64, Option<[i64; 2]>>,
-    corners: HashMap<i64, Vec<Corner>>,
-    vertex_edges: HashMap<i64, BTreeSet<i64>>,
+    boundaries: FastMap<i64, Vec<i64>>,
+    loops: FastMap<i64, Vec<std::ops::Range<usize>>>,
+    edge_faces: FastMap<i64, Vec<i64>>,
+    endpoints: FastMap<i64, Option<[i64; 2]>>,
+    corners: FastMap<i64, Vec<Corner>>,
+    vertex_edges: FastMap<i64, BTreeSet<i64>>,
 }
 
 fn members_by_owner<'a>(
@@ -142,7 +145,7 @@ fn members_by_owner<'a>(
 /// the first of them.
 fn loop_corner_vertices(
     edges: &[i64],
-    endpoints: &HashMap<i64, Option<[i64; 2]>>,
+    endpoints: &FastMap<i64, Option<[i64; 2]>>,
 ) -> Option<Vec<Vec<i64>>> {
     let ends = edges
         .iter()
@@ -182,17 +185,17 @@ fn loop_corner_vertices(
 impl FaceRecipeIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let endpoints = super::topology_cache::endpoint_index(topology);
-        let mut boundaries = HashMap::new();
-        let mut face_loops = HashMap::new();
-        let mut edge_faces = HashMap::<_, Vec<_>>::new();
-        let mut corners = HashMap::<_, Vec<_>>::new();
-        let mut vertex_edges = HashMap::<_, BTreeSet<_>>::new();
+        let mut boundaries = FastMap::default();
+        let mut face_loops = FastMap::default();
+        let mut edge_faces = FastMap::<_, Vec<_>>::default();
+        let mut corners = FastMap::<_, Vec<_>>::default();
+        let mut vertex_edges = FastMap::<_, BTreeSet<_>>::default();
         for row in &topology.edge_vertices {
             for vertex in [row.start_vertex, row.end_vertex] {
                 vertex_edges.entry(vertex).or_default().insert(row.edge);
             }
         }
-        let mut coedge_rows = HashMap::new();
+        let mut coedge_rows = FastMap::default();
         for row in &topology.coedge_topology {
             coedge_rows
                 .entry(row.coedge)
@@ -283,7 +286,7 @@ impl FaceRecipeIndex {
         let corners = self.corners.get(&vertex)?;
         let mut current_edge = edge;
         let mut previous = None;
-        let mut visited = HashSet::new();
+        let mut visited = FastSet::default();
         let mut faces = Vec::new();
         let mut directions = BTreeSet::new();
         loop {
@@ -339,7 +342,7 @@ impl FaceRecipeIndex {
                 .map(|(index, _)| index)
         };
         let mut faces = Vec::new();
-        let mut visited = HashSet::new();
+        let mut visited = FastSet::default();
         for start in leaving_by(edge) {
             let mut index = start;
             loop {
@@ -380,7 +383,7 @@ impl FaceRecipeIndex {
         {
             return false;
         }
-        let mut incidence = HashMap::<_, Vec<_>>::new();
+        let mut incidence = FastMap::<_, Vec<_>>::default();
         for (index, corner) in corners.iter().enumerate() {
             for &incident in &corner.edges {
                 incidence.entry(incident).or_default().push(index);
@@ -547,7 +550,7 @@ impl FaceRecipeIndex {
                 return Ok(None);
             };
             if boundary.len() != recipe.nodes.len()
-                || boundary.iter().collect::<HashSet<_>>().len() != boundary.len()
+                || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
             {
                 continue;
             }
@@ -767,11 +770,11 @@ impl FaceRecipeIndex {
             for range in ranges {
                 let boundary = &boundary[range.clone()];
                 if boundary.len() != nodes.len()
-                    || boundary.iter().collect::<HashSet<_>>().len() != boundary.len()
+                    || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
                 {
                     continue;
                 }
-                let mut covered = HashSet::new();
+                let mut covered = FastSet::default();
                 let complete = nodes.iter().all(|node| {
                     let mut matches = boundary.iter().copied().filter(|edge| {
                         self.node_matches(node, *edge, lanes, ClauseDirection::Either)
@@ -836,7 +839,7 @@ impl FaceRecipeIndex {
             for range in ranges {
                 let boundary = &boundary[range.clone()];
                 if boundary.len() != recipe.nodes.len()
-                    || boundary.iter().collect::<HashSet<_>>().len() != boundary.len()
+                    || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
                 {
                     continue;
                 }
@@ -900,11 +903,11 @@ impl FaceRecipeIndex {
 }
 
 fn complete_assignment(choices: &[Vec<i64>], work: &WorkBudget) -> Result<bool, BudgetExhausted> {
-    let mut edge_nodes = HashMap::new();
-    let mut node_edges = HashMap::new();
+    let mut edge_nodes = FastMap::default();
+    let mut node_edges = FastMap::default();
     for root in 0..choices.len() {
         let mut pending = VecDeque::from([root]);
-        let mut parents = HashMap::new();
+        let mut parents = FastMap::default();
         let mut free = None;
         'search: while let Some(node) = pending.pop_front() {
             for &edge in &choices[node] {
@@ -945,12 +948,12 @@ fn corner_walk_matches(
     edge: i64,
     first_face: i64,
     corners: &[Corner],
-    incidence: &HashMap<i64, Vec<usize>>,
+    incidence: &FastMap<i64, Vec<usize>>,
     pattern: &[&BTreeSet<i64>],
 ) -> bool {
     let mut stack = vec![(edge, 0)];
     let mut path = Vec::new();
-    let mut visited = HashSet::new();
+    let mut visited = FastSet::default();
     while let Some((current, next)) = stack.last_mut() {
         if path.len() == corners.len() && *current == edge {
             return true;

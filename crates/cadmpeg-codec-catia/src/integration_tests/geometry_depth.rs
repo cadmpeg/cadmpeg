@@ -13,13 +13,15 @@ use crate::test_support::test_object_graph::{
 use crate::CatiaCodec;
 
 /// A standard part whose one value block holds two RGBA display-color
-/// packets. Neither has a proven target, so each binding names the block.
+/// packets. No entity record describes their owners, so each binding names the
+/// block.
 fn colored_part() -> Vec<u8> {
     let mut stream = object_graph_stream();
     stream.extend(value_block_stream(&[
-        0x8e, 0xec, 0x84, 3, 0x14, 0x3d, 0xe0, 0xff, 0x8e, 0xec, 0x84, 3, 0xd1, 0x1a, 0x1f, 0xff,
+        0x82, 0x38, 0x8e, 0xec, 0x84, 3, 0x14, 0x3d, 0xe0, 0xff, 0x82, 0x38, 0x8e, 0xec, 0x84, 3,
+        0xd1, 0x1a, 0x1f, 0xff,
     ]));
-    catpart_with_catalog(stream, &["VPGlobal"])
+    catpart_with_catalog(stream, &["VPMesh"])
 }
 
 fn decode(depth: DecodeDepth) -> EditableDecodeResult {

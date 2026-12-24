@@ -106,6 +106,7 @@ fn run(expand: bool, extend_base: bool, aligned: bool) {
         records: &records,
         tensors: &tensors,
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
             match reference.encoding {
@@ -209,6 +210,7 @@ fn serialized_extrusion_uses_identity_continuation_when_the_affine_lift_is_unava
         records: &records,
         tensors: &tensors,
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
             match reference.encoding {

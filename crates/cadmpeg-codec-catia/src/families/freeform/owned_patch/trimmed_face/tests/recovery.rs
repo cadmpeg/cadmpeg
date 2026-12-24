@@ -47,7 +47,9 @@ fn sheet(definition: &ProceduralSurfaceDefinition, v_min: f64) -> DecodedFace<'_
                 edge: 10 + i,
                 source: 10 + i,
                 vertices: [i, j],
-                pcurve: line_pcurve([0.0, 1.0], [corners[i], corners[j]]).expect("trim"),
+                pcurve: line_pcurve([0.0, 1.0], [corners[i], corners[j]])
+                    .expect("trim")
+                    .into(),
                 range: [0.0, 1.0],
                 mapped_range: None,
                 affine_map: false,
@@ -74,6 +76,7 @@ fn sheet(definition: &ProceduralSurfaceDefinition, v_min: f64) -> DecodedFace<'_
             bounds: None,
         },
         inner: vec![],
+        failed_sites: BTreeMap::new(),
     }
 }
 
@@ -148,7 +151,7 @@ fn rolling_recovery_retains_the_active_spline_pcurve_interval() {
                 (b[1] - a[1]).mul_add(t, a[1]),
             )
         };
-        trim.pcurve = PcurveGeometry::Nurbs {
+        trim.pcurve = TrimCurve::from(PcurveGeometry::Nurbs {
             nurbs: PcurveNurbs::from_lanes(
                 1,
                 vec![-1.0, -1.0, 2.0, 2.0],
@@ -157,7 +160,7 @@ fn rolling_recovery_retains_the_active_spline_pcurve_interval() {
                 false,
             )
             .expect("extended spline basis"),
-        };
+        });
     }
     let patch = face
         .recover_rolling_boundary(&CadIr::empty(), None)
@@ -211,7 +214,7 @@ fn spline_trims_share_the_lifted_edges_clamped_chart() {
                 }
                 Point2::new(uv[0], uv[1])
             });
-            trim.pcurve = PcurveGeometry::Nurbs {
+            trim.pcurve = TrimCurve::from(PcurveGeometry::Nurbs {
                 nurbs: PcurveNurbs::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -220,9 +223,9 @@ fn spline_trims_share_the_lifted_edges_clamped_chart() {
                     false,
                 )
                 .expect("spline trim"),
-            };
+            });
         }
-        let original_pcurve = face.outer.trims[0].pcurve.clone();
+        let original_pcurve = PcurveGeometry::clone(&face.outer.trims[0].pcurve);
         let patch = fit_ring(
             &CadIr::empty(),
             &face.carrier,
@@ -234,6 +237,7 @@ fn spline_trims_share_the_lifted_edges_clamped_chart() {
                 shared_surface: None,
                 transverse_recovery: TransverseRecovery::None,
                 bounds: None,
+                sites: RefCell::default(),
             },
             false,
         )
@@ -326,7 +330,7 @@ fn full_turn_tag_07_cylinder_and_line_line_extended_join_decode_cleanly() {
         edge,
         source: edge,
         vertices: [edge, edge + 1],
-        pcurve: PcurveGeometry::Line(pcurve),
+        pcurve: PcurveGeometry::Line(pcurve).into(),
         range: [0.0, 1.0],
         mapped_range: None,
         affine_map: false,
@@ -459,7 +463,9 @@ fn native_bounded_joins_preserve_a_short_connector_between_collinear_sides() {
             edge: i,
             source: i,
             vertices: [i, (i + 1) % 6],
-            pcurve: line_pcurve([0.0, 1.0], [starts[i], ends[i]]).expect("bounded trim"),
+            pcurve: line_pcurve([0.0, 1.0], [starts[i], ends[i]])
+                .expect("bounded trim")
+                .into(),
             range: [0.0, 1.0],
             mapped_range: Some([0.0, 1.0]),
             affine_map: false,
@@ -493,7 +499,9 @@ fn tensor_stations_join_within_model_space_coincidence() {
         edge,
         source: edge,
         vertices: [edge, edge + 1],
-        pcurve: line_pcurve([0.0, 1.0], [start, end]).expect("line trim"),
+        pcurve: line_pcurve([0.0, 1.0], [start, end])
+            .expect("line trim")
+            .into(),
         range: [0.0, 1.0],
         mapped_range: Some([0.0, 1.0]),
         affine_map: false,
@@ -624,11 +632,15 @@ fn repeated_implicit_line_direction_preserves_native_endpoint_stations() {
         trim.edge = 10 + i;
         trim.source = 10 + i;
         trim.vertices = [i, j];
-        trim.pcurve = line_pcurve([0.0, 1.0], [corners[i], corners[j]]).expect("ring side");
+        trim.pcurve = line_pcurve([0.0, 1.0], [corners[i], corners[j]])
+            .expect("ring side")
+            .into();
         if i == 1 || i == 2 {
             trim.source = 11;
             trim.symmetric_line = true;
-            trim.pcurve = line_pcurve([0.0, 1.0], [corners[1], corners[3]]).expect("implicit line");
+            trim.pcurve = line_pcurve([0.0, 1.0], [corners[1], corners[3]])
+                .expect("implicit line")
+                .into();
             trim.alternate_line = Some(line_geometry([corners[3], corners[1]]).expect("reverse"));
             trim.stations = if i == 1 {
                 [Some(1.0), Some(0.99)]
@@ -676,11 +688,14 @@ fn repeated_line_occurrences_share_one_direction() {
         trim.source = 10 + i;
         trim.vertices = [i, j];
         trim.stations = [None; 2];
-        trim.pcurve = line_pcurve([0.0, 1.0], [corners[i], corners[j]]).expect("ring side");
+        trim.pcurve = line_pcurve([0.0, 1.0], [corners[i], corners[j]])
+            .expect("ring side")
+            .into();
         if i == 1 || i == 5 {
             trim.source = 11;
-            trim.pcurve =
-                line_pcurve([0.0, 1.0], [[0.8, -0.4], [0.8, 0.4]]).expect("implicit line");
+            trim.pcurve = line_pcurve([0.0, 1.0], [[0.8, -0.4], [0.8, 0.4]])
+                .expect("implicit line")
+                .into();
             trim.alternate_line =
                 Some(line_geometry([[0.8, 0.8], [0.8, 0.0]]).expect("alternate direction"));
         }
@@ -698,6 +713,7 @@ fn repeated_line_occurrences_share_one_direction() {
             shared_surface: None,
             transverse_recovery: TransverseRecovery::None,
             bounds: None,
+            sites: RefCell::default(),
         },
         false,
     )
@@ -738,7 +754,8 @@ fn mapped_edge_intervals_locate_a_collinear_ring_vertex() {
             trim.source = i;
             trim.vertices = [i, j];
             trim.pcurve =
-                PcurveGeometry::Line(line_geometry([corners[i], corners[j]]).expect("edge chart"));
+                PcurveGeometry::Line(line_geometry([corners[i], corners[j]]).expect("edge chart"))
+                    .into();
             trim.stations = [Some(0.0), Some(1.0)];
             if i < 2 {
                 let endpoints = if i == 0 {
@@ -746,7 +763,8 @@ fn mapped_edge_intervals_locate_a_collinear_ring_vertex() {
                 } else {
                     [[1.0, 0.0], [4.0, 0.0]]
                 };
-                trim.pcurve = PcurveGeometry::Line(line_geometry(endpoints).expect("basis line"));
+                trim.pcurve =
+                    PcurveGeometry::Line(line_geometry(endpoints).expect("basis line")).into();
                 trim.mapped_range = Some(if i == 0 {
                     [0.0, 2.0 / 3.0]
                 } else {
@@ -774,6 +792,7 @@ fn mapped_edge_intervals_locate_a_collinear_ring_vertex() {
                 shared_surface: None,
                 transverse_recovery: TransverseRecovery::None,
                 bounds: None,
+                sites: RefCell::default(),
             },
         )
         .expect("mapped collinear boundary");
