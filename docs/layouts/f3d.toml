@@ -12747,6 +12747,64 @@ source = "spec"
 anchor = "u32 kind length at offset 161"
 
 [[record]]
+name = "base_feature_property_zero_body"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The property zero-body form stores a property block"
+size = 86
+note = "Offsets are relative to the primary indexed header. The fields after the shared-metadata marker are those of base_feature_wide_shifted_zero_body, each 49 bytes later."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An indexed Design record header is `u32 class_tag_length`"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "The property zero-body form stores a property block: offsets 11 through 19 are zero"
+
+[[record.field]]
+name = "property_block"
+offset = 20
+type = "bytes[54]"
+source = "spec"
+anchor = "the property block at offset 20 has one entry named `TagBodyBasedOnFaces`"
+
+[[record.field]]
+name = "zero_run_4"
+offset = 74
+type = "bytes[4]"
+source = "spec"
+anchor = "bytes 74 through 77 are zero"
+
+[[record.field]]
+name = "zero_body_marker"
+offset = 78
+type = "u8"
+source = "spec"
+anchor = "byte 78 is `u8 1`"
+
+[[record.field]]
+name = "zero_run_6"
+offset = 79
+type = "bytes[6]"
+source = "spec"
+anchor = "bytes 79 through 84 are zero"
+
+[[record.field]]
+name = "shared_metadata_marker"
+offset = 85
+type = "u8"
+source = "spec"
+anchor = "The shared-metadata marker is at offset 85"
+
+[[record]]
 name = "base_feature_result_body_entry"
 kind = "byte"
 section = "3.1"
