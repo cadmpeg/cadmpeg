@@ -132,7 +132,7 @@ fn a_stage_of_two_directions_names_the_parameters_of_each() {
 }
 
 #[test]
-fn a_mirrored_stage_states_no_parameter_and_a_whole_turn_keeps_its_angle() {
+fn a_mirrored_stage_states_no_parameter_and_a_whole_turn_names_its_angle() {
     let turn = [
         vector("Axis", [0.0, 0.0, 1.0]),
         integer("Mode", "Enumeration", 0),
@@ -162,11 +162,9 @@ fn a_mirrored_stage_states_no_parameter_and_a_whole_turn_keeps_its_angle() {
         .iter()
         .all(|parameter| !parameter.id.as_str().contains("#Mirror:")));
     let spacing = &stages[1]["value"]["angular"]["spacing"];
-    assert_eq!(spacing["kind"], json!("fit"));
+    assert_eq!(spacing["kind"], json!("span"));
     assert_eq!(spacing["value"]["count"], bound("Turn:Occurrences"));
-    let options = operation(&ir, "Multi")["value"]["native_options"].clone();
-    assert_eq!(options["fcstd:Turn.Angle"]["value"], bound("Turn:Angle"));
-    assert!(options.get("fcstd:Angle").is_none());
+    assert_eq!(spacing["value"]["span"], bound("Turn:Angle"));
 }
 
 #[test]

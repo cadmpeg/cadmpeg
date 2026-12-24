@@ -1671,9 +1671,8 @@ decision: a stage is no feature, so its scalar properties are parameters of the 
 Each keeps the identity of the stage's property and is named `<stage>.<property>`
 (`LinearPatternY.Length`), so two stages with a property of one name have two parameters. The
 stage's layout names the parameters that its mode reads. A stage that two MultiTransforms list has
-one set of parameters, which the first in document order owns and both layouts name. The angle of
-a polar stage that is a whole turn is the native option `fcstd:<stage>.Angle`. A `Mirrored` stage
-stores no scalar value. In Extent mode the stored `Offset` is the gap that `Length` and
+one set of parameters, which the first in document order owns and both layouts name. A `Mirrored`
+stage stores no scalar value. In Extent mode the stored `Offset` is the gap that `Length` and
 `Occurrences` give: `core_operations.FCStd` stores a `Length` of 24, an `Occurrences` of 4, and an
 `Offset` of 8, and its authoring script sets only the first two. A second direction with
 `Occurrences2` equal to one stores a `Length2` of 100 and an `Offset2` of 10 there, so an inactive
