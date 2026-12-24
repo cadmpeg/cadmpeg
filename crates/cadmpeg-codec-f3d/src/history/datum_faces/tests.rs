@@ -54,6 +54,7 @@ fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubenti
         selector: 1,
         token: token.into(),
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![reference],
         ordinal: 0,
     }
@@ -140,6 +141,7 @@ fn operand() -> DesignFaceOperand {
         selector_offset: 0,
         token: "4".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: i64::from(REFERENCE),
         design_reference_offset: 0,
@@ -302,4 +304,22 @@ fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_is_of_another_brep(
         );
         assert_eq!(bound.candidate_faces, [expected]);
     }
+}
+
+#[test]
+fn a_face_whose_discriminator_no_reference_names_is_no_candidate() {
+    let mut separated = tag(11, "4", i64::from(REFERENCE));
+    separated.discriminator = 2;
+    let bound = bind(
+        operand(),
+        DesignFeatureKind::WorkPlane,
+        None,
+        [100, 200],
+        tagged_history(
+            "f3d:history",
+            vec![tag(10, "4", i64::from(REFERENCE)), separated],
+        ),
+    );
+    assert_eq!(bound.candidate_faces, [face(10)]);
+    assert!(bound.unreferenced_candidate_faces.is_empty());
 }

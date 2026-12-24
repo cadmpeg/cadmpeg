@@ -9,7 +9,7 @@ use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
 use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
-use super::recipe_index::RecipeTopologyCache;
+use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use crate::history_records::states::unique_history_state;
 use crate::history_records::AsmHistory;
 use crate::records::entity_header::DesignFeatureTimeline;
@@ -156,22 +156,25 @@ pub(crate) fn bind_datum_face_history(
             let mut recipe_topologies = RecipeTopologyCache::default();
             for (position, record_index) in group {
                 let candidates = (|| -> Result<RecipeCandidates, CodecError> {
-                    let mut referenced = Vec::new();
-                    for reference in shared[position]
-                        .recipe_references
-                        .iter()
-                        .filter(|reference| reference.design_reference == record_index)
-                    {
-                        let mut reference = reference.clone();
+                    let mut references = shared[position].recipe_references.clone();
+                    for reference in &mut references {
                         bind_historical_recipe_reference_candidates(
-                            &mut reference,
+                            reference,
                             topology,
                             &mut recipe_topologies,
                         )?;
-                        referenced.append(&mut reference.candidate_faces);
                     }
-                    let faces =
-                        historical_recipe_faces(record_index, topology, &mut recipe_topologies)?;
+                    let faces = historical_recipe_faces(
+                        record_index,
+                        topology,
+                        &mut recipe_topologies,
+                        ReferenceJoin::Named(&references),
+                    )?;
+                    let referenced = references
+                        .iter()
+                        .filter(|reference| reference.design_reference == record_index)
+                        .flat_map(|reference| &reference.candidate_faces)
+                        .collect::<Vec<_>>();
                     let unreferenced = faces
                         .iter()
                         .filter(|face| !referenced.contains(face))

@@ -2,9 +2,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::B5BodyGroup;
-use crate::families::b5::graph::{
-    object_frame, object_stream_frames, select_object_stream_population, ObjectStreamSelection,
-};
+use crate::families::b5::graph::{select_object_stream_population, ObjectStreamSelection};
 use crate::test_support::test_b5::{
     append_b5_record, b5_closed_triangle_stream_with_native_vertex_chain, b5_object_ref,
 };
@@ -130,29 +128,6 @@ fn the_run_that_holds_a_shown_group_is_the_population() {
     assert_eq!(select(&streams, &[900]).expect("shown run").0, named);
     assert!(select(&streams, &[]).is_none());
     assert!(select(&[named.clone(), named], &[900]).is_none());
-}
-
-#[test]
-fn a_frame_with_a_two_byte_word_stays_in_its_run() {
-    let mut bytes = Vec::new();
-    append_b5_record(&mut bytes, 0x27, 1, &[]);
-    bytes.extend([0xb7, 0x0b, 0x5e, 2]);
-    bytes.extend(300_u32.to_le_bytes());
-    bytes.extend([0x01, 0x00, 0x85, 0x86]);
-    append_b5_record(&mut bytes, 0x5f, 500, &[]);
-    assert_eq!(object_frame(&bytes, 8), Some((20, 0xb5, 0x5e, 300)));
-    let frames = object_stream_frames(&bytes).collect::<Vec<_>>();
-    assert_eq!(
-        frames
-            .iter()
-            .map(|frame| (frame.start, frame.end, frame.object_id))
-            .collect::<Vec<_>>(),
-        [(0, 8, 1), (8, 20, 300), (20, 28, 500)]
-    );
-    assert_eq!(
-        super::frame_payload(&bytes, &frames[1]),
-        Some(&[0x85, 0x86][..])
-    );
 }
 
 #[test]

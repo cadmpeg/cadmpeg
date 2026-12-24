@@ -967,6 +967,17 @@ impl LaneRefusals {
         );
     }
 
+    /// Record a free curve whose stored limits select no range of its knots.
+    /// The curve stays, without a wire edge.
+    pub(crate) fn push_free_curve_limits(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.note(format!(
+                "The limits of the spline record at source offset {source_offset} do not \
+                 select an increasing range of its knots. Its curve has no wire edge."
+            )),
+        );
+    }
+
     /// Record a refused source-stated parameter range against the record that
     /// stated it.
     fn push_range(&mut self, record: impl std::fmt::Display, range: [f64; 2]) {

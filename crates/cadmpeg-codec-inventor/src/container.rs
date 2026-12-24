@@ -5,7 +5,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::ContainerEntry;
 
 use cadmpeg_container::compound::{
-    CompoundDeviation, CompoundEntry, CompoundSnapshot, CompoundStreamId,
+    CompoundDeviation, CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -205,20 +205,11 @@ fn insert_attribute(entry: &mut ContainerEntry, key: &str, value: impl std::fmt:
     entry.attributes.insert(key.to_owned(), value.to_string());
 }
 
-pub(crate) fn has_inventor_evidence(paths: &[String]) -> bool {
-    let mut has_storage = false;
-    for path in paths {
-        if path.eq_ignore_ascii_case("RSeStorage") {
-            has_storage = true;
-            break;
-        }
-    }
-    for path in paths {
-        if path.eq_ignore_ascii_case("RSeStorage/RSeSegInfo") || database_band(path).is_some() {
-            return has_storage;
-        }
-    }
-    false
+pub(crate) fn has_inventor_evidence(paths: &CompoundPaths) -> bool {
+    paths.has("RSeStorage")
+        && paths.any(|path| {
+            path.eq_ignore_ascii_case("RSeStorage/RSeSegInfo") || database_band(path).is_some()
+        })
 }
 
 /// The role of `entry`. A stream in a band storage takes a segment or
