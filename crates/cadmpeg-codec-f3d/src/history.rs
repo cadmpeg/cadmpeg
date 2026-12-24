@@ -46,6 +46,7 @@ mod historical_index;
 pub(crate) mod input_states;
 pub(crate) mod owners;
 mod profile_face_groups;
+pub(crate) mod profile_own_faces;
 mod rows;
 pub(crate) mod scope_graph;
 pub(crate) mod scope_histories;
