@@ -80,7 +80,7 @@ impl Stored {
         }
         bulk.extend(u32::try_from(self.rows.len()).unwrap().to_le_bytes());
         for (locator, matrix) in &self.rows {
-            reference(&mut bulk, *locator, PATH_LOCATOR_TYPE, group);
+            reference(&mut bulk, *locator, OPERAND_PATH_LOCATOR_TYPE_GUID, group);
             bulk.push(u8::from(matrix.is_none()));
             for value in matrix.iter().flatten() {
                 bulk.extend(value.to_le_bytes());
@@ -111,7 +111,7 @@ impl Stored {
             ),
             (OCCURRENCE_PLACEMENT_TYPE_GUID, "", 1, "Fusion", &[CARRIER]),
             (RESULT_COMPANION_TYPE, "", 1, "Fusion", &[COMPANION]),
-            (PATH_LOCATOR_TYPE, "", 1, "Fusion", &[LOCATOR]),
+            (OPERAND_PATH_LOCATOR_TYPE_GUID, "", 1, "Fusion", &[LOCATOR]),
         ];
         for version in self.versions {
             types.push((SCOPE_MEMBER_TYPE, "", *version, "Fusion", &[]));
@@ -285,7 +285,7 @@ fn a_group_is_read_only_when_each_part_has_its_form() {
             ..Stored::default()
         },
         Stored {
-            companion_type: PATH_LOCATOR_TYPE,
+            companion_type: OPERAND_PATH_LOCATOR_TYPE_GUID,
             inline: [false, true],
             ..Stored::default()
         },
