@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use super::bend_wall::ReadBendWall;
 use super::binder::ReadBinder;
 use super::body::{ReadBody, ReadImport};
+use super::clone::ReadClone;
 use super::combine::ReadCombine;
 use super::curve::{ReadCurve, ReadHelix, ReadProjection, ReadSection};
 use super::datum::ReadDatum;
@@ -63,6 +64,8 @@ pub(crate) enum ReadOperation {
     Combine(ReadCombine),
     Compound(ReadSelection),
     Binder(ReadBinder),
+    /// A `Draft` clone.
+    Clone(ReadClone),
     Pattern(ReadPattern),
     Mirror(ReadMirror),
     Scale(ReadScale),
@@ -85,6 +88,7 @@ impl ReadOperation {
         match self {
             Self::Native(parameters) => Some(parameters),
             Self::BendWall(read) if read.wall.is_err() => Some(&read.parameters),
+            Self::Clone(read) if read.copy.is_err() => Some(&read.parameters),
             Self::BaseWall(read) => Some(&read.native),
             Self::Fold(read) => Some(&read.native),
             _ => None,

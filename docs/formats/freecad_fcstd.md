@@ -1335,6 +1335,15 @@ A base wall or a fold of the sheet metal add-on (§8, "Sheet metal base walls an
 properties are read has a sheet metal operation, or `feature.sheet-metal-not-transferred` in place of
 `feature.native-kind-retained`.
 A sheet-metal wall is the exception: §8 gives its neutral operation.
+A Draft clone is a `Part::FeaturePython` whose Proxy is class `Clone` of module `draftobjects.clone`.
+`Objects` links the objects it copies, `Scale` is a factor for each axis, and `Shape` holds the
+shape of the one source with the clone's `Placement` in place of the source's. A clone with a
+`PathResource` is a resource of a CAM job (§11, CAM objects) and no design feature. Any other clone
+is a stored feature with a link to its source; the transform of the link is the clone's placement
+after the inverse of the source's. The decoder states the link only where `Objects` links one
+design object, each factor of `Scale` is 1, `Fuse` and `ForceCompound` are false, and the stored
+shape has the face count of the source and its moved vertices. Otherwise the clone is a native
+operation, and `feature.clone-not-transferred` names the cause.
 A native member can be the Tip. Intermediate shapes follow the same state and native-payload
 rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's

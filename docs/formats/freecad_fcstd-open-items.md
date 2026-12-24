@@ -183,3 +183,15 @@ that identify the side of the travel.
 **Conflict.** None.
 
 **Note.** The decoder takes the ends of a fillet from the stored result, and keeps the two radii native where the result does not show them. It puts `radius1` of a chamfer on the face whose loop goes along the edge.
+
+## CL-01. Draft clone with a scale, with several sources, or with a fused result
+
+**Question.** What shape does a Draft clone have where a factor of `Scale` is not 1, where `Objects` links more than one object, or where `Fuse` or `ForceCompound` is true?
+
+**Known.** The clones in `cam-1.1.4.FCStd` link one object each, have a `Scale` of 1 on each axis, and have `Fuse` and `ForceCompound` false. Their stored shape is that of the source, at the placement of the clone. The clones in the committed files are resources of CAM jobs.
+
+**Need.** Saved clones with each of these settings, and a saved clone outside a CAM job.
+
+**Conflict.** None.
+
+**Note.** These clones remain native and emit `fcstd/feature.clone-not-transferred`.

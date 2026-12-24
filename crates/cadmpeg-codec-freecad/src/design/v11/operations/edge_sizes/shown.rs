@@ -6,7 +6,7 @@
 //! each of them at `radius / tan(a / 2)` from the edge. Where the edge ends at
 //! a flat face normal to it, the result has a vertex at each of those points.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -20,9 +20,8 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use crate::design::edge_sizes::ReadSizedEdges;
 use crate::design::operand::ReadEdges;
 use crate::design::placed;
+use crate::design::stored_shape::{StoredShapes, POSITION_TOLERANCE};
 
-/// The distance in millimetres below which two stored positions agree.
-const POSITION_TOLERANCE: f64 = 1.0e-5;
 /// The sine of the angle below which two stored directions agree.
 const DIRECTION_TOLERANCE: f64 = 1.0e-6;
 /// The most vertices of a result that the search for a point goes through.
@@ -47,8 +46,11 @@ struct Ridge {
 impl<'a> Shown<'a> {
     /// The result of `bodies`. `None` where the model does not hold it.
     pub(super) fn of(geometry: &'a Topology, bodies: &[BodyId]) -> Option<Self> {
-        let bodies = bodies.iter().map(BodyId::as_str).collect::<HashSet<_>>();
-        let mut shown = Self {
+        let vertices = StoredShapes::new(geometry).of(bodies)?.vertices;
+        if vertices.len() > VERTEX_LIMIT {
+            return None;
+        }
+        Some(Self {
             geometry,
             faces: geometry
                 .faces
@@ -60,78 +62,8 @@ impl<'a> Shown<'a> {
                 .iter()
                 .map(|ring| (ring.id.as_str(), ring.face.as_str()))
                 .collect(),
-            vertices: Vec::new(),
-        };
-        shown.vertices = shown.vertices_of(&bodies)?;
-        Some(shown)
-    }
-
-    fn vertices_of(&self, bodies: &HashSet<&str>) -> Option<Vec<Point3>> {
-        let geometry = self.geometry;
-        let placements = geometry
-            .bodies
-            .iter()
-            .filter(|body| bodies.contains(body.id.as_str()))
-            .map(|body| {
-                let placement = body.transform.unwrap_or_else(Transform::identity);
-                (body.id.as_str(), placement)
-            })
-            .collect::<HashMap<_, _>>();
-        let regions = geometry
-            .regions
-            .iter()
-            .filter_map(|region| {
-                let placement = placements.get(region.body.as_str())?;
-                Some((region.id.as_str(), *placement))
-            })
-            .collect::<HashMap<_, _>>();
-        let shells = geometry
-            .shells
-            .iter()
-            .filter_map(|shell| Some((shell.id.as_str(), *regions.get(shell.region.as_str())?)))
-            .collect::<HashMap<_, _>>();
-        let used = geometry
-            .coedges
-            .iter()
-            .filter_map(|coedge| {
-                let face = self
-                    .faces
-                    .get(self.loops.get(coedge.owner_loop.as_str())?)?;
-                Some((coedge.edge.as_str(), *shells.get(face.shell.as_str())?))
-            })
-            .collect::<HashMap<_, _>>();
-        let mut points = HashMap::new();
-        for edge in &geometry.edges {
-            let Some(placement) = used.get(edge.id.as_str()) else {
-                continue;
-            };
-            for vertex in edge.vertices() {
-                points.insert(vertex.as_str(), *placement);
-            }
-        }
-        if points.is_empty() || points.len() > VERTEX_LIMIT {
-            return None;
-        }
-        let held = geometry
-            .vertices
-            .iter()
-            .filter_map(|vertex| {
-                let placement = points.get(vertex.id.as_str())?;
-                Some((vertex.point.as_str(), *placement))
-            })
-            .collect::<HashMap<_, _>>();
-        geometry
-            .points
-            .iter()
-            .filter_map(|point| {
-                let placement = held.get(point.id.as_str())?;
-                Some(
-                    placement
-                        .apply_point(point.position().get())
-                        .map(FinitePoint3::get),
-                )
-            })
-            .collect()
+            vertices,
+        })
     }
 
     /// The radii of the one edge of `set`, at its start and at its end. `None`

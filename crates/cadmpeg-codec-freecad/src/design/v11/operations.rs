@@ -255,6 +255,9 @@ pub(super) fn project(
         ReadOperation::Refine(source) => copy::refine(source, stating, losses),
         ReadOperation::Reverse(source) => copy::reverse(source, stating, losses),
         ReadOperation::Binder(read) => copy::binder(read, feature, stating, losses),
+        ReadOperation::Clone(read) => {
+            copy::clone(read.copy.as_ref().ok()?, feature, stating, losses)
+        }
         ReadOperation::Datum(read) => datum::state(read, stating, losses),
         ReadOperation::Extrude(read) => extrude::state(read, stating, losses),
         ReadOperation::Revolve(read) => revolve::state(read, stating, losses),

@@ -2,6 +2,7 @@
 //! Design-history unit tests over synthesized `FCStd` archives.
 
 pub(crate) mod booleans_patterns;
+mod clones;
 pub(crate) mod conic_angles;
 pub(crate) mod construction;
 mod construction_flags;

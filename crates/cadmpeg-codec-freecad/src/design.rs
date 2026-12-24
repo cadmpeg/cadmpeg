@@ -53,6 +53,7 @@ mod bend_wall;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
+pub(crate) mod clone;
 mod combine;
 mod curve;
 mod datum;
@@ -80,6 +81,7 @@ mod sheet_metal;
 mod sketch_cache;
 mod sketch_curve;
 mod stored;
+mod stored_shape;
 mod surface;
 pub(crate) mod v11;
 
@@ -201,7 +203,8 @@ pub(crate) fn transfer(
     }
     let mut feature_ids = HashMap::new();
     for object in objects.iter().filter(|object| {
-        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
+        is_feature_object(object, &properties_by_owner)
+            || parent_by_member.contains_key(object.id().as_str())
     }) {
         feature_ids.insert(object.id().as_str(), feature_id(object)?);
     }
@@ -428,6 +431,7 @@ pub(crate) fn transfer(
         &stored_sketches.sketches,
         &mut features,
     );
+    clone::settle(&ir.geometry, &mut features);
     append_property_expression_parameters(&mut reads, objects, &properties_by_owner)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
@@ -511,6 +515,12 @@ fn read_operation(
     } = *sources;
     let (id, kind) = (object.id().as_str(), object.type_name.as_str());
     Ok(match kind {
+        _ if clone::is_clone(object, owned) => Some(Read::Clone(clone::read(
+            ctx,
+            owned,
+            links,
+            references.properties_by_owner,
+        )?)),
         _ if bend_wall::is_bend_wall(object, owned) => {
             Some(Read::BendWall(bend_wall::read(ctx, owned, links)?))
         }
@@ -634,7 +644,8 @@ fn feature_ordinals<'a>(
 ) -> Result<(HashMap<&'a str, u64>, BTreeSet<String>), CodecError> {
     let mut design_objects = Vec::new();
     design_objects.extend(objects.iter().filter(|object| {
-        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
+        is_feature_object(object, properties_by_owner)
+            || parent_by_member.contains_key(object.id().as_str())
     }));
     let expression_objects = ExpressionObjects::new(objects, properties_by_owner);
     let mut object_by_feature = HashMap::new();
@@ -3117,7 +3128,7 @@ fn append_property_expression_parameters(
 ) -> Result<(), CodecError> {
     let objects_by_name = objects
         .iter()
-        .filter(|object| is_design_object(&object.type_name))
+        .filter(|object| is_feature_object(object, properties_by_owner))
         .map(|object| (object.name().as_str(), object))
         .collect::<HashMap<_, _>>();
     let mut needs = Vec::<PlacementExpressionParameter<'_>>::new();
@@ -3125,7 +3136,7 @@ fn append_property_expression_parameters(
 
     for object in objects
         .iter()
-        .filter(|object| is_design_object(&object.type_name))
+        .filter(|object| is_feature_object(object, properties_by_owner))
     {
         let owned = properties_by_owner
             .get(object.id().as_str())
@@ -4973,6 +4984,19 @@ fn is_body(kind: &str) -> bool {
 fn is_spreadsheet(kind: &str) -> bool {
     kind == "Spreadsheet::Sheet"
 }
+
+/// Whether the design reads `object` as a feature by itself: by its class, or
+/// as a clone.
+fn is_feature_object(
+    object: &ObjectRecord,
+    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+) -> bool {
+    is_design_object(&object.type_name)
+        || properties_by_owner
+            .get(object.id().as_str())
+            .is_some_and(|owned| clone::is_clone(object, owned))
+}
+
 pub(crate) fn is_design_object(kind: &str) -> bool {
     is_spreadsheet(kind)
         || is_body(kind)
