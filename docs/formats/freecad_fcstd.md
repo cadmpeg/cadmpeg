@@ -418,8 +418,8 @@ reversed uses, and at least one of each. The closed flag (the fifth of the `free
 modified, checked, orientable, closed, infinite, convex` flags) does not determine closure. A
 `Solid` whose children are all closed shells is a solid body. A `Solid` whose children are all
 shells, with at least one open shell, is a sheet body. A `Solid` with no child or with a child
-that is not a shell is a general body. A `Shell` or `Face` is a sheet and a `Wire` or `Edge` a
-wire. A `Compound` or `CompSolid` has the kind its member shapes share, so a compound that holds
+that is not a shell is a general body. A `Shell` or `Face` is a sheet and a `Wire`, `Edge`, or
+`Vertex` a wire. A `Compound` or `CompSolid` has the kind its member shapes share, so a compound that holds
 one closed solid is a solid body; members of different kinds make it a general body.
 
 `Forward` and `Reversed` wire and edge uses supply the face boundary incidence.

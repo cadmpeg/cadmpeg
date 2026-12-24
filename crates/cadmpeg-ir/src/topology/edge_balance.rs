@@ -23,8 +23,8 @@ impl<K> Default for EdgeBalance<K> {
 }
 
 impl<K: Eq + Hash> EdgeBalance<K> {
-    /// Adds one use of `edge` in the direction `sense`. An edge that collapses
-    /// to a point bounds no area, so its uses are not added.
+    /// Adds one use of `edge` in the direction `sense`. The caller leaves out
+    /// the uses of an edge that collapses to a point, which bounds no area.
     pub fn add(&mut self, edge: K, sense: Sense) {
         *self.edges.entry(edge).or_default() += match sense {
             Sense::Forward => 1,

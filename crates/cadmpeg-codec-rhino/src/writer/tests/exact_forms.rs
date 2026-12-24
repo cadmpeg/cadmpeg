@@ -15,6 +15,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PcurveId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 
 use super::{adjacent_quad_sheet, polygon_sheet, written};
@@ -215,11 +216,24 @@ fn sheet_with_two_pcurves_on_an_arc(against: bool) -> CadIr {
 
 #[test]
 fn the_pcurves_of_one_coedge_join_in_traversal_order() {
-    for against in [false, true] {
-        let ir = sheet_with_two_pcurves_on_an_arc(against);
+    let mirror = Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+    ])
+    .expect("finite rows");
+    for (against, placement) in [
+        (false, None),
+        (true, None),
+        (false, Some(mirror)),
+        (true, Some(mirror)),
+    ] {
+        let mut ir = sheet_with_two_pcurves_on_an_arc(against);
+        ir.geometry.bodies[0].transform = placement;
         let (decoded, losses) = written(&ir);
-        assert!(omitted(&losses).is_empty(), "{against}: {losses:?}");
-        assert_eq!(decoded.geometry.faces.len(), 1, "{against}: {losses:?}");
+        let case = format!("{against}, {placement:?}: {losses:?}");
+        assert!(omitted(&losses).is_empty(), "{case}");
+        assert_eq!(decoded.geometry.faces.len(), 1, "{case}");
         cadmpeg_measure::test_support::round_trip::measures_agree(
             "half cylinder with a parted trim",
             &ir,
