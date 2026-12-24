@@ -416,7 +416,7 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
 }
 
 /// The cube's square with a round hole of radius 2 mm at its centre.
-fn plate() -> CadIr {
+pub(super) fn plate() -> CadIr {
     let mut profile = square();
     profile.entity(
         "hole",

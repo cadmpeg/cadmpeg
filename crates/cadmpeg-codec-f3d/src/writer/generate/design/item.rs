@@ -8,7 +8,7 @@
 
 use std::cell::OnceCell;
 
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -566,7 +566,7 @@ impl<'a, 'p> Rows<'a, 'p> {
                 "the design holds other bodies than its geometry items make"
             });
         }
-        self.rollback()?;
+        self.rollback(items)?;
         self.current(bodies)?;
         Ok(bodies.iter().map(|body| &body.id).collect())
     }
@@ -574,8 +574,9 @@ impl<'a, 'p> Rows<'a, 'p> {
     /// The feature's timeline is rolled to its end, or, where rolled-back
     /// features follow the run, to a feature after the run. An unstated
     /// rollback is read as the end (cadir-v11.md §5.2), which the design's
-    /// report names as an assumption.
-    fn rollback(&self) -> Result<(), &'static str> {
+    /// report names as an assumption. A group has no rollback and no order
+    /// (§5.2), so it gives the place of one geometry item alone.
+    fn rollback(&self, items: usize) -> Result<(), &'static str> {
         let member = Member::Feature(self.feature.clone());
         let container = self
             .target
@@ -584,6 +585,11 @@ impl<'a, 'p> Rows<'a, 'p> {
             .iter()
             .find(|container| match container {
                 Container::Ordered { members, .. } => members.contains(&member),
+                Container::Unordered {
+                    kind: UnorderedKind::Group,
+                    members,
+                    ..
+                } => items == 1 && members.contains(&member),
                 Container::Unordered { .. } | Container::Unstated { .. } => false,
             })
             .ok_or("it is in no ordered timeline")?;
@@ -596,9 +602,10 @@ impl<'a, 'p> Rows<'a, 'p> {
                 rollback: Some(Rollback::Before(Member::Feature(before))),
                 ..
             } if self.ends && !self.features.contains(&before) => Ok(()),
-            Container::Ordered { .. }
-            | Container::Unordered { .. }
-            | Container::Unstated { .. } => Err("its timeline's rollback is not at the end"),
+            Container::Unordered { .. } => Ok(()),
+            Container::Ordered { .. } | Container::Unstated { .. } => {
+                Err("its timeline's rollback is not at the end")
+            }
         }
     }
 
