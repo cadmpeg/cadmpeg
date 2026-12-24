@@ -408,16 +408,25 @@ pub(crate) fn write_semantic_with_records(
     )?;
     content_losses.extend(reduce::active_configuration(&mut configurations));
     content_losses.extend(reduce::unwritable_carriers(&mut normalized, false)?);
+    let mut fit_tolerances = HashMap::new();
     if crate::writer_transform::places_bodies(&normalized) {
         // A body whose placement cannot be baked into its geometry is left
         // out with the records it owns.
         let baked = body_drop::encode_without_unwritable_bodies(&normalized, None, |ir| {
             let mut baked = ir.clone();
-            crate::writer_transform::bake(ctx, &mut baked)?;
-            Ok(baked)
+            let restated = crate::writer_transform::bake(ctx, &mut baked)?;
+            Ok((baked, restated))
         })?;
         content_losses.extend(baked.losses);
-        normalized = baked.partitions;
+        let (placed, restated) = baked.partitions;
+        normalized = placed;
+        fit_tolerances = restated.fit_tolerances;
+        content_losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+            "SLDPRT",
+            "writes these coedges of placed bodies without their own curve, which has no solved \
+             form to place",
+            restated.coedges,
+        ));
     }
     sort_arenas(&mut normalized);
     let assigned = assign_configuration_indices(&mut configurations)?;
@@ -540,7 +549,7 @@ pub(crate) fn write_semantic_with_records(
             losses.extend(reduce::empty_output(reduced, &configurations));
         }
         let written = encoded.reduced.as_ref().unwrap_or(ir);
-        losses.extend(reduce::cache_tolerances_omitted(written));
+        losses.extend(reduce::cache_tolerances_omitted(written, &fit_tolerances));
         losses.extend(reduce::unchained_face_loops(written));
         encodable = encoded.reduced;
         let generated = encoded.partitions;

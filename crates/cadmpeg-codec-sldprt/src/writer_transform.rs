@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bake IR body placements into SLDPRT model-space geometry.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::{
     sampled::GeometryLayoutError, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -38,10 +40,28 @@ struct Moves {
     curves: Vec<Option<Transform>>,
 }
 
+/// What [`bake`] states otherwise than the document that it places.
+#[derive(Debug, Default)]
+pub(crate) struct Restated {
+    /// The fit tolerance of each carrier that had a construction and is the
+    /// solved form of it now, where the construction states one.
+    pub(crate) fit_tolerances: HashMap<String, FitTolerance>,
+    /// The coedges whose own curve has no solved form to move and is left out.
+    pub(crate) coedges: Vec<String>,
+}
+
 impl Moves {
-    /// Moves the records of `geometry`. The error comes with the identity of
-    /// the record that has no placed form.
-    fn apply(self, geometry: &mut Topology) -> Result<(), (String, CodecError)> {
+    /// Moves the records of `geometry`. A constructed carrier becomes its
+    /// solved form, because its construction names carriers that stay in
+    /// place. Also returns the identities of the constructions and the curves
+    /// that a carrier or a coedge gave up. The error comes with the identity
+    /// of the record that has no placed form.
+    fn apply(
+        self,
+        geometry: &mut Topology,
+    ) -> Result<(Restated, HashSet<String>), (String, CodecError)> {
+        let mut restated = Restated::default();
+        let mut released = HashSet::new();
         for (point, transform) in geometry.points.iter_mut().zip(self.points) {
             if let Some(transform) = transform {
                 let placed = transform
@@ -50,19 +70,72 @@ impl Moves {
                 point.set_position(placed);
             }
         }
+        let fits = (geometry.procedural_surfaces.iter())
+            .map(|surface| (surface.id.as_str(), surface.cache_fit_tolerance()))
+            .chain(
+                (geometry.procedural_curves.iter())
+                    .map(|curve| (curve.id.as_str(), curve.cache_fit_tolerance())),
+            )
+            .collect::<HashMap<_, _>>();
+        let mut release = |carrier: &str, construction: String| {
+            if let Some(fit) = fits.get(construction.as_str()).copied().flatten() {
+                restated.fit_tolerances.insert(carrier.to_owned(), fit);
+            }
+            released.insert(construction);
+        };
+        let of_faces: HashSet<_> = geometry.faces.iter().map(|face| &face.surface).collect();
         for (surface, transform) in geometry.surfaces.iter_mut().zip(self.surfaces) {
-            if let Some(transform) = transform {
-                transform_surface(&mut surface.geometry, transform)
-                    .map_err(|error| (surface.id.as_str().to_owned(), error))?;
+            let Some(transform) = transform else {
+                continue;
+            };
+            let construction = (surface.geometry.procedural_construction())
+                .map(|construction| construction.as_str().to_owned());
+            match transform_surface(&mut surface.geometry, transform) {
+                Ok(()) => {
+                    if let Some(construction) = construction {
+                        release(surface.id.as_str(), construction);
+                    }
+                }
+                // The support that a parameter curve states is not written.
+                Err(_) if !of_faces.contains(&surface.id) => {}
+                Err(error) => return Err((surface.id.as_str().to_owned(), error)),
             }
         }
+        let of_edges: HashSet<_> = (geometry.edges.iter())
+            .filter_map(|edge| edge.curve())
+            .collect();
+        let of_coedges: HashSet<_> = (geometry.coedges.iter())
+            .filter_map(|coedge| Some(&coedge.use_curve.as_ref()?.curve))
+            .collect();
+        let mut unplaced = HashSet::new();
         for (curve, transform) in geometry.curves.iter_mut().zip(self.curves) {
-            if let Some(transform) = transform {
-                transform_curve(&mut curve.geometry, transform)
-                    .map_err(|error| (curve.id.as_str().to_owned(), error))?;
+            let Some(transform) = transform else {
+                continue;
+            };
+            let construction = (curve.geometry.procedural_construction())
+                .map(|construction| construction.as_str().to_owned());
+            match transform_curve(&mut curve.geometry, transform) {
+                Ok(()) => {
+                    if let Some(construction) = construction {
+                        release(curve.id.as_str(), construction);
+                    }
+                }
+                Err(_) if of_coedges.contains(&curve.id) && !of_edges.contains(&curve.id) => {
+                    unplaced.insert(curve.id.clone());
+                }
+                Err(error) => return Err((curve.id.as_str().to_owned(), error)),
             }
         }
-        Ok(())
+        if !unplaced.is_empty() {
+            for coedge in &mut geometry.coedges {
+                if (coedge.use_curve.as_ref()).is_some_and(|use_| unplaced.contains(&use_.curve)) {
+                    coedge.use_curve = None;
+                    restated.coedges.push(coedge.id.as_str().to_owned());
+                }
+            }
+        }
+        released.extend(unplaced.iter().map(|curve| curve.as_str().to_owned()));
+        Ok((restated, released))
     }
 }
 
@@ -70,9 +143,9 @@ impl Moves {
 /// placement of the body, and leaves no body placed. Where bodies under
 /// different placements share a record, each gets its own copy
 /// ([`BodyCopies`]).
-pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
+pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Restated, CodecError> {
     if !places_bodies(ir) {
-        return Ok(());
+        return Ok(Restated::default());
     }
     for body in &ir.geometry.bodies {
         if placement(body).is_some_and(|transform| !transform.is_proper_rigid()) {
@@ -110,7 +183,7 @@ pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecE
                 .collect(),
         }
     };
-    transforms
+    let (restated, released) = transforms
         .apply(&mut ir.geometry)
         .map_err(|(record, error)| {
             // A copy of a record that bodies share is for one of them alone.
@@ -120,6 +193,16 @@ pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecE
                 None => error,
             }
         })?;
+    if !released.is_empty() {
+        drop_unused_carriers(ctx, ir, &[], |carrier| {
+            released.contains(match carrier {
+                Carrier::Surface(_) => return false,
+                Carrier::Curve(curve) => curve.id.as_str(),
+                Carrier::ProceduralSurface(surface) => surface.id.as_str(),
+                Carrier::ProceduralCurve(curve) => curve.id.as_str(),
+            })
+        })?;
+    }
     if !ir.model.tessellations.is_empty() {
         let transforms = ir
             .geometry
@@ -164,7 +247,7 @@ pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecE
         .bodies
         .iter_mut()
         .for_each(|body| body.transform = None);
-    Ok(())
+    Ok(restated)
 }
 
 /// `error` with its message opened by `id`, the record whose bake it
@@ -214,10 +297,16 @@ fn composed(transform: Transform, placed: &Transform) -> Result<Transform, Codec
     })
 }
 
+/// Moves `geometry`. A constructed surface becomes its solved form.
 fn transform_surface(
     geometry: &mut SurfaceGeometry,
     transform: Transform,
 ) -> Result<(), CodecError> {
+    if let SurfaceGeometry::Procedural { cache, .. } = geometry {
+        if let Some(solved) = cache.take() {
+            *geometry = SurfaceGeometry::Solved(solved);
+        }
+    }
     match geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(surface)) => {
             surface
@@ -250,7 +339,13 @@ fn transform_surface(
     Ok(())
 }
 
+/// Moves `geometry`. A constructed curve becomes its solved form.
 fn transform_curve(geometry: &mut CurveGeometry, transform: Transform) -> Result<(), CodecError> {
+    if let CurveGeometry::Procedural { cache, .. } = geometry {
+        if let Some(solved) = cache.take() {
+            *geometry = CurveGeometry::Solved(solved);
+        }
+    }
     match geometry {
         // The segments are curves of the body, which move themselves.
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. }) => {}
