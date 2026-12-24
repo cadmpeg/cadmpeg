@@ -84,6 +84,11 @@ fn a_distance_and_a_face_target_end_the_two_sides() {
     let surface = &face["witness"]["surface"];
     assert_eq!(surface["kind"], "plane", "{face}");
     assert_eq!(surface["origin"]["z"], 0.0, "{face}");
+    let word = crate::loss::F3dLossCode::FeatureExtrudeTargetWordAssumed.kind();
+    let losses = &result.report().losses;
+    assert!(!losses.iter().any(|loss| loss.code == word));
+    let far = &span["start"]["value"]["far"];
+    assert_eq!(far["value"], false, "{extrude}");
 }
 
 /// Draft and wall thickness are native options of a typed Extrude that does
