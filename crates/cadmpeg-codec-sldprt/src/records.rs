@@ -5,6 +5,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::brep::feature_source::FeatureSourceId;
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
@@ -358,8 +359,8 @@ impl Feature {
 
     /// The source identity under which the record names one feature object.
     ///
-    /// The reserved `-1` marker names no object, so it takes no part in the
-    /// identity space of feature objects.
+    /// The reserved `-1` marker and the index of a layer name no object, so
+    /// they take no part in the identity space of feature objects.
     pub(crate) fn object_identity(&self) -> Option<FeatureSource> {
         self.source_id
             .filter(|source| *source != FeatureSource::Reserved && self.names_object())
@@ -373,9 +374,9 @@ impl Feature {
         self.tree_parent.as_ref().and_then(TreeParent::source_id)
     }
 
-    /// The native identifier of this feature, when it carries a real one.
+    /// The value of [`Feature::object_identity`].
     pub(crate) fn source_value(&self) -> Option<u32> {
-        self.source_id.and_then(FeatureSource::value)
+        self.object_identity().and_then(FeatureSource::value)
     }
 
     /// Whether the record states any of the properties `keys`.
@@ -546,20 +547,26 @@ pub(crate) struct FeatureHistory {
 }
 
 impl FeatureHistory {
-    /// The one feature of each source identifier. `None` marks an identifier
+    /// The one feature of each object identifier. `None` marks an identifier
     /// that more than one feature states.
     pub(crate) fn features_by_source(&self) -> HashMap<u32, Option<&Feature>> {
-        let mut by_source = HashMap::<u32, Option<&Feature>>::new();
-        for feature in &self.features {
-            if let Some(source) = feature.source_value() {
-                by_source
-                    .entry(source)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(feature));
-            }
-        }
-        by_source
+        unique_index(
+            self.features
+                .iter()
+                .filter_map(|feature| Some((feature.source_value()?, feature))),
+        )
     }
+}
+
+/// The features of `histories`, each with the index of its history and its
+/// index in it.
+pub(crate) fn indexed_features(
+    histories: &[FeatureHistory],
+) -> impl Iterator<Item = ((usize, usize), &Feature)> {
+    histories.iter().enumerate().flat_map(|(at, history)| {
+        let features = history.features.iter().enumerate();
+        features.map(move |(index, feature)| ((at, index), feature))
+    })
 }
 
 /// Every history's features by record id, and in history order.
@@ -696,6 +703,16 @@ pub(crate) struct FeatureInputLaneWire {
     /// Typed sketch-entity markers located within `native_payload`.
     #[serde(default)]
     sketch_entities: Vec<SketchInputEntityWire>,
+}
+
+impl FeatureInputLane {
+    /// The part of the lane identifier that names the lane in the identifiers of
+    /// its records.
+    pub(crate) fn key(&self) -> &str {
+        self.id
+            .rsplit_once('#')
+            .map_or(self.id.as_str(), |(_, key)| key)
+    }
 }
 
 impl FeatureInputLaneWire {

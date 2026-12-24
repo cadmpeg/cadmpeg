@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Copious point, linear-path, and presentation tuple projection.
 
-use super::geometry::{entry_transform, source_object};
+use super::free_edge::{FreeEdge, FreeSpan};
+use super::geometry::entry_transform;
 use super::push_attributed_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -12,13 +13,13 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve},
-    Curve, CurveGeometry, SolvedCurveGeometry,
+    CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::ids::{EdgeId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -565,45 +566,6 @@ pub(super) fn project(
         let parameter_end = knots[knots.len() - 1];
         let start = positions[0];
         let end = positions[positions.len() - 1];
-        let stem = crate::ids::Stem::directory(entry.sequence);
-        let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-        sequences.record_point(&start_point, &stem);
-        let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-        sequences.record_point(&end_point, &stem);
-        let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-        let end_vertex = if entry.form == 63 {
-            start_vertex.clone()
-        } else {
-            crate::ids::vertex(&stem.tail(crate::ids::Word::End))
-        };
-        let curve = crate::ids::curve(&stem);
-        let edge = crate::ids::edge(&stem);
-
-        ctx.charge_entities(1, "iges_geometry_copious")?;
-        ir.geometry
-            .points
-            .push(Point::new(start_point.clone(), start, None));
-
-        ctx.charge_entities(1, "iges_geometry_copious")?;
-        ir.geometry.vertices.push(Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
-            tolerance: topology_tolerance,
-        });
-        if entry.form != 63 {
-            ctx.charge_entities(1, "iges_geometry_copious")?;
-            ir.geometry
-                .points
-                .push(Point::new(end_point.clone(), end, None));
-
-            ctx.charge_entities(1, "iges_geometry_copious")?;
-            ir.geometry.vertices.push(Vertex {
-                id: end_vertex.clone(),
-                point: end_point,
-                tolerance: topology_tolerance,
-            });
-        }
-        sequences.record_curve(&curve, entry.sequence);
         let knots = knots
             .into_iter()
             .map(FiniteReal::new)
@@ -614,32 +576,21 @@ pub(super) fn project(
         let nurbs = KnotVector::new(raw_knots)
             .and_then(|knots| NurbsCurve::from_checked_lanes(1, knots, positions, None, false));
 
-        ctx.charge_entities(1, "iges_geometry_copious")?;
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs.map_err(
-                |error| CodecError::malformed(format_args!("copious-data curve: {error}")),
-            )?)),
-            source_object: Some(source_object(entry)?),
-        });
-
-        ctx.charge_entities(1, "iges_geometry_copious")?;
-        ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve),
-                Some([0.0, parameter_end]),
-            )
-            .map_err(CodecError::malformed)?,
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                start_vertex,
-                end_vertex,
-            )),
-            tolerance: topology_tolerance,
-        });
-
-        wire_edges.push(edge);
+        let nurbs = nurbs
+            .map_err(|error| CodecError::malformed(format_args!("copious-data curve: {error}")))?;
+        let staged = FreeEdge::stage(
+            ctx,
+            "iges_geometry_copious",
+            entry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            FreeSpan {
+                start,
+                end: (entry.form != 63).then_some(end),
+                parameter_range: Some([0.0, parameter_end]),
+                tolerance: topology_tolerance,
+            },
+        )?;
+        wire_edges.push(staged.push(ir, sequences));
         decoded.insert(entry.sequence);
     }
 

@@ -1873,4 +1873,7 @@ cadmpeg_core::named_optional_field!(deserialize_colors, MeshColors, "colors");
 
 mod identity_rewrite;
 
+mod placement;
+pub use placement::MeshPlacementError;
+
 mod serialization;

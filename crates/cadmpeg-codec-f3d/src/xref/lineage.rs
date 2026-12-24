@@ -75,8 +75,7 @@ impl LineageMembers {
 pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
     let mut resolved = BTreeMap::<String, RequiredXrefText>::new();
     let mut ambiguous = BTreeMap::<String, usize>::new();
-    for reference in &table.references {
-        let path = reference.relative_path.as_str();
+    for path in table.paths() {
         if resolved.contains_key(path) || ambiguous.contains_key(path) || index.lists(path) {
             continue;
         }
@@ -118,9 +117,17 @@ pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
             table.documents.entry(member.to_owned()).or_insert(identity);
         }
     }
-    for reference in &mut table.references {
-        if let Some(member) = resolved.get(reference.relative_path.as_str()) {
-            reference.relative_path = member.clone();
+    let references = table
+        .references
+        .iter_mut()
+        .map(|reference| &mut reference.relative_path);
+    let derived = table
+        .derived_references
+        .iter_mut()
+        .map(|reference| &mut reference.relative_path);
+    for path in references.chain(derived) {
+        if let Some(member) = resolved.get(path.as_str()) {
+            *path = member.clone();
         }
     }
 }

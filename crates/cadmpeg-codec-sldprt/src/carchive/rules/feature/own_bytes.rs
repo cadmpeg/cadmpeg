@@ -233,11 +233,10 @@ fn cstring_at(reader: &Reader<'_>, at: usize) -> Option<usize> {
 /// Whether the feature body head of `class` parses at `at` (§2.3). The reader keeps its position,
 /// its object map and its counters.
 fn body_head_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
-    let snapshot = reader.snapshot();
-    reader.p = at;
-    let parsed = bodyhead(reader, class).is_ok();
-    reader.restore(snapshot);
-    parsed
+    reader.look_ahead(|reader| {
+        reader.p = at;
+        bodyhead(reader, class).is_ok()
+    })
 }
 
 /// Whether a cosmetic thread's block end is followed by the u16 `0` of [`THREAD_FRAME_LEAD`] and

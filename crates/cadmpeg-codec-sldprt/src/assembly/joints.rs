@@ -10,7 +10,6 @@
 //! surface string that the mate stores for each face of two components, in the
 //! occurrence of its component, or else the stored component names.
 
-use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -36,6 +35,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::carchive::reader::V;
@@ -46,9 +46,9 @@ use super::METRES_TO_MILLIMETRES;
 
 /// Smallest admitted length of an axis or normal before it is normalised.
 const EPS_DIRECTION_LENGTH: f64 = 1e-12;
-/// Largest deviation of a selection frame's translation from an occurrence's, in millimetres.
+/// Largest distance of a selection frame's translation from an occurrence's, in millimetres.
 const EPS_FRAME_TRANSLATION: f64 = 1e-6;
-/// Largest deviation of a selection frame's rotation entry from an occurrence's.
+/// Largest distance of a selection frame's axis from an occurrence's.
 const EPS_FRAME_ROTATION: f64 = 1e-9;
 
 /// The joint features of one mate list, and what their mapping left open.
@@ -178,25 +178,22 @@ impl Tree {
             }
             _ => return None,
         };
-        let rotation = [[r00, r10, r20], [r01, r11, r21], [r02, r12, r22]];
-        let translation = [tx, ty, tz].map(|value| value * METRES_TO_MILLIMETRES);
+        let [tx, ty, tz] = [tx, ty, tz].map(|value| value * METRES_TO_MILLIMETRES);
+        let stated = Transform::affine([
+            [r00, r10, r20, tx],
+            [r01, r11, r21, ty],
+            [r02, r12, r22, tz],
+        ])?;
         let first = self
             .by_x
-            .partition_point(|(x, _)| x - translation[0] < -EPS_FRAME_TRANSLATION);
+            .partition_point(|(x, _)| x - tx < -EPS_FRAME_TRANSLATION);
         let mut found = self.by_x[first..]
             .iter()
-            .take_while(|(x, _)| x - translation[0] <= EPS_FRAME_TRANSLATION)
+            .take_while(|(x, _)| x - tx <= EPS_FRAME_TRANSLATION)
             .map(|&(_, index)| &self.paths[index])
             .filter(|path| {
                 path.world.is_some_and(|world| {
-                    let rows = world.affine_rows();
-                    (0..3).all(|row| {
-                        (rows[row][3] - translation[row]).abs() <= EPS_FRAME_TRANSLATION
-                            && (0..3).all(|column| {
-                                (rows[row][column] - rotation[row][column]).abs()
-                                    <= EPS_FRAME_ROTATION
-                            })
-                    })
+                    world.agrees_with(stated, EPS_FRAME_TRANSLATION, EPS_FRAME_ROTATION)
                 })
             });
         let first = found.next()?;
@@ -416,12 +413,10 @@ impl Operand<'_> {
             EntityKind::Plane => JointConnector::Plane(construction(
                 pick,
                 Relation::Coincident,
-                point.zip(direction).and_then(|(origin, normal)| {
-                    Some(PlaneValue {
-                        origin,
-                        normal,
-                        x_axis: in_plane_axis(normal)?,
-                    })
+                point.zip(direction).map(|(origin, normal)| PlaneValue {
+                    origin,
+                    normal,
+                    x_axis: ReferenceRule::SLDPRT_MATE.direction(normal),
                 }),
             )),
             EntityKind::Cylinder | EntityKind::Cone | EntityKind::Circle | EntityKind::Line => {
@@ -452,19 +447,6 @@ impl Operand<'_> {
     fn unresolved(&self) -> bool {
         self.lost || self.kind == EntityKind::Other
     }
-}
-
-/// A unit axis perpendicular to `normal`.
-fn in_plane_axis(normal: UnitVector3) -> Option<UnitVector3> {
-    let z = normal.as_raw();
-    let z = [z.x, z.y, z.z];
-    let seed = if z[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let [x, y, z] = cross(seed, z);
-    UnitVector3::normalized(Vector3::new(x, y, z))
 }
 
 fn construction<K: cadmpeg_ir::design::construction::ConstructionKind>(

@@ -4386,7 +4386,6 @@ pub(in super::super) fn transfer_native_brep(
         losses,
     );
     crate::decode::sweep::revolution_carriers::retain_proved_boundaries(
-        scan,
         &mut eligible_faces,
         &refused_revolution_ranges,
         losses,

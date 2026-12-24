@@ -50,7 +50,26 @@ fn grouped_lattice_selects_lead_byte_and_form() {
     assert_eq!(scalar(&[0x2f, 0x71, 0x80]), Some((280.0, 3)));
     assert_eq!(scalar(&[0x48, 0x76, 0x30]), Some((-355.0, 3)));
     assert_eq!(scalar(&[0x31, 0x59, 0, 0, 0, 0, 0]), Some((100.0, 7)));
-    assert_eq!(scalar(&[0x2b, 0x59, 0, 0, 0, 0, 0, 0]), None);
+    assert_eq!(
+        bits(&[0x2b, 0x59, 0, 0, 0, 0, 0, 0]),
+        Some((0x3f59_0000_0000_0000, 4))
+    );
+    assert_eq!(
+        bits(&[0x1c, 0x12, 0x34, 0x56]),
+        Some((0x3c12_3456_0000_0000, 4))
+    );
+    assert_eq!(
+        bits(&[0x35, 0x12, 0x34, 0x56]),
+        Some((0xbc12_3456_0000_0000, 4))
+    );
+    assert_eq!(
+        bits(&[0xeb, 0xbb, 0x1c, 0x8e, 0xe8]),
+        Some((0xbb1c_8ee8_0000_0000, 5))
+    );
+    assert_eq!(
+        bits(&[0x01, 0x0c, 0x9b, 0x45]),
+        Some((0x3fb9_9999_9999_9b45, 4))
+    );
 }
 
 #[test]
@@ -64,7 +83,10 @@ fn dict_prefixes_select_two_lead_bytes() {
         Some((0xbfe6_a09e_664c_722c, 7))
     );
     assert_eq!(scalar(&[0x8f, 0, 0, 0, 0, 0, 0]), Some((2.5, 7)));
-    assert_eq!(scalar(&[0xa4, 0, 0, 0, 0, 0, 0]), None);
+    assert_eq!(
+        bits(&[0xa4, 0x01, 0x2b, 0x43, 0x44, 0xf8, 0x31]),
+        Some((0xbfc0_012b_4344_f831, 7))
+    );
 }
 
 #[test]
@@ -122,11 +144,10 @@ fn a_repeat_needs_a_preceding_slot_and_room() {
 #[test]
 fn a_slot_token_outside_the_slot_table_has_no_reading() {
     for token in [
-        &[0xa4, 0, 0, 0, 0, 0, 0][..],
-        &[0x1c, 0, 0],
-        &[0x00, 0x18, 0x02],
-        &[0xee, 0xb9, 0x3f, 0x00],
-        &[0xf0],
+        &[0x0c][..],
+        &[0x00, 0x18, 0x02][..],
+        &[0xee, 0xb9, 0x3f, 0x00][..],
+        &[0xf0][..],
     ] {
         let mut slots = [0.0; 1];
         assert_eq!(

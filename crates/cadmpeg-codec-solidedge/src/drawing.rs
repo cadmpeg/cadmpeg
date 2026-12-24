@@ -153,11 +153,13 @@ fn document_projection(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Proje
     result
 }
 
-fn view_model_occurrences(
+/// The objects of `class` that a typed relation connects to each view.
+fn view_sources(
     cluster: &Cluster<'_>,
     types: &TypeTable,
+    class: &str,
 ) -> BTreeMap<u32, BTreeSet<u32>> {
-    let mut models = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut sources = BTreeMap::<u32, BTreeSet<u32>>::new();
     for relation in cluster.objects().filter(|object| {
         types.class_name(object.form, object.flags) == Some("CLSID_JDraftTypedRelation")
     }) {
@@ -170,9 +172,7 @@ fn view_model_occurrences(
         };
         let Some(source) = View::u32_le_at(body, typed_relation::SOURCE)
             .and_then(|object| cluster.object(object))
-            .filter(|object| {
-                types.class_name(object.form, object.flags) == Some("CLSID_JModelOccurrence")
-            })
+            .filter(|object| types.class_name(object.form, object.flags) == Some(class))
         else {
             continue;
         };
@@ -184,9 +184,9 @@ fn view_model_occurrences(
         else {
             continue;
         };
-        models.entry(target.id).or_default().insert(source.id);
+        sources.entry(target.id).or_default().insert(source.id);
     }
-    models
+    sources
 }
 
 fn model_references<'a>(
@@ -198,7 +198,7 @@ fn model_references<'a>(
 ) -> Result<BTreeMap<u32, (ProductDefinitionId, bool)>, CodecError> {
     let mut models = BTreeMap::new();
     let mut definitions = BTreeMap::<u32, (ProductDefinitionId, bool)>::new();
-    for (view, occurrences) in view_model_occurrences(cluster, types) {
+    for (view, occurrences) in view_sources(cluster, types, "CLSID_JModelOccurrence") {
         let mut occurrences = occurrences.into_iter();
         let (Some(occurrence), None) = (occurrences.next(), occurrences.next()) else {
             continue;
@@ -492,6 +492,7 @@ fn views(
         .objects()
         .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_ViewTable"))
         .collect();
+    let related = view_sources(cluster, types, "CLSID_ViewTable");
     ordered_views.sort_by_key(|o| o.id);
     tables.sort_by_key(|o| o.id);
     let paired = ordered_views.len() == tables.len();
@@ -531,7 +532,15 @@ fn views(
             .filter(|target| {
                 types.class_name(target.form, target.flags) == Some("CLSID_ViewTable")
             });
-        let table = direct.or_else(|| paired.then(|| tables[ordinal]));
+        let related = related.get(&object.id).and_then(|tables| {
+            let mut tables = tables.iter();
+            match (tables.next(), tables.next()) {
+                (Some(&table), None) => cluster.object(table),
+                _ => None,
+            }
+        });
+        let stated = related.or(direct);
+        let table = stated.or_else(|| paired.then(|| tables[ordinal]));
         if let Some(table) = table {
             if let Some(body) = table.bytes.get(crate::layout::object_frame::LEN..) {
                 if let Some((direction, x_direction)) = table_orientation(body) {
@@ -539,17 +548,21 @@ fn views(
                     view.x_direction = Some(x_direction);
                 }
                 if table_orientation_matches(body, &view) {
-                    view.curves = table_curves(body, losses);
-                    if direct.is_some() {
-                        for (edge, indices) in table_curve_indices(body) {
+                    let table = curve_table(body, losses);
+                    view.curves = table.curves;
+                    if stated.is_some() {
+                        for (edge, indices) in table.edges {
                             curve_indices.insert((object.id, edge), indices);
                         }
                     }
-                    losses.push(if direct.is_some() {
-                        Loss::DrawingCurveAssumed.note("class-qualified direct reference selects curve table owner")
-                    } else {
-                        Loss::DrawingCurveOwnerAssumed.note("equal document counts pair the i-th ViewTable with the i-th drawing view in object-index order")
-                    });
+                    if stated.is_none() {
+                        losses.push(Loss::DrawingCurveOwnerAssumed.note("equal document counts pair the i-th ViewTable with the i-th drawing view in object-index order"));
+                    } else if related.is_none() {
+                        losses
+                            .push(Loss::DrawingCurveAssumed.note(
+                                "class-qualified direct reference selects curve table owner",
+                            ));
+                    }
                 } else {
                     losses.push(
                         Loss::DrawingCurveOwnerUnread
@@ -560,7 +573,7 @@ fn views(
         } else {
             losses.push(
                 Loss::DrawingCurveOwnerUnread.note(
-                    "direct curve table reference is absent and document object counts differ",
+                    "curve table relation and direct reference are absent and document object counts differ",
                 ),
             );
         }
@@ -1221,137 +1234,231 @@ fn sheet(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Option<String>, Option<Sh
 mod tests;
 
 use crate::layout::{
-    drawing_curve_circle as cc, drawing_curve_line as cl, drawing_curve_link as link,
-    drawing_curve_table as ct,
+    drawing_curve_circle as cc, drawing_curve_group as cg, drawing_curve_group_list as cgl,
+    drawing_curve_group_tail as cgt, drawing_curve_line as cl, drawing_curve_link as link,
+    drawing_curve_table as ct, drawing_curve_table_entry as cte,
 };
-use cadmpeg_ir::drawings::{DrawingCurve, DrawingCurveGeometry};
+use cadmpeg_ir::drawings::{CurveVisibility, DrawingCurve, DrawingCurveGeometry};
 
-fn table_curve_indices(body: &[u8]) -> BTreeMap<u32, Vec<u32>> {
-    let mut indices: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    let Some((mut at, count, _)) = primary_records(body) else {
-        return indices;
-    };
-    let mut index = 0_u32;
+/// The length of the selectors that follow a secondary curve record.
+const SECONDARY_SELECTORS: usize = 2;
+/// The number of bytes searched for the record after a record of unknown length.
+// resource-cap: MAX_UNKNOWN_RECORD_BYTES = 4
+const MAX_UNKNOWN_RECORD_BYTES: usize = 4096;
+
+/// The curves of one view table.
+#[derive(Default)]
+struct CurveTable {
+    curves: Vec<DrawingCurve>,
+    /// Curve positions by the model identifier of their primary record. Empty
+    /// when a primary record or a later group is unread.
+    edges: BTreeMap<u32, Vec<u32>>,
+}
+
+/// The offset of the first curve group and the number of groups.
+fn curve_groups(body: &[u8]) -> Option<(usize, u32)> {
+    let entries = bounded_len(
+        u64::from(View::u32_le_at(body, ct::ENTRY_COUNT)?),
+        cte::LEN,
+        body.get(ct::LEN..)?.len(),
+    )?;
+    let list = ct::LEN.checked_add(entries.checked_mul(cte::LEN)?)?;
+    let count = View::u32_le_at(body, list.checked_add(cgl::GROUP_COUNT)?)?;
+    let first = list.checked_add(cgl::LEN)?;
+    bounded_len(u64::from(count), cg::LEN, body.get(first..)?.len())?;
+    Some((first, count))
+}
+
+/// The primary record count of the curve group at `at`.
+fn curve_group_count(body: &[u8], at: usize) -> Option<u32> {
+    (View::u32_le_at(body, at.checked_add(cg::MARKER)?)? == cg::MARKER_VALUE)
+        .then(|| View::u32_le_at(body, at.checked_add(cg::COUNT)?))?
+}
+
+/// The offset after the lists that follow the secondary curves of a group.
+fn curve_group_end(body: &[u8], at: usize) -> Option<usize> {
+    let tail = body.get(at..)?;
+    if View::u32_le_at(tail, cgt::FIRST)? != 0 || View::u32_le_at(tail, cgt::SECOND)? != 0 {
+        return None;
+    }
+    let pairs = bounded_len(
+        u64::from(View::u32_le_at(tail, cgt::PAIR_COUNT)?),
+        8,
+        tail.get(cgt::LEN..)?.len(),
+    )?;
+    let last = cgt::LEN.checked_add(pairs.checked_mul(8)?)?;
+    (View::u32_le_at(tail, last)? == 0).then(|| at.checked_add(last)?.checked_add(4))?
+}
+
+/// The offset after `count` records that all read in full, each followed by
+/// `trailer` bytes.
+fn curve_records_end(body: &[u8], mut at: usize, count: u32, trailer: usize) -> Option<usize> {
     for _ in 0..count {
-        let Some(raw) = body.get(at..) else {
-            return BTreeMap::new();
-        };
-        let Some((size, entries)) = curve_record(raw) else {
-            return BTreeMap::new();
-        };
-        let Some(edge) = size
-            .checked_sub(4)
-            .and_then(|offset| View::u32_le_at(raw, offset))
-        else {
-            return BTreeMap::new();
-        };
-        for _ in entries {
-            indices.entry(edge).or_default().push(index);
-            let Some(next) = index.checked_add(1) else {
-                return BTreeMap::new();
-            };
-            index = next;
+        let raw = body.get(at..)?;
+        if raw.first() == Some(&0x67) {
+            let direction = View::f64_le_at(raw, cl::DX)?.hypot(View::f64_le_at(raw, cl::DY)?);
+            if (direction - 1.0).abs() > UNIT_LENGTH_TOLERANCE {
+                return None;
+            }
         }
-        let Some(next) = at.checked_add(size) else {
-            return BTreeMap::new();
+        let (size, _) = curve_record(raw)?;
+        at = at.checked_add(size)?.checked_add(trailer)?;
+        body.get(..at)?;
+    }
+    Some(at)
+}
+
+/// The offset of the record after the unread record at `at`: the first offset
+/// from which the other records and the lists of the group all read, and a
+/// record or a group header follows. Zero words alone read as empty lists.
+fn next_curve_record(
+    body: &[u8],
+    at: usize,
+    remaining: u32,
+    secondary: bool,
+    last_group: bool,
+) -> Option<usize> {
+    let trailer = if secondary { SECONDARY_SELECTORS } else { 0 };
+    let limit = body.len().min(at.checked_add(MAX_UNKNOWN_RECORD_BYTES)?);
+    let shortest = cl::LEN.min(cc::LEN).min(ca::LEN).min(sp::LEN + 8 + st::LEN);
+    (at.checked_add(1)?..limit).find(|&next| {
+        let read = || {
+            let mut proven = remaining > 0;
+            let mut end = curve_records_end(body, next, remaining, trailer)?;
+            if !secondary {
+                let count = View::u32_le_at(body, end)?;
+                proven |= count > 0;
+                end = curve_records_end(body, end.checked_add(4)?, count, SECONDARY_SELECTORS)?;
+            }
+            let end = curve_group_end(body, end)?;
+            if !last_group {
+                let count = curve_group_count(body, end)?;
+                let left = body.len().checked_sub(end.checked_add(cg::LEN)?)?;
+                bounded_len(u64::from(count), shortest, left)?;
+                proven = true;
+            }
+            proven.then_some(())
         };
-        at = next;
-    }
-    indices
+        read().is_some()
+    })
 }
 
-/// The offset of the first primary curve record, the primary record count,
-/// and whether the prefix sentinel selected the extended count.
-fn primary_records(body: &[u8]) -> Option<(usize, u32, bool)> {
-    let count = View::u32_le_at(body, ct::COUNT)?;
-    if bounded_len(
-        u64::from(count),
-        cc::LEN,
-        body.get(ct::LEN..).map_or(0, <[u8]>::len),
-    )
-    .is_some()
-    {
-        return Some((ct::LEN, count, false));
-    }
-    let extended = body
-        .get(ct::LEN..)
-        .and_then(|bytes| {
-            bytes
-                .windows(4)
-                .position(|word| word == u32::MAX.to_le_bytes())
-        })
-        .and_then(|marker| {
-            let count_at = ct::LEN + marker + 4;
-            let candidate = View::u32_le_at(body, count_at)?;
-            bounded_len(
-                u64::from(candidate),
-                cc::LEN,
-                body.get(count_at + 4..).map_or(0, <[u8]>::len),
-            )?;
-            Some((count_at + 4, candidate, true))
-        });
-    Some(extended.unwrap_or((ct::LEN, count, false)))
-}
-
-fn table_curves(body: &[u8], losses: &mut Vec<LossNote>) -> Vec<DrawingCurve> {
-    let mut curves = Vec::new();
-    let Some((mut at, count, extended)) = primary_records(body) else {
-        losses.push(Loss::DrawingCurveUnread.note("curve table count is truncated"));
-        return curves;
+fn curve_table(body: &[u8], losses: &mut Vec<LossNote>) -> CurveTable {
+    let mut table = CurveTable::default();
+    let Some((mut at, groups)) = curve_groups(body) else {
+        losses.push(Loss::DrawingCurveUnread.note("view table group list is unread"));
+        return table;
     };
-    if extended {
+    let mut primary = 0_u64;
+    let mut secondary = 0_u64;
+    let mut skipped = 0_u64;
+    let mut edges_read = true;
+    let mut stop = None;
+    'groups: for group in 0..groups {
+        let after = groups - group - 1;
+        let Some(count) = curve_group_count(body, at) else {
+            edges_read = false;
+            stop = Some(format!("{} curve groups are unread", groups - group));
+            break;
+        };
+        at += cg::LEN;
+        for (is_secondary, trailer) in [(false, 0), (true, SECONDARY_SELECTORS)] {
+            let count = if is_secondary {
+                let Some(count) = View::u32_le_at(body, at) else {
+                    edges_read &= after == 0;
+                    stop = Some(format!(
+                        "secondary curve count is truncated; {after} later curve groups are unread"
+                    ));
+                    break 'groups;
+                };
+                at += 4;
+                count
+            } else {
+                count
+            };
+            for index in 0..count {
+                let raw = body.get(at..).unwrap_or_default();
+                let record = curve_record(raw)
+                    .or_else(|| {
+                        edges_read &= is_secondary;
+                        let record = curve_record_base(raw)?;
+                        losses.push(Loss::DrawingCurveSegmentsUnread.note(
+                            "display segments unread; readable geometry retained and base record boundary assumed",
+                        ));
+                        Some(record)
+                    })
+                    .filter(|(size, _)| raw.len() - size >= trailer);
+                let Some((size, entries)) = record else {
+                    let remaining = count - index - 1;
+                    if let Some(next) =
+                        next_curve_record(body, at, remaining, is_secondary, after == 0)
+                    {
+                        skipped += 1;
+                        at = next;
+                        continue;
+                    }
+                    edges_read &= after == 0;
+                    stop = Some(format!(
+                        "{} records skipped at unknown, invalid or truncated record; {after} later curve groups are unread",
+                        count - index
+                    ));
+                    break 'groups;
+                };
+                if is_secondary {
+                    secondary += 1;
+                } else {
+                    primary += 1;
+                    if let Some(edge) = View::u32_le_at(raw, size - 4) {
+                        let first = table.curves.len();
+                        table.edges.entry(edge).or_default().extend(
+                            (first..first + entries.len()).filter_map(|i| u32::try_from(i).ok()),
+                        );
+                    }
+                }
+                table.curves.extend(entries);
+                at += size + trailer;
+            }
+        }
+        let Some(end) = curve_group_end(body, at) else {
+            if after > 0 {
+                edges_read = false;
+                stop = Some(format!(
+                    "lists after a curve group are unread; {after} later curve groups are unread"
+                ));
+            }
+            break;
+        };
+        at = end;
+    }
+    if !edges_read {
+        table.edges.clear();
+    }
+    if skipped > 0 {
         losses.push(
-            Loss::DrawingCurveAssumed.note("prefix sentinel selects the extended curve count"),
+            Loss::DrawingCurveUnread
+                .note("unread records skipped; the next offset from which the group reads in full is assumed to end each record")
+                .with_count(skipped),
         );
     }
-    for index in 0..count {
-        let Some((size, entries)) = read_curve_record(body.get(at..).unwrap_or_default(), losses)
-        else {
-            losses.push(Loss::DrawingCurveUnread.note(format!(
-                "{} records skipped at unknown, invalid or truncated record",
-                count - index
-            )));
-            return curves;
-        };
-        curves.extend(entries);
+    if let Some(reason) = stop {
+        losses.push(Loss::DrawingCurveUnread.note(reason));
+    }
+    if primary > 0 {
         losses.push(
             Loss::DrawingCurveEdgeUnread
-                .note("model identifier has no drawing curve identity field"),
+                .note("model identifier has no drawing curve identity field")
+                .with_count(primary),
         );
-        losses.push(Loss::DrawingCurveAssumed.note(
-            "curve flags select geometry and segment display; selector 4 assumes an undrawn whole curve; auxiliary fields remain unresolved",
-        ));
-        at += size;
+        losses.push(
+            Loss::DrawingCurveAssumed
+                .note("display selector 1 selects visible, 2 and 3 hidden, and 4, 10 and 11 undrawn geometry; an interval with selector 0 is undrawn; a nonzero spline weight word selects one weight for each pole; auxiliary fields remain unresolved")
+                .with_count(primary),
+        );
     }
-    if let Some(n) = View::u32_le_at(body, at) {
-        at += 4;
-        for _ in 0..n {
-            let Some((size, mut entries)) = read_curve_record(&body[at..], losses) else {
-                losses.push(
-                    Loss::DrawingCurveUnread
-                        .note("secondary curve sequence stops at unread record"),
-                );
-                break;
-            };
-            let Some(_selectors) = body.get(at + size..at + size + 2) else {
-                losses
-                    .push(Loss::DrawingCurveUnread.note("secondary curve selectors are truncated"));
-                break;
-            };
-            for entry in &mut entries {
-                entry.source = None;
-                entry.visibility = Some(if body.get(at + cl::FLAG) == Some(&2) {
-                    cadmpeg_ir::drawings::CurveVisibility::Hidden
-                } else {
-                    cadmpeg_ir::drawings::CurveVisibility::Visible
-                });
-            }
-            curves.extend(entries);
-            losses.push(Loss::DrawingCurveAssumed.note("secondary curve list selects silhouettes; selector 4 assumes undrawn whole curves; trailing selector semantics are unresolved"));
-            at += size + 2;
-        }
+    if secondary > 0 {
+        losses.push(Loss::DrawingCurveAssumed.note("secondary curve list selects silhouettes; the final selector states display as in the primary list; trailing selector semantics are unresolved").with_count(secondary));
     }
-    curves
+    table
 }
 
 use crate::layout::{
@@ -1446,26 +1553,25 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
                     } else {
                         read(angles + i * 8)?
                     };
-                    geometries.push((make(Some([start, end]))?, Some(*raw.get(cs::LEN + i)? == 0)));
+                    geometries.push((
+                        make(Some([start, end]))?,
+                        interval_display(*raw.get(cs::LEN + i)?).0,
+                    ));
                     start = end;
                 }
-            } else if *raw.get(cp::FORM)? <= 1 {
+            } else {
                 size = cc::LEN;
                 geometries.push((make(None)?, None));
-            } else {
-                return None;
             }
         }
         0x7f => {
-            use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
-            use cadmpeg_ir::math::Point2;
+            use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
             let count = bounded_len(
                 u64::from(View::u32_le_at(raw, sp::COUNT)?),
                 16,
                 raw.get(sp::LEN..)?.len(),
             )?;
-            let end = sp::LEN.checked_add(count.checked_mul(16)?)?;
-            let knot_count_at = end.checked_add(4)?;
+            let (weights, knot_count_at) = spline_weights(raw, count)?;
             let knots_at = knot_count_at.checked_add(4)?;
             let knot_count = bounded_len(
                 u64::from(View::u32_le_at(raw, knot_count_at)?),
@@ -1481,10 +1587,10 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             }
             let mut points = Vec::new();
             for i in 0..count {
-                points.push(Point2::new(
+                points.push([
                     read(sp::LEN + i * 16)? * 1000.0,
                     read(sp::LEN + i * 16 + 8)? * 1000.0,
-                ));
+                ]);
             }
             let mut knots = Vec::new();
             for i in 0..knot_count {
@@ -1493,7 +1599,7 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             let nurbs = PcurveNurbs::new(
                 order.checked_sub(1)?,
                 knots,
-                PcurveNurbsPoles::Polynomial { points },
+                spline_poles(&points, weights.as_deref())?,
                 raw[tail + st::CLOSED] != 0,
             )
             .ok()?;
@@ -1517,6 +1623,48 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
     Some((size, curves))
 }
 
+/// The pole weights of a spline record and the offset of its knot count. A
+/// polynomial spline has a zero weight word and no weights.
+fn spline_weights(raw: &[u8], poles: usize) -> Option<(Option<Vec<f64>>, usize)> {
+    let word = sp::LEN.checked_add(poles.checked_mul(16)?)?;
+    let first = word.checked_add(4)?;
+    if View::u32_le_at(raw, word)? == 0 {
+        return Some((None, first));
+    }
+    let bytes = poles.checked_mul(8)?;
+    let end = first.checked_add(bytes)?;
+    raw.get(first..end)?;
+    let weights = (0..poles)
+        .map(|i| View::f64_le_at(raw, first + i * 8).filter(|w| w.is_finite() && *w > 0.0))
+        .collect::<Option<Vec<_>>>()?;
+    Some((Some(weights), end))
+}
+
+fn spline_poles(
+    points: &[[f64; 2]],
+    weights: Option<&[f64]>,
+) -> Option<cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles> {
+    use cadmpeg_ir::geometry::pcurve::{PcurveNurbsPoles, WeightedPole2};
+    use cadmpeg_ir::math::Point2;
+    let point = |p: &[f64; 2]| Point2::new(p[0], p[1]);
+    let Some(weights) = weights else {
+        return Some(PcurveNurbsPoles::Polynomial {
+            points: points.iter().map(point).collect(),
+        });
+    };
+    let points = points
+        .iter()
+        .zip(weights)
+        .map(|(p, &weight)| {
+            Some(WeightedPole2 {
+                point: point(p),
+                weight: cadmpeg_ir::scalar::NonZeroReal::new(weight)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(PcurveNurbsPoles::Rational { points })
+}
+
 fn arc_parameters(raw: &[u8]) -> Option<[f64; 2]> {
     let start = View::f64_le_at(raw, ca::START)?;
     let mut end = View::f64_le_at(raw, ca::END)?;
@@ -1530,15 +1678,23 @@ fn arc_parameters(raw: &[u8]) -> Option<[f64; 2]> {
     Some([start, end])
 }
 
-fn read_curve_record(raw: &[u8], losses: &mut Vec<LossNote>) -> Option<(usize, Vec<DrawingCurve>)> {
-    if let Some(record) = curve_record(raw) {
-        return Some(record);
+/// Whether a final curve selector draws its geometry, and the hidden-line class
+/// that it states.
+fn curve_display(selector: u8) -> (Option<bool>, Option<CurveVisibility>) {
+    match selector {
+        1 => (Some(true), Some(CurveVisibility::Visible)),
+        2 | 3 => (Some(true), Some(CurveVisibility::Hidden)),
+        4 | 10 | 11 => (Some(false), None),
+        _ => (None, None),
     }
-    let record = curve_record_base(raw)?;
-    losses.push(Loss::DrawingCurveSegmentsUnread.note(
-        "display segments unread; readable geometry retained and base record boundary assumed",
-    ));
-    Some(record)
+}
+
+/// The display of a curve interval. An interval also has the undrawn value 0.
+fn interval_display(selector: u8) -> (Option<bool>, Option<CurveVisibility>) {
+    if selector == 0 {
+        return (Some(false), None);
+    }
+    curve_display(selector)
 }
 
 fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
@@ -1553,9 +1709,7 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
                 16,
                 raw.get(sp::LEN..)?.len(),
             )?;
-            let knot_count_at = sp::LEN
-                .checked_add(poles.checked_mul(16)?)?
-                .checked_add(4)?;
+            let (_, knot_count_at) = spline_weights(raw, poles)?;
             let knots_at = knot_count_at.checked_add(4)?;
             let knots = bounded_len(
                 u64::from(View::u32_le_at(raw, knot_count_at)?),
@@ -1571,10 +1725,10 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
     let selector = *raw.get(edge.checked_sub(1)?)?;
     if selector != 6 {
         let (size, mut curves) = curve_record_base(raw)?;
-        if selector == 4 {
-            for curve in &mut curves {
-                curve.displayed = Some(false);
-            }
+        let (displayed, visibility) = curve_display(selector);
+        for curve in &mut curves {
+            curve.displayed = displayed;
+            curve.visibility = visibility;
         }
         return Some((size, curves));
     }
@@ -1650,10 +1804,11 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             return None;
         }
         let geometry = trim_curve(&geometry, raw, start, end)?;
+        let (displayed, visibility) = interval_display(*raw.get(display + index)?);
         curves.push(DrawingCurve {
             geometry,
-            displayed: Some(*raw.get(display + index)? == 0),
-            visibility: None,
+            displayed,
+            visibility,
             source: None,
         });
         start = end;
@@ -1709,35 +1864,34 @@ fn trim_curve(
             range: Some([Angle::new(start)?, Angle::new(end)?]),
         }),
         DrawingCurveGeometry::Nurbs { .. } => {
-            trim_polynomial(raw, start, end).map(|nurbs| DrawingCurveGeometry::Nurbs { nurbs })
+            trim_spline(raw, start, end).map(|nurbs| DrawingCurveGeometry::Nurbs { nurbs })
         }
         DrawingCurveGeometry::Polyline { .. } => None,
     }
 }
 
-fn trim_polynomial(
+fn trim_spline(
     raw: &[u8],
     start: f64,
     end: f64,
 ) -> Option<cadmpeg_ir::geometry::pcurve::PcurveNurbs> {
-    use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
-    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     let count = bounded_len(
         u64::from(View::u32_le_at(raw, sp::COUNT)?),
         16,
         raw.get(sp::LEN..)?.len(),
     )?;
+    let (weights, count_at) = spline_weights(raw, count)?;
     let mut points = (0..count)
         .map(|i| {
+            let weight = weights.as_ref().map_or(Some(1.0), |w| w.get(i).copied())?;
             Some([
-                View::f64_le_at(raw, sp::LEN + i * 16)? * 1000.0,
-                View::f64_le_at(raw, sp::LEN + i * 16 + 8)? * 1000.0,
+                View::f64_le_at(raw, sp::LEN + i * 16)? * 1000.0 * weight,
+                View::f64_le_at(raw, sp::LEN + i * 16 + 8)? * 1000.0 * weight,
+                weight,
             ])
         })
         .collect::<Option<Vec<_>>>()?;
-    let count_at = sp::LEN
-        .checked_add(count.checked_mul(16)?)?
-        .checked_add(4)?;
     let knots_at = count_at.checked_add(4)?;
     let count = bounded_len(
         u64::from(View::u32_le_at(raw, count_at)?),
@@ -1770,6 +1924,7 @@ fn trim_polynomial(
                     [
                         (1.0 - alpha) * a[0] + alpha * b[0],
                         (1.0 - alpha) * a[1] + alpha * b[1],
+                        (1.0 - alpha) * a[2] + alpha * b[2],
                     ]
                 };
                 inserted.push(point);
@@ -1780,18 +1935,16 @@ fn trim_polynomial(
     }
     let first = knots.iter().position(|k| *k == start)?;
     let last = knots.iter().position(|k| *k == end)?;
-    let poles = points
-        .get(first..last)?
-        .iter()
-        .map(|p| Point2::new(p[0], p[1]))
-        .collect();
+    let points = points.get(first..last)?;
+    let poles: Vec<_> = points.iter().map(|p| [p[0] / p[2], p[1] / p[2]]).collect();
+    let trimmed_weights: Option<Vec<_>> = weights.map(|_| points.iter().map(|p| p[2]).collect());
     let knots = knots
         .get(first..last.checked_add(degree.checked_add(1)?)?)?
         .to_vec();
     PcurveNurbs::new(
         u32::try_from(degree).ok()?,
         knots,
-        PcurveNurbsPoles::Polynomial { points: poles },
+        spline_poles(&poles, trimmed_weights.as_deref())?,
         false,
     )
     .ok()

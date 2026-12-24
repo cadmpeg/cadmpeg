@@ -42,9 +42,6 @@ pub(super) fn normalize(parameters: &mut [Parameter]) -> Result<(), CodecError> 
             }
         };
         parameter.name = neutral_name;
-        parameter
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("source_name"), source_name);
     }
     Ok(())
 }

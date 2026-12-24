@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
@@ -31,7 +31,7 @@ mod history_states;
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const GROUND: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 
-fn timeline(stream: &str, source_ordinal: u32, items: &[u64]) -> DesignFeatureTimeline {
+pub(super) fn timeline(stream: &str, source_ordinal: u32, items: &[u64]) -> DesignFeatureTimeline {
     let byte_offset = 100 * u64::from(source_ordinal);
     DesignFeatureTimeline::try_new(
         crate::ids::native_design_feature_timeline_id_in_stream(stream, byte_offset),
@@ -672,6 +672,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
                 owner_reference_offset: 0,
                 copy_sources: Vec::new(),
                 owner_timeline_name: None,
+                moved_bodies: Vec::new(),
             });
         }
         record

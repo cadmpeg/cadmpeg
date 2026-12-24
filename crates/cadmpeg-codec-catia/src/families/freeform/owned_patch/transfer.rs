@@ -6,9 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
@@ -16,19 +14,21 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-    PcurveUse, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
+    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::roster::BodyRoots;
-use crate::assemble::annotate;
+use crate::assemble::{annotate, cgm_source};
 use crate::families::FamilyEntityAdmission;
 use crate::loss::CatiaLossCode;
 use crate::nurbs::LaneRefusals;
 
+use super::curve_gauge::CurveGauge;
 use super::{
     curve_point, edge_alignment, interval_parameter, trimmed_face, Patch, SheetSurfaceFit, Use,
     GAP_MM,
@@ -145,19 +145,16 @@ fn matches_edge(a: &Use, b: &Use) -> Option<bool> {
 
 fn matches_edge_within(a: &Use, b: &Use, tolerance: f64) -> Option<bool> {
     let same = edge_alignment::edge_relation(a, b)?;
-    let sample = |side: &Use, f: f64| {
-        let t = interval_parameter(side.curve.full_knot_endpoints().endpoints(), f);
-        eval::decode::nurbs_curve_point_at(EvaluationAdmission::Standard, &side.curve, t)
-            .ok()
-            .map(FinitePoint3::get)
-    };
-    for step in 0..=EDGE_SAMPLES {
-        let f = f64::from(step) / f64::from(EDGE_SAMPLES);
-        if sample(a, f)?.distance(sample(b, if same { f } else { 1.0 - f })?) > tolerance {
-            return None;
-        }
-    }
-    Some(same)
+    let [first, second] = [a, b].map(|side| CurveGauge::new(&side.curve));
+    let at =
+        |side: &Use, f: f64| interval_parameter(side.curve.full_knot_endpoints().endpoints(), f);
+    (0..=EDGE_SAMPLES)
+        .all(|step| {
+            let f = f64::from(step) / f64::from(EDGE_SAMPLES);
+            let g = if same { f } else { 1.0 - f };
+            first.meets(at(a, f), &second, at(b, g), tolerance)
+        })
+        .then_some(same)
 }
 
 pub(super) struct TransferOutcome {
@@ -170,6 +167,7 @@ pub(super) struct TransferInput<'a> {
     pub(super) wires: Vec<super::wire_body::WireBody>,
     pub(super) body_roots: &'a BodyRoots,
     pub(super) containers: &'a BTreeMap<(usize, usize), (usize, usize)>,
+    pub(super) tags: &'a BTreeMap<(usize, usize), u32>,
     pub(super) selected_face_count: usize,
     pub(super) selected_wire_count: usize,
     pub(super) unresolved_selected_groups: usize,
@@ -187,6 +185,7 @@ pub(super) fn append(
     (selected_face_count, unresolved_selected_groups): (usize, usize),
 ) -> Result<TransferOutcome, CodecError> {
     let empty_containers = BTreeMap::new();
+    let no_tags = BTreeMap::new();
     append_with_wires(
         ir,
         annotations,
@@ -195,6 +194,7 @@ pub(super) fn append(
             wires: Vec::new(),
             body_roots,
             containers: &empty_containers,
+            tags: &no_tags,
             selected_face_count,
             selected_wire_count: 0,
             unresolved_selected_groups,
@@ -217,6 +217,7 @@ pub(super) fn append_with_wires(
         wires,
         body_roots,
         containers,
+        tags,
         selected_face_count,
         selected_wire_count,
         unresolved_selected_groups,
@@ -307,6 +308,7 @@ pub(super) fn append_with_wires(
                         hidden: hidden_source == Some(source),
                     },
                     &patches,
+                    tags,
                     admission,
                 )?;
                 if outcome.appended {
@@ -920,6 +922,7 @@ fn append_component(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     placement: ComponentPlacement,
     patches: &[&Patch],
+    tags: &BTreeMap<(usize, usize), u32>,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<ComponentOutcome, CodecError> {
     let ComponentPlacement {
@@ -1150,6 +1153,7 @@ fn append_component(
         });
     }
     let mut faces = Vec::new();
+    let first_coedge = ir.geometry.coedges.len();
     for patch in patches {
         let face = id!(FaceId, "face", patch.face);
         let ring = id!(LoopId, "loop", patch.face);
@@ -1172,7 +1176,10 @@ fn append_component(
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(patch.surface.clone()),
-            source_object: None,
+            source_object: tags
+                .get(&(source, patch.face))
+                .map(|tag| cgm_source("face", *tag))
+                .transpose()?,
         });
         let outer = ring.clone();
         let mut inner_rings = Vec::new();
@@ -1204,14 +1211,6 @@ fn append_component(
                     "coedge",
                     format_args!("{}:{}", patch.face, side.edge)
                 );
-                let neighbor = edges[&side.edge]
-                    .iter()
-                    .find(|(other, _)| *other != patch.face);
-                let radial_next = if let Some((other, _)) = neighbor {
-                    id!(CoedgeId, "coedge", format_args!("{}:{}", other, side.edge))
-                } else {
-                    id.clone()
-                };
                 admit(
                     cadmpeg_ir::annotations::AnnotationKey::from(&id),
                     side.edge,
@@ -1232,25 +1231,20 @@ fn append_component(
                     geometry: side.pcurve.clone(),
                     metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
                 });
-                let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
-                let range = if orders[&(patch.face, side.edge)] {
-                    [lo, hi]
-                } else {
-                    [hi, lo]
-                };
-                let range = DirectedParameterRange::new(range).map_err(CodecError::malformed)?;
+                let pcurve_use = PcurveUse::over(
+                    pcurve,
+                    side.curve.full_knot_endpoints().endpoints(),
+                    side.forward == flip_shell,
+                )
+                .map_err(CodecError::malformed)?;
                 coedges.push(id.clone());
                 ir.geometry.coedges.push(Coedge {
+                    radial_next: id.clone(),
                     id,
                     owner_loop: ring.clone(),
                     edge: id!(EdgeId, "edge", side.edge),
-                    radial_next,
                     sense: sense((side.forward == orders[&(patch.face, side.edge)]) != flip_shell),
-                    pcurves: vec![PcurveUse {
-                        pcurve,
-                        isoparametric: None,
-                        parameter_range: Some(range),
-                    }],
+                    pcurves: vec![pcurve_use],
                     use_curve: None,
                 });
             }
@@ -1277,6 +1271,7 @@ fn append_component(
         });
         faces.push(face);
     }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     for (id, field) in inferred_fields {
         annotations.field_exactness(id, field, Exactness::Inferred)?;
     }
@@ -1464,27 +1459,17 @@ fn append_wire_body(
         });
         edge_ids.push(edge_id);
     }
-    ir.geometry.shells.push(Shell::with_members(
-        shell_id.clone(),
-        region_id.clone(),
-        edge_ids,
-        Vec::new(),
-    ));
-    ir.geometry
-        .regions
-        .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
     if hidden {
         annotations.field_exactness(&body_id, "visible", Exactness::Derived)?;
     }
-    ir.geometry.bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: hidden.then_some(false),
-        unstated: None,
-    });
+    let ids = WireBodyIds {
+        body: body_id,
+        region: region_id,
+        shell: shell_id,
+    };
+    if let Some(body) = ir.geometry.push_wire_body(ids, edge_ids, Vec::new()) {
+        body.visible = hidden.then_some(false);
+    }
     Ok(true)
 }
 

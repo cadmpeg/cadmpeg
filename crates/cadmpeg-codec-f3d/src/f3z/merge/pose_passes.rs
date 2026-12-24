@@ -28,20 +28,21 @@ pub(crate) struct PosePasses<'a> {
     pub(crate) member_tables: &'a [(OccurrenceId, XrefTable)],
     pub(crate) operation_poses: &'a BTreeMap<String, OperationPose>,
     pub(crate) instance_scopes: &'a InstanceScopes,
-    pub(crate) joints: &'a [ScopeJoint],
+    pub(crate) joints: &'a mut [ScopeJoint],
 }
 
 impl PosePasses<'_> {
     /// Places the occurrences by their component paths and operation tables,
     /// then the members of the rigid groups. An occurrence that a stored pose
-    /// places joins `protected`.
+    /// places joins `protected`, and so does the contained occurrence that a
+    /// component path names. Returns the occurrences that a stored pose places.
     pub(crate) fn place(
-        &self,
+        self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         protected: &mut BTreeSet<OccurrenceId>,
         losses: &mut Vec<LossNote>,
-    ) -> Result<(), CodecError> {
+    ) -> Result<BTreeSet<OccurrenceId>, CodecError> {
         let (legacy, qualified): (Vec<_>, Vec<_>) = self
             .table
             .references
@@ -72,7 +73,7 @@ impl PosePasses<'_> {
             ordered,
             &mut pose_index,
         )?;
-        let (placed, table_placed) = project_operation_poses_around(
+        let (placed, tables) = project_operation_poses_around(
             ctx,
             self.token,
             ir,
@@ -114,8 +115,12 @@ impl PosePasses<'_> {
             },
             &mut pose_index,
         )?;
-        let mut own_placed = pose_index.map_or_else(Vec::new, |index| index.own_placed);
-        own_placed.extend(table_placed);
+        let (mut own_placed, mut posed) = pose_index.map_or_else(
+            || (Vec::new(), BTreeSet::new()),
+            |index| (index.own_placed, index.posed),
+        );
+        own_placed.extend(tables.own_placed);
+        posed.extend(tables.occurrences);
         crate::xref_compose::own_path::keep_own_poses(
             ir,
             self.instance_scopes,
@@ -133,6 +138,6 @@ impl PosePasses<'_> {
             },
         )?;
         crate::design::assembly::release_joint_placed(losses, left_identity);
-        Ok(())
+        Ok(posed)
     }
 }
