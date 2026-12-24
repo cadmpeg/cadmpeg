@@ -120,24 +120,16 @@ fn contour_flange(
     let shown = result.wall(&wall)?;
     let thickness = stating.dimension("Thickness", read.thickness, read.thickness.get());
     let amount = stating.dimension("Length", Length::from(read.length), read.length.get());
-    let one_side = |start, end| Span::Between {
-        start: Box::new(start),
-        end: Box::new(end),
-    };
     let kind = SheetMetalKind::ContourFlange {
         profile: picked(PickTarget::Sketch(read.profile.clone()), &stating.anchor),
         edges: None,
         width: None,
         extent: Some(if read.mid_plane {
-            Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            }
+            Span::symmetric(amount, SymmetricMeasure::Total)
         } else if read.reverse {
-            one_side(Limit::Amount(amount), Limit::AtOrigin)
+            Span::one_side(Limit::Amount(amount)).turned()
         } else {
-            one_side(Limit::AtOrigin, Limit::Amount(amount))
+            Span::one_side(Limit::Amount(amount))
         }),
         thickness: Some(match shown.place {
             WallPlace::Left => Thickness::OneSide {

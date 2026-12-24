@@ -180,7 +180,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
                             token: token.into(),
                             token_integer: 0,
                             discriminator: 0,
-                            design_references: vec![design_reference],
+                            design_references: vec![design_reference].into(),
                             ordinal: 0,
                         }
                     })

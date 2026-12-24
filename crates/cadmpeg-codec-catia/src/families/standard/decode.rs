@@ -34,6 +34,7 @@ use crate::families::standard::topology::StandardTopology;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, EntityRewrite};
+use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -67,8 +68,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::assemble::cgm_source;
 use crate::assemble::{
     annotate, build_geometry_report, circle_parameter_range_from_surface_branch,
-    link_payload_carriers, neutral_model_is_admissible, ordered_range, preserve_raw_payload,
-    rational_pcurve_arc, unwrap_angle, TypedCounts,
+    clear_trial_topology, give_up_faces, link_payload_carriers, neutral_model_is_admissible,
+    ordered_range, preserve_raw_payload, rational_pcurve_arc, unwrap_angle, TypedCounts,
 };
 use crate::container::{self, ContainerScan};
 use crate::coverage::{self};
@@ -3092,14 +3093,7 @@ fn try_decode_standard_population<'a>(
         // constructions, and native edge-support carriers.
         // Restore the source carriers for the analytic fallback by discarding
         // those candidate-owned rows before moving the model back.
-        topology_ir.geometry.bodies.clear();
-        topology_ir.geometry.regions.clear();
-        topology_ir.geometry.shells.clear();
-        topology_ir.geometry.faces.clear();
-        topology_ir.geometry.loops.clear();
-        topology_ir.geometry.coedges.clear();
-        topology_ir.geometry.edges.clear();
-        topology_ir.geometry.pcurves.clear();
+        clear_trial_topology(&mut topology_ir);
         topology_ir.geometry.curves.retain(|curve| {
             !curve.id.as_str().starts_with("catia:standard:curve#")
         });
@@ -3365,15 +3359,11 @@ scan,
         },
 topology_failure.map(StandardTopologyFailure::message));
     if let Some(failure) = topology_failure {
-        let code = CatiaLossCode::TopologyBoundaryGraphNotEmitted.kind();
-        report.losses.extend(given_up_faces.into_iter().map(|face| {
-            cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                face,
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!("{code}: {}", failure.message()),
-            )
-            .loss()
-        }));
+        report.losses.extend(give_up_faces(
+            given_up_faces,
+            CatiaLossCode::TopologyBoundaryGraphNotEmitted,
+            failure.message(),
+        ));
     }
     if crate::families::standard::records::roster_uses_ffff_freeform(brep, &records) {
         report.losses.push(CatiaLossCode::GeometryFreeformCoreMidBytesAssumed.note(
@@ -3542,7 +3532,10 @@ struct StandardEdgeSupport {
     surface_object_ids: [u32; 2],
     /// Exact neutral support carriers.
     carriers: [crate::families::b5::transfer::ResolvedPcurveSurface; 2],
-    /// Exact support pcurves in wrapper order.
+    /// The map from the parameters of each support construction to those of its
+    /// carrier.
+    charts: [ArcChart; 2],
+    /// Exact support pcurves in wrapper order, on the support constructions.
     pcurves: [PcurveGeometry; 2],
     /// Shared native parameter interval.
     parameter_range: [f64; 2],
@@ -3924,6 +3917,7 @@ fn standard_object_evidence(
             let evidence = StandardEdgeSupport {
                 surface_object_ids: [first.surface_object_id, second.surface_object_id],
                 carriers: [first.carrier, second.carrier],
+                charts: [first.chart, second.chart],
                 pcurves: [first.geometry, second.geometry],
                 parameter_range: first.parameter_range,
             };
@@ -4930,9 +4924,7 @@ fn attach_standard_topology(
             ir,
             annotations,
             body_kind,
-            &topology
-                .face_components()
-                .map_err(StandardTopologyError::Codec)?,
+            &topology.face_components(),
             admission,
         )
         .map_err(StandardTopologyError::Codec)?
@@ -5904,9 +5896,12 @@ fn shell_of_face(ir: &mut CadIr, face: usize) -> Option<&mut Shell> {
     ir.geometry.shells.iter_mut().find(|item| item.id == *shell)
 }
 
+/// The points of `pcurve` at `parameters` on `surface`. `chart` maps the
+/// parameters that `pcurve` is drawn in to those of `surface`.
 fn lifted_standard_support_parameters<const N: usize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
+    chart: &ArcChart,
     pcurve: &PcurveGeometry,
     parameters: [f64; N],
 ) -> Result<[Option<Point3>; N], cadmpeg_core::decode::ResourceLimit> {
@@ -5920,6 +5915,7 @@ fn lifted_standard_support_parameters<const N: usize>(
         else {
             continue;
         };
+        let uv = chart.point(uv.get());
         points[index] = match cadmpeg_ir::eval::decode::surface_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
             surface,
@@ -5931,6 +5927,31 @@ fn lifted_standard_support_parameters<const N: usize>(
         };
     }
     Ok(points)
+}
+
+impl StandardEdgeSupport {
+    /// The points of the support pcurve `side` at `parameters`, or `None` when
+    /// its carrier is procedural.
+    fn lifted<const N: usize>(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        side: usize,
+        parameters: [f64; N],
+    ) -> Result<Option<[Option<Point3>; N]>, cadmpeg_core::decode::ResourceLimit> {
+        let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(surface) =
+            &self.carriers[side]
+        else {
+            return Ok(None);
+        };
+        lifted_standard_support_parameters(
+            ctx,
+            surface,
+            &self.charts[side],
+            &self.pcurves[side],
+            parameters,
+        )
+        .map(Some)
+    }
 }
 
 /// The points of `ends` in the order in which the native support passes them,
@@ -5948,13 +5969,11 @@ fn standard_native_support_endpoint_pair(
     }
 
     let mut lifted = [[None; 2]; 2];
-    for (index, (carrier, pcurve)) in support.carriers.iter().zip(&support.pcurves).enumerate() {
-        let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(surface) = carrier
-        else {
+    for (side, lifted) in lifted.iter_mut().enumerate() {
+        let Some(points) = support.lifted(ctx, side, support.parameter_range)? else {
             return Ok(None);
         };
-        lifted[index] =
-            lifted_standard_support_parameters(ctx, surface, pcurve, support.parameter_range)?;
+        *lifted = points;
     }
     let [[Some(first_start), Some(first_end)], [Some(second_start), Some(second_end)]] = lifted
     else {

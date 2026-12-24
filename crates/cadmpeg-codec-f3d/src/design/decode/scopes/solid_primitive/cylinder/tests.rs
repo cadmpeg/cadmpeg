@@ -1,5 +1,6 @@
 use super::read_extended_prologue;
 use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::primitives::DesignCylinderBodies;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 
@@ -16,28 +17,49 @@ struct Form {
     length: usize,
     prefixed: bool,
     compact: bool,
-    /// Zero bytes between the matrix and the counted reference.
+    /// Zero bytes between the matrix and the first populated body run.
     after_matrix: usize,
-    /// Zero bytes between the counted reference and the GUID.
+    /// Zero bytes between the last populated body run and the GUID.
     before_guid: usize,
     member_count: usize,
     /// The cylinder members open the ordered table.
     run_first: bool,
-    /// Ordered-table ordinals named by the counted run after the counted
-    /// reference.
+    /// Ordered-table ordinals of the target group that follows a consumed
+    /// body.
     outside: &'static [usize],
 }
 
 const MEMBERS: [u32; 8] = [20, 21, 22, 23, 24, 25, 26, 27];
+/// A body browser node, which no ordered table lists.
+const NODE: u32 = 35;
+
+/// The bodies that a form with one populated run names.
+fn bodies(form: Form) -> DesignCylinderBodies {
+    if form.before_guid == 0 {
+        DesignCylinderBodies {
+            target_group: Some(MEMBERS[if form.run_first { 5 } else { 0 }]),
+            ..DesignCylinderBodies::default()
+        }
+    } else {
+        DesignCylinderBodies {
+            created: vec![NODE],
+            ..DesignCylinderBodies::default()
+        }
+    }
+}
 
 fn frame(length: usize, member_count: usize) -> (Vec<u8>, DesignParameterScope) {
+    form_frame(form_of(length, member_count))
+}
+
+fn form_of(length: usize, member_count: usize) -> Form {
     let prefixed = matches!(length, 356 | 506);
     let (after_matrix, before_guid) = match length {
         506 => (8, 0),
         507 => (12, 0),
         _ => (0, 8),
     };
-    form_frame(Form {
+    Form {
         length,
         prefixed,
         compact: length == 356,
@@ -46,7 +68,7 @@ fn frame(length: usize, member_count: usize) -> (Vec<u8>, DesignParameterScope) 
         member_count,
         run_first: false,
         outside: &[],
-    })
+    }
 }
 
 fn form_frame(form: Form) -> (Vec<u8>, DesignParameterScope) {
@@ -97,7 +119,13 @@ fn form_frame(form: Form) -> (Vec<u8>, DesignParameterScope) {
     };
     window[count] = 1;
     window[count + 4] = 1;
-    window[count + 5..count + 9].copy_from_slice(&35u32.to_le_bytes());
+    let named = if form.outside.is_empty() {
+        let bodies = bodies(form);
+        bodies.target_group.unwrap_or(NODE)
+    } else {
+        NODE
+    };
+    window[count + 5..count + 9].copy_from_slice(&named.to_le_bytes());
     if !form.outside.is_empty() {
         let at = count + 15;
         window[at..at + 4]
@@ -150,7 +178,10 @@ fn extended_cylinder_reads_counted_compact_and_expanded_frames() {
             prologue.construction.placement_record_index,
             if member_count == 5 { 21 } else { 23 }
         );
-        assert_eq!(prologue.construction.reference.value, 35);
+        assert_eq!(
+            prologue.construction.bodies,
+            Some(bodies(form_of(length, member_count)))
+        );
         assert_eq!(
             prologue
                 .construction
@@ -213,7 +244,13 @@ fn extended_cylinder_reads_typed_roles_in_both_reference_runs() {
     let prologue = read_extended_prologue(&bytes, &scope, start).unwrap();
     assert_eq!(prologue.operation, DesignExtrudeOperation::Cut);
     assert_eq!(prologue.construction.placement_record_index, 21);
-    assert_eq!(prologue.construction.reference.value, 35);
+    assert_eq!(
+        prologue.construction.bodies,
+        Some(DesignCylinderBodies {
+            created: vec![NODE],
+            ..DesignCylinderBodies::default()
+        })
+    );
     assert_eq!(
         prologue.construction.local_frame.unwrap().value.rows(),
         FRAME
@@ -238,9 +275,6 @@ fn extended_cylinder_rejects_corrupt_framing_and_nonrigid_matrix() {
         (65, 0),
         (75, 1),
         (76 + 14, 0),
-        (204, 1),
-        (212, 2),
-        (216, 0),
         (227, 35),
         (304, 1),
     ] {
@@ -267,7 +301,7 @@ fn form(prefixed: bool, after_matrix: usize, before_guid: usize, member_count: u
 }
 
 #[test]
-fn extended_cylinder_finds_the_counted_reference_after_the_matrix_zero_run() {
+fn extended_cylinder_reads_three_body_runs_after_the_matrix() {
     for (form, operation_offset) in [
         (form(true, 12, 0, 7), 35),
         (form(true, 4, 8, 5), 35),
@@ -283,7 +317,7 @@ fn extended_cylinder_finds_the_counted_reference_after_the_matrix_zero_run() {
             prologue.construction.placement_record_index,
             MEMBERS[form.member_count - 4]
         );
-        assert_eq!(prologue.construction.reference.value, 35);
+        assert_eq!(prologue.construction.bodies, Some(bodies(form)));
         assert_eq!(
             prologue.construction.local_frame.unwrap().value.rows(),
             FRAME
@@ -306,11 +340,49 @@ fn extended_cylinder_members_open_or_close_the_ordered_table() {
     });
     let prologue = read_extended_prologue(&bytes, &scope, 9).unwrap();
     assert_eq!(prologue.construction.placement_record_index, 24);
-    assert_eq!(prologue.construction.reference.value, 35);
+    assert_eq!(
+        prologue.construction.bodies,
+        Some(DesignCylinderBodies {
+            created: Vec::new(),
+            consumed: vec![NODE],
+            target_group: Some(20),
+        })
+    );
 
     let (bytes, scope) = form_frame(Form {
         outside: &[4],
         ..form(false, 8, 0, 8)
     });
-    assert!(read_extended_prologue(&bytes, &scope, 9).is_none());
+    let prologue = read_extended_prologue(&bytes, &scope, 9).unwrap();
+    assert_eq!(prologue.construction.bodies, None);
+}
+
+/// The frame keeps its operation and its placement.
+#[test]
+fn body_runs_that_do_not_fill_their_place_are_unread() {
+    let (bytes, scope) = frame(506, 7);
+    let whole = read_extended_prologue(&bytes, &scope, 9).unwrap();
+    assert!(whole.construction.bodies.is_some());
+    for (offset, value) in [(204, 1), (212, 2), (216, 0)] {
+        let mut changed = bytes.clone();
+        changed[9 + offset] = value;
+        let prologue = read_extended_prologue(&changed, &scope, 9).unwrap();
+        assert_eq!(prologue.construction.bodies, None, "{offset}");
+        assert_eq!(prologue.operation, whole.operation);
+        assert_eq!(
+            prologue.construction.local_frame,
+            whole.construction.local_frame
+        );
+    }
+}
+
+#[test]
+fn a_target_group_is_an_ordered_reference_outside_the_cylinder_members() {
+    let (bytes, scope) = form_frame(form(false, 12, 0, 7));
+    for target in [NODE, 22, 26] {
+        let mut changed = bytes.clone();
+        changed[9 + 217..9 + 221].copy_from_slice(&target.to_le_bytes());
+        let prologue = read_extended_prologue(&changed, &scope, 9).unwrap();
+        assert_eq!(prologue.construction.bodies, None, "{target}");
+    }
 }

@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
-use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
 
@@ -35,7 +34,7 @@ use crate::design::selection::{
     PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, SketchRegion, StepRef,
     Witness,
 };
-use crate::design::units::{Unit, UnitFactor, UnitSymbol};
+use crate::design::units::{Unit, UnitSymbol};
 use crate::document::Topology;
 use crate::examples::unit_cube;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -860,10 +859,7 @@ pub(super) fn post_steps() -> Vec<PostStep> {
 }
 
 pub(super) fn mm() -> Unit {
-    Unit(vec![UnitFactor {
-        symbol: UnitSymbol::Mm,
-        power: NonZeroI8::new(1).unwrap(),
-    }])
+    Unit::from(UnitSymbol::Mm)
 }
 
 pub(super) fn number(value: f64, unit: Unit) -> Node<ParameterRef> {

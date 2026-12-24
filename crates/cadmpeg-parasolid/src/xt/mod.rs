@@ -41,6 +41,7 @@ pub mod driver;
 pub mod emitted;
 pub mod encode;
 pub mod file;
+pub(crate) mod flight;
 pub(crate) mod framing;
 pub mod give_up;
 pub mod graph;
