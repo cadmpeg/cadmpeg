@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::write::{
     carried_source_losses, target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput,
     ExportBody, NativeDisposition, NativeDispositions, WritePath,
 };
+use cadmpeg_ir::display::with_own_display;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
@@ -125,6 +126,8 @@ pub(super) fn synthesis_and_dispositions(
     document: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<(super::Synthesis, NativeDispositions), CodecError> {
+    let displayed = with_own_display(document);
+    let document = displayed.as_ref().unwrap_or(document);
     let mut synthesis = super::degrade::synthesize_dropping(ctx, token, document, version)?;
     let native = super::dispositions::native_dispositions(token, document, &synthesis, version);
     let appearances = AppearanceDrops::of(document, &synthesis);

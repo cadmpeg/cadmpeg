@@ -52,6 +52,7 @@ mod entity_table;
 mod face_carrier;
 mod face_check;
 mod face_family;
+mod face_groups;
 mod families;
 mod formula;
 mod ids;

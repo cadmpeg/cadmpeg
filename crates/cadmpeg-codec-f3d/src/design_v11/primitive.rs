@@ -6,8 +6,7 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
-use cadmpeg_ir::design::options::{BodyForm, NativeOptions, Targets};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::options::{BodyForm, NativeOptions};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::PositiveLength;
 
@@ -73,14 +72,11 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
     // the primitive has no placement (§6.3).
     let placement = (!inputs.is_empty() || !resolved.as_ref().is_some_and(FrameValue::is_identity))
         .then(|| Construction::new(inputs, resolved));
+    let targets = super::extrude::targets(stored.operation, source);
     Some(FeatureOperation::Primitive(Box::new(Primitive {
         shape,
         placement,
-        output: output(
-            stored.operation,
-            Some(BodyForm::Solid),
-            Targets::unread(Anchor::Input),
-        ),
+        output: output(stored.operation, Some(BodyForm::Solid), targets),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))

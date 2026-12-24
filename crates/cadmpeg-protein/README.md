@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-[`has_schemas`][has-schemas] provides a non-throwing probe to check whether a ZIP archive contains recognized `Schemas/*Schema.xml` entries before full decoding.
+[`SchemaCatalog::load`][schema-catalog] parses the schemas alone and returns `None` for an archive without `Schemas/*Schema.xml` entries. To decode records that are framed already, call `decode_frames` with that catalog.
 
 ## Framing and property mapping
 
@@ -93,11 +93,11 @@ Autodesk, Autodesk Fusion, Inventor, and other product names are trademarks of t
 [decode-detailed]: https://docs.rs/cadmpeg-protein/latest/cadmpeg_protein/fn.decode_detailed.html
 [decoded-record]: https://docs.rs/cadmpeg-protein/latest/cadmpeg_protein/struct.DecodedRecord.html
 [docs]: https://docs.rs/cadmpeg-protein
-[has-schemas]: https://docs.rs/cadmpeg-protein/latest/cadmpeg_protein/fn.has_schemas.html
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [protein-layout]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/layouts/protein.md
 [protein-spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/protein.md
 [property-value]: https://docs.rs/cadmpeg-protein/latest/cadmpeg_protein/enum.PropertyValue.html
 [rejected-record]: https://docs.rs/cadmpeg-protein/latest/cadmpeg_protein/struct.RejectedRecord.html
 [repo]: https://github.com/cadmpeg/cadmpeg
+[schema-catalog]: https://docs.rs/cadmpeg-protein/latest/cadmpeg_protein/struct.SchemaCatalog.html
 [support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md

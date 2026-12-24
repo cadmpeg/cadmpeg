@@ -68,7 +68,7 @@ pub(super) enum ReadReference {
 /// A run along a direction.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadLinear {
-    /// After `Reversed`. `None` where the reference is not read.
+    /// The reference's own. `None` where the reference is not read.
     pub(super) direction: Option<UnitVector3>,
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
@@ -81,7 +81,7 @@ pub(super) struct ReadLinear {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadPolar {
     pub(super) origin: FinitePoint3,
-    /// After `Reversed`.
+    /// The reference's own.
     pub(super) direction: UnitVector3,
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
@@ -437,11 +437,7 @@ fn read_layout(
         }
         return Ok(Some(ReadLayout::Single(ReadStage::Polar(ReadPolar {
             origin,
-            direction: if reversed {
-                direction.reversed()
-            } else {
-                direction
-            },
+            direction,
             reference: reference(properties, "Axis", links, pick),
             reversed,
             count,
@@ -511,11 +507,7 @@ fn read_linear(
         return Ok(None);
     }
     Ok(Some(ReadLinear {
-        direction: if reversed {
-            direction.map(UnitVector3::reversed)
-        } else {
-            direction
-        },
+        direction,
         reference: reference(properties, &name("Direction"), links, pick),
         reversed,
         count,

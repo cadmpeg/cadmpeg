@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structural grammar for legacy ASCII persistence records.
 
-use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::decode::{extend_unique, unique_index};
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -43,6 +43,96 @@ pub(crate) fn value_index<'a, K: LegacyCode>(
             .into_iter()
             .filter_map(|record| Some(((record.parent?, record.name.as_str()), record))),
     )
+}
+
+/// Objects of one persistence graph by offset and by parent and name.
+pub(crate) struct ObjectTree<'a> {
+    by_offset: HashMap<usize, Option<&'a ObjectRecord>>,
+    children: BTreeMap<(Option<usize>, &'a str), Vec<&'a ObjectRecord>>,
+}
+
+impl<'a> ObjectTree<'a> {
+    /// Indexes `objects`. An offset that two objects share names neither.
+    pub(crate) fn new(objects: impl IntoIterator<Item = &'a ObjectRecord>) -> Self {
+        let mut by_offset = HashMap::new();
+        let mut children = BTreeMap::<_, Vec<_>>::new();
+        for object in objects {
+            extend_unique(&mut by_offset, [(object.offset, object)]);
+            children
+                .entry((object.parent, object.name.as_str()))
+                .or_default()
+                .push(object);
+        }
+        Self {
+            by_offset,
+            children,
+        }
+    }
+
+    pub(crate) fn has_shared_offset(&self) -> bool {
+        self.by_offset.values().any(Option::is_none)
+    }
+
+    pub(crate) fn object(&self, offset: usize) -> Option<&'a ObjectRecord> {
+        self.by_offset.get(&offset).copied().flatten()
+    }
+
+    /// The objects `name` under `parent`; roots have no parent.
+    pub(crate) fn children<'s>(
+        &'s self,
+        parent: Option<usize>,
+        name: &'s str,
+    ) -> &'s [&'a ObjectRecord] {
+        self.children
+            .get(&(parent, name))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The one object `name` under `parent`.
+    pub(crate) fn child(&self, parent: Option<usize>, name: &str) -> Option<&'a ObjectRecord> {
+        match self.children(parent, name) {
+            [child] => Some(child),
+            _ => None,
+        }
+    }
+
+    /// The one child of `parent` whose name starts with `prefix`.
+    pub(crate) fn child_with_prefix(
+        &self,
+        parent: usize,
+        prefix: &str,
+    ) -> Option<&'a ObjectRecord> {
+        let parent = Some(parent);
+        let mut matches = self
+            .children
+            .range((parent, prefix)..)
+            .take_while(|((owner, name), _)| *owner == parent && name.starts_with(prefix))
+            .flat_map(|(_, children)| children.iter().copied());
+        let child = matches.next()?;
+        matches.next().is_none().then_some(child)
+    }
+
+    /// The elements of a complete object array, in source order. Each element
+    /// is a distinct child of the array with the name of the array.
+    pub(crate) fn elements(&self, array: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
+        let ObjectPayload::Array { elements, .. } = &array.payload else {
+            return None;
+        };
+        array.payload.is_complete().then_some(())?;
+        let mut offsets = BTreeSet::new();
+        let mut rows = Vec::new();
+        for element_id in elements {
+            let element = self.object(object_node_offset(element_id)?)?;
+            if element.parent != Some(array.offset)
+                || element.name != array.name
+                || !offsets.insert(element.offset)
+            {
+                return None;
+            }
+            rows.push(element);
+        }
+        Some(rows)
+    }
 }
 
 const PRINCIPAL_UNIT_NAME: &str = "principal_sys_units";
@@ -845,44 +935,20 @@ impl Persistence {
     }
 
     fn legacy_unit_array_system(&self) -> Option<PrincipalUnitSystem> {
-        let mut arrays = self.objects.iter().filter_map(|object| {
-            let ObjectPayload::Array { elements, .. } = &object.payload else {
-                return None;
-            };
-            (object.name == "unit_arr" && object.payload.is_complete())
-                .then_some((object, elements))
-        });
-        let (array, elements) = arrays.next()?;
+        let tree = ObjectTree::new(
+            self.objects
+                .iter()
+                .filter(|object| object.name == "unit_arr"),
+        );
+        let mut arrays = self
+            .objects
+            .iter()
+            .filter(|object| object.name == "unit_arr" && object.payload.is_complete());
+        let array = arrays.next()?;
         if arrays.next().is_some() {
             return None;
         }
-        if elements.is_empty() {
-            return None;
-        }
-        let mut element_ids = BTreeSet::new();
-        for element_id in elements {
-            if element_ids.contains(element_id) {
-                return None;
-            }
-            element_ids.insert(element_id);
-        }
-        let mut first = None;
-        for element_id in elements {
-            let offset = element_id
-                .strip_prefix("creo:legacy_ascii:object#")
-                .and_then(|digits| digits.parse::<usize>().ok());
-            let mut matches = self.objects.iter().filter(|object| {
-                Some(object.offset) == offset
-                    && object.parent == Some(array.offset)
-                    && object.name == "unit_arr"
-            });
-            let element = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
-            first.get_or_insert(element);
-        }
-        let first = first?;
+        let first = *tree.elements(array)?.first()?;
         let unit_type = self.unique_integer_scalar(first.offset, "unit_type")?;
         if unit_type != LEGACY_LENGTH_UNIT_TYPE
             || self
@@ -1140,8 +1206,14 @@ pub(crate) fn serialized_object_node_id(offset: usize) -> SerializedOffsetId {
 }
 
 pub(crate) fn checked_object_node_id(offset: usize) -> String {
-    format!("creo:legacy_ascii:object#{offset}")
+    format!("{OBJECT_NODE_ID_PREFIX}{offset}")
 }
+
+fn object_node_offset(id: &str) -> Option<usize> {
+    id.strip_prefix(OBJECT_NODE_ID_PREFIX)?.parse().ok()
+}
+
+const OBJECT_NODE_ID_PREFIX: &str = "creo:legacy_ascii:object#";
 
 impl Scope {
     /// The unique declaration of `value`, a row of this scope.

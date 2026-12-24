@@ -212,15 +212,7 @@ pub(super) fn project(
         PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
         _ => None,
     };
-    let PmDcFeaturePropertyKind::Enumeration {
-        family: PmDcFeatureEnumFamily::PartOperation,
-        type_value: 5,
-        value,
-    } = property(0)?.kind
-    else {
-        return None;
-    };
-    let op = output_operation(value)?;
+    let op = super::operation::BodyBoolean::from_code(property(0)?.part_operation()?)?;
     let PmDcFeaturePropertyKind::Enumeration {
         family: PmDcFeatureEnumFamily::Auxiliary,
         type_value: 3,
@@ -332,17 +324,6 @@ fn shape(
                 turns: Some(turns?),
             }),
         },
-        _ => return None,
-    })
-}
-
-fn output_operation(value: u16) -> Option<super::operation::BodyBoolean> {
-    use super::operation::BodyBoolean;
-    Some(match value {
-        1 => BodyBoolean::NewBody,
-        2 => BodyBoolean::Cut,
-        3 => BodyBoolean::Join,
-        4 => BodyBoolean::Intersect,
         _ => return None,
     })
 }

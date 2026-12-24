@@ -36,9 +36,9 @@ const RELATION_LEN: usize = 161;
 const FIRST_FEATURE: u32 = 10;
 const SLOT_BASE: u32 = 1000;
 /// Identifiers spent on the slot objects of one flange.
-const SLOTS_PER_FLANGE: u32 = 20_000;
+const SLOTS_PER_FLANGE: u32 = 2_000;
 /// The distance from a flange object's identifier to its relation's.
-const RELATION_OFFSET: u32 = 10_000;
+const RELATION_OFFSET: u32 = 1_000;
 
 /// One flange of [`flange_document`], in metres and radians.
 #[derive(Clone)]
@@ -386,6 +386,7 @@ pub(crate) fn flange_document(specs: &[FlangeSpec], streams: &[(&str, Vec<u8>)])
     let mut all = vec![
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         ("PSMtypetable", type_table(&FLANGE_CLASSES, &[])),
     ];
     all.extend(streams.iter().cloned());

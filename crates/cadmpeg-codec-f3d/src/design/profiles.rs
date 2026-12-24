@@ -10,6 +10,8 @@ use cadmpeg_ir::design::regions::TrimmedUse;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::FaceId;
 
+use crate::design::sketches::{Sketch, SketchEntityUse};
+
 const EMPTY: &str = "a selection has no member";
 const REPEATED: &str = "a selection names a member twice";
 
@@ -141,6 +143,31 @@ pub(crate) struct SketchProfileLoops {
 }
 
 impl SketchProfileLoops {
+    fn new(outer: u32, holes: Vec<u32>) -> Result<Self, &'static str> {
+        let mut seen = HashSet::from([outer]);
+        if !holes.iter().all(|hole| seen.insert(*hole)) {
+            return Err(REPEATED);
+        }
+        Ok(Self { outer, holes })
+    }
+
+    /// The loops that stored `rings` name, each with the index of its loop and
+    /// whether it is a hole. `None` when a ring names no loop, when a loop
+    /// repeats, and unless exactly one ring is not a hole.
+    pub(crate) fn of_rings(rings: impl IntoIterator<Item = Option<(u32, bool)>>) -> Option<Self> {
+        let mut outer = None;
+        let mut holes = Vec::new();
+        for ring in rings {
+            let (index, hole) = ring?;
+            if hole {
+                holes.push(index);
+            } else if outer.replace(index).is_some() {
+                return None;
+            }
+        }
+        Self::new(outer?, holes).ok()
+    }
+
     pub(crate) fn outer(&self) -> u32 {
         self.outer
     }
@@ -148,17 +175,38 @@ impl SketchProfileLoops {
     pub(crate) fn holes(&self) -> &[u32] {
         &self.holes
     }
+
+    /// The outer loop, then each hole.
+    pub(crate) fn indices(&self) -> impl Iterator<Item = u32> + '_ {
+        std::iter::once(self.outer).chain(self.holes.iter().copied())
+    }
+}
+
+/// One closed ring of a region.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RegionRing<'a> {
+    Loop(&'a [SketchEntityUse]),
+    Trimmed(&'a [SketchProfileBoundaryUse]),
+}
+
+impl<'a> RegionRing<'a> {
+    /// The curve of each use of the ring.
+    pub(crate) fn curves(self) -> impl Iterator<Item = &'a SketchEntityId> {
+        let (whole, trimmed) = match self {
+            Self::Loop(uses) => (uses, Default::default()),
+            Self::Trimmed(uses) => (Default::default(), uses),
+        };
+        whole
+            .iter()
+            .map(|use_| &use_.entity)
+            .chain(trimmed.iter().map(|use_| &use_.entity))
+    }
 }
 
 impl SketchProfileRegion {
     pub(crate) fn loops(outer: u32, holes: Vec<u32>) -> Result<Self, &'static str> {
-        let mut seen = HashSet::from([outer]);
-        if !holes.iter().all(|hole| seen.insert(*hole)) {
-            return Err(REPEATED);
-        }
-        Ok(Self::Loops {
-            loops: SketchProfileLoops { outer, holes },
-        })
+        let loops = SketchProfileLoops::new(outer, holes)?;
+        Ok(Self::Loops { loops })
     }
 
     pub(crate) fn trimmed(
@@ -172,6 +220,40 @@ impl SketchProfileRegion {
                 .map(NonEmpty::try_from)
                 .collect::<Result<_, _>>()?,
         })
+    }
+
+    /// The outer ring, then each hole. `None` when `sketch` lacks a loop.
+    pub(crate) fn rings<'a>(&'a self, sketch: &'a Sketch) -> Option<Vec<RegionRing<'a>>> {
+        match self {
+            Self::Loops { loops } => loops
+                .indices()
+                .map(|index| {
+                    let profile = sketch.profiles.get(usize::try_from(index).ok()?)?;
+                    Some(RegionRing::Loop(profile))
+                })
+                .collect(),
+            Self::Trimmed {
+                outer_boundary,
+                hole_boundaries,
+            } => Some(
+                std::iter::once(outer_boundary)
+                    .chain(hole_boundaries)
+                    .map(|boundary| RegionRing::Trimmed(boundary))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// The uses of the trimmed rings. A region of whole loops has none.
+    pub(crate) fn trimmed_uses(&self) -> impl Iterator<Item = &SketchProfileBoundaryUse> {
+        let (outer, holes) = match self {
+            Self::Trimmed {
+                outer_boundary,
+                hole_boundaries,
+            } => (outer_boundary.as_slice(), hole_boundaries.as_slice()),
+            Self::Loops { .. } => Default::default(),
+        };
+        outer.iter().chain(holes.iter().flatten())
     }
 }
 
@@ -351,3 +433,6 @@ impl PathCurves {
         Ok(Self::Spatial { sketch, curves })
     }
 }
+
+#[cfg(test)]
+mod tests;
