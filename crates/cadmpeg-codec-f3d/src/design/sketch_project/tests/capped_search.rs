@@ -31,8 +31,7 @@ fn capped_spatial_profile_search_reports_a_loss() {
         paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
             .unwrap(),
     };
-    // Disjoint open segments: each search start scans every unused segment
-    // twice and every segment once, so the first start alone charges 23 units.
+    // The search charges one unit for each of the segments.
     let curves = (0..8_u32)
         .map(|index| {
             let x = f64::from(index) * 10.0;
@@ -79,7 +78,7 @@ fn capped_spatial_profile_search_reports_a_loss() {
             &[],
             SpatialProfileSearch {
                 linear_tolerance: EPS_POINT_PROJECTION,
-                work: 16,
+                work: 4,
             },
         )
     })
@@ -96,6 +95,6 @@ fn capped_spatial_profile_search_reports_a_loss() {
     );
     assert_eq!(
         loss.message,
-        "1 spatial sketch(es) have no closed profiles because their profile search exceeded the local work cap SPATIAL_PROFILE_SEARCH_WORK (16)."
+        "1 spatial sketch(es) have no closed profiles because their profile search exceeded the local work cap SPATIAL_PROFILE_SEARCH_WORK (4)."
     );
 }

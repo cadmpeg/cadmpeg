@@ -58,6 +58,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal};
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
 
@@ -1337,27 +1339,12 @@ fn revolve(
 
 /// A placement whose z axis is `axis` and whose origin is `origin`.
 fn placement(origin: V3, axis: V3) -> Option<FrameValue> {
-    let length = dot(axis, axis).sqrt();
-    if !length.is_finite() || length <= 0.0 {
-        return None;
-    }
-    let z = [axis[0] / length, axis[1] / length, axis[2] / length];
-    let helper = if z[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let x = {
-        let along = dot(helper, z);
-        let raw = [
-            helper[0] - z[0] * along,
-            helper[1] - z[1] * along,
-            helper[2] - z[2] * along,
-        ];
-        let norm = dot(raw, raw).sqrt();
-        [raw[0] / norm, raw[1] / norm, raw[2] / norm]
-    };
-    make::frame_of(origin, x, z)
+    let z = make::unit3(axis)?;
+    FrameValue::from_axes(
+        make::point3(origin)?,
+        z,
+        ReferenceRule::SOLIDCRAFT_AXIS.direction(z),
+    )
 }
 
 fn primitive(
@@ -1404,7 +1391,11 @@ fn primitive(
                 PrimitiveShape::Box {
                     size: size.map(Some),
                 },
-                make::frame_of(corner, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])?,
+                FrameValue::from_axes(
+                    make::point3(corner)?,
+                    UnitVector3::Z_AXIS,
+                    UnitVector3::X_AXIS,
+                )?,
             )
         }
         "cylinder" => (

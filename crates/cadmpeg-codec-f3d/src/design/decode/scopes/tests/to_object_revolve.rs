@@ -13,6 +13,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
 const SCOPE: u32 = 70;
+const PROFILE_GROUP: u32 = 81;
 const AXIS_GROUP: u32 = 83;
 const FIRST_TARGET: u32 = 85;
 const SECOND_TARGET: u32 = 87;
@@ -128,7 +129,7 @@ impl Fixture {
         if self.form.boolean() {
             table.extend([79, 80]);
         }
-        table.extend([81, 82, AXIS_GROUP, 84, FIRST_TARGET, 86]);
+        table.extend([PROFILE_GROUP, 82, AXIS_GROUP, 84, FIRST_TARGET, 86]);
         if self.form.two_sided() {
             table.extend([SECOND_TARGET, 88]);
         }
@@ -176,14 +177,17 @@ impl Fixture {
         }
         push_marked_reference(&mut bytes, self.final_reference);
         push_marked_reference(&mut bytes, side_one);
-        let after_targets = bytes.len();
         if self.result_nodes > 0 {
-            // The profile-group count, its reference, and a zero u32.
-            bytes.resize(after_targets + 19, 0);
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            push_marked_reference(&mut bytes, PROFILE_GROUP);
+            bytes.extend_from_slice(&[0; 4]);
             bytes.extend_from_slice(&self.result_nodes.to_le_bytes());
             for node in 0..self.result_nodes {
                 push_marked_reference(&mut bytes, 200 + node);
             }
+            bytes.extend_from_slice(&[0; 8]);
+            lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+            bytes.extend_from_slice(&[0; 3]);
         }
         let table = self.table();
         let padding =
@@ -304,9 +308,9 @@ fn a_new_body_scope_can_name_several_result_bodies() {
     for base in [Fixture::one_sided(), Fixture::two_sided()] {
         let expected = base.decode().expect("one result body");
         let mut two = base.clone();
-        two.result_nodes = 2;
-        assert_eq!(two.decode(), None);
         two.extra_padding = 11;
+        assert_eq!(two.decode(), None);
+        two.result_nodes = 2;
         assert_eq!(two.decode(), Some(expected));
     }
 }

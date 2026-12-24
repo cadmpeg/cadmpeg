@@ -16,7 +16,7 @@ use super::endpoints::{
 };
 use super::relation_loci::same_dimension_length;
 use super::relation_records::unique_relation_declaration_candidates;
-use super::scalars::{operand_kind, FeatureObjectNames, FeatureObjectStarts};
+use super::scalars::{operand_kind, FeatureObjects};
 use super::selections::{marker_local_links, operand_accepts_marker};
 use super::sketch_lists::{
     curve_form, kind_offset, point_coordinates, shorter_head_marker, CurveForm, FramedCurve,
@@ -68,11 +68,7 @@ pub(crate) fn spatial_sketches(
     let records = crate::records::HistoryFeatures::new(histories);
     let lane_objects = lanes
         .iter()
-        .map(|lane| {
-            let names = FeatureObjectNames::new(&lane.names);
-            let starts = FeatureObjectStarts::new(histories, &names);
-            (names, starts)
-        })
+        .map(|lane| FeatureObjects::new(histories, lane))
         .collect::<Vec<_>>();
     let has_declared_spatial = nodes
         .iter()
@@ -326,18 +322,11 @@ pub(crate) fn spatial_sketches(
             continue;
         }
         let mut candidates = Vec::new();
-        for (lane, (names, starts)) in lanes.iter().zip(&lane_objects) {
-            let Some(name) = names.of(record) else {
+        for (lane, objects) in lanes.iter().zip(&lane_objects) {
+            let Some(span) = objects.span(record) else {
                 continue;
             };
-            let Some(start) = usize::try_from(name.offset).ok() else {
-                continue;
-            };
-            let end = starts.end(name.offset, lane.native_payload.len());
-            let Some(object) = lane.native_payload.get(start..end) else {
-                continue;
-            };
-            let vertices = spatial_vertex_coordinates(object);
+            let vertices = spatial_vertex_coordinates(&lane.native_payload[span]);
             if vertices.len() >= 2 && vertices.len().is_multiple_of(2) {
                 candidates.push((lane, vertices));
             }
@@ -454,14 +443,11 @@ struct SpatialLineVertices(usize, Vec<usize>, Vec<FinitePoint3>);
 fn spatial_line_vertices(
     record: &crate::records::Feature,
     lane: &FeatureInputLane,
-    (names, starts): &(FeatureObjectNames<'_>, FeatureObjectStarts),
+    objects: &FeatureObjects<'_, '_>,
 ) -> Option<SpatialLineVertices> {
-    let name = names.of(record)?;
-    let Ok(start) = usize::try_from(name.offset) else {
-        return None;
-    };
-    let end = starts.end(name.offset, lane.native_payload.len());
-    let object = lane.native_payload.get(start..end)?;
+    let span = objects.span(record)?;
+    let start = span.start;
+    let object = &lane.native_payload[span];
     let offsets = spatial_vertex_offsets(object);
     let vertices = spatial_vertex_coordinates(object);
     (offsets.len().is_multiple_of(2)

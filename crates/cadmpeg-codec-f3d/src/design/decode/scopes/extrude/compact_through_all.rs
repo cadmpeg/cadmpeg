@@ -3,7 +3,6 @@
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::through_all::{fixed_prologue, states_fixed_prologue, FixedFrame};
-use crate::design::decode::scopes::prologue_fields::FieldOffsets;
 use crate::layout::class_323_two_sided_through_all_extrude_frame as frame;
 use crate::layout::class_323_two_sided_through_all_extrude_prefix as layout;
 use crate::records::feature::extrude::DesignExtrudePrologue;
@@ -98,14 +97,7 @@ pub(super) fn valid_prologue(scope: &DesignParameterScope, value: DesignExtrudeP
 fn prologue(start: usize) -> Option<DesignExtrudePrologue> {
     fixed_prologue(
         start,
-        FieldOffsets {
-            operation: layout::OPERATION,
-            direction: layout::DIRECTION,
-            face_extend: layout::FACE_EXTEND,
-            direction_reversed: layout::DIRECTION_REVERSED,
-            geometry_kind: layout::GEOMETRY_KIND,
-            start_support: layout::START_SUPPORT,
-        },
+        layout::OPERATION,
         [layout::DIRECTION_VALUE, layout::FACE_EXTEND_VALUE],
         [layout::FIRST_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT],
         [
