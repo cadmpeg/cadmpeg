@@ -94,6 +94,67 @@ fn a_chart_with_unequal_scales_holds_its_points() {
     assert!(holds(&sheet, Point3::new(0.3, 0.4, 0.0)));
 }
 
+/// A sheet over the poles `(u, v)`, with every second row of `u` raised by one.
+fn ridged(degree: u8, u_poles: u16, v_poles: u16) -> NurbsSurface {
+    let axis = |poles: u16| {
+        let spans = poles - u16::from(degree);
+        let clamp = usize::from(degree);
+        let knots = std::iter::repeat_n(0, clamp)
+            .chain(0..=spans)
+            .chain(std::iter::repeat_n(spans, clamp));
+        NurbsSurfaceAxis::new(
+            u32::from(degree),
+            knots.map(f64::from).collect::<Vec<_>>(),
+            false,
+        )
+    };
+    let row = |u: u16| {
+        (0..v_poles)
+            .map(|v| Point3::new(f64::from(u), f64::from(v), f64::from(u % 2)))
+            .collect()
+    };
+    NurbsSurface::from_lanes(
+        axis(u_poles),
+        axis(v_poles),
+        NurbsSurfaceLanes::new((0..u_poles).map(row).collect(), None),
+        false,
+    )
+    .expect("ridged sheet")
+}
+
+#[test]
+fn a_ridged_sheet_holds_only_its_own_points() {
+    let sheet = ridged(2, 10, 5);
+    for u in 0..=16_u8 {
+        for v in 0..=6_u8 {
+            let on = point_at(&sheet, f64::from(u) / 2.0, f64::from(v) / 2.0);
+            assert!(holds(&sheet, on), "{u} {v}");
+            assert!(
+                !holds(&sheet, Point3::new(on.x, on.y, on.z + 0.05)),
+                "{u} {v}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_large_ridged_sheet_does_not_hold_a_point_above_it() {
+    let sheet = ridged(1, 257, 257);
+    assert!(holds(&sheet, Point3::new(0.5, 0.5, 0.5)));
+    assert!(!holds(&sheet, Point3::new(0.5, 0.5, 0.9)));
+}
+
+#[test]
+fn a_sheet_without_finite_derivatives_holds_its_corner() {
+    let sheet = extruded(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        &[[f64::MAX, 0.0], [-f64::MAX, 0.0]],
+        None,
+    );
+    assert!(holds(&sheet, Point3::new(f64::MAX, 0.0, 0.0)));
+}
+
 /// Two long flanks turn back beside a wall whose knot span is narrow. The
 /// poles nearest to the middle of the wall belong to the flanks, and no local
 /// search from a flank reaches the wall.
