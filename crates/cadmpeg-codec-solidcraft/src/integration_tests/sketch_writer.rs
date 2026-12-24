@@ -391,6 +391,103 @@ fn generated_two_sided_extrude_keeps_both_distances_and_offset() {
     assert_eq!(generated["features"][1]["extent"]["start_offset"], "3 mm");
 }
 
+/// A plate of one blind extrusion of a triangle.
+fn plate() -> CadIr {
+    let source = json!({
+        "format": "solidcraft/87", "name": "Plate", "units": "mm", "params": [],
+        "features": [
+            {"id": 1, "name": "Sketch", "type": "sketch",
+             "plane": {"type": "origin", "name": "XY"},
+             "sketch": {"points": [{"id":"p1", "pos":[0.0, 0.0]}, {"id":"p2", "pos":[4.0, 0.0]}, {"id":"p3", "pos":[0.0, 3.0]}],
+                        "curves": [{"id":"l1", "type":"line", "a":0, "b":1}, {"id":"l2", "type":"line", "a":1, "b":2}, {"id":"l3", "type":"line", "a":2, "b":0}], "constraints": []}},
+            {"id": 2, "name": "Extrude", "type": "extrude", "sketch": 1, "profiles": {"type":"all"}, "extent": {"distance":"5 mm", "direction":"positive"}, "operation":"new_body"}
+        ]
+    });
+    let mut ir = crate::test_support::design_ir(&source);
+    ir.source = None;
+    ir
+}
+
+fn plate_extrude(ir: &mut CadIr) -> &mut cadmpeg_ir::design::ops::swept::Extrude {
+    let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
+        &mut ir.design.features[1].definition.operation
+    else {
+        panic!("expected extrude")
+    };
+    extrude
+}
+
+/// The side of the amount and its sign give one direction and a positive
+/// distance.
+#[test]
+fn a_blind_extrude_is_a_positive_distance_on_its_side() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::scalar::Length;
+
+    let span = |amount: f64, against: bool| {
+        let amount = Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(amount).unwrap(),
+        )));
+        let (start, end) = if against {
+            (amount, Box::new(Limit::AtOrigin))
+        } else {
+            (Box::new(Limit::AtOrigin), amount)
+        };
+        Some(Span::Between { start, end })
+    };
+    for (amount, against, direction) in [
+        (5.0, false, "positive"),
+        (5.0, true, "negative"),
+        (-5.0, false, "negative"),
+        (-5.0, true, "positive"),
+    ] {
+        let mut ir = plate();
+        let extrude = plate_extrude(&mut ir);
+        extrude.span = span(amount, against);
+        extrude.outside = Some(Dimension::Literal(false));
+        let extent = &generate(&ir)["features"][1]["extent"];
+        assert_eq!(extent["distance"], "5 mm", "{amount} {against}");
+        assert_eq!(extent["direction"], direction, "{amount} {against}");
+    }
+}
+
+#[test]
+fn an_extrude_reports_the_source_options_and_the_result_form_it_does_not_store() {
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let mut ir = plate();
+    let id = ir.design.features[1].id.clone();
+    let extrude = plate_extrude(&mut ir);
+    extrude.output.body = None;
+    extrude.native_options.insert(
+        cadmpeg_ir::codec_name!("sldprt:draft_angle"),
+        NativeOption::Angle(Dimension::Literal(
+            cadmpeg_ir::scalar::Angle::new(0.1).unwrap(),
+        )),
+    );
+    let report = crate::test_support::encoder()
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap()
+        .report()
+        .clone();
+    for (code, named) in [
+        ("value.unwritable", format!("{id} sldprt:draft_angle")),
+        ("feature.lowered", id.to_string()),
+    ] {
+        assert!(
+            report
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code() == code && loss.message.contains(&named)),
+            "{code}: {:#?}",
+            report.losses
+        );
+    }
+}
+
 pub(super) fn scenario_a_ir() -> cadmpeg_ir::document::CadIr {
     let source = json!({
         "format":"solidcraft/87", "name":"Rectangle", "units":"mm",

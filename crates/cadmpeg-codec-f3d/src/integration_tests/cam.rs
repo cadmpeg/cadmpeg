@@ -13,7 +13,7 @@ fn with_cam(bytes: Vec<u8>, name: &str, xml: &[u8]) -> Vec<u8> {
     archive
         .start_file(
             name,
-            crate::zip_write::file_options(zip::CompressionMethod::Stored),
+            cadmpeg_container::member_options(zip::CompressionMethod::Stored),
         )
         .unwrap();
     archive.write_all(xml).unwrap();
@@ -612,7 +612,7 @@ fn with_documents(archive: &[u8], paths: &[&str]) -> Vec<u8> {
         output
             .start_file(
                 *path,
-                crate::zip_write::file_options(zip::CompressionMethod::Stored),
+                cadmpeg_container::member_options(zip::CompressionMethod::Stored),
             )
             .unwrap();
         output.write_all(b"<tool-table/>").unwrap();

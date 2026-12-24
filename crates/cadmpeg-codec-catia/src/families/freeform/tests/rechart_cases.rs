@@ -222,7 +222,7 @@ fn freeform_fallback_retains_exact_consolidated_tori() {
 
 /// A cone record that is read builds its carrier. The frame witness has a
 /// componentwise cross-product deviation of `1e-9` and `|t1·axis| ≈ 1.41e-9`;
-/// the overflow witness has a finite apex whose carrier origin, the axis
+/// the overflow witness has a finite origin whose carrier origin, the axis
 /// point at the slant start, is not finite. The record read refuses both, so
 /// the freeform carriers are built without them.
 #[test]

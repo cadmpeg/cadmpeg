@@ -11,9 +11,8 @@ use super::{parse, valid_alignment, version, TYPE_GUID};
 use crate::bytes::{take_reference, typed_local_reference_target};
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
-use crate::design::decode::scopes::assembly_operand_paths::{
-    exact_assembly_operand_paths, StreamTypes,
-};
+use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::scopes::assembly_operand_paths::exact_assembly_operand_paths;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;

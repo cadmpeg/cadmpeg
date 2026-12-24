@@ -32,6 +32,7 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use super::geometry::GeometryData;
+use super::placement2::{placement2, Placement2};
 use super::reference::references;
 use super::{decode_text, named_parameter, representation, RecordExt, StageOutcome, ValueExt};
 
@@ -83,20 +84,6 @@ pub(super) fn is_supported_invisibility_target(record: &RawRecord) -> bool {
 fn is_readable(record: &RawRecord, entity: &str) -> bool {
     area(record, entity).is_some()
         && (entity != "DRAWING_SHEET_REVISION" || sheet_revision_value(record).is_some())
-}
-
-/// A placement on a plane: its origin in millimetres and its x axis.
-#[derive(Clone, Copy)]
-struct Placement2 {
-    origin: [f64; 2],
-    x_axis: [f64; 2],
-}
-
-impl Placement2 {
-    /// Whether these are the axes of the frame itself.
-    fn is_frame(self) -> bool {
-        self.origin == [0.0, 0.0] && self.x_axis == [1.0, 0.0]
-    }
 }
 
 /// What later passes need of the drawings.
@@ -1134,17 +1121,6 @@ impl PlanarBox {
 fn is_first_axis([along, off]: [f64; 2]) -> bool {
     const TOLERANCE: f64 = 1.0e-9;
     along > 0.0 && off.abs() <= TOLERANCE
-}
-
-/// An `AXIS2_PLACEMENT_2D` with its origin scaled by `unit`.
-fn placement2(exchange: &Exchange, id: u64, unit: f64) -> Option<Placement2> {
-    let partial = exchange.records().get(id)?.partial("AXIS2_PLACEMENT_2D")?;
-    let origin = curves::point(exchange, partial.parameters.get(1)?.reference()?, unit)?;
-    let x_axis = match partial.parameters.get(2) {
-        Some(Value::Omitted) | None => [1.0, 0.0],
-        Some(value) => curves::direction(exchange, value.reference()?)?,
-    };
-    Some(Placement2 { origin, x_axis })
 }
 
 #[cfg(test)]

@@ -123,6 +123,23 @@ struct HistoryOwner {
     clustered: bool,
 }
 
+/// The definition that the model states for `definition`, an owner that the pair
+/// owner `owner` gives. The document stands for a root component that the model
+/// does not hold.
+fn modelled<'a>(
+    owner: &HistoryPairOwner,
+    definition: &'a ProductDefinitionId,
+    definitions: &[ProductDefinition],
+    document: &'a ProductDefinitionId,
+) -> &'a ProductDefinitionId {
+    let held = definitions.iter().any(|held| held.id == *definition);
+    if !held && owner.root_component.as_ref() == Some(definition) {
+        document
+    } else {
+        definition
+    }
+}
+
 /// The owner of the history whose state each scope of `inactive_outputs`
 /// changes, by scope id. The Design body map gives the bodies of the BREP blob
 /// that holds the history, and one of them at least is history-only. The
@@ -150,6 +167,7 @@ fn changed_histories(
                 .or_insert(Some(&definition.id));
         }
     }
+    let document = crate::ids::archive_product_definition_id();
     let mut blobs = HashMap::<(&str, &str), BlobOwner<'_>>::new();
     for binding in &native.design_body_bindings {
         let (Some(stream), Some(blob)) = (
@@ -164,7 +182,10 @@ fn changed_histories(
             .filter(|_| binding.history_only);
         let container = stated.and_then(|owner| owner.container_owner.as_ref());
         let definition = if binding.history_only {
-            container.or_else(|| stated?.definition.as_ref())
+            stated.and_then(|owner| {
+                let definition = container.or(owner.definition.as_ref())?;
+                Some(modelled(owner, definition, definitions, &document))
+            })
         } else {
             binding
                 .body

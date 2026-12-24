@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Translation of neutral expressions to `SolidCraft` expressions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
@@ -16,7 +16,6 @@ pub(super) type Names = BTreeMap<ParameterId, String>;
 
 pub(super) struct Rendered {
     pub text: String,
-    pub reads: BTreeSet<ParameterId>,
     pub flattened_measure: bool,
 }
 
@@ -39,7 +38,6 @@ pub(super) fn literal(value: &Value, declared: Option<UnitSymbol>) -> Option<Str
 
 struct Renderer<'a> {
     names: &'a Names,
-    reads: BTreeSet<ParameterId>,
     allow_measure: bool,
     flattened_measure: bool,
 }
@@ -52,7 +50,6 @@ pub(super) fn translate(
 ) -> Result<Rendered, String> {
     let mut renderer = Renderer {
         names,
-        reads: BTreeSet::new(),
         allow_measure,
         flattened_measure: false,
     };
@@ -87,20 +84,18 @@ pub(super) fn translate(
     };
     Ok(Rendered {
         text,
-        reads: renderer.reads,
         flattened_measure: renderer.flattened_measure,
     })
 }
 
 impl<'a> Renderer<'a> {
-    fn reference(&mut self, reference: &ParameterRef) -> Result<&'a str, String> {
+    fn reference(&self, reference: &ParameterRef) -> Result<&'a str, String> {
         if reference.through.is_some() {
             return Err("occurrence path".into());
         }
         let RefTarget::Parameter(id) = &reference.target else {
             return Err("external reference".into());
         };
-        self.reads.insert(id.clone());
         self.names
             .get(id)
             .map(String::as_str)

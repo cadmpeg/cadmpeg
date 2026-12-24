@@ -231,7 +231,7 @@ pub(super) fn exact_as_built_operand_frames(
     bytes: &[u8],
     paths: &[DesignAssemblyOperandPath; 2],
     scope: &DesignParameterScope,
-    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<[DesignAssemblyOperandFrame; 2]> {
     let frames = paths
         .each_ref()
@@ -248,7 +248,7 @@ pub(super) fn exact_as_built_operand_frame(
     bytes: &[u8],
     path: &DesignAssemblyOperandPath,
     scope: &DesignParameterScope,
-    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignAssemblyOperandFrame> {
     let locator_at = usize::try_from(path.link().locator_byte_offset).ok()?;
     let length = usize::try_from(

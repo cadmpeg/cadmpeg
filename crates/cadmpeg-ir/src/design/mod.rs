@@ -16,6 +16,7 @@ pub mod anchored;
 pub mod configuration;
 pub mod construction;
 pub mod container;
+pub mod curve_points;
 pub mod dimension;
 pub mod edit;
 pub mod evaluation;
@@ -27,6 +28,7 @@ pub mod names;
 pub(crate) mod normalize;
 pub mod ops;
 pub mod options;
+pub mod outputs;
 pub mod parameter;
 pub mod program;
 #[doc(hidden)]
@@ -36,7 +38,11 @@ pub mod refs;
 pub mod regions;
 pub mod scope;
 pub mod selection;
+pub mod sketch_measure;
 pub mod spreadsheet;
+pub(crate) mod state_chain;
+pub mod stated_relation;
+pub mod timeline;
 pub mod units;
 pub mod walk;
 

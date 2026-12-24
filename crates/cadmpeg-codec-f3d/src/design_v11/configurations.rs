@@ -38,7 +38,7 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
@@ -740,23 +740,19 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
         && input.placements.follow(&record.overrides)
 }
 
-/// `record` and the configurations it inherits from, nearest first: its
-/// parent, that one's parent, and so on, while each is a configuration of
-/// `record`'s scope that the chain does not hold yet.
-fn chain<'a>(
+/// `record` and the configurations of its scope that it inherits from, nearest
+/// first. A parent of another scope ends the chain.
+pub(crate) fn chain<'a>(
     record: &'a DesignConfiguration,
     records: &BTreeMap<&ConfigurationId, &'a DesignConfiguration>,
 ) -> Vec<&'a DesignConfiguration> {
-    let mut chain = vec![record];
-    let mut next = record.parent.as_ref();
-    while let Some(parent) = next.and_then(|id| records.get(id).copied()) {
-        if parent.scope != record.scope || chain.iter().any(|held| held.id == parent.id) {
-            break;
-        }
-        chain.push(parent);
-        next = parent.parent.as_ref();
-    }
-    chain
+    let mut levels = record.chain(|id| records.get(id).copied()).levels;
+    let own = levels
+        .iter()
+        .take_while(|level| level.scope == record.scope)
+        .count();
+    levels.truncate(own);
+    levels
 }
 
 /// The overrides that the first configuration of `chain` resolves: each
@@ -1123,10 +1119,7 @@ impl<'a> Values<'a> {
             .and_then(|stated| stated.expression.as_ref())
         {
             Some(expression) => Some(expression),
-            None => match &parameter.definition {
-                ParameterDefinition::Expression(expression) => Some(expression),
-                _ => None,
-            },
+            None => parameter.definition.expression(),
         };
         let value = match expression {
             Some(Expression::Neutral(Neutral(node))) => {

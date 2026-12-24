@@ -71,14 +71,16 @@ pub(super) fn validate_edge_operands<'a>(
             &operand.recipe_prefix_bytes,
             operand.recipe_prefix_offset(),
         );
+        let recipe_tags =
+            ctx.recipe_tags
+                .answering(&operand.id, &expected_references, design_reference);
         if !historical_candidates_retained {
             for reference in &mut expected_references {
-                ctx.recipe_tags.bind(reference, &operand.id);
+                recipe_tags.bind_answer(reference, &operand.id);
             }
         }
         let expected_faces = design_reference.map_or_else(Vec::new, |design_reference| {
-            ctx.recipe_tags
-                .recipe_faces(design_reference, &expected_references, &operand.id)
+            recipe_tags.recipe_faces(design_reference, &expected_references, &operand.id)
         });
         let expected_surface_patch_recipe_structure = scope.and_then(|scope| {
             design::decode::operands::edge_operands::two_clause_recipe_structure(
@@ -114,7 +116,8 @@ pub(super) fn validate_edge_operands<'a>(
             header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
         }) && (operand
             .next_record_index
-            .checked_sub(operand.record_index())
+            .checked_sub(operand.recipe_record_index())
+            .and_then(|delta| delta.checked_add(3))
             .is_some_and(|delta| {
                 scope.map_or(delta == 4, |scope| {
                     design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted(

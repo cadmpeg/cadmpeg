@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::ops::shared::Span;
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
@@ -123,9 +123,9 @@ pub(super) fn plan<'a>(
         region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&extrude.profile, extrude.loops)?;
-    let reversed = direction(extrude, planned)?;
+    let (amount, against) = amount(extrude)?;
+    let reversed = direction(extrude, planned)? ^ against;
     let sign = if reversed { -1.0 } else { 1.0 };
-    let amount = amount(extrude)?;
     let distance = match amount {
         Amount::Literal(distance) => distance,
         Amount::Parameter(parameter) => parameters
@@ -218,12 +218,6 @@ pub(super) fn plan<'a>(
 /// whether it runs against the normal.
 fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'static str> {
     let reversed = match &extrude.direction {
-        None => Some(false),
-        Some(ExtrudeDirection::ProfileNormal { reversed }) => match reversed {
-            None => Some(false),
-            Some(Dimension::Literal(reversed)) => Some(*reversed),
-            Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
-        },
         Some(ExtrudeDirection::Along {
             lengths_along_normal: Some(Dimension::Parameter(_) | Dimension::Negated(_)),
             ..
@@ -236,33 +230,25 @@ fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'st
             .map(|(value, plane)| dot(vector(value.as_raw()), plane.axes()[2]))
             .filter(|cosine| (cosine.abs() - 1.0).abs() <= NORMAL_TOLERANCE)
             .map(|cosine| cosine < 0.0),
+        _ => match extrude.normal_reversal() {
+            Some(Dimension::Literal(reversed)) => Some(reversed),
+            _ => None,
+        },
     };
-    let established = matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane))
-        && extrude.draft.is_none()
-        && extrude.native_options.is_empty()
-        && extrude.fit.is_none()
-        && matches!(extrude.outside, None | Some(Dimension::Literal(false)))
-        && extrude.sheet_cut.is_none();
-    match reversed {
-        Some(reversed) if established => Ok(reversed),
-        _ => Err("its direction, start or draft is not established"),
-    }
+    reversed
+        .filter(|_| extrude.options().next().is_none() && extrude.native_options.is_empty())
+        .ok_or("its direction, start or draft is not established")
 }
 
-/// Row 8: one side, from the profile plane, a blind distance.
-fn amount(extrude: &Extrude) -> Result<Amount<'_>, &'static str> {
-    const NOT_BLIND: &str = "its extent is not one-sided blind";
-    let Some(Span::Between { start, end }) = &extrude.span else {
-        return Err(NOT_BLIND);
-    };
-    match (start.as_ref(), end.as_ref()) {
-        (Limit::AtOrigin, Limit::Amount(Dimension::Literal(length))) => {
-            Ok(Amount::Literal(length.get()))
+/// Row 8: one side, from the profile plane, a blind distance. Returns whether
+/// the side is the one against the direction.
+fn amount(extrude: &Extrude) -> Result<(Amount<'_>, bool), &'static str> {
+    match extrude.span.as_ref().and_then(Span::one_sided) {
+        Some((Dimension::Literal(length), against)) => Ok((Amount::Literal(length.get()), against)),
+        Some((Dimension::Parameter(parameter), against)) => {
+            Ok((Amount::Parameter(parameter), against))
         }
-        (Limit::AtOrigin, Limit::Amount(Dimension::Parameter(parameter))) => {
-            Ok(Amount::Parameter(parameter))
-        }
-        _ => Err(NOT_BLIND),
+        Some((Dimension::Negated(_), _)) | None => Err("its extent is not one-sided blind"),
     }
 }
 

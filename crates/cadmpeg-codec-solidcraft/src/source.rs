@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::dialect::{DialectClassification, Encoding};
+use crate::dialect::Encoding;
 use crate::document::{Document, Header};
 use crate::loss::SolidcraftLossCode;
 use crate::package::{Marker, MemberRole, Package, DOCUMENT_MEMBER};
@@ -97,7 +98,7 @@ impl<'a> Source<'a> {
     }
 
     /// Classifies the file.
-    pub(crate) fn classify(&self) -> DialectClassification {
+    pub(crate) fn classify(&self) -> (DialectMatch, Option<LossNote>) {
         crate::dialect::classify(self.encoding(), self.header())
     }
 

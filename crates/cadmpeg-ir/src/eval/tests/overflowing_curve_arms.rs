@@ -744,7 +744,7 @@ fn assert_second_order_alone_overflows(
         expected
     );
     assert_eq!(
-        crate::eval::model_surface_second_partials_by_id(
+        crate::eval::test_support::model_surface_second_partials_by_id(
             crate::eval::admission::EvaluationAdmission::Standard,
             &index,
             &surface,
@@ -988,7 +988,7 @@ fn an_extrusion_over_a_helix_whose_acceleration_overflows_keeps_its_first_partia
     assert!((partials.du.z * std::f64::consts::TAU - 1.0).abs() <= 8.0 * f64::EPSILON);
     assert_eq!(partials.dv, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(
-        crate::eval::model_surface_second_partials_by_id(
+        crate::eval::test_support::model_surface_second_partials_by_id(
             crate::eval::admission::EvaluationAdmission::Standard,
             &index,
             &surface,

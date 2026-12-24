@@ -522,7 +522,7 @@ fn designed_with(document: &impl serde::Serialize) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(DESIGN.to_vec())).unwrap();
     zip.start_file(
         ENTRY,
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     )
     .unwrap();
     zip.write_all(&serde_json::to_vec(&document).unwrap())

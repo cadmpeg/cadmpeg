@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The point and the tangent that describe an edge.
+
+use cadmpeg_core::decode::ResourceLimit;
+
+use super::admission::EvaluationAdmission;
+use super::decode::curve_point_solved;
+use super::edge_range::bounded_domain;
+use super::{curve_tangent_solved, finite_or_refusal};
+use crate::geometry::{Curve, SolvedCurveGeometry};
+use crate::topology::Edge;
+use crate::units::{FinitePoint3, UnitVector3};
+
+/// The parameters at the two ends of `edge` on `curve`: those that the edge
+/// states, else the domain over which an edge without a range runs, else the
+/// ends of the closed curve for an edge that closes.
+#[must_use]
+pub fn edge_interval(edge: &Edge, curve: &Curve) -> Option<[f64; 2]> {
+    let closes = edge.ends.as_ref().is_none_or(|ends| ends.start == ends.end);
+    edge.param_range()
+        .map(crate::units::FiniteVector::get)
+        .or_else(|| bounded_domain(curve))
+        .or_else(|| {
+            let range = curve.geometry.solved()?.closed_traversal_range()?;
+            closes.then(|| range.endpoints())
+        })
+}
+
+/// The point of `carrier` in the middle of `interval`, and the unit tangent of
+/// the carrier there, which runs toward increasing parameter.
+pub fn middle(
+    carrier: &SolvedCurveGeometry,
+    [start, end]: [f64; 2],
+) -> Result<Option<(FinitePoint3, Option<UnitVector3>)>, ResourceLimit> {
+    let parameter = start.midpoint(end);
+    let Some(point) = finite_or_refusal(curve_point_solved(
+        EvaluationAdmission::Standard,
+        carrier,
+        parameter,
+    ))?
+    else {
+        return Ok(None);
+    };
+    let tangent = finite_or_refusal(curve_tangent_solved(
+        EvaluationAdmission::Standard,
+        carrier,
+        parameter,
+    ))?
+    .and_then(UnitVector3::normalized_nonzero);
+    Ok(Some((point, tangent)))
+}
