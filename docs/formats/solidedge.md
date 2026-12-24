@@ -1792,11 +1792,11 @@ otherwise.
 
 A second file moniker of the same layout follows in the stream. Its up-level
 count is at least `1` and its path is relative to the folder of the assembly
-document. It carries the Unicode extension by the same rule. For a UNC path,
-the `u16` word after the ANSI path holds a byte offset smaller than the ANSI
-path byte count instead of `0xFFFF`. The ANSI path can carry non-ASCII
-code-page bytes; when a valid UTF-16LE Unicode extension follows `0xDEAD`, a
-reader uses the Unicode path.
+document. It carries the Unicode extension by the same rule. For a UNC path, the `u16` word after the ANSI path holds a byte offset smaller
+than the ANSI path byte count instead of `0xFFFF`. The ANSI path can carry
+non-ASCII code-page bytes; when a valid UTF-16LE Unicode extension follows
+`0xDEAD`, a reader uses the Unicode path. When the Unicode extension size word
+is nonzero, the extension must parse as a valid UTF-16LE path.
 
 An assembly document also stores a root stream `Attachments`. Its header
 starts with the 16-byte identifier `b09dd8deb645ce11b3070800363a1e02`, a `u32`

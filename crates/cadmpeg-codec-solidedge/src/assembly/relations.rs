@@ -12,12 +12,15 @@
 //!
 //! Every relation becomes a record of the native arena `assembly_relations`
 //! with its operand occurrences, the identifier of the pick object of each
-//! operand, its local plane point and normal, its offset or angle, its flag bits and its dimension object. The
-//! placement relations have no typed joint: a typed joint states a frame for
-//! each connector, and the full connector frame is not decoded. A document that
-//! holds such a relation adds `assembly.relation-not-typed` once. A relation
-//! that does not read, a relation list entry that does not read and a constant
-//! word with another value add `assembly.relation-unread`.
+//! operand, its local plane point and normal, its offset or angle, its flag
+//! bits and its dimension object. Active zero-offset planar and 56-byte or
+//! 64-byte axial relations whose placed picks pass geometric verification emit
+//! typed `Coincident` or `Concentric` joints alongside their native records.
+//! Relations that remain native-only add `assembly.relation-not-typed` once
+//! with the reason counts (suppressed, failed geometric verification, non-zero
+//! offset, reference-plane pick, unread controls, unknown state, or relation
+//! kind). A relation that does not read, a relation list entry that does not
+//! read and a constant word with another value add `assembly.relation-unread`.
 //!
 //! Stored lengths are metres and the native record states millimetres.
 
@@ -250,6 +253,18 @@ enum TypedRelation {
     },
 }
 
+/// Reason a non-ground relation stays native-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum UntypedReason {
+    Suppressed,
+    UnreadControls,
+    RefPlane,
+    NonZeroOffset,
+    UnknownState,
+    VerificationFailed(&'static str),
+    OtherKind(&'static str),
+}
+
 fn pick_selection(
     occurrence: OccurrenceId,
     origin: FinitePoint3,
@@ -378,38 +393,42 @@ fn verify_planar(
     operands: &[OperandRecord],
     opposed: bool,
     offset_mm: f64,
-) -> Option<TypedRelation> {
-    if offset_mm.abs() > EPS_ZERO_OFFSET_MM || operands.len() != 2 {
-        return None;
+) -> Result<TypedRelation, &'static str> {
+    if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
+        return Err("non-zero offset");
     }
     let [first, second] = operands else {
-        return None;
+        return Err("operand count is not two");
     };
     let (Some(occ1), Some(occ2)) = (&first.occurrence, &second.occurrence) else {
-        return None;
+        return Err("missing occurrence");
     };
     let (Some(p1), Some(p2)) = (&first.plane, &second.plane) else {
-        return None;
+        return Err("unreadable plane pick");
     };
     if (vec_norm(p1.normal) - 1.0).abs() > EPS_UNIT_VEC
         || (vec_norm(p2.normal) - 1.0).abs() > EPS_UNIT_VEC
     {
-        return None;
+        return Err("non-unit plane normal");
     }
-    let t1 = placements.get(&first.reference)?.transform?;
-    let t2 = placements.get(&second.reference)?.transform?;
+    let Some(t1) = placements.get(&first.reference).and_then(|p| p.transform) else {
+        return Err("missing occurrence placement");
+    };
+    let Some(t2) = placements.get(&second.reference).and_then(|p| p.transform) else {
+        return Err("missing occurrence placement");
+    };
     let wp1 = transform_point(t1, p1.point);
     let wp2 = transform_point(t2, p2.point);
     let wn1 = transform_dir(t1, p1.normal);
     let wn2 = transform_dir(t2, p2.normal);
     let want_dot = if opposed { -1.0 } else { 1.0 };
     if (vec_dot(wn1, wn2) - want_dot).abs() > EPS_DIR_DOT {
-        return None;
+        return Err("plane normal sense mismatch");
     }
     if vec_dot(vec_sub(wp2, wp1), wn1).abs() > EPS_COINCIDENT_MM {
-        return None;
+        return Err("non-coplanar planes");
     }
-    Some(TypedRelation::Planar {
+    Ok(TypedRelation::Planar {
         opposed,
         occurrences: [occ1.clone(), occ2.clone()],
         planes: [(p1.point, p1.normal), (p2.point, p2.normal)],
@@ -421,31 +440,47 @@ fn verify_axial(
     placements: &Placements,
     operands: &[OperandRecord],
     offset_mm: f64,
-) -> Option<TypedRelation> {
-    if offset_mm.abs() > EPS_ZERO_OFFSET_MM || operands.len() != 2 {
-        return None;
+) -> Result<TypedRelation, &'static str> {
+    if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
+        return Err("non-zero offset");
     }
     let [first, second] = operands else {
-        return None;
+        return Err("operand count is not two");
     };
     let (Some(occ1), Some(occ2)) = (&first.occurrence, &second.occurrence) else {
-        return None;
+        return Err("missing occurrence");
     };
-    let (a1_pt, a1_dir) = axis_pick(cluster.object(first.pick?)?.bytes)?;
-    let (a2_pt, a2_dir) = axis_pick(cluster.object(second.pick?)?.bytes)?;
-    let t1 = placements.get(&first.reference)?.transform?;
-    let t2 = placements.get(&second.reference)?.transform?;
+    let Some((a1_pt, a1_dir)) = first
+        .pick
+        .and_then(|id| cluster.object(id))
+        .and_then(|obj| axis_pick(obj.bytes))
+    else {
+        return Err("unreadable axis pick");
+    };
+    let Some((a2_pt, a2_dir)) = second
+        .pick
+        .and_then(|id| cluster.object(id))
+        .and_then(|obj| axis_pick(obj.bytes))
+    else {
+        return Err("unreadable axis pick");
+    };
+    let Some(t1) = placements.get(&first.reference).and_then(|p| p.transform) else {
+        return Err("missing occurrence placement");
+    };
+    let Some(t2) = placements.get(&second.reference).and_then(|p| p.transform) else {
+        return Err("missing occurrence placement");
+    };
     let wp1 = transform_point(t1, a1_pt);
     let wp2 = transform_point(t2, a2_pt);
     let wd1 = transform_dir(t1, a1_dir);
     let wd2 = transform_dir(t2, a2_dir);
     if (vec_dot(wd1, wd2).abs() - 1.0).abs() > EPS_DIR_DOT {
-        return None;
+        return Err("non-parallel axes");
     }
     if vec_norm(vec_cross(vec_sub(wp2, wp1), wd1)) > EPS_COINCIDENT_MM {
-        return None;
+        return Err("non-collinear axes");
     }
-    Some(TypedRelation::Axial {
+    Ok(TypedRelation::Axial {
         occurrences: [occ1.clone(), occ2.clone()],
         axes: [(a1_pt, a1_dir), (a2_pt, a2_dir)],
     })
@@ -498,6 +533,8 @@ struct Relation {
     frame: Option<Transform>,
     /// Geometrically verified planar or axial relation for a typed joint.
     typed: Option<TypedRelation>,
+    /// Why a non-ground relation stays native-only.
+    untyped_reason: Option<UntypedReason>,
     /// Whether a ground relation states another placement than its occurrence.
     mismatch: bool,
     /// Constant words that hold another value than the specification states.
@@ -815,6 +852,7 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
         grounded: Some(reference),
         frame,
         typed: None,
+        untyped_reason: None,
         mismatch,
         notes: Vec::new(),
     })
@@ -902,11 +940,13 @@ fn placement(
             grounded: None,
             frame: None,
             typed: None,
+            untyped_reason: Some(UntypedReason::UnreadControls),
             mismatch: false,
             notes: Vec::new(),
         });
     }
     let mut typed = None;
+    let mut untyped_reason = None;
     match class {
         RIGID_CLASS | COORDINATE_CLASS | CENTER_CLASS => {
             let (len, kind, state, groups): (usize, &str, Option<usize>, &[OperandGroup]) =
@@ -1047,8 +1087,19 @@ fn placement(
             record.opposed = Some(opposed);
             record.flags = Some(flags);
             record.dimension = Some(word(bytes, assembly_planar::DIMENSION)?);
-            if record.suppressed == Some(false) {
-                typed = verify_planar(placements, &record.operands, opposed, offset_mm);
+            if record.suppressed == Some(true) {
+                untyped_reason = Some(UntypedReason::Suppressed);
+            } else if record.operands.iter().any(|op| op.reference == 0) {
+                untyped_reason = Some(UntypedReason::RefPlane);
+            } else if record.suppressed.is_none() {
+                untyped_reason = Some(UntypedReason::UnknownState);
+            } else if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
+                untyped_reason = Some(UntypedReason::NonZeroOffset);
+            } else {
+                match verify_planar(placements, &record.operands, opposed, offset_mm) {
+                    Ok(verified) => typed = Some(verified),
+                    Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
+                }
             }
         }
         AXIAL_CLASS => {
@@ -1087,8 +1138,19 @@ fn placement(
             } else {
                 expect_word(bytes, tail_at, ONE, &mut notes)?;
             }
-            if record.suppressed == Some(false) {
-                typed = verify_axial(cluster, placements, &record.operands, offset_mm);
+            if record.suppressed == Some(true) {
+                untyped_reason = Some(UntypedReason::Suppressed);
+            } else if record.operands.iter().any(|op| op.reference == 0) {
+                untyped_reason = Some(UntypedReason::RefPlane);
+            } else if record.suppressed.is_none() {
+                untyped_reason = Some(UntypedReason::UnknownState);
+            } else if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
+                untyped_reason = Some(UntypedReason::NonZeroOffset);
+            } else {
+                match verify_axial(cluster, placements, &record.operands, offset_mm) {
+                    Ok(verified) => typed = Some(verified),
+                    Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
+                }
             }
         }
         _ => {
@@ -1101,11 +1163,19 @@ fn placement(
             expect_word(bytes, assembly_tangent::TAIL, TANGENT_TAIL, &mut notes)?;
         }
     }
+    if typed.is_none() && untyped_reason.is_none() {
+        untyped_reason = Some(if record.suppressed == Some(true) {
+            UntypedReason::Suppressed
+        } else {
+            UntypedReason::OtherKind(record.kind)
+        });
+    }
     Ok(Relation {
         record,
         grounded: None,
         frame: None,
         typed,
+        untyped_reason,
         mismatch: false,
         notes,
     })
@@ -1197,6 +1267,11 @@ fn angular(
         grounded: None,
         frame: None,
         typed: None,
+        untyped_reason: Some(if suppressed == Some(true) {
+            UntypedReason::Suppressed
+        } else {
+            UntypedReason::OtherKind("angular")
+        }),
         mismatch: false,
         notes,
     })
@@ -1306,7 +1381,7 @@ pub(super) fn project(
     }
     let mut roots = Vec::new();
     let mut jointed = BTreeSet::new();
-    let mut untyped = 0_usize;
+    let mut untyped: BTreeMap<UntypedReason, usize> = BTreeMap::new();
     for relation in &relations {
         ctx.charge_entities(1, "project Solid Edge assembly relation")?;
         let Some(reference) = relation.grounded else {
@@ -1334,8 +1409,17 @@ pub(super) fn project(
                     });
                     continue;
                 }
+                *untyped
+                    .entry(UntypedReason::VerificationFailed(
+                        "invalid connector geometry",
+                    ))
+                    .or_default() += 1;
+                continue;
             }
-            untyped += 1;
+            let reason = relation
+                .untyped_reason
+                .unwrap_or(UntypedReason::OtherKind(relation.record.kind));
+            *untyped.entry(reason).or_default() += 1;
             continue;
         };
         let Some(placed) = placements.get(&reference) else {
@@ -1446,10 +1530,26 @@ pub(super) fn project(
             ))),
         }
     }
-    if untyped > 0 {
+    let total_untyped: usize = untyped.values().sum();
+    if total_untyped > 0 {
+        let mut details = Vec::new();
+        for (reason, count) in untyped {
+            let label = match reason {
+                UntypedReason::Suppressed => format!("{count} suppressed"),
+                UntypedReason::UnreadControls => format!("{count} with unread control bytes"),
+                UntypedReason::RefPlane => format!("{count} using a reference plane"),
+                UntypedReason::NonZeroOffset => format!("{count} with non-zero offset"),
+                UntypedReason::UnknownState => format!("{count} with unknown relation state"),
+                UntypedReason::VerificationFailed(check) => {
+                    format!("{count} failed geometric verification ({check})")
+                }
+                UntypedReason::OtherKind(kind) => format!("{count} {kind}"),
+            };
+            details.push(label);
+        }
         losses.push(SolidEdgeLossCode::AssemblyRelationNotTyped.note(format!(
-            "{untyped} placement relation(s) are kept as native records only: a typed joint \
-             needs a frame for each connector and the complete connector frame is not decoded"
+            "{total_untyped} placement relation(s) are kept as native records only: {}",
+            details.join("; ")
         )));
     }
     if relations.is_empty() {

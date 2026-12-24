@@ -299,26 +299,23 @@ pub(super) fn moniker(bytes: &[u8], at: usize, relative: bool) -> Option<(NonBla
         return None;
     }
     let end_word = View::u16_le_at(bytes, end)?;
-    if end_word != PATH_END && (end_word == 0 || usize::from(end_word) >= length) {
+    let unc_end_word = text.starts_with(b"\\\\") && end_word > 0 && usize::from(end_word) < length;
+    if end_word != PATH_END && !unc_end_word {
         return None;
     }
     let after = end.checked_add(2)?;
     if View::u16_le_at(bytes, after) == Some(MONIKER_VERSION) {
         let base = after.checked_add(2)?;
-        if let Some(size) = View::u32_le_at(bytes, base.checked_add(file_moniker_extension::SIZE)?)
-        {
-            if size == 0 {
-                let next = base.checked_add(file_moniker_extension::PATH_BYTES)?;
-                if next <= bytes.len() && text.is_ascii() {
-                    let ansi = String::from_utf8(text.to_vec()).ok()?;
-                    return Some((NonBlankString::new(ansi)?, next));
-                }
-                return None;
+        let size = View::u32_le_at(bytes, base.checked_add(file_moniker_extension::SIZE)?)?;
+        if size == 0 {
+            let next = base.checked_add(file_moniker_extension::PATH_BYTES)?;
+            if next <= bytes.len() && text.is_ascii() {
+                let ansi = String::from_utf8(text.to_vec()).ok()?;
+                return Some((NonBlankString::new(ansi)?, next));
             }
+            return None;
         }
-        if let Some((long, next)) = unicode_path(bytes, after) {
-            return Some((long, next));
-        }
+        return unicode_path(bytes, after);
     }
     if !text.is_ascii() {
         return None;
@@ -676,10 +673,8 @@ pub(crate) fn project<'a>(
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
     let stale = pattern::stale_references(&cluster, &types);
-    let attachments = snapshot
-        .stream(attachments::STREAM)
-        .and_then(|entry| snapshot.open(ctx, entry).ok())
-        .and_then(|view| attachments::read(view.window()));
+    let mut attachments: Option<attachments::Attachments> = None;
+    let mut attachments_loaded = false;
     let mut placements = relations::Placements::new();
     let mut occurrence_designs = BTreeMap::new();
     for id in ids.into_iter().filter(|id| snapshot.lists(*id)) {
@@ -730,16 +725,27 @@ pub(crate) fn project<'a>(
             Some(prototype) => prototype.clone(),
             None => {
                 ctx.charge_entities(1, "project Solid Edge referenced document")?;
-                let link = snapshot
+                let mut link = snapshot
                     .stream(&site_stream(stored.site))
                     .and_then(|entry| snapshot.open(ctx, entry).ok())
-                    .and_then(|view| link_path(view.window()))
-                    .or_else(|| {
-                        attachments
-                            .as_ref()
-                            .and_then(|table| table.path(stored.site))
-                            .cloned()
-                    });
+                    .and_then(|view| link_path(view.window()));
+                if link.is_none() {
+                    if !attachments_loaded {
+                        attachments_loaded = true;
+                        attachments = match snapshot.stream(attachments::STREAM) {
+                            Some(entry) => match snapshot.open(ctx, entry) {
+                                Ok(view) => attachments::read(view.window()),
+                                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                                Err(_) => None,
+                            },
+                            None => None,
+                        };
+                    }
+                    link = attachments
+                        .as_ref()
+                        .and_then(|table| table.path(stored.site))
+                        .cloned();
+                }
                 if link.is_none() {
                     losses.push(SolidEdgeLossCode::AssemblyReferenceUnread.note(format!(
                         "the link of site object {:#x} does not read; its occurrences are kept \

@@ -1234,6 +1234,28 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
         link_path(&unc).as_ref().map(NonBlankString::as_str),
         Some("\\\\srv\\share\\a.par")
     );
+
+    // Non-UNC paths require PATH_END (0xFFFF).
+    let mut bad_end = vec![0_u8; 12];
+    bad_end.extend_from_slice(&file_moniker::CLSID_VALUE);
+    bad_end.extend_from_slice(&0_u16.to_le_bytes());
+    let drive_path = b"C:\\dir\\a.par\0";
+    bad_end.extend_from_slice(&u32::try_from(drive_path.len()).unwrap().to_le_bytes());
+    bad_end.extend_from_slice(drive_path);
+    bad_end.extend_from_slice(&5_u16.to_le_bytes());
+    assert!(link_path(&bad_end).is_none());
+
+    // A truncated or invalid 0xDEAD extension must not fall back to the ANSI path.
+    let mut bad_ext = vec![0_u8; 12];
+    bad_ext.extend_from_slice(&file_moniker::CLSID_VALUE);
+    bad_ext.extend_from_slice(&0_u16.to_le_bytes());
+    bad_ext.extend_from_slice(&u32::try_from(drive_path.len()).unwrap().to_le_bytes());
+    bad_ext.extend_from_slice(drive_path);
+    bad_ext.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+    bad_ext.extend_from_slice(&0xDEAD_u16.to_le_bytes());
+    bad_ext.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    bad_ext.extend_from_slice(&10_u32.to_le_bytes());
+    assert!(link_path(&bad_ext).is_none());
 }
 
 #[test]

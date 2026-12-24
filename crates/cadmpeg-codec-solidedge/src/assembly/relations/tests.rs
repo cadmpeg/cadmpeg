@@ -1336,9 +1336,86 @@ fn unverified_planar_or_offset_relation_remains_native_only() {
         &[ground_first(), planar(0x3002, 0.0), p_first, p_second],
     );
     assert_eq!(joints(&mismatch).len(), 1);
-    assert_eq!(count(&mismatch, "assembly.relation-not-typed"), 1);
+    let notes = messages(&mismatch, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("failed geometric verification (non-coplanar planes)"),
+        "{notes:?}"
+    );
 
-    // Non-zero offset stays native-only.
+    // Suppressed planar relation emits no joint and states it is suppressed.
+    let suppressed = decode_with_picks(
+        &occ,
+        &[30, 31],
+        &[
+            ground_first(),
+            RelationSpec::Patched {
+                spec: Box::new(planar(0x3002, 0.0)),
+                at: 40,
+                bytes: 0x8000_0200_u32.to_le_bytes().to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 9,
+                bytes: crate::test_support::plane_pick_bytes([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0])
+                    [8..]
+                    .to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 9,
+                bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])
+                    [8..]
+                    .to_vec(),
+            },
+        ],
+    );
+    assert_eq!(joints(&suppressed).len(), 1);
+    let notes = messages(&suppressed, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("1 suppressed"), "{notes:?}");
+
+    // Non-collinear axial relation emits no joint and names the failed check.
+    let mut axial_bytes = [0_u8; 56];
+    axial_bytes[8..12].copy_from_slice(&SECOND.to_le_bytes());
+    axial_bytes[12..16].copy_from_slice(&FIRST.to_le_bytes());
+    axial_bytes[16..20].copy_from_slice(&PICKS[0].to_le_bytes());
+    axial_bytes[20..24].copy_from_slice(&PICKS[1].to_le_bytes());
+    axial_bytes[32..36].copy_from_slice(&1_u32.to_le_bytes());
+    axial_bytes[36..40].copy_from_slice(&0x8000_3000_u32.to_le_bytes());
+    axial_bytes[52..56].copy_from_slice(&1_u32.to_le_bytes());
+    let non_collinear = decode_with_picks(
+        &occ,
+        &[30, 32],
+        &[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 32,
+                form: 6,
+                bytes: axial_bytes[8..].to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 9,
+                bytes: axis_pick_bytes(0x4E28, 3, [0.0, 0.005, 0.0], [1.0, 0.0, 0.0])[8..].to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 9,
+                bytes: axis_pick_bytes(0x5109, 23, [0.0, 0.025, 0.0], [1.0, 0.0, 0.0])[8..]
+                    .to_vec(),
+            },
+        ],
+    );
+    assert_eq!(joints(&non_collinear).len(), 1);
+    let notes = messages(&non_collinear, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("failed geometric verification (non-collinear axes)"),
+        "{notes:?}"
+    );
+
+    // Non-zero offset stays native-only and states non-zero offset.
     let mut occ_off = occurrences();
     occ_off[1].translation = [0.01, 0.0, 0.0];
     let p_first = RelationSpec::Raw {
@@ -1359,5 +1436,7 @@ fn unverified_planar_or_offset_relation_remains_native_only() {
         &[ground_first(), planar(0x3002, 0.005), p_first, p_second],
     );
     assert_eq!(joints(&offset_res).len(), 1);
-    assert_eq!(count(&offset_res, "assembly.relation-not-typed"), 1);
+    let notes = messages(&offset_res, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("1 with non-zero offset"), "{notes:?}");
 }
