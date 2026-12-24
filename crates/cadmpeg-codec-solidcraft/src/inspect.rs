@@ -36,10 +36,10 @@ pub(crate) fn inspect<'a>(
     root: View<'a>,
 ) -> Result<ContainerSummary, CodecError> {
     let source = Source::open(ctx, root)?;
-    let classification = source.classify();
+    let (matched, dialect_loss) = source.classify();
     let audit = source.audit_blobs(ctx)?;
     let mut losses = source.opening_losses();
-    losses.extend(classification.loss());
+    losses.extend(dialect_loss);
     losses.extend(audit.losses.iter().cloned());
     let (kind, mut entries) = match &source.package {
         Some(package) => (ContainerKind::Zip, package.entries()),
@@ -101,7 +101,7 @@ pub(crate) fn inspect<'a>(
         None => Vec::new(),
     };
     Ok(ContainerSummary::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(matched),
         kind,
         entries,
         losses,

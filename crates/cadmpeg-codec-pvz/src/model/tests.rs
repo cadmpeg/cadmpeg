@@ -207,6 +207,16 @@ fn cycles_and_extra_roots_are_reported() {
     );
 }
 
+#[test]
+fn definitions_that_all_place_each_other_are_reported() {
+    let (ir, losses) = expand(&structure(vec![
+        definition("A", &[1]),
+        definition("B", &[0]),
+    ]));
+    assert!(ir.model.occurrences.is_empty());
+    assert_eq!(losses, [PvzLossCode::StructureRootAmbiguous.kind()]);
+}
+
 /// A definition that places `count` occurrences of definition `child`.
 fn repeated(name: &str, child: usize, count: usize) -> Definition {
     let mut definition = definition(name, &[]);

@@ -300,3 +300,17 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 **Conflict.** None.
 
 **Note.** `maxExtendDist` remains native and emits `fcstd/feature.operand-not-transferred`. A corner whose planes do not show `minGap`, and a `kfactor` below 0 or above 1, remain native under the same code.
+
+---
+
+## SM-07. Unfolded walls and refolds with no stored example
+
+**Question.** Which flat shape do an unfolded wall with a gap, on more than one edge, or on a plate that already has a bend, store, and which part of the sheet does a refold with another `Position` keep in place?
+
+**Known.** The stored unfolded walls are on one full edge of a flat plate, with `angle` 90, `radius` 1, thickness 2, and `kfactor` 0.44. Their flat length agrees with `a (r + kfactor t)`. One angle, one radius, and one K-factor do not separate this rule from another rule with the same value there. The stored refolds have `Position` 3, `forward`, with the line at the start of the bend zone, and fold back the one unfolded wall. Only straight edges cross the limits of the bend zone. The decoder tests each other line position and each other size on the stored shape.
+
+**Need.** Saved unfolded walls with a gap, on two edges, and with another angle, radius, and K-factor. Saved refolds with each other `Position`, with a K-factor other than that of the wall, of one of two unfolded walls, and of a sheet with a round hole across the bend zone.
+
+**Conflict.** None.
+
+**Note.** An unfolded wall outside the known form remains native and emits `fcstd/feature.sheet-metal-wall-not-transferred`. A refold outside it remains native and emits `fcstd/feature.sheet-metal-not-transferred`.

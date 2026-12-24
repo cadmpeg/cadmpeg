@@ -1,5 +1,6 @@
 use super::shared_frames::zeros;
 use crate::bytes::{take_reference, Reference};
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::edge_flange_reference_groups_short as short_groups;
 use crate::layout::edge_flange_reference_groups_wide as wide_groups;
 use crate::layout::edge_flange_reference_prologue as prologue;
@@ -20,7 +21,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveReal;
 
-type Types<'a> = crate::design::decode::meta::StreamTypes<'a>;
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const OFFSET_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
 
@@ -45,7 +45,7 @@ impl LocalReference {
     }
 }
 
-fn local(view: &mut View<'_>, types: &Types<'_>) -> Option<LocalReference> {
+fn local(view: &mut View<'_>, types: &StreamTypes<'_>) -> Option<LocalReference> {
     let offset = u64_from_index(view.position());
     let mut end = 0;
     let reference = take_reference(view.unread(), &mut end)?;
@@ -94,7 +94,7 @@ struct Candidate<'a> {
 fn candidate<'a>(
     mut view: View<'a>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     wide_radius: bool,
     wide_group: bool,
     version_seven: bool,
@@ -221,7 +221,7 @@ fn candidate<'a>(
 fn offset_wrapper(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     scope: &DesignParameterScope,
     edge: &DesignReferenceFlangeEdge,
 ) -> Option<DesignReferenceFlangeEdge> {
@@ -296,7 +296,7 @@ pub(super) fn bind(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     scopes: &mut [DesignParameterScope],
 ) -> Result<(), CodecError> {
     for scope in scopes {

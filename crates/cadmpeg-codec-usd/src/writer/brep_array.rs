@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writes a body's B-rep as a `BrepArray` prim (spec §17).
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
@@ -362,73 +363,28 @@ impl<'ir> Writer<'ir, '_> {
         const FACE_WEIGHT: u64 = 64 << 10;
         let mut jobs = Vec::new();
         let mut face_count = 0;
-        if workers <= 1 || bodies.len() < 4 {
-            for &queued in bodies {
-                let job = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                }
-                .prepare(queued);
+        let wave_len = if workers <= 1 || bodies.len() < 4 {
+            1
+        } else {
+            self.index.child_lists();
+            workers.checked_mul(2).unwrap_or(workers).max(16)
+        };
+        'waves: for wave in bodies.chunks(wave_len) {
+            let prep = BodyJobPrep {
+                index: &self.index,
+                positions: &self.positions,
+                body_tessellations: &self.body_tessellations,
+                mesh_options: &self.mesh_options,
+            };
+            let prepared = Schedule::at_once(workers).map(wave.len(), |at| prep.prepare(wave[at]));
+            for job in prepared {
                 face_count += job.faces.len();
                 self.mesh_options
-                    .entry(queued.body.id.clone())
+                    .entry(job.body.id.clone())
                     .or_insert(job.display);
                 jobs.push(job);
                 if face_count >= target {
-                    break;
-                }
-            }
-        } else {
-            self.index.child_lists();
-            let wave_len = workers.checked_mul(2).unwrap_or(workers).max(16);
-            for chunk in bodies.chunks(wave_len) {
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let collected = std::sync::Mutex::new(Vec::new());
-                let prep = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                };
-                let worker = || {
-                    let mut local = Vec::new();
-                    loop {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&queued) = chunk.get(idx) else {
-                            break;
-                        };
-                        local.push((idx, prep.prepare(queued)));
-                    }
-                    collected
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(local);
-                };
-                let helpers = workers.min(chunk.len()).max(1) - 1;
-                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-                let mut ordered: Vec<Option<Job<'ir>>> = (0..chunk.len()).map(|_| None).collect();
-                for part in collected
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                {
-                    for (idx, job) in part {
-                        ordered[idx] = Some(job);
-                    }
-                }
-                for job in ordered.into_iter().flatten() {
-                    face_count += job.faces.len();
-                    self.mesh_options
-                        .entry(job.body.id.clone())
-                        .or_insert(job.display);
-                    jobs.push(job);
-                    if face_count >= target {
-                        break;
-                    }
-                }
-                if face_count >= target {
-                    break;
+                    break 'waves;
                 }
             }
         }

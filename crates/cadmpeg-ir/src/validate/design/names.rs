@@ -33,6 +33,7 @@ use super::ops::picks;
 use super::records::DesignRecords;
 use super::resolved::Arena;
 use super::states::States;
+use super::walk::with_limits;
 use super::Held;
 
 /// Every name nested in `name`, `name` first.
@@ -215,10 +216,10 @@ fn every_name<'a>(
         }
     }
     for publication in &ir.design.publications {
-        if let Some(PickTarget::Entity(name)) =
-            publication.target.as_ref().map(|target| &target.target)
-        {
-            found.push((name, publication.id.as_str()));
+        for pick in with_limits(publication.target.iter().collect()) {
+            if let PickTarget::Entity(name) = &pick.target {
+                found.push((name, publication.id.as_str()));
+            }
         }
     }
     for record in held {

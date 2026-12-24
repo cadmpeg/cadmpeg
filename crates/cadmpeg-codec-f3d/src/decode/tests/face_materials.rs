@@ -717,7 +717,7 @@ fn synthetic_body_presentation_archive(stream_name: &str, entity: u64, body_name
             .unwrap_or(stream_name)
     );
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(stream_name, stored).unwrap();
@@ -739,7 +739,7 @@ fn synthetic_two_stream_presentation_archive(
     use std::io::{Cursor, Write};
     use zip::CompressionMethod;
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
 

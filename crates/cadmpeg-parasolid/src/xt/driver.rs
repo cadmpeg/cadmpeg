@@ -4102,10 +4102,7 @@ fn bound_chart_trims(
             },
         };
         let points = trim.state.points().map(Point3::from);
-        let Some(sub) = carrier
-            .bounded(points, parameters)
-            .or_else(|| carrier.bounded_across_seam(points, parameters))
-        else {
+        let Some(sub) = carrier.bounded(points, parameters) else {
             continue;
         };
         let Some(range) = sub

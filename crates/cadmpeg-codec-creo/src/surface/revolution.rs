@@ -142,40 +142,15 @@ fn bounded_frame(
 }
 
 fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bool {
-    let u = frame.frame().ref_direction();
     let axis = frame.frame().axis();
-    let v = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(u)),
-    );
-    let origin = frame.frame().origin();
-    let radius = frame.radius().get();
-    let [angular, axial] = envelope.bounds;
-    let lower = angular[0].rem_euclid(std::f64::consts::TAU);
-    let upper = lower + angular[1] - angular[0];
     let scale = envelope
         .corners
         .into_iter()
         .flatten()
-        .chain(origin)
+        .chain(frame.frame().origin())
         .map(f64::abs)
-        .fold(radius.max(1.0), f64::max);
-    for coordinate in 0..3 {
-        let at = |angle: f64| radius * (u[coordinate] * angle.cos() + v[coordinate] * angle.sin());
-        let mut radial_min = at(lower).min(at(upper));
-        let mut radial_max = at(lower).max(at(upper));
-        let stationary = v[coordinate].atan2(u[coordinate]);
-        for angle in [stationary, stationary + std::f64::consts::PI] {
-            let lifted = lower + (angle - lower).rem_euclid(std::f64::consts::TAU);
-            if lifted <= upper + EPS_INLINE_WITNESS {
-                radial_min = radial_min.min(at(lifted));
-                radial_max = radial_max.max(at(lifted));
-            }
-        }
-        let heights = axial.map(|value| axis[coordinate] * value);
-        let computed = [
-            origin[coordinate] + radial_min + heights[0].min(heights[1]),
-            origin[coordinate] + radial_max + heights[0].max(heights[1]),
-        ];
+        .fold(frame.radius().get().max(1.0), f64::max);
+    for (coordinate, computed) in frame.patch_box(envelope.bounds).into_iter().enumerate() {
         let stored = [
             envelope.corners[0][coordinate].min(envelope.corners[1][coordinate]),
             envelope.corners[0][coordinate].max(envelope.corners[1][coordinate]),

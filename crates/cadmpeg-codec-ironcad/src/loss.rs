@@ -24,6 +24,7 @@ pub(crate) enum IronCadLossCode {
     BodyPartitionUnread,
     FeatureShapeRetained,
     FaceBoundaryUnstated,
+    FacesNotEmitted,
     SurfaceUntyped,
     CurveUndecoded,
     CurveApproximated,
@@ -96,6 +97,10 @@ impl IronCadLossCode {
             ),
             Self::FaceBoundaryUnstated => (
                 "face.boundary-unstated",
+                LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::FacesNotEmitted => (
+                "topology.faces-not-emitted",
                 LossTaxonomy::TopologyNotTransferred,
             ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),

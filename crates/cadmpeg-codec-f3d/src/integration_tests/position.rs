@@ -79,7 +79,7 @@ fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
     );
     let mut source = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();

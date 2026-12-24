@@ -256,9 +256,8 @@ pub(crate) fn commit_given_up(
     data: &[u8],
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-    given_up: Vec<GivenUpPart>,
+    mut given_up: Vec<GivenUpPart>,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::with_capacity(given_up.len());
     let mut coverage = std::collections::BTreeMap::new();
     let mut cover = |stream: &str, start: u64, end: u64, insert: bool| {
         let spans = coverage
@@ -287,7 +286,7 @@ pub(crate) fn commit_given_up(
             cover(kept.stream(), kept.offset(), kept.end_offset(), true);
         }
     }
-    for mut part in given_up {
+    for part in &mut given_up {
         let record = part.retained();
         let (start, end, length) = (record.offset(), record.end_offset(), record.byte_len());
         let covered = cover(record.stream(), start, end, false);
@@ -313,9 +312,8 @@ pub(crate) fn commit_given_up(
         if part.retained().data().is_some() {
             cover(part.retained().stream(), start, end, true);
         }
-        losses.push(part.commit(ctx, ir, fidelity)?);
     }
-    Ok(losses)
+    GivenUpPart::commit_all(given_up, ctx, ir, fidelity)
 }
 
 /// Gives up the framed object record at `source_order`, spanning `range`,

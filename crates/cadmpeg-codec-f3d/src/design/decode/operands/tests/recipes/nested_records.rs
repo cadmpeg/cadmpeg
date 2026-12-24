@@ -381,24 +381,18 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         reference_context(1, vec![18]),
     ];
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::changed_reference_edge_group_candidates(
-                &[&edge_operand, &second_changed_operand],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::changed_reference_edge_group_candidates(&[
+            &edge_operand,
+            &second_changed_operand
+        ],),
         Some(vec![17, 18])
     );
     second_changed_operand.recipe_reference_contexts[0].changed_reference_edge_slots = vec![17];
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::changed_reference_edge_group_candidates(
-                &[&edge_operand, &second_changed_operand],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::changed_reference_edge_group_candidates(&[
+            &edge_operand,
+            &second_changed_operand
+        ],),
         None
     );
     edge_operand.recipe_reference_contexts.clear();
@@ -530,17 +524,13 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         },
     )
     .unwrap();
-    let recovered = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::edge_group(
-            &recovered_group,
-            std::slice::from_ref(&recovered_group),
-            std::slice::from_ref(&proven_operand),
-            &[],
-            Some(8),
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let recovered = crate::design::edge_resolve::edge_group(
+        &recovered_group,
+        std::slice::from_ref(&recovered_group),
+        std::slice::from_ref(&proven_operand),
+        &[],
+        Some(8),
+    );
     assert!(matches!(recovered, GroupEdges::Unresolved));
     let mut terminal_group = recovered_group.clone();
     terminal_group.lost_edge_references.clear();
@@ -579,17 +569,13 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             boundary_count_matching_edge_slots: vec![18, 19],
         },
     ];
-    let terminal = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::edge_group(
-            &terminal_group,
-            std::slice::from_ref(&terminal_group),
-            &[terminal_resolved, terminal_unresolved.clone()],
-            &[],
-            None,
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let terminal = crate::design::edge_resolve::edge_group(
+        &terminal_group,
+        std::slice::from_ref(&terminal_group),
+        &[terminal_resolved, terminal_unresolved.clone()],
+        &[],
+        None,
+    );
     assert!(matches!(terminal, GroupEdges::Unread), "{terminal:?}");
     let identity = |record_index, ordinal, edge| {
         DesignEdgeIdentityOperand::try_new(
@@ -628,45 +614,33 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     recipe_unresolved.resolved_edge_slot = None;
     recipe_unresolved.recipe_state_id = Some(8);
     recipe_unresolved.changed_boundary_edge_slots.clear();
-    let merged = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::edge_group(
-            &terminal_group,
-            std::slice::from_ref(&terminal_group),
-            &[recipe_unresolved.clone(), terminal_unresolved.clone()],
-            &[identity(100, 0, Some(17)), identity(104, 1, None)],
-            Some(8),
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let merged = crate::design::edge_resolve::edge_group(
+        &terminal_group,
+        std::slice::from_ref(&terminal_group),
+        &[recipe_unresolved.clone(), terminal_unresolved.clone()],
+        &[identity(100, 0, Some(17)), identity(104, 1, None)],
+        Some(8),
+    );
     assert!(matches!(merged, GroupEdges::Unread));
-    let complete = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::edge_group(
-            &terminal_group,
-            std::slice::from_ref(&terminal_group),
-            &[recipe_unresolved.clone(), terminal_unresolved],
-            &[identity(100, 0, Some(17)), identity(104, 1, Some(18))],
-            Some(8),
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let complete = crate::design::edge_resolve::edge_group(
+        &terminal_group,
+        std::slice::from_ref(&terminal_group),
+        &[recipe_unresolved.clone(), terminal_unresolved],
+        &[identity(100, 0, Some(17)), identity(104, 1, Some(18))],
+        Some(8),
+    );
     assert!(matches!(complete, GroupEdges::Unread));
     let mut first_rule = identity(100, 0, None);
     first_rule.resolved_edge_slots = vec![17, 18];
     let mut second_rule = identity(104, 1, None);
     second_rule.resolved_edge_slots = vec![18, 19];
-    let face_rules = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::edge_group(
-            &terminal_group,
-            std::slice::from_ref(&terminal_group),
-            &[recipe_unresolved.clone()],
-            &[first_rule, second_rule],
-            Some(8),
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let face_rules = crate::design::edge_resolve::edge_group(
+        &terminal_group,
+        std::slice::from_ref(&terminal_group),
+        &[recipe_unresolved.clone()],
+        &[first_rule, second_rule],
+        Some(8),
+    );
     assert!(matches!(
         face_rules,
         GroupEdges::State { state_id: 8, ref slots, ref unresolved, .. }
@@ -696,8 +670,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         &[chain_identity],
         Some(8),
         None,
-    )
-    .unwrap();
+    );
     assert!(matches!(chain, GroupEdges::Unread));
     assert_eq!(
         edge_operand.recipe_program_offset,
@@ -1127,17 +1100,13 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 .collect(),
         )
         .unwrap();
-    let surface_selection = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::edge_group(
-            &surface_patch_group,
-            std::slice::from_ref(&surface_patch_group),
-            std::slice::from_ref(&surface_patch_operand),
-            &[],
-            Some(8),
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let surface_selection = crate::design::edge_resolve::edge_group(
+        &surface_patch_group,
+        std::slice::from_ref(&surface_patch_group),
+        std::slice::from_ref(&surface_patch_operand),
+        &[],
+        Some(8),
+    );
     assert!(matches!(
         surface_selection,
         GroupEdges::State { state_id: 8, ref slots, ref unresolved, .. }
@@ -1145,17 +1114,13 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     ));
     surface_patch_operand.resolved_edge_slot = None;
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::edge_group(
-                &surface_patch_group,
-                std::slice::from_ref(&surface_patch_group),
-                std::slice::from_ref(&surface_patch_operand),
-                &[],
-                Some(8),
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::edge_group(
+            &surface_patch_group,
+            std::slice::from_ref(&surface_patch_group),
+            std::slice::from_ref(&surface_patch_operand),
+            &[],
+            Some(8),
+        ),
         GroupEdges::Unread
     ));
     let face = crate::test_support::with_decode_context(|ctx| {

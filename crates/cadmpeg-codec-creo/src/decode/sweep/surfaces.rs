@@ -17,12 +17,14 @@ use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_feature_section_transform,
 };
 use super::extent::resolved_feature_extrusion_span;
+use super::generator::{chart_paths, shared_generator, CylinderPatch};
 use super::nurbs::{
     extruded_geometry_surface, extruded_nurbs_surface, placed_section_nurbs, saved_spline_nurbs,
     translated_nurbs_curve,
 };
 use crate::container::ContainerScan;
 use crate::curve::TwoChartPcurveSamples;
+use crate::decode::analytic::equations::CarrierEquation;
 use crate::decode::analytic::pcurves::{
     linear_pcurve_carrier, unresolved_plane_chart_ids, ModelSurfaceIndex,
 };
@@ -1186,91 +1188,25 @@ fn admit_angular_chart_pair(
     Ok(admitted)
 }
 
-fn angular_point_on_carrier(
-    point: [f64; 3],
-    carrier: crate::decode::analytic::equations::CarrierEquation,
-) -> bool {
-    use crate::decode::analytic::equations::CarrierEquation;
-    let tolerance = EPS_STORED_SAMPLE;
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+fn angular_point_on_carrier(point: [f64; 3], carrier: CarrierEquation) -> bool {
+    let Some((distance, radius)) = carrier.distance_and_radius(point) else {
+        return false;
     };
-    let normalize = |vector: [f64; 3]| {
-        let magnitude = dot(vector, vector).sqrt();
-        (magnitude > 1.0e-15).then(|| vector.map(|value| value / magnitude))
+    let size = match carrier {
+        CarrierEquation::Plane(plane) => plane
+            .origin
+            .into_iter()
+            .chain(point)
+            .map(f64::abs)
+            .fold(1.0, f64::max),
+        _ => radius.unwrap_or(1.0).max(1.0),
     };
-    let cross = |left: [f64; 3], right: [f64; 3]| {
-        [
-            left[1] * right[2] - left[2] * right[1],
-            left[2] * right[0] - left[0] * right[2],
-            left[0] * right[1] - left[1] * right[0],
-        ]
-    };
-    match carrier {
-        CarrierEquation::Plane(plane) => {
-            let residual = dot(plane.normal, point) - dot(plane.normal, plane.origin);
-            residual.abs()
-                <= tolerance
-                    * plane
-                        .origin
-                        .into_iter()
-                        .chain(point)
-                        .map(f64::abs)
-                        .fold(1.0, f64::max)
-        }
-        CarrierEquation::Cylinder(cylinder) => {
-            let Some(axis) = normalize(cylinder.axis) else {
-                return false;
-            };
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - cylinder.origin[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            (radial[0].hypot(radial[1]).hypot(radial[2]) - cylinder.radius).abs()
-                <= tolerance * cylinder.radius.max(1.0)
-        }
-        CarrierEquation::Cone(cone) => {
-            let (Some(axis), Some(x_axis)) =
-                (normalize(cone.axis()), normalize(cone.ref_direction()))
-            else {
-                return false;
-            };
-            let y_axis = cross(axis, x_axis);
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - cone.origin()[index]);
-            let axial = dot(relative, axis);
-            let radius = cone.radius() + axial * cone.half_angle().tan();
-            let radial_x = dot(relative, x_axis);
-            let radial_y = dot(relative, y_axis) / cone.ratio();
-            (radial_x.hypot(radial_y) - radius.abs()).abs() <= tolerance * radius.abs().max(1.0)
-        }
-        CarrierEquation::Sphere(sphere) => {
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - sphere.center[index]);
-            (relative[0].hypot(relative[1]).hypot(relative[2]) - sphere.radius).abs()
-                <= tolerance * sphere.radius.max(1.0)
-        }
-        CarrierEquation::Torus(torus) => {
-            let Some(axis) = normalize(torus.axis) else {
-                return false;
-            };
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - torus.center[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            let tube_distance =
-                (radial[0].hypot(radial[1]).hypot(radial[2]) - torus.major_radius).hypot(axial);
-            (tube_distance - torus.minor_radius).abs()
-                <= tolerance * torus.minor_radius.max(torus.major_radius).max(1.0)
-        }
-    }
+    distance.abs() <= EPS_STORED_SAMPLE * size
 }
 
 fn endpoints_on_incident_carriers(
     points: [[f64; 3]; 2],
-    carriers: &[Vec<crate::decode::analytic::equations::CarrierEquation>; 2],
+    carriers: &[Vec<CarrierEquation>; 2],
 ) -> bool {
     points.into_iter().zip(carriers).all(|(point, incident)| {
         incident
@@ -1512,11 +1448,10 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
 }
 
 fn chart_circle(
-    ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
     path: usize,
     surface: &SurfaceGeometry,
-) -> Result<Option<CurveGeometry>, CodecError> {
+) -> Option<CurveGeometry> {
     if record.samples.len() < 3
         || !matches!(
             surface,
@@ -1525,7 +1460,7 @@ fn chart_circle(
             )
         )
     {
-        return Ok(None);
+        return None;
     }
     let mut endpoints = [
         record.samples[0][path],
@@ -1535,19 +1470,14 @@ fn chart_circle(
         record.samples.iter().all(|sample| {
             (sample[path][*coordinate] - endpoints[0][*coordinate]).abs() <= EPS_SAMPLE_PARAMETER
         })
-    });
-    let Some(constant) = constant else {
-        return Ok(None);
-    };
+    })?;
     endpoints[1][constant] = endpoints[0][constant];
-    Ok(
-        linear_pcurve_carrier(ctx, surface, endpoints)?.filter(|candidate| {
-            matches!(
-                candidate,
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-            )
-        }),
-    )
+    linear_pcurve_carrier(surface, endpoints).filter(|candidate| {
+        matches!(
+            candidate,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        )
+    })
 }
 
 fn sampled_carrier(
@@ -1565,8 +1495,7 @@ fn sampled_carrier(
         let Some(surface) = index.unique(face) else {
             return Ok(None);
         };
-        let Some(candidate) =
-            chart_circle(ctx, record, path, source_carriers.surface_geometry(surface))?
+        let Some(candidate) = chart_circle(record, path, source_carriers.surface_geometry(surface))
         else {
             continue;
         };
@@ -1651,8 +1580,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
         for (path, face) in record.faces.into_iter().enumerate() {
             if let Some(surface) = index.unique(face) {
                 circular |=
-                    chart_circle(ctx, record, path, source_carriers.surface_geometry(surface))?
-                        .is_some();
+                    chart_circle(record, path, source_carriers.surface_geometry(surface)).is_some();
             }
         }
         if !circular {
@@ -1942,127 +1870,29 @@ fn sampled_sweep_circle_range_impl(
     }
 }
 
-const EPS_HOLE_GENERATOR_POSITION: f64 = 1.0e-9;
-const EPS_HOLE_GENERATOR_ANGLE: f64 = 1.0e-10;
+const EPS_HOLE_GENERATOR_RADIUS: f64 = 1.0e-9;
 
-pub(in crate::decode) struct HoleGeneratorProof {
-    pub(in crate::decode) curve_id: u32,
-    pub(in crate::decode) offset: usize,
-    pub(in crate::decode) frames: [crate::surface::PositionalCylinderFrame; 2],
-    pub(in crate::decode) bounds: [[[f64; 2]; 2]; 2],
-    pub(in crate::decode) paths: [[[f64; 2]; 2]; 2],
+/// The generator line of the hole curve `curve_id`, whose record is at `offset`.
+fn hole_generator(
+    (curve_id, offset): (u32, usize),
+    patches: &[CylinderPatch; 2],
+    paths: [[[f64; 2]; 2]; 2],
+    points: [[f64; 3]; 2],
+) -> Result<CurveGeometry, Box<cadmpeg_ir::report::loss::LossNote>> {
+    shared_generator(patches, paths, points).ok_or_else(|| {
+        Box::new(CreoLossCode::HoleGeneratorUnresolved.note(format!(
+            "Hole curve {curve_id} at byte {offset} retains an unresolved shared cylinder-boundary generator or endpoint path"
+        )))
+    })
 }
 
-impl HoleGeneratorProof {
-    pub(in crate::decode) fn geometry(
-        &self,
-        points: [[f64; 3]; 2],
-    ) -> Result<CurveGeometry, Box<cadmpeg_ir::report::loss::LossNote>> {
-        self.prove(points).ok_or_else(|| Box::new(CreoLossCode::HoleGeneratorUnresolved.note(format!(
-            "Hole curve {} at byte {} retains an unresolved shared cylinder-boundary generator or endpoint path", self.curve_id, self.offset
-        ))))
-    }
-
-    fn prove(&self, points: [[f64; 3]; 2]) -> Option<CurveGeometry> {
-        let radii = self.frames.each_ref().map(|frame| frame.radius().get());
-        let scale = radii
-            .into_iter()
-            .chain(
-                self.bounds
-                    .map(|bounds| (bounds[1][1] - bounds[1][0]).abs()),
-            )
-            .fold(1.0, f64::max);
-        let tolerance = EPS_HOLE_GENERATOR_POSITION * scale;
-        let agrees = |a: [f64; 3], b: [f64; 3]| {
-            a.into_iter()
-                .zip(b)
-                .all(|(a, b)| a.is_finite() && b.is_finite() && (a - b).abs() <= tolerance)
-        };
-        ((radii[0] - radii[1]).abs() <= tolerance).then_some(())?;
-        let axes = self.frames.each_ref().map(|frame| frame.frame().axis());
-        ((dot(axes[0], axes[1]).abs() - 1.0).abs() <= EPS_HOLE_GENERATOR_ANGLE).then_some(())?;
-        let origins = self.frames.each_ref().map(|frame| frame.frame().origin());
-        let relative = std::array::from_fn(|i| origins[1][i] - origins[0][i]);
-        let along = dot(relative, axes[0]);
-        agrees(relative, axes[0].map(|value| value * along)).then_some(())?;
-        let mut alignment = [true; 2];
-        let mut boundary_points = [[0.0; 3]; 2];
-        let mut inward = [[0.0; 3]; 2];
-        for index in 0..2 {
-            let [angular, axial] = self.bounds[index];
-            let span = angular[1] - angular[0];
-            (span > EPS_HOLE_GENERATOR_ANGLE
-                && span < std::f64::consts::TAU - EPS_HOLE_GENERATOR_ANGLE
-                && axial[1] > axial[0])
-                .then_some(())?;
-            let delta = (self.paths[index][1][0] - self.paths[index][0][0]).abs();
-            (delta <= EPS_HOLE_GENERATOR_ANGLE && radii[index] * delta <= tolerance)
-                .then_some(())?;
-            let u = self.frames[index].frame().ref_direction();
-            let v = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(axes[index])
-                    .cross(cadmpeg_ir::math::Vector3::from(u)),
-            );
-            let radial = |angle: f64| {
-                std::array::from_fn::<_, 3, _>(|i| {
-                    radii[index] * (u[i] * angle.cos() + v[i] * angle.sin())
-                })
-            };
-            let at = |uv: [f64; 2]| {
-                let radial = radial(uv[0]);
-                std::array::from_fn::<_, 3, _>(|i| {
-                    origins[index][i] + radial[i] + axes[index][i] * uv[1]
-                })
-            };
-            for uv in self.paths[index] {
-                let angle = (uv[0] - angular[0]).rem_euclid(std::f64::consts::TAU);
-                (uv.into_iter().all(f64::is_finite)
-                    && (angle <= span + EPS_HOLE_GENERATOR_ANGLE
-                        || angle >= std::f64::consts::TAU - EPS_HOLE_GENERATOR_ANGLE)
-                    && uv[1] >= axial[0] - tolerance
-                    && uv[1] <= axial[1] + tolerance)
-                    .then_some(())?;
-            }
-            let mapped = self.paths[index].map(at);
-            alignment[0] &= agrees(mapped[0], points[0]) && agrees(mapped[1], points[1]);
-            alignment[1] &= agrees(mapped[0], points[1]) && agrees(mapped[1], points[0]);
-            let edge = crate::decode::uniqueness::exactly_one((0..2).filter(|edge| {
-                let radial = radial(angular[*edge]);
-                points.iter().all(|point| {
-                    let relative = std::array::from_fn(|i| point[i] - origins[index][i]);
-                    let height = dot(relative, axes[index]);
-                    agrees(
-                        relative,
-                        std::array::from_fn(|i| radial[i] + axes[index][i] * height),
-                    )
-                })
-            }))?;
-            let angle = angular[edge];
-            let radial = radial(angle);
-            boundary_points[index] = std::array::from_fn(|i| origins[index][i] + radial[i]);
-            inward[index] = std::array::from_fn(|i| {
-                (-u[i] * angle.sin() + v[i] * angle.cos()) * if edge == 0 { 1.0 } else { -1.0 }
-            });
-        }
-        matches!(alignment, [true, false] | [false, true]).then_some(())?;
-        (dot(inward[0], inward[1]) <= -1.0 + EPS_HOLE_GENERATOR_ANGLE).then_some(())?;
-        let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::from(boundary_points[0]),
-            Vector3::from(axes[0]),
-        )
-        .ok()?;
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(line));
-        curve_contains_points(&geometry, points).then_some(geometry)
-    }
-}
-
-fn hole_generator_frame(
+fn hole_generator_patch(
     scan: &ContainerScan<'_>,
     face: u32,
     owner: u32,
     surface: &Surface,
     source: &SourceUnitCarriers,
-) -> Option<(crate::surface::PositionalCylinderFrame, [[f64; 2]; 2])> {
+) -> Option<CylinderPatch> {
     let (frame, bounds) = if surface.id.as_str().starts_with("creo:visibgeom:surface#") {
         let row = crate::surface::unique_surface_row(&scan.surfaces.rows, face)?;
         (row.feature_id == owner && row.kind == crate::surface::SurfaceKind::Cylinder)
@@ -2115,9 +1945,9 @@ fn hole_generator_frame(
     )
     .then_some(())?;
     ((frame.radius().get() - cylinder.radius().get()).abs()
-        <= EPS_HOLE_GENERATOR_POSITION * frame.radius().get().max(1.))
+        <= EPS_HOLE_GENERATOR_RADIUS * frame.radius().get().max(1.))
     .then_some(())?;
-    Some((frame, bounds))
+    Some(CylinderPatch { frame, bounds })
 }
 
 pub(in crate::decode) fn transfer_hole_generators(
@@ -2169,39 +1999,16 @@ pub(in crate::decode) fn transfer_hole_generators(
         let [Some(first), Some(second)] = faces else {
             continue;
         };
-        let frames = [first, second].map(|face| {
-            hole_generator_frame(scan, face, row.feature_id, index.unique(face)?, source)
+        let patches = [first, second].map(|face| {
+            hole_generator_patch(scan, face, row.feature_id, index.unique(face)?, source)
         });
-        let [Some(first), Some(second)] = frames else {
+        let [Some(first), Some(second)] = patches else {
             continue;
         };
-        let mut body = record.body.as_slice();
-        if body.first() == Some(&0xfc) {
-            let (count, start) = crate::psb::compact_int(body, 1);
-            if count != 2 || start <= 1 {
-                continue;
-            }
-            let Some(remainder) = body.get(start..) else {
-                continue;
-            };
-            body = remainder;
-        }
-        let Some(frame) = scalar::decode_pcurve_scalar_frame(body, &scalar::ScalarCache::default())
-        else {
+        let Some(paths) = chart_paths(&record.body) else {
             continue;
         };
-        let values = frame.values;
-        let proof = HoleGeneratorProof {
-            curve_id: row.id,
-            offset: record.offset,
-            frames: [first.0, second.0],
-            bounds: [first.1, second.1],
-            paths: [
-                [[values[0], values[1]], [values[4], values[5]]],
-                [[values[2], values[3]], [values[6], values[7]]],
-            ],
-        };
-        match proof.geometry(points) {
+        match hole_generator((row.id, record.offset), &[first, second], paths, points) {
             Ok(geometry) => *candidate = Some((id, row.id, record.offset, geometry)),
             Err(loss) => losses.push(*loss),
         }

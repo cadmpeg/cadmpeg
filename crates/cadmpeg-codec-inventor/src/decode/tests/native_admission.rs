@@ -37,6 +37,7 @@ use crate::rse::{DocumentKind, RecordFrameState, SegmentBulkState, SegmentKind, 
 use crate::test_support::test_fixtures::{fixture_with_ufrx, primary_envelope_fixture};
 use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
 use crate::InventorCodec;
+use cadmpeg_container::property_set::value::Value;
 
 #[test]
 fn property_set_name_is_absent_without_property_255() {
@@ -50,7 +51,11 @@ fn property_set_name_is_absent_without_property_255() {
         properties: vec![Property {
             id: 1,
             name: None,
-            value: PropertyValue::Empty { type_code: 0 },
+            value: PropertyValue::Typed {
+                type_code: 0,
+                value: Value::Empty,
+            },
+            scalar: None,
             raw: View::over_retained(&bytes),
         }],
     };
