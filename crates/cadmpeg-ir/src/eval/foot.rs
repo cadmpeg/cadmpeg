@@ -332,7 +332,8 @@ fn length_of<const N: usize>(partials: &[FiniteVector3; N], step: &[FiniteReal; 
 
 /// The rounding of a computed point and of its distance from a near one.
 #[inline]
-fn rounding_at(point: Point3) -> f64 {
+#[must_use]
+pub fn rounding_at(point: Point3) -> f64 {
     let scale = 1.0_f64
         .max(point.x.abs())
         .max(point.y.abs())

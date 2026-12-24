@@ -10,12 +10,18 @@ use super::{
 };
 use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{rounding_at, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{finite_or_refusal, nurbs_surface_partials};
 use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, split};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
+
+/// The distance from a surface at which `point` lies on it: the membership
+/// tolerance, or the rounding of coordinates that no longer resolve it.
+pub(super) fn membership_reach(point: Point3) -> f64 {
+    NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point))
+}
 
 /// The distance from `point` to the place of `surface` nearest it that a
 /// search from `seed` finds.
@@ -33,7 +39,7 @@ fn refine_nurbs_surface_point(
         axes: domains.map(FootAxis::between),
         steps: NURBS_SURFACE_REFINEMENT_ITERATIONS,
         trials: NURBS_SURFACE_BACKTRACK_STEPS,
-        reach: NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
+        reach: membership_reach(point),
     };
     let foot = surface_foot(&search, point, seed.coordinates(), |[u, v]| {
         let (u, v) = (u.get(), v.get());
@@ -69,7 +75,7 @@ pub(super) fn nearest_pole_witnesses_point(
     );
     Ok(
         refine_nurbs_surface_point(ctx, surface, point, seed, domains)?
-            .is_some_and(|distance| distance <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE),
+            .is_some_and(|distance| distance <= membership_reach(point)),
     )
 }
 
@@ -121,7 +127,7 @@ pub(super) fn nurbs_surface_witness_distance(
                     distance
                 }
             }));
-            if distance <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE {
+            if distance <= membership_reach(point) {
                 return Ok(Some(distance));
             }
         }
