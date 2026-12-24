@@ -4475,6 +4475,18 @@ sha256 = "8850a061e5f592d3373a7ab148669419549b17157079bbcb335ee28ac5aad555"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block Extrude1 from z 0 to z 10, then a one-sided Cut Extrude2 of a 10 mm square on a Sketch on the top face (z 10, normal +Z) to the bottom face (z 0) as its target object, offset 0. The Cut removes the square over z 0 to z 10."
 
 [[file]]
+filename = "f3d/extrude_cut_two_components.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "c7825feac0eb83e7b1db93c95731fb92557719e16dce35cca63eb015d215bf1f"
+notes = "CC0 Fusion API save. One box in each of two components, the second component moved by 50 mm along x, then one Cut in the root through both boxes, stored as two linked scopes."
+
+[[file]]
 filename = "f3d/extrude_to_plane_above_reversed.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -35,8 +35,9 @@
 //! the walk places has an evaluation of the state after it, whose base is
 //! the state after the next later such item, and `Current` at the scope's
 //! current position for the last of them. An item to which the document
-//! links other scopes stands after the states that those scopes store: each
-//! of them changes its history before the state after the item. An item that
+//! links scopes that are no features of their own stands after the states that
+//! those scopes store: each of them changes its history before the state after
+//! the item. An item that
 //! stores no state id
 //! and creates, moves, or re-owns occurrences changes no history: its
 //! evaluation holds the state that each history has at it, and a loss

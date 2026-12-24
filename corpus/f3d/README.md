@@ -166,6 +166,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- | --- |
 | `extrude_cut_to_bottom_face.f3d` | Bottom face, `z = 0`, offset `0 mm` | `z = 0..10 mm` |
 
+### Cut through two components
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save (`extrude_cut_two_components.f3d`). Component `A` holds a `40 × 30 × 10 mm` box, and component `B`, placed at `x = 50 mm`, holds a `10 × 10 × 10 mm` box. `Extrude2` in the root cuts the rectangle `x = 30..55`, `y = 2..6 mm` from `z = 0` to `5 mm` out of both boxes. It is one timeline item, and each component has its own `Extrude2` with its own parameters.
+
+| Body | Volume (mm³) | Faces | Parameters of `Extrude2` |
+| --- | ---: | ---: | --- |
+| `ABody` | `11800` | 10 | `d5`, `d6` |
+| `BBody` | `900` | 10 | `d7`, `d8` |
+
 ### Extrude to construction planes
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Sketch `T` on the root `XY` plane contains a radius-`4 mm` circle at the origin, with normal `+Z`. `EXT` extrudes it as a new body to construction planes parallel to `XY`, with offset `0 mm`.

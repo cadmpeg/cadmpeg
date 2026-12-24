@@ -293,6 +293,7 @@ pub(crate) fn project_with_states(
     let timelines = &records.design_feature_timelines;
     let scope_records = records.design_parameter_scopes.as_slice();
     let ordinals = features::ordinals(scope_records, timelines);
+    let linked_features = features::linked_features(scope_records, &ordinals);
     // The decode of each document raises the losses of this read.
     let mut stored = features::read(
         scope_records,
@@ -361,6 +362,10 @@ pub(crate) fn project_with_states(
         }
     };
     let configuration_rows = configurations::rows(records, stated, &stored, losses)?;
+    losses.extend(configurations::linked_features_unstated(
+        &configuration_rows,
+        &linked_features,
+    ));
     if no_history {
         if configuration_rows.is_empty() {
             project_parameter_only_scopes(ctx, ir, records, stated, losses)?;

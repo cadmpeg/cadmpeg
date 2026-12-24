@@ -64,6 +64,7 @@ mod fusion_hole_participants;
 mod fusion_join_participants;
 mod fusion_joint_record_lanes;
 mod fusion_joint_tail;
+mod fusion_linked_items;
 mod fusion_mesh_operations;
 mod fusion_mirror_combine;
 mod fusion_mirror_component;
