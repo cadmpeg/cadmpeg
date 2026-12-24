@@ -688,7 +688,10 @@ pub(crate) fn derive(
                     Ok(Some(CatiaFeatureTarget {
                         entity_record: retain_text(ctx, &entity.id)?,
                         object_record: retain_text(ctx, &object.id)?,
-                        class: entity.compact_class.as_ref().map(design_class),
+                        class: match entity.compact_class.as_ref() {
+                            Some(class) => Some(design_class(class)),
+                            None => inline_class(ctx, entity, catalog)?,
+                        },
                     }))
                 };
             let reference = |token: &EntityToken<'_>| {
@@ -849,6 +852,38 @@ fn graph_identity(token: &EntityToken<'_>) -> u32 {
 /// The payload offset of `token` and the entity that it selects.
 fn located(token: &EntityToken<'_>) -> Option<(usize, u32)> {
     Some((token.offset, token.entity()?))
+}
+
+/// Class of an entity record with an inline body.
+///
+/// `03 <field> <class> EA <identity:u32le>` opens the body. The identity is the
+/// one of the record.
+fn inline_class(
+    ctx: &DecodeContext<'_>,
+    entity: &CatiaEntityRecord,
+    catalog: &CatiaCatalog,
+) -> Result<Option<CatiaDesignClass>, CodecError> {
+    let Some(entry) = entity
+        .inline_body()
+        .and_then(|body| inline_class_entry(body, entity.entity_id, catalog))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(CatiaDesignClass {
+        entry: retain_text(ctx, &entry.id)?,
+        name: retain_text(ctx, &entry.value)?,
+    }))
+}
+
+fn inline_class_entry<'c>(
+    body: &[u8],
+    entity_id: u32,
+    catalog: &'c CatiaCatalog,
+) -> Option<&'c CatiaCatalogEntry> {
+    let (_, class) = (body.first() == Some(&0x03)).then(|| field_at(body, 1, catalog))??;
+    let (entry, end) = field_at(body, class, catalog)?;
+    let identity = (body.get(end) == Some(&0xea)).then(|| View::u32_le_at(body, end + 1))??;
+    (identity == entity_id).then_some(entry)
 }
 
 fn design_class(class: &CatiaCompactClass) -> CatiaDesignClass {

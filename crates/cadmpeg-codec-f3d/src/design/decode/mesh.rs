@@ -5,6 +5,8 @@
 //! and a typed Design graph joins the container, mesh body, owning feature,
 //! optional texture resources, and Scene state ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
+mod frames;
+
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
@@ -253,6 +255,8 @@ struct MeshGuidRecord {
 struct MeshBodyRecord {
     placement: DesignMeshPlacement,
     words: DesignMeshBodyWords,
+    /// The place in its collection that a completely read frame states.
+    received: Option<frames::ReceivedBody>,
     guid_record_index: u32,
     scope_record_index: Option<u32>,
     wrapper_record_index: u32,
@@ -818,6 +822,7 @@ fn parse_mesh_body_record(
         Some(Ok(MeshBodyRecord {
             placement,
             words,
+            received: received_body(record, frame),
             guid_record_index,
             scope_record_index: Some(scope_record_index),
             wrapper_record_index,
@@ -850,6 +855,51 @@ fn parse_mesh_body_owner(
         (MESH_BODY_OWNER_TYPE_VERSION, MESH_BODY_OWNER_BASE_TYPE_GUID)
     };
     parse_typed_identity(bytes, frame, version, base, "Body", "mesh-body-owner")
+}
+
+fn received_body(record: &[u8], frame: TypedPrimaryFrame<'_>) -> Option<frames::ReceivedBody> {
+    (frame.design_type.version == MESH_BODY_TYPE_VERSION)
+        .then(|| frames::received_body(record))
+        .flatten()
+}
+
+/// States the received ordinal of each of `bodies` whose frame agrees with
+/// `collection`: the collection received at least that many bodies, no other
+/// of its bodies has the ordinal, and it lists exactly the bodies that say so.
+fn settle_received_bodies(
+    collection: &MeshCollectionRecord,
+    bodies: &mut HashMap<u32, MeshBodyRecord>,
+) {
+    if collection.collection.flagged_data.is_some() {
+        return;
+    }
+    let listed_count = u32::try_from(collection.body_records.len()).ok();
+    let Some(received) = collection.collection.received_count().or(listed_count) else {
+        return;
+    };
+    let collection_index = collection.collection.record().record_index();
+    let mut places = HashMap::<_, Vec<_>>::new();
+    for (index, body) in &*bodies {
+        if let Some(place) = body
+            .received
+            .filter(|_| body.collection_record_index == collection_index)
+        {
+            places
+                .entry(place.ordinal)
+                .or_default()
+                .push((*index, place.listed));
+        }
+    }
+    for (ordinal, places) in places {
+        let [(index, listed)] = places.as_slice() else {
+            continue;
+        };
+        if ordinal.get() <= received && *listed == collection.body_records.contains(index) {
+            if let Some(body) = bodies.get_mut(index) {
+                body.words = DesignMeshBodyWords::Received { ordinal };
+            }
+        }
+    }
 }
 
 fn mesh_body_words(record: &[u8], flagged: bool) -> Option<DesignMeshBodyWords> {
@@ -984,6 +1034,7 @@ fn parse_variable_mesh_body_at(
         Some(Ok(MeshBodyRecord {
             placement,
             words,
+            received: received_body(record, frame),
             scope_record_index: ids[0],
             wrapper_record_index: ids[1]?,
             owner_record_index: ids[2]?,
@@ -2694,6 +2745,7 @@ where
                 ));
             }
 
+            settle_received_bodies(&collection, &mut bodies);
             let mut feature_bodies = Vec::new();
             let mut unjoined_bodies = Vec::new();
             let mut body_failures = Vec::new();
@@ -2926,7 +2978,10 @@ pub(crate) fn mesh_owner_frame_losses(
     features: &[DesignMeshFeature],
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
     features.iter().filter_map(|feature| {
-        feature.collection_owner.native_frame()?;
+        let frame = feature.collection_owner.native_frame()?;
+        if frames::is_component_aggregate(frame.as_ref()) {
+            return None;
+        }
         Some(
             crate::loss::F3dLossCode::MeshOwnerBytesUninterpreted.note(format!(
                 "mesh collection owner {} retains its frame with uninterpreted bytes",
@@ -2944,6 +2999,9 @@ pub(crate) fn mesh_body_frame_losses(
         .flat_map(DesignMeshFeature::all_bodies)
         .filter_map(|body| {
             body.placement.native_frame()?;
+            if matches!(body.words, DesignMeshBodyWords::Received { .. }) {
+                return None;
+            }
             Some(
                 crate::loss::F3dLossCode::MeshBodyBytesUninterpreted.note(format!(
                     "mesh-body record {} retains its frame with uninterpreted bytes",
@@ -3020,9 +3078,11 @@ pub(crate) fn mesh_face_group_losses(
     features: &[DesignMeshFeature],
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
     features.iter().flat_map(DesignMeshFeature::all_bodies).filter_map(|body| {
-        body.face_group_metadata.as_ref().map(|groups| {
+        let groups = body.face_group_metadata.as_ref()?;
+        let unused = groups.entries.iter().filter(|entry| entry.unused).count();
+        (groups.declared_count != 1 || unused != 0).then(|| {
             crate::loss::F3dLossCode::MeshFaceGroupsAssumed.note(format!(
-                "mesh body {} uses its face-group entries and triangle selectors; the native record retains declared count {} and all {} entries",
+                "mesh body {} stores {} in registry field 9 and {unused} face group(s) that no triangle selects; its {} face-group entries and triangle selectors give the partition, and the native record retains all of them",
                 body.placement.record().record_index(), groups.declared_count, groups.entries.len()
             ))
         })
@@ -3035,6 +3095,7 @@ pub(crate) fn mesh_word_losses(
     let bodies = features
         .iter()
         .flat_map(DesignMeshFeature::all_bodies)
+        .filter(|body| !matches!(body.words, DesignMeshBodyWords::Received { .. }))
         .map(|body| {
             crate::loss::F3dLossCode::MeshBodyWordsNative.note(format!(
                 "mesh body {} retains its uninterpreted prefix words in the native record",
@@ -3240,6 +3301,7 @@ mod tests {
     mod body_forms;
     mod channels;
     mod collection;
+    mod frames;
     mod losses;
     mod owner;
     mod placement;

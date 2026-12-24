@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! CC0 Fusion API saves of symmetric surface Revolves about the Z origin axis.
+//! CC0 Fusion API saves of Revolves about the Z origin axis: symmetric surface
+//! Revolves, and one of two sides with a negative angle.
 
 use std::io::Cursor;
 
@@ -69,4 +70,33 @@ fn a_symmetric_surface_revolve_of_an_open_line_resolves_its_curve() {
         panic!("one profile pick: {revolve}");
     };
     assert_eq!(pick["target"]["kind"], "sketch_entity", "{pick}");
+}
+
+/// Fusion: a rectangle on XZ at positive x revolved about Z, two sides of 90
+/// and -30 deg. The body lies between 30 and 90 deg from +x toward +y, so the
+/// turn runs about +z.
+#[test]
+fn a_two_sided_revolve_with_a_negative_angle_starts_on_side_one() {
+    let bytes = include_bytes!("../../../../corpus/f3d/revolve_two_sides_negative.f3d");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    let ir = wire(result.ir());
+    let revolve = sole_operation(&ir, "revolve", &result.report().losses);
+    assert_eq!(
+        revolve["axis"]["resolved"]["direction"],
+        json!({"x": 0.0, "y": 0.0, "z": 1.0})
+    );
+    assert_eq!(revolve["span"]["kind"], "between");
+    for (limit, degrees) in [("start", -30.0_f64), ("end", 90.0)] {
+        let limit = &revolve["span"][limit];
+        assert_eq!(limit["kind"], "amount", "{limit}");
+        assert_eq!(limit["value"]["kind"], "parameter", "{limit}");
+        let angle = scalar(&ir, &limit["value"]);
+        assert!((angle - degrees.to_radians()).abs() < 1e-12, "{angle}");
+    }
+    assert_eq!(revolve["output"]["body"]["kind"], "solid");
+    assert_eq!(revolve["output"]["boolean"]["kind"], "new_body");
 }

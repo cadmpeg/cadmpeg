@@ -680,6 +680,7 @@ pub(in crate::native) struct OmRecords {
 pub(crate) struct NativeModel {
     pub(super) display_jt: DisplayJtRecords,
     pub(super) parasolid: ParasolidRecords,
+    pub(crate) main_lines: super::main_line::MainLines,
     pub(crate) segments: SegmentRecords,
     pub(super) structure: StructureRecords,
     pub(super) toggle: ToggleRecords,
@@ -835,6 +836,7 @@ impl NativeModel {
             &pairing_streams,
             (container.segment_stream_wrappers().next().is_some()).then_some(&linked_deltas),
         );
+        let main_lines = super::main_line::MainLines::read(streams, parsed, &delta_pairs)?;
         let deltas_events = parasolid_deltas_events_from_records(streams, parsed.take_deltas())?;
         let (parasolid_group_records, mut parasolid_group_members) =
             parasolid_groups_with_parsed(streams, Some(parsed), &delta_pairs, &deltas_events)?;
@@ -1569,6 +1571,7 @@ impl NativeModel {
                 tri_strip_shape_nodes: display_jt_tri_strip_shape_nodes,
                 arithmetic_lane_work_bounded: jt_work_bound.reached(),
             },
+            main_lines,
             parasolid: ParasolidRecords {
                 group_records: parasolid_group_records,
                 group_members: parasolid_group_members,

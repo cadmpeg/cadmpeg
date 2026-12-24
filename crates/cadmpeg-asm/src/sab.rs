@@ -74,10 +74,98 @@ impl Boundary {
             _ => None,
         }
     }
+
+    pub(crate) fn of_bytes(parts: &[&[u8]]) -> Option<Self> {
+        match parts {
+            [b"delta_state", ..]
+            | [b"Begin-of-ACIS-History-Data" | b"Begin-of-ASM-History-Data"]
+            | [b"Begin", b"of", b"ACIS" | b"ASM", b"History", b"Data"] => Some(Self::History),
+            [b"End-of-ACIS-data" | b"End-of-ASM-data"]
+            | [b"End", b"of", b"ACIS" | b"ASM", b"data"] => Some(Self::End),
+            _ => None,
+        }
+    }
 }
 
 /// Number of words in the longest name chain that [`Boundary::of`] knows.
 const BOUNDARY_WORDS: usize = 5;
+
+enum SkippedToken<'a> {
+    Ident(RawIdent<'a>),
+    SubIdent(RawIdent<'a>),
+    SubtypeOpen,
+    SubtypeClose,
+    Terminator,
+    Other,
+}
+
+#[inline]
+fn skip_sab_token(
+    bytes: &[u8],
+    mut pos: usize,
+    ref_width: RefWidth,
+) -> Option<(SkippedToken<'_>, usize)> {
+    let mut tag = *bytes.get(pos)?;
+    if tag == 0x00 {
+        if let Some(next_pos) = skip_untagged_naming_block(bytes, pos) {
+            pos = next_pos;
+            tag = *bytes.get(pos)?;
+        }
+    }
+    let int_bytes = match ref_width {
+        RefWidth::Four => 4,
+        RefWidth::Eight => 8,
+    };
+    let p = pos + 1;
+    let check_end = |start: usize, len: usize| -> Option<usize> {
+        let end = start.checked_add(len)?;
+        (end <= bytes.len()).then_some(end)
+    };
+    let out = match tag {
+        0x02 => (SkippedToken::Other, check_end(p, 1)?),
+        0x03 => (SkippedToken::Other, check_end(p, 2)?),
+        0x04 | 0x0c | 0x15 => (SkippedToken::Other, check_end(p, int_bytes)?),
+        0x05 => (SkippedToken::Other, check_end(p, 4)?),
+        0x06 | 0x17 => (SkippedToken::Other, check_end(p, 8)?),
+        0x07 => {
+            let len = usize::from(*bytes.get(p)?);
+            (SkippedToken::Other, check_end(p + 1, len)?)
+        }
+        0x08 => {
+            let len = usize::from(View::u16_le_at(bytes, p)?);
+            (SkippedToken::Other, check_end(p + 2, len)?)
+        }
+        0x09 | 0x12 => {
+            let len = int_le_at(bytes, p, ref_width)?;
+            let len = usize::try_from(len).ok()?;
+            (SkippedToken::Other, check_end(p + int_bytes, len)?)
+        }
+        0x0a | 0x0b => (SkippedToken::Other, p),
+        0x0d | 0x0e => {
+            let len = usize::from(*bytes.get(p)?);
+            let start = p + 1;
+            let end = check_end(start, len)?;
+            let raw = RawIdent {
+                bytes: &bytes[start..end],
+                offset: start,
+                tag,
+            };
+            let kind = if tag == 0x0d {
+                SkippedToken::Ident(raw)
+            } else {
+                SkippedToken::SubIdent(raw)
+            };
+            (kind, end)
+        }
+        0x0f => (SkippedToken::SubtypeOpen, p),
+        0x10 => (SkippedToken::SubtypeClose, p),
+        TERMINATOR_TAG => (SkippedToken::Terminator, p),
+        0x13 | 0x14 => (SkippedToken::Other, check_end(p, 24)?),
+        0x16 => (SkippedToken::Other, check_end(p, 16)?),
+        _ => return None,
+    };
+    Some(out)
+}
 
 /// Offset of the first construction-history record, found from record
 /// boundaries and names without constructing a record table. String payloads
@@ -90,36 +178,36 @@ pub(crate) fn scan_history_boundary(
     let mut pos = start;
     while pos < bytes.len() {
         let rec_start = pos;
-        let mut words = [""; BOUNDARY_WORDS];
+        let mut words: [&[u8]; BOUNDARY_WORDS] = [&[]; BOUNDARY_WORDS];
         let mut word_count = 0usize;
         let mut name_done = false;
         let mut depth = 0usize;
         loop {
-            let (lexed, next) = lex(bytes, pos, ref_width).ok()?;
+            let (skipped, next) = skip_sab_token(bytes, pos, ref_width)?;
             pos = next;
-            let last_word = matches!(lexed, Lexed::Ident(_));
-            match lexed {
-                Lexed::SubIdent(word) | Lexed::Ident(word) if !name_done => {
-                    let word = word.text().ok()?;
+            let last_word = matches!(skipped, SkippedToken::Ident(_));
+            match skipped {
+                SkippedToken::SubIdent(word) | SkippedToken::Ident(word) if !name_done => {
+                    word.text().ok()?;
                     if let Some(slot) = words.get_mut(word_count) {
-                        *slot = word;
+                        *slot = word.bytes;
                     }
                     word_count += 1;
                     if last_word {
                         name_done = true;
                         let chain = words.get(..word_count).unwrap_or_default();
-                        if Boundary::of(chain) == Some(Boundary::History) {
+                        if Boundary::of_bytes(chain) == Some(Boundary::History) {
                             return Some(rec_start);
                         }
                     }
                 }
-                Lexed::Terminator if depth == 0 => break,
-                Lexed::Terminator => return None,
+                SkippedToken::Terminator if depth == 0 => break,
+                SkippedToken::Terminator => return None,
                 payload => {
                     name_done = true;
                     match payload {
-                        Lexed::Value(Token::SubtypeOpen) => depth = depth.checked_add(1)?,
-                        Lexed::Value(Token::SubtypeClose) => depth = depth.checked_sub(1)?,
+                        SkippedToken::SubtypeOpen => depth = depth.checked_add(1)?,
+                        SkippedToken::SubtypeClose => depth = depth.checked_sub(1)?,
                         _ => {}
                     }
                 }
@@ -1628,7 +1716,6 @@ fn frame_impl_wide<const WIDE: bool>(
     };
 
     let mut name_parts: Vec<&str> = Vec::with_capacity(8);
-    let mut tokens: Vec<Token> = Vec::with_capacity(32);
     let mut slab_buf: Vec<Token> = Vec::with_capacity(SLAB_CHUNK_TOKENS);
     let mut pending: Vec<PendingRecord> = Vec::with_capacity(256);
     let mut embedded_history_parts: Vec<&str> = Vec::new();
@@ -1636,8 +1723,9 @@ fn frame_impl_wide<const WIDE: bool>(
     let mut boundary = None;
     while pos < limit {
         let rec_start = pos;
+        let rec_tok_start = slab_buf.len();
+        let mut flags = 0_u8;
         name_parts.clear();
-        tokens.clear();
         embedded_history_parts.clear();
         let mut depth = 0usize;
         let mut name_done = false;
@@ -1686,7 +1774,11 @@ fn frame_impl_wide<const WIDE: bool>(
                         embedded_history_name = Some(embedded_history_parts.join("-"));
                     }
                     payload_start = false;
-                    tokens.push(Token::Ident(SymStr::intern(identifier)));
+                    flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
+                    if identifier == "nubs" || identifier == "nurbs" {
+                        flags |= TokenSlice::FLAG_HAS_BSPLINE_MARKER;
+                    }
+                    slab_buf.push(Token::Ident(SymStr::intern(identifier)));
                 }
                 Lexed::SubIdent(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
@@ -1695,13 +1787,14 @@ fn frame_impl_wide<const WIDE: bool>(
                     } else {
                         payload_start = false;
                     }
-                    tokens.push(Token::SubIdent(SymStr::intern(identifier)));
+                    flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
+                    slab_buf.push(Token::SubIdent(SymStr::intern(identifier)));
                 }
                 Lexed::Str(value) => {
                     payload_start = false;
                     name_done = true;
                     let owned = value.into_owned();
-                    tokens.push(Token::Str(owned));
+                    slab_buf.push(Token::Str(owned));
                 }
                 Lexed::Value(Token::SubtypeOpen) => {
                     payload_start = false;
@@ -1713,7 +1806,8 @@ fn frame_impl_wide<const WIDE: bool>(
                         max_guards.push(guard);
                     }
                     name_done = true;
-                    tokens.push(Token::SubtypeOpen);
+                    flags |= TokenSlice::FLAG_HAS_SUBTYPE_OPEN;
+                    slab_buf.push(Token::SubtypeOpen);
                 }
                 Lexed::Value(Token::SubtypeClose) => {
                     payload_start = false;
@@ -1726,17 +1820,21 @@ fn frame_impl_wide<const WIDE: bool>(
                         .into());
                     };
                     depth = next_depth;
-                    tokens.push(Token::SubtypeClose);
+                    slab_buf.push(Token::SubtypeClose);
                 }
                 Lexed::Value(v) => {
                     payload_start = false;
                     name_done = true;
-                    tokens.push(v);
+                    if matches!(v, Token::Ref(r) if r >= 0) {
+                        flags |= TokenSlice::FLAG_HAS_REF;
+                    }
+                    slab_buf.push(v);
                 }
             }
         }
 
         if let Some(boundary) = boundary {
+            slab_buf.truncate(rec_tok_start);
             pos = match boundary {
                 Boundary::History => rec_start,
                 Boundary::End if bytes.get(pos) == Some(&TERMINATOR_TAG) => pos + 1,
@@ -1759,7 +1857,11 @@ fn frame_impl_wide<const WIDE: bool>(
             .map_err(StreamFailure::from_operation)?;
         }
         let byte_len = pos - rec_start;
-        if tokens.is_empty() {
+        let rec_tok_len = slab_buf.len() - rec_tok_start;
+        if flags & TokenSlice::FLAG_HAS_PAYLOAD_IDENT == 0 {
+            flags |= TokenSlice::FLAG_FLAT_CHUNKS;
+        }
+        if rec_tok_len == 0 {
             flush_slab(&mut slab_buf, &mut pending, &mut records);
             records.push(Record {
                 index,
@@ -1768,12 +1870,10 @@ fn frame_impl_wide<const WIDE: bool>(
                 offset: rec_start,
                 len: byte_len,
             });
-        } else if tokens.len() >= SLAB_CHUNK_TOKENS {
+        } else if rec_tok_len >= SLAB_CHUNK_TOKENS {
+            let oversized: Vec<Token> = slab_buf.drain(rec_tok_start..).collect();
             flush_slab(&mut slab_buf, &mut pending, &mut records);
-            let record_tokens = TokenSlice::from_vec(std::mem::take(&mut tokens));
-            if tokens.capacity() > SLAB_CHUNK_TOKENS {
-                tokens = Vec::with_capacity(32);
-            }
+            let record_tokens = TokenSlice::from_vec(oversized);
             records.push(Record {
                 index,
                 name,
@@ -1782,17 +1882,17 @@ fn frame_impl_wide<const WIDE: bool>(
                 len: byte_len,
             });
         } else {
-            let fits_slab = slab_buf
-                .len()
-                .checked_add(tokens.len())
-                .is_some_and(|total| total <= SLAB_CHUNK_TOKENS);
-            if !slab_buf.is_empty() && !fits_slab {
+            let (start_u32, len_u32) = if rec_tok_start > 0 && slab_buf.len() > SLAB_CHUNK_TOKENS {
+                let overflow: Vec<Token> = slab_buf.drain(rec_tok_start..).collect();
                 flush_slab(&mut slab_buf, &mut pending, &mut records);
-            }
-            let start_u32 = u32::try_from(slab_buf.len()).unwrap_or(0);
-            let len_u32 = u32::try_from(tokens.len()).unwrap_or(0);
-            let flags = TokenSlice::compute_flags(&tokens);
-            slab_buf.append(&mut tokens);
+                slab_buf.extend(overflow);
+                (0_u32, u32::try_from(rec_tok_len).unwrap_or(0))
+            } else {
+                (
+                    u32::try_from(rec_tok_start).unwrap_or(0),
+                    u32::try_from(rec_tok_len).unwrap_or(0),
+                )
+            };
             pending.push(PendingRecord {
                 index,
                 name,
@@ -3506,5 +3606,67 @@ mod tests {
         assert!(framed[1].tokens.has_flat_chunks());
         assert!(!framed[1].tokens.has_ref());
         assert_eq!(framed[1].chunk(0), Some(&Token::Long(10)));
+    }
+
+    #[test]
+    fn skip_sab_token_matches_lex_across_all_tags() {
+        let mut samples: Vec<Vec<u8>> = vec![
+            vec![0x00],
+            vec![0x01],
+            vec![0x02, 0x7f],
+            vec![0x03, 0x34, 0x12],
+            vec![0x04, 1, 2, 3, 4, 5, 6, 7, 8],
+            vec![0x05, 0, 0, 0x80, 0x3f],
+            vec![0x06, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f],
+            vec![0x07, 3, b'a', 0xff, b'b'],
+            vec![0x08, 2, 0, b'x', 0xfe],
+            vec![0x09, 2, 0, 0, 0, 0, 0, 0, 0, b'p', b'q'],
+            vec![0x0a],
+            vec![0x0b],
+            vec![0x0c, 1, 2, 3, 4, 5, 6, 7, 8],
+            vec![0x0d, 3, b'f', b'o', b'o'],
+            vec![0x0e, 3, b'b', b'a', b'r'],
+            vec![0x0f],
+            vec![0x10],
+            vec![0x11],
+            vec![0x12, 1, 0, 0, 0, 0, 0, 0, 0, b'z'],
+            vec![0x13; 25],
+            vec![0x14; 25],
+            vec![0x15, 1, 2, 3, 4, 5, 6, 7, 8],
+            vec![0x16; 17],
+            vec![0x17; 9],
+            vec![0x18],
+        ];
+        // Include negative 0x09/0x12 lengths and truncated payloads.
+        samples.push(vec![0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        samples.push(vec![0x12, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        samples.push(vec![0x13; 10]);
+        for width in [RefWidth::Four, RefWidth::Eight] {
+            for sample in &samples {
+                let lex_end = super::lex(sample, 0, width).ok().map(|(tok, next)| {
+                    let kind = match tok {
+                        super::Lexed::Ident(_) => 1_u8,
+                        super::Lexed::SubIdent(_) => 2,
+                        super::Lexed::Value(Token::SubtypeOpen) => 3,
+                        super::Lexed::Value(Token::SubtypeClose) => 4,
+                        super::Lexed::Terminator => 5,
+                        _ => 6,
+                    };
+                    (kind, next)
+                });
+                let skip_end = super::skip_sab_token(sample, 0, width).map(|(tok, next)| {
+                    let kind = match tok {
+                        super::SkippedToken::Ident(_) => 1_u8,
+                        super::SkippedToken::SubIdent(_) => 2,
+                        super::SkippedToken::SubtypeOpen => 3,
+                        super::SkippedToken::SubtypeClose => 4,
+                        super::SkippedToken::Terminator => 5,
+                        super::SkippedToken::Other => 6,
+                    };
+                    (kind, next)
+                });
+                assert_eq!(skip_end, lex_end, "width={width:?} sample={sample:?}");
+            }
+        }
     }
 }

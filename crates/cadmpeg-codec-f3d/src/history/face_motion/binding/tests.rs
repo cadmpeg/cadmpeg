@@ -54,7 +54,7 @@ fn cylinder_at(surface: i64, origin: Point3, axis: Vector3, radius: f64) -> AsmH
 /// Faces 10 and 20 on planes at z = 0 and z = 5, and face 30 on a cylinder.
 fn input() -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        faces: vec![10, 20, 30],
+        faces: vec![10, 20, 30].into(),
         face_surfaces: vec![binding(10, 100), binding(20, 200), binding(30, 300)].into(),
         surface_planes: vec![plane(100, 0.0), plane(200, 5.0)].into(),
         surface_cylinders: vec![cylinder_at(300, CYLINDER_ORIGIN, NORMAL_Z, 2.0)].into(),
@@ -521,7 +521,7 @@ fn the_transitions_and_the_member_recipes_agree_or_state_no_selection() {
 /// same axis and radius; the output offsets every one of them.
 fn split_cylinder() -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let input = AsmHistoricalTopology {
-        faces: vec![40, 41, 42],
+        faces: vec![40, 41, 42].into(),
         face_surfaces: vec![binding(40, 400), binding(41, 400), binding(42, 401)].into(),
         surface_cylinders: vec![
             cylinder_at(400, CYLINDER_ORIGIN, NORMAL_Z, 2.0),
@@ -531,7 +531,7 @@ fn split_cylinder() -> (AsmHistoricalTopology, AsmHistoricalTopology) {
         ..AsmHistoricalTopology::default()
     };
     let output = AsmHistoricalTopology {
-        faces: vec![40, 41, 42],
+        faces: vec![40, 41, 42].into(),
         face_surfaces: vec![binding(40, 410), binding(41, 411), binding(42, 412)].into(),
         surface_cylinders: vec![
             cylinder_at(410, CYLINDER_ORIGIN, NORMAL_Z, 1.5),
@@ -661,7 +661,7 @@ fn cone_rows(surface: i64, apex_z: f64, half_angle: f64) -> AsmHistoricalCone {
 /// Faces 10 and 50: a plane at z = 0 and a cone with its apex at z = -1.
 fn cone_input() -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        faces: vec![10, 50],
+        faces: vec![10, 50].into(),
         face_surfaces: vec![binding(10, 100), binding(50, 500)].into(),
         surface_planes: vec![plane(100, 0.0)].into(),
         surface_cones: vec![cone_rows(500, -1.0, 0.5)].into(),
@@ -752,7 +752,7 @@ fn changes(updated: &[i64], deleted: &[i64], inserted: &[i64]) -> FaceChanges {
 /// unless `cone_apex` moves the cone.
 fn rebuilt(lift: f64, keep_cone: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let before = AsmHistoricalTopology {
-        faces: vec![10, 30, 50],
+        faces: vec![10, 30, 50].into(),
         face_surfaces: vec![binding(10, 100), binding(30, 300), binding(50, 500)].into(),
         surface_planes: vec![plane(100, 5.0)].into(),
         surface_cylinders: vec![cylinder_at(300, Point3::new(4.0, 4.0, 0.0), NORMAL_Z, 2.0)].into(),
@@ -760,7 +760,7 @@ fn rebuilt(lift: f64, keep_cone: bool) -> (AsmHistoricalTopology, AsmHistoricalT
         ..AsmHistoricalTopology::default()
     };
     let mut after = AsmHistoricalTopology {
-        faces: vec![11, 31],
+        faces: vec![11, 31].into(),
         face_surfaces: vec![binding(11, 110), binding(31, 310)].into(),
         surface_planes: vec![plane(110, 5.0)].into(),
         surface_cylinders: vec![cylinder_at(310, Point3::new(4.0, 4.0, lift), NORMAL_Z, 2.0)]
@@ -824,7 +824,7 @@ fn a_deleted_face_without_a_row_states_no_selection() {
 #[test]
 fn a_rotated_side_face_is_the_selection() {
     let side = |surface, normal| AsmHistoricalTopology {
-        faces: vec![10],
+        faces: vec![10].into(),
         face_surfaces: vec![binding(10, surface)].into(),
         surface_planes: vec![plane_at(surface, Point3::new(0.0, 0.0, 0.0), normal)].into(),
         ..AsmHistoricalTopology::default()

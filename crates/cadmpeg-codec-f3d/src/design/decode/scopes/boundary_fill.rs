@@ -136,9 +136,9 @@ fn read_operands<'a>(
 ) -> Option<Operands<'a>> {
     let has_type = |index: NonZeroU32, guid: &str| {
         types
-            .get(&u64::from(index.get()))
+            .get(u64::from(index.get()))
             .is_some_and(|(registered, version)| {
-                *version == 0 && registered.eq_ignore_ascii_case(guid)
+                version == 0 && registered.eq_ignore_ascii_case(guid)
             })
     };
     let removal = if has_removal {

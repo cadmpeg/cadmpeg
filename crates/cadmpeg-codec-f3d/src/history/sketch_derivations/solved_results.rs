@@ -696,7 +696,7 @@ mod tests {
     fn one_edge(points: [[f64; 3]; 3], tangent: [f64; 3]) -> AsmHistoricalTopology {
         let [start, middle, end] = points.map(|[x, y, z]| Point3::new(x, y, z));
         AsmHistoricalTopology {
-            edges: vec![100],
+            edges: vec![100].into(),
             edge_vertices: vec![AsmHistoricalEdge {
                 edge: 100,
                 start_vertex: 0,

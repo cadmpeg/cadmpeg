@@ -12,8 +12,10 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
+use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::Picks;
 
 use cadmpeg_core::decode::{Companion, CompanionError, Companions};
@@ -1467,12 +1469,12 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     };
     assert_eq!(planes.alignment, Some(Alignment::Aligned));
     let JointKind::Coincident {
-        offset: Some(Dimension::Literal(offset)),
+        offset: Some(Dimension::Parameter(offset)),
     } = &planes.kind
     else {
         panic!("a coincident joint with an offset, found {:?}", planes.kind);
     };
-    assert!((offset.get() - 10.0).abs() < 1e-9);
+    assert!((length_of(&result, offset) - 10.0).abs() < 1e-9);
     let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintUnresolved);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(
@@ -1495,6 +1497,60 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
         count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
         0
     );
+}
+
+/// The value of the length parameter `id`.
+fn length_of(result: &cadmpeg_ir::codec::DecodeResult, id: &ParameterId) -> f64 {
+    let parameter = result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id == *id)
+        .expect("the parameter of the constraint");
+    let Some(ParameterValue::Number(value)) = &parameter.value else {
+        panic!("a number, found {:?}", parameter.value);
+    };
+    value.get()
+}
+
+/// The second plane lies 10 mm below the first, against the normal of the
+/// first: the offset of the joint is the negated parameter.
+#[test]
+fn a_distance_against_the_first_normal_negates_its_parameter() {
+    use crate::assembly::DatumKind;
+    let plane = box_datum(DatumKind::Plane, [0.0, 0.0, 1.0]);
+    let mut second = Inc::new("a/asm_box", BOX_GUID);
+    second.origin = [0.0, 0.0, -1.0];
+    let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID), second]);
+    let mut mate = Mating::new(
+        "DISTANCEMATEOPERATION",
+        (0, plane.as_str()),
+        (1, plane.as_str()),
+    );
+    mate.value = 1.0;
+    synth.mates = vec![mate];
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_valid(&result, "a distance against the normal");
+    let offsets = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Joint(joint) => match &joint.kind {
+                JointKind::Coincident {
+                    offset: Some(Dimension::Negated(offset)),
+                } => Some(offset),
+                other => panic!("a negated offset, found {other:?}"),
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [offset] = offsets.as_slice() else {
+        panic!("one joint, found {offsets:?}");
+    };
+    assert!((length_of(&result, offset) - 10.0).abs() < 1e-9);
 }
 
 /// The freedom that `mates` leave to the second of two boxes at one place,
@@ -1630,10 +1686,10 @@ fn a_mate_on_a_component_of_a_subassembly_states_a_joint_through_both_occurrence
             .collect::<Vec<_>>();
         assert_eq!(found, steps);
         if let JointKind::Coincident { offset } = &joint.kind {
-            let Some(Dimension::Literal(offset)) = offset else {
+            let Some(Dimension::Parameter(offset)) = offset else {
                 panic!("an offset, found {offset:?}");
             };
-            assert!((offset.get() - 20.0).abs() < 1e-9, "{offset:?}");
+            assert!((length_of(&result, offset) - 20.0).abs() < 1e-9);
         }
     }
     assert_eq!(joints, 2);

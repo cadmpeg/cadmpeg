@@ -20,6 +20,7 @@ use super::base_feature::{
     TimelineBodyOwner,
 };
 use super::chamfer_set::{chamfer_set_list, ChamferVersions};
+use super::chamfer_specification::chamfer_specification;
 use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
@@ -400,7 +401,7 @@ fn read_streams(
             {
                 for frame in crate::metastream::primary_record_frames(&meta, bytes.len())? {
                     if stream_types
-                        .get(&frame.entity_id)
+                        .get(frame.entity_id)
                         .is_some_and(|(registered, _)| {
                             crate::records::feature::mesh_face_groups::SCOPE_TYPES
                                 .iter()
@@ -679,7 +680,7 @@ fn decode_header_chunk(
         if scope.companion_suppressed.is_some() {
             losses.extend(reciprocal_hole_suppression_loss(bytes, &scope));
         }
-        let type_info = stream_types.get(&u64::from(scope.record_index)).copied();
+        let type_info = stream_types.get(u64::from(scope.record_index));
         if scope.kind() == scope::DesignFeatureKind::BoundaryFill {
             let construction =
                 super::boundary_fill::decode(ctx, stream_view, &scope, stream_types)?;
@@ -750,7 +751,9 @@ fn decode_header_chunk(
             )?
             .map(Box::new);
             losses.extend(match &scope.captured_positions {
-                Some(positions) => super::position::assumptions(bytes, &scope, positions),
+                Some(positions) => {
+                    super::position::assumptions(bytes, &scope, stream_types, positions)
+                },
                 None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
                     "Position scope {} has no admitted captured-position envelope, or its rows, joints and paths exceed the retained budget; the decoder retains its native scope.", scope.id
                 ))),
@@ -1124,7 +1127,7 @@ fn decode_header_chunk(
                     }
                     if notes.padding_assumed {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
-                            "Fillet {} stores nonzero bytes in the third byte of its compact flag run (DR-390) or in the padding of its current flag run or current set frames (DR-4212B); they are read as padding.",
+                            "Fillet {} stores a nonzero value in the reserved byte of its flag run (DR-390); the byte is not read.",
                             scope.id
                         )));
                     }
@@ -1142,10 +1145,16 @@ fn decode_header_chunk(
                 exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners);
             let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
             let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
+            let specification = if sets.is_none() {
+                chamfer_specification(bytes, &scope, parameter_owners)
+            } else {
+                None
+            };
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
                 *slot = crate::records::feature::chamfer_set::DesignChamferScope {
                     fixed: construction,
                     sets,
+                    specification,
                 };
             }
         }

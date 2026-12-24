@@ -150,18 +150,34 @@ pub(crate) fn bind(
                 }
                 return;
             }
-            let live_faces: FastSet<i64> = topology
-                .faces
-                .iter()
-                .copied()
-                .filter(|slot| wanted_faces.contains(slot))
-                .collect();
-            let live_edges: FastSet<i64> = topology
-                .edges
-                .iter()
-                .copied()
-                .filter(|slot| wanted_edges.contains(slot))
-                .collect();
+            let live_faces: FastSet<i64> = if topology.faces.in_key_order() {
+                wanted_faces
+                    .iter()
+                    .copied()
+                    .filter(|slot| topology.faces.binary_search(slot).is_ok())
+                    .collect()
+            } else {
+                topology
+                    .faces
+                    .iter()
+                    .copied()
+                    .filter(|slot| wanted_faces.contains(slot))
+                    .collect()
+            };
+            let live_edges: FastSet<i64> = if topology.edges.in_key_order() {
+                wanted_edges
+                    .iter()
+                    .copied()
+                    .filter(|slot| topology.edges.binary_search(slot).is_ok())
+                    .collect()
+            } else {
+                topology
+                    .edges
+                    .iter()
+                    .copied()
+                    .filter(|slot| wanted_edges.contains(slot))
+                    .collect()
+            };
             let face_rows = fast_rows(&topology.face_samples, |s| s.face, &live_faces);
             let edge_rows = fast_rows(&topology.edge_samples, |s| s.edge, &live_edges);
             let end_rows = fast_rows(&topology.edge_vertices, |e| e.edge, &live_edges);
@@ -642,12 +658,21 @@ fn requests(
 
 /// The first row of each key of `wanted`.
 fn fast_rows<'a, T>(
-    rows: &'a [T],
+    rows: &'a crate::history_records::SharedVec<T>,
     key: impl Fn(&T) -> i64,
     wanted: &FastSet<i64>,
 ) -> FastMap<i64, &'a T> {
     let mut found = FastMap::default();
     if wanted.is_empty() {
+        return found;
+    }
+    if wanted.len().checked_mul(16).is_some_and(|n| n < rows.len()) && rows.is_sorted_by_key(&key) {
+        for &target in wanted {
+            let idx = rows.partition_point(|row| key(row) < target);
+            if let Some(row) = rows.get(idx).filter(|row| key(row) == target) {
+                found.insert(target, row);
+            }
+        }
         return found;
     }
     for row in rows {

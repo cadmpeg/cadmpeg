@@ -51,7 +51,7 @@ pub(in crate::design::decode::scopes) fn joint_claims(
             guid.eq_ignore_ascii_case(TYPE_GUID)
                 || guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
         })
-        .filter_map(|(entity, _)| u32::try_from(*entity).ok());
+        .filter_map(|(entity, _)| u32::try_from(entity).ok());
     for scope in scopes {
         let mut claim = |joint: u32| {
             if is_joint(types, joint) {
@@ -87,7 +87,7 @@ pub(in crate::design::decode::scopes) fn joint_claims(
 
 fn is_joint(types: &StreamTypes<'_>, record: u32) -> bool {
     types
-        .get(&u64::from(record))
+        .get(u64::from(record))
         .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
 }
 
@@ -181,9 +181,9 @@ fn names_paths(
     paths: &[DesignAssemblyOperandPath; 2],
     names: impl Fn(u32, &str) -> bool,
 ) -> Option<()> {
-    let (guid, version) = types.get(&u64::from(joint))?;
+    let (guid, version) = types.get(u64::from(joint))?;
     if !guid.eq_ignore_ascii_case(JOINT_TYPE_GUID)
-        || *version != JOINT_VERSION
+        || version != JOINT_VERSION
         || paths.iter().all(DesignAssemblyOperandPath::is_root)
     {
         return None;
