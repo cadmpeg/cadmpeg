@@ -176,7 +176,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     let places = Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
-        OperandKeys::new(
+        &OperandKeys::new(
             &records.design_component_occurrences,
             &records.xref_references,
             &records.design_parameter_scopes,
