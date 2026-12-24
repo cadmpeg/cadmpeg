@@ -21,9 +21,9 @@ pub(crate) const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6
 /// Record version of the derive record.
 const EXTERNAL_DERIVE_VERSION: u32 = 4;
 /// Type GUID of a source body element.
-const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
+pub(super) const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
 /// Type GUID of a source sketch element.
-const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
+pub(super) const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 /// Kind string that distinguishes a derive record from the other records of
 /// its type.
 const KIND: &str = "ExternalDerived";
@@ -208,7 +208,7 @@ fn plain_reference(frame: &[u8], at: usize) -> Option<u64> {
 
 /// A cross-document typed reference element at `at`: marker one, u64 target,
 /// marker one, u64 document key, a zero byte, and an LP-ASCII type GUID.
-fn external_element(frame: &[u8], at: usize) -> Option<((u64, u64, String), usize)> {
+pub(super) fn external_element(frame: &[u8], at: usize) -> Option<((u64, u64, String), usize)> {
     if *frame.get(at)? != 1
         || *frame.get(at.checked_add(element::DOCUMENT_MARKER)?)? != 1
         || *frame.get(at.checked_add(element::SEPARATOR)?)? != 0

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    base_form, parse, Form, Parsed, BODY_TYPE, CONTEXT_TYPE, HEADER_LEN, KIND, ROOT_TYPE,
+    base_form, parse, Form, Parsed, BODY_TYPE, COMPONENT_GUID, CONTEXT_TYPE, HEADER_LEN, KIND,
     SKETCH_TYPE,
 };
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
@@ -109,7 +109,7 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
     if form == Form::Name {
         frame.fixed(&[0]);
     } else {
-        frame.element(form, (3, true), ROOT_TYPE);
+        frame.element(form, (3, true), COMPONENT_GUID);
     }
     frame.text("Source v17");
     if form == Form::Name {
@@ -490,7 +490,7 @@ fn a_record_whose_reference_run_names_other_scopes_stays_unread() {
 
 #[test]
 fn a_source_element_of_another_type_leaves_the_record_unread() {
-    for (guid, sources) in [(ROOT_TYPE, false), (BODY_TYPE, true)] {
+    for (guid, sources) in [(COMPONENT_GUID, false), (BODY_TYPE, true)] {
         let mut frame = frame(Form::Key, ASSET, &[], &[(490, &[Some((855, true))])]);
         let at = frame
             .bytes

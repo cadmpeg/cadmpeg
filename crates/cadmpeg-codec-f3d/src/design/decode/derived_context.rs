@@ -11,7 +11,10 @@ use cadmpeg_core::CodecError;
 
 use crate::bytes::{lp_ascii_strict, lp_utf16_bounded};
 use crate::container::ContainerScan;
-use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
+use crate::design::decode::external_derive::{
+    external_element, BODY_TYPE, EXTERNAL_DERIVE_TYPE, SKETCH_TYPE,
+};
+use crate::records::body_ownership::COMPONENT_GUID;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity, DesignDerivedSource,
@@ -21,9 +24,6 @@ use crate::records::feature::derived_context::{
 /// The registered type of a derive operation of this form.
 pub(crate) const CONTEXT_TYPE: &str = "428956BD-1956-4BAF-A4F8-D01D0C465FF1";
 const CONTEXT_VERSION: u32 = 2;
-const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
-const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
-const ROOT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const KIND: &str = "DerivedContext";
 const HEADER_LEN: usize = 11;
 const GUID_LEN: usize = 36;
@@ -160,10 +160,10 @@ impl Fields<'_> {
     }
 
     fn element(&mut self, form: Form) -> Option<Element> {
-        self.literal(&[1])?;
-        let record = self.long().filter(|record| *record != 0)?;
-        self.literal(&[1])?;
-        let (type_guid, identity) = if form == Form::Urn {
+        let (record, type_guid, identity) = if form == Form::Urn {
+            self.literal(&[1])?;
+            let record = self.long().filter(|record| *record != 0)?;
+            self.literal(&[1])?;
             self.zeros(4)?;
             let asset = self.guid()?;
             self.zeros(1)?;
@@ -173,15 +173,15 @@ impl Fields<'_> {
             self.guid()?;
             let version_urn = self.text()?;
             (
+                record,
                 type_guid,
                 DesignDerivedIdentity::File { asset, version_urn },
             )
         } else {
-            let key = self.long()?;
+            let ((record, key, type_guid), end) = external_element(self.frame, self.at)?;
+            self.at = end;
             self.zeros(1)?;
-            let type_guid = self.type_guid()?;
-            self.zeros(1)?;
-            (type_guid, DesignDerivedIdentity::Occurrence(key))
+            (record, type_guid, DesignDerivedIdentity::Occurrence(key))
         };
         Some(Element {
             record,
@@ -227,7 +227,7 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
         Some(
             fields
                 .element(form)
-                .filter(|root| root.type_guid.eq_ignore_ascii_case(ROOT_TYPE))?,
+                .filter(|root| root.type_guid.eq_ignore_ascii_case(COMPONENT_GUID))?,
         )
     };
     let source_version_urn = match root.as_ref().map(|root| &root.identity) {
