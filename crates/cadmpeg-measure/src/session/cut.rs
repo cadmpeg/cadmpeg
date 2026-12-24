@@ -117,7 +117,7 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
         let result = measure(ctx, &slice, item)?;
         Ok((result, slice.exhausted()))
     };
-    let mut measured = Vec::with_capacity(items.len());
+    let mut measured = Vec::new();
     let remaining = pass.remaining();
     if let Some(spare) = remaining
         .checked_sub(pass.limit(kind))
@@ -133,6 +133,7 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
             && items.len() >= MIN_EDGE_BATCH_ITEMS
             && spare >= EDGE_BATCH * edge_limit
         {
+            measured.reserve(items.len());
             let chunks: Vec<&'i [I]> = items.chunks(EDGE_BATCH).collect();
             let forks = ctx.fork_each(workers, &chunks, |ctx, &chunk| {
                 let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
@@ -279,6 +280,7 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
                         .into_inner()
                         .unwrap_or_else(PoisonError::into_inner);
                     let limit = state.enqueued_up_to;
+                    measured.reserve(limit);
                     for slot in state.results.into_iter().take(limit) {
                         let Some(outcome) = slot else {
                             break;
@@ -360,6 +362,7 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
                 }
             }
         } else if C::ALWAYS_FULL {
+            measured.reserve(items.len());
             let forks = ctx.fork_each(workers, items, |ctx, item| {
                 let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
                 let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
@@ -431,6 +434,9 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
                 measured.push((result, slice_exhausted));
             }
         }
+    }
+    if measured.len() < items.len() && !cut.ended() {
+        measured.reserve(items.len() - measured.len());
     }
     while let Some(item) = items.get(measured.len()).filter(|_| !cut.ended()) {
         let (result, slice_exhausted) = in_slice(ctx, pass, item)?;
@@ -602,7 +608,7 @@ pub(super) struct FaceCut<'ir> {
 impl<'ir> FaceCut<'ir> {
     pub(super) fn new(
         reads: BodyReads,
-        owners: &Owners<'ir>,
+        owners: &Owners<'_, 'ir>,
         edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
         body: &Body,
         faces: &[(&'ir str, &'ir Face)],
@@ -749,7 +755,7 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
 /// too, theirs; a shell sign reads every face of a shell that the faces
 /// measured do not show open.
 pub(super) fn measure_witness_neighbourhood<'ir>(
-    owners: &Owners<'ir>,
+    owners: &Owners<'_, 'ir>,
     edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
     witnessed: &[&'ir str],
     faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
@@ -810,7 +816,7 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
 
 /// The faces other than `face` whose coedges use an edge of `face`.
 fn edge_neighbours<'a, 'ir>(
-    owners: &'a Owners<'ir>,
+    owners: &'a Owners<'a, 'ir>,
     face: &'ir str,
 ) -> impl Iterator<Item = &'ir str> + 'a {
     owners
