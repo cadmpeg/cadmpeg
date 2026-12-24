@@ -27,7 +27,7 @@ use cadmpeg_asm::history::{
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
@@ -694,7 +694,7 @@ pub(crate) fn decode_record_archive(
 fn historical_record_archive(
     states: &[AsmDeltaState],
     active_records: &[cadmpeg_asm::sab::Record],
-    archived_frames: HashMap<i64, cadmpeg_asm::sab::Record>,
+    archived_frames: std::collections::HashMap<i64, cadmpeg_asm::sab::Record>,
 ) -> Option<HistoricalRecordArchive> {
     cadmpeg_asm::history::historical_record_archive(
         &delta_state_views(states),
