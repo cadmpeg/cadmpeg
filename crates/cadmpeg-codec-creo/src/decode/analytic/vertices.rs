@@ -29,11 +29,11 @@ use super::pcurves::{
     PcurveEndpointEvidence,
 };
 use super::planes::{solve_carriers_with_diagnostics, CarrierSolveDiagnostics};
+use super::stored_samples::EPS_STORED_SAMPLE;
 use crate::vecmath::dot;
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
-const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 
