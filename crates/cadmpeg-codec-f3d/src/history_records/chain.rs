@@ -12,6 +12,7 @@ use super::{
     AsmTransitionError,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_asm::history::StateChain;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -2145,46 +2146,6 @@ fn reserve_topology_prefix(
 }
 
 impl AsmHistory {
-    fn chain_order(&self) -> Result<Vec<usize>, AsmTransitionError> {
-        let by_node: BTreeMap<_, _> = self
-            .states
-            .iter()
-            .enumerate()
-            .map(|(i, state)| (state.node_index, i))
-            .collect();
-        if by_node.len() != self.states.len() {
-            return Err(AsmTransitionError::Chain);
-        }
-        let mut heads = self
-            .states
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| state.previous_ref.is_none());
-        let Some((head, _)) = heads.next() else {
-            return Err(AsmTransitionError::Chain);
-        };
-        if heads.next().is_some() {
-            return Err(AsmTransitionError::Chain);
-        }
-        let mut order = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut next = Some(head);
-        while let Some(index) = next {
-            if !seen.insert(index) {
-                return Err(AsmTransitionError::Chain);
-            }
-            order.push(index);
-            next = match self.states[index].next_ref {
-                Some(node) => Some(*by_node.get(&node).ok_or(AsmTransitionError::Chain)?),
-                None => None,
-            };
-        }
-        if order.len() != self.states.len() {
-            return Err(AsmTransitionError::Chain);
-        }
-        Ok(order)
-    }
-
     fn bound_chain(&self) -> Result<Option<Vec<usize>>, AsmTransitionError> {
         let count = self
             .states
@@ -2197,7 +2158,11 @@ impl AsmHistory {
         if count != self.states.len() {
             return Err(AsmTransitionError::MissingTransition);
         }
-        let order = self.chain_order()?;
+        let chain = StateChain::new(&self.states, AsmDeltaState::links);
+        if !chain.complete {
+            return Err(AsmTransitionError::Chain);
+        }
+        let order = chain.ordinals;
         for (position, &index) in order.iter().enumerate() {
             let expected = order
                 .get(position + 1)

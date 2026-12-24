@@ -11,15 +11,33 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Sense, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 
+/// Borrowed or owned [`ModelIndex`] for one document's topology and carriers.
+pub(crate) enum IndexRef<'a, 'ir> {
+    Owned(Box<ModelIndex<'ir>>),
+    Borrowed(&'a ModelIndex<'ir>),
+}
+
+impl<'ir> std::ops::Deref for IndexRef<'_, 'ir> {
+    type Target = ModelIndex<'ir>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(index) => index,
+            Self::Borrowed(index) => index,
+        }
+    }
+}
+
 /// Lookups of one document's topology and carriers.
-pub(crate) struct Owners<'ir> {
+pub(crate) struct Owners<'a, 'ir> {
     pub(crate) ir: &'ir CadIr,
-    pub(crate) index: ModelIndex<'ir>,
+    pub(crate) index: IndexRef<'a, 'ir>,
     inner: std::sync::Arc<OwnerIndex<'ir>>,
     pub(crate) sampled:
         Option<&'ir BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>>,
 }
-impl<'ir> std::ops::Deref for Owners<'ir> {
+impl<'ir> std::ops::Deref for Owners<'_, 'ir> {
     type Target = OwnerIndex<'ir>;
     fn deref(&self) -> &Self::Target {
         &self.inner
@@ -40,24 +58,35 @@ pub(crate) struct OwnerIndex<'ir> {
     body_faces: BTreeMap<&'ir str, Vec<&'ir str>>,
 }
 
-impl<'ir> Owners<'ir> {
-    pub(crate) fn with_samples<'a>(
-        &'a self,
-        sampled: &'a BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>,
-    ) -> Owners<'a> {
+impl<'a, 'ir> Owners<'a, 'ir> {
+    pub(crate) fn with_samples<'s>(
+        &'s self,
+        sampled: &'s BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>,
+    ) -> Owners<'s, 's> {
         Owners {
             ir: self.ir,
-            index: ModelIndex::new_model_only(self.ir),
+            index: IndexRef::Owned(Box::new(ModelIndex::new_model_only(self.ir))),
             inner: self.inner.clone(),
             sampled: Some(sampled),
         }
     }
 
     pub(crate) fn new(ir: &'ir CadIr) -> Self {
+        Self::build(
+            ir,
+            IndexRef::Owned(Box::new(ModelIndex::new_model_only(ir))),
+        )
+    }
+
+    pub(crate) fn with_index(ir: &'ir CadIr, index: &'a ModelIndex<'ir>) -> Self {
+        Self::build(ir, IndexRef::Borrowed(index))
+    }
+
+    fn build(ir: &'ir CadIr, index: IndexRef<'a, 'ir>) -> Self {
         let geometry = &ir.geometry;
         let mut owners = Self {
             ir,
-            index: ModelIndex::new_model_only(ir),
+            index,
             sampled: None,
             inner: std::sync::Arc::default(),
         };

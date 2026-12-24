@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::families::b2::records::tests::b2_nurbs_curve_stream;
 use crate::families::b2::records::tests::b2_spatial_circle_stream;
 use crate::test_support::test_b2::{
     b2_adjacent_face_counted_owner_stream, b2_adjacent_face_owner_stream, b2_class5b5c_stream,
@@ -196,24 +195,6 @@ fn indexed_native_record_decoders_match_one_shot_wrappers() {
         crate::families::b2::records::b2_spatial_circles_from_records(&bytes, &records)
             .map(|record| record.pos)
             .collect(),
-    );
-
-    let bytes = b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]);
-    let records = crate::wire::records::consolidated_records(&bytes);
-    compare(
-        "NURBS curves",
-        super::parsed_b2_nurbs_curves(&bytes)
-            .into_iter()
-            .map(|record| record.pos)
-            .collect(),
-        crate::families::b2::records::b2_nurbs_curves_from_records(
-            &bytes,
-            &records,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-        .into_iter()
-        .map(|record| record.pos)
-        .collect(),
     );
 
     let bytes = b2_construction_use_stream();

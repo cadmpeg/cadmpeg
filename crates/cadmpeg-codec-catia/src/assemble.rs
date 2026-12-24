@@ -5,8 +5,8 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
-use cadmpeg_core::collections::unique_values;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
+use cadmpeg_core::decode::unique_index;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
@@ -278,7 +278,7 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
 fn unique_owners<'a, K: Eq + std::hash::Hash>(
     carriers: impl IntoIterator<Item = (Option<K>, Carrier<'a>)>,
 ) -> HashMap<K, Option<Carrier<'a>>> {
-    unique_values(
+    unique_index(
         carriers
             .into_iter()
             .filter_map(|(construction, carrier)| Some((construction?, carrier))),

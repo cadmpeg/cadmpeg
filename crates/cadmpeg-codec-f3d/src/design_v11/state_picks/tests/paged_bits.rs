@@ -7,6 +7,7 @@ use super::super::{
     TopoIndex,
 };
 use super::*;
+use cadmpeg_ir::design::anchored::AnchoredStates as _;
 
 #[test]
 fn paged_bits_shares_pages_and_copies_only_mutated_leaf() {
@@ -138,18 +139,19 @@ fn scope_states_shares_empty_and_restated_deltas_while_keeping_distinct_state_pt
     )
     .unwrap();
 
-    let s1 = states.anchored_states(
-        &f2_id,
-        &Anchor::Pinned(Position::After(Member::Feature(f1_id))),
-    );
-    let s2 = states.anchored_states(
-        &f3_id,
-        &Anchor::Pinned(Position::After(Member::Feature(f2_id))),
-    );
-    let s3 = states.anchored_states(
-        &f3_id,
-        &Anchor::Pinned(Position::After(Member::Feature(f3_id.clone()))),
-    );
+    let s1 = states
+        .of_feature(&f2_id)
+        .anchored(&Anchor::Pinned(Position::After(Member::Feature(f1_id))));
+    let s2 = states
+        .of_feature(&f3_id)
+        .anchored(&Anchor::Pinned(Position::After(Member::Feature(
+            f2_id.clone(),
+        ))));
+    let s3 = states
+        .of_feature(&f3_id)
+        .anchored(&Anchor::Pinned(Position::After(Member::Feature(
+            f3_id.clone(),
+        ))));
     assert_eq!(s1.len(), 1);
     assert_eq!(s2.len(), 1);
     assert_eq!(s3.len(), 1);
@@ -227,7 +229,7 @@ fn entity_pool_slot_index_matches_brute_force_scan() {
         order: crate::design_v11::read::FeatureOrder::new(&[]),
         configurations: vec![None],
         active_configuration: None,
-        stateless: FastMap::default(),
+        stateless: FastSet::default(),
         extents: FastMap::default(),
         current_union: None,
         evaluations: FastMap::default(),
