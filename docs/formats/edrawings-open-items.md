@@ -115,12 +115,12 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must confirm the long text length form across older stream versions.
 
-### EDR-18. Poly-polyline and annotation semantics
-**Question.** How do the axis-mode flags and coordinate arrays of `0x10` poly-polyline records and the other primitive records map to 2D drawing and annotation entities?
+### EDR-18. Non-drawing annotation semantics
+**Question.** How do the primitive and image records inside reopened segments outside drawing sheets map to 3D annotations?
 
-**Known.** `edrawings.md` §3.3 frames `0x10` with its `u16` axis-mode flags, primitive lengths (each at least 2), points, and restricted-axis values. The decoder skips the items.
+**Known.** `edrawings.md` §3.12 decodes `0x10` poly-polylines and other 2D primitives inside drawing sheet `view<M>` and `borderview<M>` subtrees into CADIR drawing curves and texts. Geometry and image records in reopened segments outside drawing sheets remain reported as `edrawings/annotation.not-transferred`.
 
-**Need.** We must know the mapping to transfer the 2D annotation of a file.
+**Need.** We must define the mapping for 3D annotations and markups outside drawing sheets.
 
 ### EDR-19. Bodies that stay sheets
 **Question.** Which sheet bodies of a stream are surface bodies of the source, and which are solids whose display mesh is incomplete?
@@ -136,3 +136,38 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `edrawings.md` §3.9.1 and §3.11 document these fields on tree nodes in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`. The scene builder reads only `name`, `defaultvisibility`, and `defaultcolor` from node user options and ignores all other keys and the `configname` slot.
 
 **Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` or MBD component-name settings, one change per save. Compare the node user-option records and `configname` text slots.
+
+### EDR-5200. Drawing sheet `fit width`/`fit height` swap and sheet scale
+**Question.** Do all writers store sheet X width in `fit height` and sheet Y height in `fit width`, and where is a sheet-level scale stored when present?
+
+**Known.** `edrawings.md` §3.12 swaps `fit height` (width) and `fit width` (height) and charges `edrawings/drawings.sheet-size-assumed` because fewer than three sample groups carry those options. No sheet-level scale option was observed; view scale comes from each view's `2dmodel` matrix.
+
+**Need.** Confirm the axis order on sheets from three or more independent sample groups and check whether any writer records a sheet-level scale option.
+
+### EDR-5201. Drawing text alignment byte `0xa5` and font `size_units = 6`
+**Question.** Does alignment byte `0xa5` always mean left-baseline, and is font `size_units = 6` always sheet metres even when a view has a non-unit scale?
+
+**Known.** `edrawings.md` §3.12 maps `0xa5` to left-baseline and treats `size_units = 0` and `6` as object-space metres scaled to sheet millimetres.
+
+**Need.** Verify `0xa5`, `0xa9`, and `size_units = 6` on authored rotated and multi-scale drawing sheets across writers.
+
+### EDR-5202. Conjugate-axis ellipses and trimmed NURBS curves in drawings
+**Question.** Do drawing streams store non-orthogonal conjugate axes in `E`/`e` or parameter sub-ranges (`options & 0x0c`) in `N`?
+
+**Known.** `edrawings.md` §3.12 decodes orthogonal ellipses and untrimmed polynomial/rational `N` curves and drops conjugate-axis ellipses and trimmed NURBS curves with `edrawings/drawings.item-dropped`.
+
+**Need.** Save drawings with rotated/sheared ellipses and trimmed splines to verify the exact conversion rules.
+
+### EDR-5203. Per-view shaded texture pixel payload
+**Question.** Where are the pixel bytes referenced by `textures/perview/view<M>` placeholder grids and `viewtexture*` names stored?
+
+**Known.** The placeholder segments hold a 2x2 raw `Grid` and a `Texture` referencing a `viewtexture*` name with no corresponding image record in the model stream or archive members; the decoder charges `edrawings/drawings.bitmap-missing`.
+
+**Need.** Determine whether a package variant embeds those bitmaps in another member or generates them only in the viewer.
+
+### EDR-5204. Drawing curve style fields and non-rectangular clips
+**Question.** How should CADIR drawings carry curve colour, weight, pattern, layer, and non-rectangular clip contours without loss codes?
+
+**Known.** `edrawings.md` §3.12 stores curve styles in `edrawings.curve_style` source attributes (charging `edrawings/drawings.style-dropped`) and approximates non-rectangular `O` clips with bounding boxes (charging `edrawings/drawings.clip-approximated`).
+
+**Need.** Decide whether to add typed style fields and polygon clip contours to CADIR drawings.

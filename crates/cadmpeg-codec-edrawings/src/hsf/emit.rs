@@ -573,6 +573,22 @@ pub(super) fn emit(
         )));
     }
     if totals.bodies == 0 {
+        if super::drawings::emit(tree, structure, ir, losses) {
+            let root_id = crate::ids::definition(0);
+            ir.model.product_definitions.push(ProductDefinition {
+                id: root_id.clone(),
+                kind: Some(ProductDefinitionKind::Group),
+                source_name: structure
+                    .document_slot
+                    .and_then(|slot| tree.text(slot))
+                    .map(|text| text.trim().to_owned())
+                    .filter(|text| !text.is_empty()),
+                label: None,
+                bodies: Vec::new(),
+                ..ProductDefinition::root(root_id, ExternalDocument::default())
+            });
+            return finish(ctx, ir, &mut admitted);
+        }
         losses.push(
             EdrawingsLossCode::ModelNoGeometry
                 .note("the model stream holds no instance with a body that could be built"),
@@ -670,6 +686,7 @@ pub(super) fn emit(
     }
     if single {
         display_states_dropped(structure, losses);
+        let _ = super::drawings::emit(tree, structure, ir, losses);
         return finish(ctx, ir, &mut admitted);
     }
 
@@ -808,6 +825,7 @@ pub(super) fn emit(
             lead(&inferred_visibility)
         )));
     }
+    let _ = super::drawings::emit(tree, structure, ir, losses);
     finish(ctx, ir, &mut admitted)
 }
 

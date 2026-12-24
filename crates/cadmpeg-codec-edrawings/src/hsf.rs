@@ -8,6 +8,7 @@
 //! product definitions, and occurrences ([`emit`]). The stream stores display
 //! meshes only, so every body is a faceted B-rep.
 
+mod drawings;
 mod emit;
 mod shape;
 mod structure;

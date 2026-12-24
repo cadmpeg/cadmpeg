@@ -65,6 +65,17 @@ pub(crate) enum EdrawingsLossCode {
     StructureDisplayStatesDropped,
     /// An instance left no occurrence because none of its bodies was built.
     StructureOccurrenceDropped,
+    /// Sheet size was taken from swapped `fit height`/`fit width` options.
+    DrawingsSheetSizeAssumed,
+    /// Curve style properties were stored as source attributes because the
+    /// neutral curve record has no typed style fields.
+    DrawingsStyleDropped,
+    /// A non-rectangular clip region was approximated by its bounding box.
+    DrawingsClipApproximated,
+    /// Drawing bitmaps or per-view texture placeholders carry no supported image bytes.
+    DrawingsBitmapMissing,
+    /// Drawing markers, degenerate curves, or malformed Unicode text were dropped.
+    DrawingsItemDropped,
 }
 }
 
@@ -91,6 +102,11 @@ impl EdrawingsLossCode {
             Self::StructureSubassemblyPlacementAssumed => "structure.subassembly-placement-assumed",
             Self::StructureDisplayStatesDropped => "structure.display-states-dropped",
             Self::StructureOccurrenceDropped => "structure.occurrence-dropped",
+            Self::DrawingsSheetSizeAssumed => "drawings.sheet-size-assumed",
+            Self::DrawingsStyleDropped => "drawings.style-dropped",
+            Self::DrawingsClipApproximated => "drawings.clip-approximated",
+            Self::DrawingsBitmapMissing => "drawings.bitmap-missing",
+            Self::DrawingsItemDropped => "drawings.item-dropped",
         }
     }
 
@@ -115,7 +131,12 @@ impl EdrawingsLossCode {
             | Self::AnnotationNotTransferred
             | Self::StructureSubassemblyPlacementAssumed
             | Self::StructureDisplayStatesDropped
-            | Self::StructureOccurrenceDropped => Severity::Warning,
+            | Self::StructureOccurrenceDropped
+            | Self::DrawingsSheetSizeAssumed
+            | Self::DrawingsStyleDropped
+            | Self::DrawingsClipApproximated
+            | Self::DrawingsBitmapMissing
+            | Self::DrawingsItemDropped => Severity::Warning,
         }
     }
 
@@ -123,21 +144,27 @@ impl EdrawingsLossCode {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
-            Self::ModelNoGeometry | Self::ModelShellInvalid | Self::GeometryDegenerateTriangles => {
-                LossTaxonomy::GeometryNotTransferred
-            }
-            Self::ModelObjectInvalid | Self::StructureVisibilityInferred => {
-                LossTaxonomy::DecodeDiagnostic
-            }
+            Self::ModelNoGeometry
+            | Self::ModelShellInvalid
+            | Self::GeometryDegenerateTriangles
+            | Self::DrawingsClipApproximated
+            | Self::DrawingsItemDropped => LossTaxonomy::GeometryNotTransferred,
+            Self::ModelObjectInvalid
+            | Self::StructureVisibilityInferred
+            | Self::DrawingsSheetSizeAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryReconstructedFromMesh
             | Self::GeometryOpenBody
             | Self::GeometryBodyReversed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::StructurePlacementInvalid
             | Self::StructureSubassemblyPlacementAssumed
             | Self::StructureOccurrenceDropped => LossTaxonomy::AssemblyPlacementsNotTransferred,
-            Self::AnnotationNotTransferred => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::AnnotationNotTransferred | Self::DrawingsBitmapMissing => {
+                LossTaxonomy::ObjectRecordsUntransferred
+            }
             Self::StructureDisplayStatesDropped => LossTaxonomy::AttributesNotTransferred,
-            Self::AppearanceFaceColourReduced => LossTaxonomy::AppearanceReduced,
+            Self::AppearanceFaceColourReduced | Self::DrawingsStyleDropped => {
+                LossTaxonomy::AppearanceReduced
+            }
             Self::AppearanceOverrideDropped => LossTaxonomy::MaterialNotTransferred,
             Self::StreamTrailingBytes => LossTaxonomy::RecordNotTyped,
         }
@@ -199,6 +226,11 @@ mod tests {
                 "structure.subassembly-placement-assumed",
                 "structure.display-states-dropped",
                 "structure.occurrence-dropped",
+                "drawings.sheet-size-assumed",
+                "drawings.style-dropped",
+                "drawings.clip-approximated",
+                "drawings.bitmap-missing",
+                "drawings.item-dropped",
             ]
         );
     }

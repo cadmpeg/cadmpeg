@@ -1,0 +1,597 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Synthetic stream unit tests for drawing sheet, view, curve, text, layer,
+//! clip, template, and bitmap decoding.
+
+use std::collections::BTreeMap;
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::dialect::DialectLayers;
+use cadmpeg_ir::assets::AssetContent;
+use cadmpeg_ir::attributes::AttributeValue;
+use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::drawings::{
+    CurveSource, CurveVisibility, DrawingCurveGeometry, DrawingDefinition, ScaleFrom,
+    ViewDerivation,
+};
+use cadmpeg_ir::pmi::{
+    HorizontalAnchor, Placement, PmiDefinition, PresentationForm, VerticalAnchor,
+};
+use cadmpeg_ir::report::loss::LossNote;
+
+use super::super::emit;
+use super::super::structure::Structure;
+use super::super::tree::SegmentTree;
+use crate::dialect::Grammar;
+use crate::loss::EdrawingsLossCode;
+
+fn push_pstr(buf: &mut Vec<u8>, s: &str) {
+    buf.push(u8::try_from(s.len()).expect("short string"));
+    buf.extend_from_slice(s.as_bytes());
+}
+
+fn push_open(buf: &mut Vec<u8>, name: &str) {
+    buf.push(b'(');
+    push_pstr(buf, name);
+}
+
+fn push_close(buf: &mut Vec<u8>) {
+    buf.push(b')');
+}
+
+fn push_user_option(buf: &mut Vec<u8>, text: &str) {
+    buf.push(b'U');
+    buf.extend_from_slice(
+        &u16::try_from(text.len())
+            .expect("short option")
+            .to_le_bytes(),
+    );
+    buf.extend_from_slice(text.as_bytes());
+}
+
+fn push_pt(buf: &mut Vec<u8>, x: f32, y: f32, z: f32) {
+    buf.extend_from_slice(&x.to_le_bytes());
+    buf.extend_from_slice(&y.to_le_bytes());
+    buf.extend_from_slice(&z.to_le_bytes());
+}
+
+fn push_matrix(buf: &mut Vec<u8>, m: [f32; 12]) {
+    buf.push(b'%');
+    for v in m {
+        buf.extend_from_slice(&v.to_le_bytes());
+    }
+}
+
+fn push_colour(buf: &mut Vec<u8>, mask: u8, rgb: [u8; 3]) {
+    buf.push(b'~');
+    buf.push(mask);
+    buf.extend_from_slice(&rgb);
+}
+
+fn push_line_weight(buf: &mut Vec<u8>, w: f32) {
+    buf.push(b'=');
+    buf.extend_from_slice(&w.to_le_bytes());
+}
+
+fn push_line_pattern_name(buf: &mut Vec<u8>, name: &str) {
+    buf.push(b'-');
+    buf.push(0xff);
+    push_pstr(buf, name);
+}
+
+fn push_font(buf: &mut Vec<u8>, family: &str, size_m: f32) {
+    buf.push(b'F');
+    buf.push(0x03); // mask: names + size
+    buf.push(0x03); // val: names + size
+    push_pstr(buf, family);
+    buf.extend_from_slice(&size_m.to_le_bytes());
+    buf.push(6); // object-space metres
+}
+
+fn push_text(buf: &mut Vec<u8>, encoding: u8, anchor: [f32; 3], bytes: &[u8]) {
+    buf.push(b'x');
+    push_pt(buf, anchor[0], anchor[1], anchor[2]);
+    buf.push(encoding);
+    buf.push(u8::try_from(bytes.len()).expect("short text"));
+    buf.extend_from_slice(bytes);
+    buf.push(0); // no region
+}
+
+fn push_text_with_region(
+    buf: &mut Vec<u8>,
+    encoding: u8,
+    anchor: [f32; 3],
+    bytes: &[u8],
+    p1: [f32; 3],
+) {
+    buf.push(b'x');
+    push_pt(buf, anchor[0], anchor[1], anchor[2]);
+    buf.push(encoding);
+    buf.push(u8::try_from(bytes.len()).expect("short text"));
+    buf.extend_from_slice(bytes);
+    buf.push(1); // has region
+    buf.push(0); // region options
+    buf.push(2); // two points
+    push_pt(buf, anchor[0], anchor[1], anchor[2]);
+    push_pt(buf, p1[0], p1[1], p1[2]);
+}
+
+fn push_clip_rect(buf: &mut Vec<u8>, x0: f32, y0: f32, x1: f32, y1: f32) {
+    buf.push(b'O');
+    buf.push(0x05);
+    buf.extend_from_slice(&5_u32.to_le_bytes());
+    push_pt(buf, x0, y0, 0.0);
+    push_pt(buf, x1, y0, 0.0);
+    push_pt(buf, x1, y1, 0.0);
+    push_pt(buf, x0, y1, 0.0);
+    push_pt(buf, x0, y0, 0.0);
+}
+
+fn push_reopen(buf: &mut Vec<u8>, id: u32) {
+    buf.push(b's');
+    buf.extend_from_slice(&id.to_le_bytes());
+}
+
+fn decode_synthetic(bytes: &[u8]) -> (CadIr, Vec<LossNote>, bool) {
+    let grammar = Grammar::new(19, 10);
+    let arena = DecodeArena::new();
+    let (ctx, view) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
+        .expect("decode context");
+    let tree = SegmentTree::collect(view, grammar).expect("valid synthetic HSF");
+    let structure = Structure::from_tree(&tree);
+    let classification = crate::dialect::classify(None);
+    let mut ir = CadIr::decoded(SourceMeta::classified(
+        DialectLayers::of(classification.into_matched()),
+        BTreeMap::new(),
+    ));
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    let transferred = emit::emit(&ctx, &tree, &structure, &mut ir, &mut losses, &mut given_up)
+        .expect("emit succeeds");
+    ir.finalize();
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate succeeds");
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|f| f.severity != cadmpeg_ir::report::Severity::Error),
+        "validation errors: {:?}",
+        report.findings
+    );
+    (ir, losses, transferred)
+}
+
+fn has_loss(losses: &[LossNote], code: EdrawingsLossCode) -> bool {
+    losses.iter().any(|l| l.code == code.kind())
+}
+
+#[test]
+fn decodes_all_curve_kinds_preserving_exact_geometry() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_user_option(&mut s, "fit width=0.210,fit height=0.297,name=`Sheet A`");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_matrix(
+        &mut s,
+        [2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.1, 0.05, 0.0],
+    );
+    push_open(&mut s, "layer-1");
+    push_open(&mut s, "sub0");
+    push_line_weight(&mut s, 2.0);
+    push_colour(&mut s, 0x02, [255, 0, 0]);
+    push_line_pattern_name(&mut s, "edw-dashed");
+    push_close(&mut s);
+    s.push(b'q'); // slot 0 -> sub0
+    push_close(&mut s); // layer-1
+    push_open(&mut s, "hole markers");
+    push_open(&mut s, "axis0");
+    push_close(&mut s);
+    s.push(b'q'); // slot 1 -> axis0
+    push_close(&mut s); // hole markers
+    push_close(&mut s); // 2dmodel
+    push_close(&mut s); // view0
+    push_close(&mut s); // sheet0
+
+    // Reopen slot 0 with Line, Polyline, Polygon, PolyPolyline (raw & quantized),
+    // Circle, CircularArc, Ellipse, EllipticalArc, NurbsCurve, and Marker.
+    push_reopen(&mut s, 0);
+    // Line
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.01, 0.0, 0.0);
+    // Polyline (3 points)
+    s.push(b'L');
+    s.extend_from_slice(&3_u32.to_le_bytes());
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.01, 0.01, 0.0);
+    push_pt(&mut s, 0.02, 0.0, 0.0);
+    // Polygon (triangle -> closed 4-point polyline)
+    s.push(b'G');
+    s.extend_from_slice(&3_u32.to_le_bytes());
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.02, 0.0, 0.0);
+    push_pt(&mut s, 0.01, 0.02, 0.0);
+    // Circle (radius 0.01 m -> 10 mm)
+    s.push(b'C');
+    push_pt(&mut s, 0.01, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 0.01, 0.0);
+    push_pt(&mut s, -0.01, 0.0, 0.0);
+    s.push(0); // no explicit center
+               // CircularArc
+    s.push(b'c');
+    push_pt(&mut s, 0.01, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 0.01, 0.0);
+    push_pt(&mut s, -0.01, 0.0, 0.0);
+    s.push(0);
+    // Ellipse (radii 20 mm, 10 mm)
+    s.push(b'E');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.02, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 0.01, 0.0);
+    // EllipticalArc (0..0.25 turn)
+    s.push(b'e');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.02, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 0.01, 0.0);
+    s.extend_from_slice(&0.0_f32.to_le_bytes());
+    s.extend_from_slice(&0.25_f32.to_le_bytes());
+    // Quadratic NURBS curve (3 control points, degree 2, clamped knots)
+    s.push(b'N');
+    s.push(0x02); // explicit knots, polynomial
+    s.push(2); // degree
+    s.extend_from_slice(&3_u32.to_le_bytes());
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.01, 0.02, 0.0);
+    push_pt(&mut s, 0.02, 0.0, 0.0);
+    for k in [0.0_f32, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        s.extend_from_slice(&k.to_le_bytes());
+    }
+    // Uncompressed poly-polyline (flags 0x1000: z=0, two parts of length 2 and 3)
+    s.push(0x10);
+    s.extend_from_slice(&0x1000_u16.to_le_bytes());
+    s.extend_from_slice(&5_u32.to_le_bytes());
+    s.extend_from_slice(&2_u32.to_le_bytes());
+    s.extend_from_slice(&3_u32.to_le_bytes());
+    for v in [0.0_f32, 0.0, 0.01, 0.0, 0.0, 0.01, 0.01, 0.02, 0.02, 0.01] {
+        s.extend_from_slice(&v.to_le_bytes());
+    }
+    // Quantized poly-polyline (flags 0x1001: z=0, quantized 8-bit, 1 line of length 2)
+    s.push(0x10);
+    s.extend_from_slice(&0x1001_u16.to_le_bytes());
+    s.extend_from_slice(&2_u32.to_le_bytes());
+    s.extend_from_slice(&2_u32.to_le_bytes());
+    s.push(1); // scheme 1
+    for b in [0.0_f32, 0.0, 0.05, 0.05] {
+        s.extend_from_slice(&b.to_le_bytes());
+    }
+    s.extend_from_slice(&8_u32.to_le_bytes()); // 8 bits
+    s.extend_from_slice(&4_u32.to_le_bytes()); // 1 u32 word
+                                               // 4 samples MSB-first in LE u32: (0, 0, 255, 255) -> 0x0000ffff
+    s.extend_from_slice(&0x0000_ffff_u32.to_le_bytes());
+    // Marker (dropped with loss)
+    s.push(b'X');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_close(&mut s);
+
+    // Reopen slot 1 with hole axis line (CenterLine)
+    push_reopen(&mut s, 1);
+    s.push(b'l');
+    push_pt(&mut s, 0.0, -0.01, 0.0);
+    push_pt(&mut s, 0.0, 0.01, 0.0);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, losses, transferred) = decode_synthetic(&s);
+    assert!(transferred);
+    assert!(!has_loss(&losses, EdrawingsLossCode::ModelNoGeometry));
+    assert!(has_loss(
+        &losses,
+        EdrawingsLossCode::DrawingsSheetSizeAssumed
+    ));
+    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsStyleDropped));
+    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped));
+
+    let sheet = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::Sheet(s) => Some(s),
+            _ => None,
+        })
+        .expect("sheet emitted");
+    let size = sheet.size.expect("sheet size");
+    assert!((size.width.get() - 297.0).abs() < 1e-6);
+    assert!((size.height.get() - 210.0).abs() < 1e-6);
+
+    let view = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::View(v) => Some(v.as_ref()),
+            _ => None,
+        })
+        .expect("view emitted");
+    assert_eq!(
+        view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+        Some(2.0)
+    );
+    assert_eq!(view.scale_from, Some(ScaleFrom::Own));
+    // Expected 12 curves: l, L, G, C, c, E, e, N, ppoly(2), qppoly(1), axis l
+    assert_eq!(view.curves.len(), 12);
+    assert!(matches!(
+        view.curves[0].geometry,
+        DrawingCurveGeometry::Line { .. }
+    ));
+    assert_eq!(view.curves[0].visibility, Some(CurveVisibility::Hidden));
+    assert!(matches!(
+        view.curves[1].geometry,
+        DrawingCurveGeometry::Polyline { .. }
+    ));
+    assert!(matches!(
+        view.curves[2].geometry,
+        DrawingCurveGeometry::Polyline { .. }
+    ));
+    assert!(
+        matches!(view.curves[3].geometry, DrawingCurveGeometry::Circle { radius, .. } if (radius.get() - 10.0).abs() < 1e-4)
+    );
+    assert!(matches!(
+        view.curves[4].geometry,
+        DrawingCurveGeometry::Arc { .. }
+    ));
+    assert!(matches!(
+        view.curves[5].geometry,
+        DrawingCurveGeometry::Ellipse { range: None, .. }
+    ));
+    assert!(matches!(
+        view.curves[6].geometry,
+        DrawingCurveGeometry::Ellipse { range: Some(_), .. }
+    ));
+    assert!(matches!(
+        view.curves[7].geometry,
+        DrawingCurveGeometry::Nurbs { .. }
+    ));
+    assert!(matches!(
+        view.curves[8].geometry,
+        DrawingCurveGeometry::Line { .. }
+    ));
+    assert!(matches!(
+        view.curves[9].geometry,
+        DrawingCurveGeometry::Polyline { .. }
+    ));
+    assert!(
+        matches!(view.curves[10].geometry, DrawingCurveGeometry::Line { end, .. } if (end.as_raw()[0] - 50.0).abs() < 0.01)
+    );
+    assert_eq!(view.curves[11].source, Some(CurveSource::CenterLine));
+
+    // Verify curve style SourceAttribute holds hex colour and weight.
+    assert!(ir.model.attributes.iter().any(|a| {
+        a.name == "edrawings.curve_style"
+            && a.values.get(1) == Some(&Some(AttributeValue::String("#ff0000".to_owned())))
+    }));
+}
+
+#[test]
+fn preserves_unicode_texts_orders_sheets_clips_and_rejects_bad_utf8() {
+    let mut s = Vec::new();
+    // Reverse order sheets (sheet1 then sheet0) with white palette in sheet1.
+    push_open(&mut s, "sheet1");
+    push_open(&mut s, "borderview0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "layer10");
+    s.push(0x0c); // colour map
+    s.push(0); // RGB format
+    s.extend_from_slice(&1_u32.to_le_bytes());
+    s.extend_from_slice(&[255, 255, 255]);
+    push_open(&mut s, "text0");
+    s.push(0x08); // colour by index 0 (u8 index)
+    s.push(0x02);
+    s.push(0);
+    push_font(&mut s, "sans-test", 0.003);
+    s.push(b'*');
+    s.push(0xa5);
+    push_close(&mut s);
+    s.push(b'q'); // slot 0 -> borderview text
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_open(&mut s, "view0");
+    push_open(&mut s, "3dmodel");
+    push_clip_rect(&mut s, 0.01, 0.02, 0.11, 0.07);
+    push_close(&mut s);
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "layer10");
+    s.push(b'l');
+    push_pt(&mut s, 0.02, 0.03, 0.0);
+    push_pt(&mut s, 0.08, 0.03, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+
+    push_open(&mut s, "sheet0");
+    push_user_option(&mut s, "fit width=0.200,fit height=0.300");
+    push_open(&mut s, "textures");
+    push_open(&mut s, "perview");
+    push_open(&mut s, "view0");
+    s.push(b't');
+    push_pstr(&mut s, "tn0");
+    push_pstr(&mut s, "vt0");
+    s.extend_from_slice(&0_u16.to_le_bytes());
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "layer-1");
+    push_open(&mut s, "hyperlink0");
+    push_user_option(&mut s, "viewlink=sheet0/view1,geometrylink=2dmodel");
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_open(&mut s, "view1");
+    push_open(&mut s, "3dmodel");
+    // Non-rectangular triangle clip -> approximated bbox + loss.
+    s.push(b'O');
+    s.push(0x05);
+    s.extend_from_slice(&4_u32.to_le_bytes());
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.04, 0.0, 0.0);
+    push_pt(&mut s, 0.02, 0.03, 0.0);
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_close(&mut s);
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "layer-1");
+    push_open(&mut s, "hyperlink1");
+    push_user_option(&mut s, "viewlink=sheet0/view0,geometrylink=2dmodel");
+    push_open(&mut s, "text1");
+    push_font(&mut s, "sans-test", 0.005);
+    push_close(&mut s);
+    s.push(b'q'); // slot 1 -> "DETAIL A"
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+
+    // Reopen slot 0 with valid UTF-8 CJK text, valid UTF-16LE degree text, and invalid UTF-8.
+    push_reopen(&mut s, 0);
+    push_text_with_region(
+        &mut s,
+        10,
+        [0.01, 0.02, 0.0],
+        "設計 42 mm".as_bytes(),
+        [0.01, 0.05, 0.0],
+    );
+    let utf16_bytes: Vec<u8> = "45°".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    push_text(&mut s, 5, [0.02, 0.02, 0.0], &utf16_bytes);
+    push_text(&mut s, 10, [0.03, 0.02, 0.0], &[0xff, 0xfe]);
+    push_close(&mut s);
+
+    push_reopen(&mut s, 1);
+    push_text(&mut s, 10, [0.0, 0.0, 0.0], b"DETAIL A");
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, losses, _) = decode_synthetic(&s);
+    let set = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::Set(set) => Some(set),
+            _ => None,
+        })
+        .expect("set emitted");
+    assert_eq!(set.sheets.len(), 2);
+    // sheet0 must precede sheet1.
+    let first_sheet = ir
+        .model
+        .drawings
+        .iter()
+        .find(|d| d.id == set.sheets[0].sheet)
+        .expect("first sheet");
+    assert!(matches!(&first_sheet.definition, DrawingDefinition::Sheet(sh) if sh.size.is_some()));
+
+    // Check UTF-8 CJK text rotated 90 deg and UTF-16LE text survived, invalid UTF-8 dropped.
+    let texts: Vec<_> = ir
+        .model
+        .pmi
+        .iter()
+        .filter_map(|p| match &p.definition {
+            PmiDefinition::Presentation(pr) => Some(pr),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 3);
+    let cjk = texts
+        .iter()
+        .find(|p| p.text.as_deref() == Some("設計 42 mm"))
+        .expect("CJK text kept");
+    assert_eq!(cjk.form, Some(PresentationForm::Note));
+    assert_eq!(
+        cjk.anchor.map(|a| (a.horizontal, a.vertical)),
+        Some((HorizontalAnchor::Left, VerticalAnchor::Baseline))
+    );
+    let Some(Placement::Drawing {
+        rotation: Some(rot),
+        ..
+    }) = cjk.placement
+    else {
+        panic!("expected rotated placement");
+    };
+    assert!((rot.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+    assert!(texts.iter().any(|p| p.text.as_deref() == Some("45°")));
+
+    // Verify detail derivation was resolved without cycles.
+    assert!(ir.model.drawings.iter().any(|d| matches!(
+        &d.definition,
+        DrawingDefinition::View(v) if matches!(v.derivation, Some(ViewDerivation::Detail { .. }))
+    )));
+
+    // Verify non-rectangular clip loss, missing bitmap loss, and dropped malformed UTF-8 loss.
+    assert!(has_loss(
+        &losses,
+        EdrawingsLossCode::DrawingsClipApproximated
+    ));
+    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsBitmapMissing));
+    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped));
+    assert!(ir
+        .model
+        .presentation_layers
+        .iter()
+        .any(|l| l.name == "layer10"));
+}
+
+#[test]
+fn embeds_png_image_asset_and_ignores_non_drawing_sheet() {
+    let mut s = Vec::new();
+    // A sheet with only 3dmodel and no fit size is ignored.
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "3dmodel");
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+
+    // Drawing sheet with embedded PNG image record.
+    let png = [
+        0x89_u8, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4,
+    ];
+    push_open(&mut s, "sheet1");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    s.push(b'i');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    s.extend_from_slice(&0x82_u32.to_le_bytes()); // RGB + name bit
+    push_pstr(&mut s, "logo");
+    s.extend_from_slice(&1_u32.to_le_bytes());
+    s.extend_from_slice(&1_u32.to_le_bytes());
+    s.push(2); // compressed stream
+    s.extend_from_slice(&u32::try_from(png.len()).unwrap().to_le_bytes());
+    s.extend_from_slice(&png);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, _, transferred) = decode_synthetic(&s);
+    assert!(transferred);
+    assert_eq!(ir.model.assets.len(), 1);
+    assert!(matches!(
+        &ir.model.assets[0].content,
+        AssetContent::Embedded { data } if data.as_bytes() == png
+    ));
+    let set = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::Set(set) => Some(set),
+            _ => None,
+        })
+        .expect("one drawing set");
+    assert_eq!(set.sheets.len(), 1);
+}
