@@ -74,6 +74,11 @@ impl Reader<'_> {
         });
         let pieces = named(pieces)?;
         let keep = self.selection(pieces);
+        // The walk can end before the last piece of the list.
+        let count = boxes.first().and_then(|piece| piece.count);
+        if count.map(usize::from) != Some(boxes.len()) {
+            self.unread("some of the pieces that a trim keeps");
+        }
         self.out.surface_words.push(self.feature.id.clone());
         Some(Kept::Pieces {
             keep: Some(Box::new(keep)),

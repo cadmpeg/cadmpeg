@@ -28,8 +28,8 @@ mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
-pub(crate) mod word;
 pub(crate) mod surface_words;
+pub(crate) mod word;
 
 use layered_map::LayeredMap;
 
