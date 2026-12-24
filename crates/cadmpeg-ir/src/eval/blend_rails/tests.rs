@@ -14,7 +14,7 @@ use crate::geometry::analytic::{
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::FaceId;
-use crate::math::{Point3, Vector3};
+use crate::math::{interpolate, Point3, Vector3};
 use crate::topology::{EdgeCarrier, ParameterInterval};
 
 pub(super) const RESOLUTION: f64 = 1.0e-5;
@@ -78,14 +78,24 @@ pub(super) fn set_surface(geometry: &mut Topology, name: &str, surface: SolvedSu
 }
 
 /// Runs the edge between two faces of the cube straight from each of `points`
-/// to the next, at even steps of its parameter.
+/// to the next, at even steps of its parameter from 0 to 1.
 pub(super) fn set_border(geometry: &mut Topology, faces: [&str; 2], points: &[Point3]) {
+    set_border_over(geometry, faces, points, [0.0, 1.0]);
+}
+
+/// As [`set_border`], with the parameter over `range`.
+fn set_border_over(geometry: &mut Topology, faces: [&str; 2], points: &[Point3], range: [f64; 2]) {
+    let [start, end] = range;
     let last = points.len() - 1;
     let steps = f64::from(u32::try_from(last).unwrap());
-    let inner = (0..=u32::try_from(last).unwrap()).map(|step| f64::from(step) / steps);
-    let knots = std::iter::once(0.0)
+    let inner = (0..=u32::try_from(last).unwrap()).map(|step| {
+        interpolate(start, end, f64::from(step) / steps)
+            .unwrap()
+            .get()
+    });
+    let knots = std::iter::once(start)
         .chain(inner)
-        .chain(std::iter::once(1.0))
+        .chain(std::iter::once(end))
         .collect::<Vec<_>>();
     let nurbs = NurbsCurve::from_lanes(1, knots, points.to_vec(), None, false).unwrap();
     let [one, other] = faces.map(|name| {
@@ -105,7 +115,7 @@ pub(super) fn set_border(geometry: &mut Topology, faces: [&str; 2], points: &[Po
     let mut curves = geometry.curves.iter_mut();
     let curve = curves.find(|curve| curve.id == id).unwrap();
     curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-    edge.carrier = EdgeCarrier::Bounded(id, ParameterInterval::new([0.0, 1.0]).unwrap());
+    edge.carrier = EdgeCarrier::Bounded(id, ParameterInterval::new(range).unwrap());
 }
 
 /// The points at 17 even fractions of an edge.
@@ -171,6 +181,22 @@ pub(super) fn beside_cylinder(radius: impl Fn(f64) -> f64) -> Case {
             }),
         ],
     }
+}
+
+/// `start + (end - start)` is greater than `end` for this range.
+#[test]
+fn a_border_whose_range_rounds_past_its_end_is_read_to_its_end() {
+    let range = [-1.000_000_000_135_890_4, -7.311_447_974_833_74e-11];
+    assert!(range[0] + (range[1] - range[0]) > range[1]);
+    let case = beside_cylinder(linear);
+    let border = case.rails[1].clone();
+    let mut geometry = case.geometry();
+    set_border_over(&mut geometry, ["#right", "#top"], &border, range);
+    let blend = named(&geometry, "#right");
+    let proof = BlendRails::new(&geometry)
+        .prove([blend], straight(), RESOLUTION)
+        .unwrap();
+    assert_eq!(proof.unwrap().law, Interpolation::Linear);
 }
 
 fn straight() -> BlendEdge {

@@ -22,6 +22,7 @@ use cadmpeg_ir::eval::blend_rails::{BlendEdge, BlendRails};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::scalar::NonNegativeLength;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::design_v11::edge_flange::length_of;
@@ -128,7 +129,7 @@ fn chain(edges: &OrderedSelection) -> Option<Vec<BlendEdge>> {
         let ([curve], Some(ends)) = (witness.curves.as_slice(), witness.endpoints) else {
             return None;
         };
-        let [start, end] = ends.map(|end| end.get());
+        let [start, end] = ends.map(FinitePoint3::get);
         match curve {
             InlineCurve::Line(_) => BlendEdge::line(start, end),
             InlineCurve::Circle(circle) => {

@@ -31,7 +31,7 @@ use crate::design::ops::shared::Interpolation;
 use crate::document::Topology;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::ids::{CurveId, EdgeId, FaceId};
-use crate::math::Point3;
+use crate::math::{interpolate, Point3};
 use crate::topology::EdgeCarrier;
 
 /// The steps between the samples of a rail.
@@ -351,10 +351,14 @@ impl<'a> BlendRails<'a> {
         let mut points = Vec::new();
         for step in 0..=STEPS {
             let fraction = f64::from(step) / f64::from(STEPS);
+            // A sum that rounds past the end leaves the domain of the curve.
+            let Some(parameter) = interpolate(start, end, fraction) else {
+                return Ok(None);
+            };
             let point = finite_or_refusal(curve_point_solved(
                 EvaluationAdmission::Standard,
                 curve,
-                start + (end - start) * fraction,
+                parameter.get(),
             ))?;
             let Some(point) = point else {
                 return Ok(None);
