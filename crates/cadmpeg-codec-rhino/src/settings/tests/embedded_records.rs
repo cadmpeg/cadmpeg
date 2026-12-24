@@ -255,7 +255,7 @@ fn rendering_attributes_parse_object_mapping_and_future_suffix() {
         &mut warnings,
     )
     .expect("object reader consumes mapping channels and leaves the suffix bounded");
-    assert_eq!(range, 0..bytes.len());
+    assert_eq!(range.range, 0..bytes.len());
     assert!(warnings.is_empty());
 }
 
@@ -310,7 +310,7 @@ fn rendering_attributes_accept_nonempty_obsolete_material_mapping_channels() {
         &mut warnings,
     )
     .expect("valid obsolete material mapping channels are consumed");
-    assert_eq!(range, 0..bytes.len());
+    assert_eq!(range.range, 0..bytes.len());
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 

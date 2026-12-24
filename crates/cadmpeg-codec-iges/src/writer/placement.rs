@@ -33,8 +33,8 @@ use cadmpeg_ir::topology::{
     PcurveUse, Sense, ShellMember,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1454,22 +1454,13 @@ struct Linear {
 
 impl Linear {
     fn of(transform: Transform) -> Self {
-        let rows = transform.affine_rows();
-        let columns =
-            [0, 1, 2].map(|column| Vector3::new(rows[0][column], rows[1][column], rows[2][column]));
-        let determinant = columns[0].dot(columns[1].cross(columns[2]));
-        let squares = columns.map(|column| column.dot(column));
-        let mean = (squares[0] + squares[1] + squares[2]) / 3.0;
-        let bound = SIMILARITY_TOLERANCE * mean;
-        let similar = mean > 0.0
-            && squares.iter().all(|square| (square - mean).abs() <= bound)
-            && columns[0].dot(columns[1]).abs() <= bound
-            && columns[0].dot(columns[2]).abs() <= bound
-            && columns[1].dot(columns[2]).abs() <= bound;
+        let columns = transform.linear_columns().map(FiniteVector3::get);
         Self {
             columns,
-            determinant,
-            similarity: similar.then(|| snapped(mean.sqrt(), 1.0)),
+            determinant: columns[0].dot(columns[1].cross(columns[2])),
+            similarity: transform
+                .similarity(SIMILARITY_TOLERANCE)
+                .map(|similarity| snapped(similarity.scale.get(), 1.0)),
         }
     }
 
@@ -1477,40 +1468,6 @@ impl Linear {
     fn singular(&self) -> bool {
         let bound = self.columns.iter().map(Vector3::norm).product::<f64>();
         self.determinant.abs() <= SINGULARITY_TOLERANCE * bound
-    }
-
-    /// The largest singular value: the square root of the largest eigenvalue
-    /// of the symmetric `MᵀM`, by the trigonometric solution of its
-    /// characteristic cubic.
-    fn largest_stretch(&self) -> f64 {
-        let [x, y, z] = self.columns;
-        let gram = [
-            [x.dot(x), x.dot(y), x.dot(z)],
-            [y.dot(x), y.dot(y), y.dot(z)],
-            [z.dot(x), z.dot(y), z.dot(z)],
-        ];
-        let mean = (gram[0][0] + gram[1][1] + gram[2][2]) / 3.0;
-        let off = gram[0][1].powi(2) + gram[0][2].powi(2) + gram[1][2].powi(2);
-        let spread = ((gram[0][0] - mean).powi(2)
-            + (gram[1][1] - mean).powi(2)
-            + (gram[2][2] - mean).powi(2)
-            + 2.0 * off)
-            / 6.0;
-        if spread <= 0.0 {
-            return mean.max(0.0).sqrt();
-        }
-        let width = spread.sqrt();
-        let shifted = |row: usize, column: usize| {
-            (gram[row][column] - if row == column { mean } else { 0.0 }) / width
-        };
-        let determinant = shifted(0, 0)
-            * shifted(1, 1).mul_add(shifted(2, 2), -(shifted(1, 2) * shifted(2, 1)))
-            - shifted(0, 1)
-                * shifted(1, 0).mul_add(shifted(2, 2), -(shifted(1, 2) * shifted(2, 0)))
-            + shifted(0, 2)
-                * shifted(1, 0).mul_add(shifted(2, 1), -(shifted(1, 1) * shifted(2, 0)));
-        let angle = (0.5 * determinant).clamp(-1.0, 1.0).acos() / 3.0;
-        (2.0 * width).mul_add(angle.cos(), mean).max(0.0).sqrt()
     }
 
     fn apply(&self, vector: Vector3) -> Vector3 {
@@ -2080,7 +2037,7 @@ fn placed_solved_surface(
             // of the map times as long.
             let stretch = linear
                 .similarity
-                .unwrap_or_else(|| linear.largest_stretch());
+                .unwrap_or_else(|| transform.largest_stretch());
             if let Some(deflection) = polygonal.chordal_deflection() {
                 polygonal
                     .set_chordal_deflection(deflection.get() * stretch)

@@ -13,7 +13,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 pub(super) mod construction_records;
-use construction_records::unique_offset_data_block_id;
+use construction_records::{resolved_feature_payload_references, unique_offset_data_block_id};
 
 pub(super) mod delete;
 pub(super) mod draft;
@@ -24,6 +24,8 @@ pub(super) mod fset;
 pub(super) mod fset_indices;
 use self::fset::FeatureFsetReferenceGroup;
 pub(super) mod holes;
+mod named_interval;
+use named_interval::{bit_identical_point_groups, name_intervals, point_name, point_scalars};
 pub(super) mod named_target;
 pub(super) mod pattern;
 pub(super) mod payload_name;
@@ -41,6 +43,7 @@ mod body_reference_wire;
 pub(super) mod body_scalar_triple;
 mod body_write_wire;
 mod borrowed_wires;
+mod branch_reference;
 mod common_frame_wire;
 mod datum_plane_wire;
 pub(super) mod object_frame;
@@ -6470,20 +6473,6 @@ pub(super) fn feature_sketch_payload_names(
     Ok(names)
 }
 
-/// Join complete name-delimited intervals to their framed scalar fields.
-fn sorted_payload_refs<T>(
-    source: &[T],
-    include: impl Fn(&T) -> bool,
-    key: impl Fn(&T) -> u64,
-) -> Vec<&T> {
-    let mut references = source
-        .iter()
-        .filter(|record| include(record))
-        .collect::<Vec<_>>();
-    references.sort_by_key(|left| key(left));
-    references
-}
-
 pub(super) fn feature_sketch_payload_named_records(
     payloads: &[FeatureConstructionPayload],
     names: &[FeaturePayloadName],
@@ -6493,57 +6482,37 @@ pub(super) fn feature_sketch_payload_named_records(
 ) -> Vec<FeatureSketchPayloadNamedRecord> {
     let mut records = Vec::new();
     for payload in payloads {
-        let payload_names = sorted_payload_refs(
-            names,
-            |name| name.construction_payload == payload.id,
-            |name| name.frame.offset(),
-        );
-        for (ordinal, name) in payload_names.iter().enumerate() {
-            let end = payload_names
-                .get(ordinal + 1)
-                .map_or(payload.content.byte_len(), |next| next.frame.offset());
-            let scalar_fields = sorted_payload_refs(
-                scalars,
-                |scalar| {
-                    scalar.payload.id() == payload.id
-                        && scalar.payload_offset > name.frame.offset()
-                        && scalar.payload_offset < end
-                },
-                |scalar| scalar.payload_offset,
-            );
-            let record_fixed_pairs = sorted_payload_refs(
-                fixed_pairs,
-                |pair| {
-                    pair.construction_payload == payload.id
-                        && pair.position.offset() > name.frame.offset()
-                        && pair.position.offset() < end
-                },
-                |pair| pair.position.offset(),
-            );
-            let record_mixed_pairs = sorted_payload_refs(
-                mixed_pairs,
-                |pair| {
-                    pair.construction_payload == payload.id
-                        && pair.position.offset() > name.frame.offset()
-                        && pair.position.offset() < end
-                },
-                |pair| pair.position.offset(),
-            );
+        for (ordinal, interval) in name_intervals(payload, names).enumerate() {
             let key = payload
                 .id
                 .rsplit_once('#')
                 .map_or("unknown", |(_, key)| key);
             let id = format_feature_history_id("sketch-payload-record", key, ordinal, None);
-            let scalar_fields = scalar_fields
-                .iter()
+            let scalar_fields = interval
+                .members(
+                    scalars,
+                    |scalar| scalar.payload.id(),
+                    |scalar| scalar.payload_offset,
+                )
+                .into_iter()
                 .map(|scalar| scalar.id.clone())
                 .collect();
-            let fixed_pairs = record_fixed_pairs
-                .iter()
+            let fixed_pairs = interval
+                .members(
+                    fixed_pairs,
+                    |pair| &pair.construction_payload,
+                    |pair| pair.position.offset(),
+                )
+                .into_iter()
                 .map(|pair| pair.id.clone())
                 .collect();
-            let mixed_pairs = record_mixed_pairs
-                .iter()
+            let mixed_pairs = interval
+                .members(
+                    mixed_pairs,
+                    |pair| &pair.construction_payload,
+                    |pair| pair.position.offset(),
+                )
+                .into_iter()
                 .map(|pair| pair.id.clone())
                 .collect();
 
@@ -6551,12 +6520,12 @@ pub(super) fn feature_sketch_payload_named_records(
                 id,
                 operation_label: payload.operation_label.clone(),
                 construction_payload: payload.id.clone(),
-                name_field: name.id.clone(),
+                name_field: interval.name.id.clone(),
                 scalar_fields,
                 fixed_pairs,
                 mixed_pairs,
-                payload_start_offset: name.frame.offset(),
-                payload_end_offset: end,
+                payload_start_offset: interval.name.frame.offset(),
+                payload_end_offset: interval.end,
             });
         }
     }
@@ -6571,38 +6540,27 @@ pub(super) fn feature_sketch_points(
 ) -> Vec<FeatureSketchPoint> {
     let mut points = Vec::new();
     for record in records {
-        let Some(name) = names.iter().rev().find(|name| name.id == record.name_field) else {
+        let Some(name) = point_name(
+            names,
+            &record.name_field,
+            &record.operation_label,
+            &record.construction_payload,
+        ) else {
             continue;
         };
-        if name.operation_label != record.operation_label
-            || name.construction_payload != record.construction_payload
-        {
-            continue;
-        }
-        if parse_sketch_point_name(name.frame.value()).is_none() {
-            continue;
-        }
-        let [first_id, second_id] = record.scalar_fields.as_slice() else {
+        let Some([first, second]) = point_scalars(
+            scalars,
+            &record.scalar_fields,
+            &record.operation_label,
+            &record.construction_payload,
+        ) else {
             continue;
         };
-
-        let Some(first) = scalars.iter().rev().find(|scalar| scalar.id == *first_id) else {
-            continue;
-        };
-        let Some(second) = scalars.iter().rev().find(|scalar| scalar.id == *second_id) else {
-            continue;
-        };
-        if [first, second].into_iter().any(|scalar| {
-            scalar.operation_label != record.operation_label
-                || scalar.payload.id() != record.construction_payload
-        }) {
-            continue;
-        }
         let key = record.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
         let id = format!("nx:feature-history:sketch-point#{key}");
         let operation_label = record.operation_label.clone();
         let named_record = record.id.clone();
-        let name = name.frame.value().to_owned();
+        let name = name.to_owned();
         let first_id = first.id.clone();
         let second_id = second.id.clone();
 
@@ -6653,17 +6611,14 @@ pub(super) fn feature_sketch_fixed_points(
             continue;
         };
 
-        let Some(name) = names.iter().rev().find(|name| name.id == record.name_field) else {
+        let Some(name) = point_name(
+            names,
+            &record.name_field,
+            &record.operation_label,
+            &record.construction_payload,
+        ) else {
             continue;
         };
-        if name.operation_label != record.operation_label
-            || name.construction_payload != record.construction_payload
-        {
-            continue;
-        }
-        if parse_sketch_point_name(name.frame.value()).is_none() {
-            continue;
-        }
         if pair.operation_label != record.operation_label
             || pair.construction_payload != record.construction_payload
         {
@@ -6681,7 +6636,7 @@ pub(super) fn feature_sketch_fixed_points(
             .replacen("sketch-payload-record", "sketch-fixed-point", 1);
         let operation_label = record.operation_label.clone();
         let named_record = record.id.clone();
-        let name = name.frame.value().to_owned();
+        let name = name.to_owned();
         let fixed_pair = pair.id.clone();
 
         points.push(FeatureSketchFixedPoint {
@@ -6701,42 +6656,23 @@ pub(super) fn feature_sketch_fixed_points(
 pub(super) fn feature_sketch_point_groups(
     points: &[FeatureSketchPoint],
 ) -> Vec<FeatureSketchPointGroup> {
-    let mut witnesses = BTreeMap::<(&str, &str), Vec<&FeatureSketchPoint>>::new();
-    for point in points {
-        witnesses
-            .entry((point.operation_label.as_str(), point.name.as_str()))
-            .or_default()
-            .push(point);
-    }
-    let mut groups = Vec::new();
-    for point in points {
-        let key = (point.operation_label.as_str(), point.name.as_str());
-        let Some(witnesses) = witnesses.remove(&key) else {
-            continue;
-        };
-        if witnesses.iter().any(|candidate| {
-            candidate
-                .coordinates
-                .iter()
-                .zip(point.coordinates)
-                .any(|(first, second)| first.to_bits() != second.to_bits())
-        }) {
-            continue;
-        }
-
-        let members = witnesses.iter().map(|witness| witness.id.clone()).collect();
+    bit_identical_point_groups(
+        points,
+        |point| (&point.operation_label, &point.name),
+        |point| point.coordinates,
+    )
+    .into_iter()
+    .map(|(point, witnesses)| {
         let key = point.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
-        let id = format!("nx:feature-history:sketch-point-group#{key}");
-
-        groups.push(FeatureSketchPointGroup {
-            id,
+        FeatureSketchPointGroup {
+            id: format!("nx:feature-history:sketch-point-group#{key}"),
             operation_label: point.operation_label.clone(),
             name: point.name.clone(),
-            points: members,
+            points: witnesses.iter().map(|witness| witness.id.clone()).collect(),
             coordinates: point.coordinates,
-        });
-    }
-    groups
+        }
+    })
+    .collect()
 }
 
 /// Decode exact named point objects across consecutive offset-store blocks.
@@ -7213,50 +7149,47 @@ fn parse_sketch_point_name(value: &str) -> Option<u32> {
 pub(super) fn feature_sketch_references(
     container: &Container,
 ) -> Result<Vec<FeatureSketchReference>, cadmpeg_core::CodecError> {
-    let indexed = container.indexed_om_sections();
-    let mut references = Vec::new();
-    try_visit_feature_history_operation_records(
-        container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(decoded) = crate::om::sketch_payload_references(record.payload_view()) else {
-                return Ok(());
-            };
-            for (position, reference) in decoded.into_positioned() {
-                let data_block = unique_offset_data_block_id(&indexed, reference.token.value());
-                let ordinal = usize::try_from(position.ordinal()).map_err(|_| {
-                    CodecError::malformed("NX sketch reference ordinal exceeds usize")
-                })?;
-                let id = format_feature_history_id(
-                    "sketch-reference",
-                    section_key,
-                    operation_ordinal,
-                    Some(ordinal),
-                );
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                let source_offset = entry_offset
+    let references = resolved_feature_payload_references(container, |record, base| {
+        let Some(decoded) = crate::om::sketch_payload_references(record) else {
+            return Ok(None);
+        };
+        decoded
+            .into_positioned()
+            .map(|(position, reference)| {
+                let offset = base
                     .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
                     .ok_or_else(|| {
                         CodecError::malformed("NX sketch reference source offset overflows")
                     })?;
-
-                references.push(FeatureSketchReference {
-                    id,
-                    operation_label,
-                    position,
-                    token: reference.token,
-                    data_block,
-                    source_offset,
-                });
+                Ok(((reference.token, position), offset))
+            })
+            .collect::<Result<Vec<_>, CodecError>>()
+            .map(Some)
+    })?;
+    Ok(references
+        .into_iter()
+        .map(|reference| {
+            let (token, position) = reference.token;
+            FeatureSketchReference {
+                id: format_feature_history_id(
+                    "sketch-reference",
+                    &reference.section_key,
+                    reference.operation_ordinal,
+                    Some(reference.ordinal),
+                ),
+                operation_label: format_feature_history_id(
+                    "operation-label",
+                    &reference.section_key,
+                    reference.operation_ordinal,
+                    None,
+                ),
+                position,
+                token,
+                data_block: reference.data_block,
+                source_offset: reference.source_offset,
             }
-            Ok(())
-        },
-    )?;
-    Ok(references)
+        })
+        .collect())
 }
 
 /// Join operation input lanes to uniquely resolved parameter declarations.

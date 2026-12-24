@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::codec::write::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::{
     evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
 };
@@ -665,7 +666,7 @@ struct Losses<'a> {
     flattened: BTreeSet<&'a str>,
     renamed: BTreeSet<String>,
     cut: Vec<String>,
-    names: BTreeSet<String>,
+    names: TakenNames,
 }
 
 impl<'a> Losses<'a> {
@@ -687,26 +688,27 @@ impl<'a> Losses<'a> {
         let fitted = GENERATED_NAME.fit(stated);
         self.cut.extend(fitted.unwritable_entry(id.as_str()));
         let name = fitted.text.to_owned();
-        if self.names.insert(name.clone()) {
+        if self.names.take(&name) {
             return name;
         }
-        let suffix = object.to_string();
-        let mut kept = name.as_str();
-        let unique = loop {
-            let candidate = format!("{kept}{suffix}");
-            if !GENERATED_NAME.fit(&candidate).was_cut() {
-                break candidate;
+        let numbered = |number: u64| {
+            let mut kept = name.as_str();
+            loop {
+                let candidate = format!("{kept}{number}");
+                if !GENERATED_NAME.fit(&candidate).was_cut() {
+                    break candidate;
+                }
+                kept = kept
+                    .char_indices()
+                    .next_back()
+                    .map_or("", |(end, _)| &kept[..end]);
             }
-            kept = kept
-                .char_indices()
-                .next_back()
-                .map_or("", |(end, _)| &kept[..end]);
         };
+        let unique = self.names.take_numbered(&mut u64::from(object), numbered);
         self.field(
             id,
             &format!("its name, written as {unique}, unique in the tree"),
         );
-        self.names.insert(unique.clone());
         unique
     }
 

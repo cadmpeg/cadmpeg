@@ -13,9 +13,9 @@ use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector3;
 use std::collections::HashMap;
-
-const EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9: f64 = 1e-9;
 
 /// Millimetres per metre: the component records store metres.
 const NATIVE_TO_IR: f64 = 1000.0;
@@ -923,26 +923,19 @@ fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
 /// translation `translation` in metres, for which the origin is
 /// `-matrix * translation`.
 fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
-    let u_axis = Vector3::new(matrix[0], matrix[3], matrix[6]);
-    let v_axis = Vector3::new(matrix[1], matrix[4], matrix[7]);
-    let normal = Vector3::new(matrix[2], matrix[5], matrix[8]);
-    let expected_normal = u_axis.cross(v_axis);
-    let tolerance = EPS_COMPACT_REFERENCE_PLANES_COMPACT_COMPONENT_PLANE_FRAME_E9;
-    if [u_axis, v_axis, normal]
-        .iter()
-        .any(|axis| (axis.dot(*axis) - 1.0).abs() > tolerance)
-        || u_axis.dot(v_axis).abs() > tolerance
-        || (expected_normal.x - normal.x).abs() > tolerance
-        || (expected_normal.y - normal.y).abs() > tolerance
-        || (expected_normal.z - normal.z).abs() > tolerance
-    {
+    let [x, y, z] = translation;
+    let row = |axis: usize| {
+        let at = |column: usize| matrix[axis * 3 + column];
+        let origin = -(at(0) * x + at(1) * y + at(2) * z) * NATIVE_TO_IR;
+        [at(0), at(1), at(2), origin]
+    };
+    let placement = Transform::affine([row(0), row(1), row(2)])?;
+    if !placement.is_proper_rigid() {
         return None;
     }
-    let [x, y, z] = translation;
-    let origin = |axis: usize| {
-        -(matrix[axis * 3] * x + matrix[axis * 3 + 1] * y + matrix[axis * 3 + 2] * z) * NATIVE_TO_IR
-    };
-    Some((Point3::new(origin(0), origin(1), origin(2)), normal, u_axis))
+    let [u_axis, _, normal] = placement.linear_columns().map(FiniteVector3::get);
+    let origin = placement.translation().get();
+    Some((Point3::new(origin.x, origin.y, origin.z), normal, u_axis))
 }
 
 /// The sketch frame of a matrix-free component record
