@@ -856,7 +856,8 @@ fn isoparametric_lines_recover_exact_curves() {
                 LinePcurve::try_new(Point2::new(0.4, 0.3), direction).unwrap(),
             );
             for range in [[0.1, 1.2], [1.2, 0.1]] {
-                let recovered = recover(&curved_edge(surface.clone(), line.clone(), range, 1.0e-9));
+                let edge_only = curved_edge(surface.clone(), line.clone(), range, 1.0e-9);
+                let recovered = recover(&edge_only);
                 assert!(recovered.sampled_fits.is_empty());
                 let edge = &recovered.document.geometry.edges[0];
                 let curves = &recovered.document.geometry.curves;

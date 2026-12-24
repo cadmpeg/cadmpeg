@@ -2782,7 +2782,7 @@ mod tests {
             &spine,
             [&floor, &wall].map(Side::Surface),
             1.0,
-            &outside,
+            ends(&outside),
             &solved_spines,
         )
         .unwrap()
@@ -2827,7 +2827,11 @@ mod tests {
             1.0,
             &solved_spines,
         );
-        assert!(geometry.fit_interval([-0.1, 2.1]).is_none());
+        let widened = super::SpineExtent {
+            range: [-0.1, 2.1],
+            full_period: false,
+        };
+        assert!(geometry.fit_over(widened).is_none());
         let station = match geometry.failure.get().unwrap() {
             super::FitFailure::Foot { s, .. }
             | super::FitFailure::Center { s }
