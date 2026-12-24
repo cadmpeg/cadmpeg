@@ -6,10 +6,11 @@ use super::own_name::change_boundary;
 use super::prior_feature::{deletion_topologies, grouped_prefix};
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
+use crate::history_records::AsmHistoricalPersistentSubentityTag;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::DesignFaceOperand;
-use crate::test_support::history::{face_operand_21, four_face_bounded_operand};
+use crate::test_support::history::{face_name_tag, face_operand_21, four_face_bounded_operand};
 use std::collections::HashMap;
 
 /// The faces of the one member of a `DeleteFace` that deletes face `deleted`,
@@ -18,7 +19,19 @@ fn bind(
     operand: DesignFaceOperand,
     deleted: i64,
 ) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
-    let (previous, result) = deletion_topologies(deleted);
+    bind_tagged(operand, deleted, &[])
+}
+
+/// [`bind`] where the preceding state also holds `tags`.
+fn bind_tagged(
+    operand: DesignFaceOperand,
+    deleted: i64,
+    tags: &[AsmHistoricalPersistentSubentityTag],
+) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    let (mut previous, result) = deletion_topologies(deleted);
+    for tag in tags {
+        previous.persistent_subentity_tags.push(tag.clone());
+    }
     let state = |state_id, link, topology| {
         let mut state = crate::test_support::history::linked_state(state_id, link);
         state.1 = Some(topology);
@@ -93,6 +106,46 @@ fn a_member_whose_own_name_is_kept_takes_no_deleted_face() {
         )
     );
     assert_eq!(bind(operand(), 101), (vec![], vec![]));
+}
+
+/// A recipe that no node binds to a face, and whose own-face name each face of
+/// `faces` carries in part.
+fn named_in_part(faces: &[i64]) -> (DesignFaceOperand, Vec<AsmHistoricalPersistentSubentityTag>) {
+    let mut operand = face_operand_21(1, &[0, -1, 3]);
+    change_boundary(&mut operand, 103);
+    for reference in &mut operand.recipe_references {
+        reference.token = "gone".into();
+    }
+    operand.recipe_references[0].token = "own".into();
+    let tags = faces
+        .iter()
+        .map(|face| face_name_tag(*face, "own", &[0, 7]))
+        .collect();
+    (operand, tags)
+}
+
+#[test]
+fn a_member_whose_own_name_only_kept_faces_carry_takes_no_deleted_face() {
+    for faces in [&[100][..], &[100, 102]] {
+        let (operand, tags) = named_in_part(faces);
+        assert_eq!(
+            bind_tagged(operand, 101, &tags),
+            (vec![], vec![]),
+            "{faces:?}"
+        );
+    }
+}
+
+#[test]
+fn a_member_whose_own_name_a_deleted_face_carries_too_takes_that_face() {
+    let (operand, tags) = named_in_part(&[100, 101]);
+    assert_eq!(
+        bind_tagged(operand, 101, &tags),
+        (
+            vec![101],
+            vec![F3dLossCode::FeatureDeleteFaceTransitionFacesAssumed.kind()]
+        )
+    );
 }
 
 #[test]

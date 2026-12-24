@@ -176,7 +176,8 @@ pub(super) struct Withdrawals {
     pub(super) faces: HashMap<String, Vec<i64>>,
     /// The faces that the recipes of operands name, not charged yet.
     pub(super) own_names: Vec<super::face_operand_history::OwnNameFace>,
-    /// `DeleteFace` operands whose recipe names a face that the operation keeps.
+    /// `DeleteFace` operands whose recipe names a face, or by its own-face names
+    /// several faces, that the operation keeps.
     pub(super) kept_readings: HashSet<String>,
     /// By `DeleteFace` operand without a selection, its candidate faces that
     /// the operation deletes.

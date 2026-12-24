@@ -289,7 +289,10 @@ fn record_unselected_member(
         .into_iter()
         .chain(grouped)
         .partition(|face| deleted.contains(face));
-    if !kept.is_empty() {
+    let own_faces = super::face_recipe::own_name::named_faces(operand, topology);
+    let own_faces_kept =
+        !own_faces.is_empty() && own_faces.iter().all(|face| !deleted.contains(face));
+    if own_faces_kept || !kept.is_empty() {
         withdrawals.kept_readings.insert(operand.id.clone());
         return;
     }
@@ -297,7 +300,7 @@ fn record_unselected_member(
         return;
     }
     let candidates = if removed.is_empty() {
-        super::face_recipe::own_name::named_faces(operand, topology)
+        own_faces
             .into_iter()
             .filter(|face| deleted.contains(face))
             .collect()
