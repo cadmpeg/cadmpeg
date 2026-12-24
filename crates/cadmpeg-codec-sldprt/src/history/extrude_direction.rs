@@ -135,6 +135,28 @@ impl<'a> Evidence<'a> {
         }
         entry(swept, &self.read()?.caps, &self.entry_work)
     }
+
+    /// The outward normal of the solid at `point`, where it lies in the
+    /// planar faces whose normals `admits` takes, and they face one way.
+    pub(crate) fn outward(
+        &self,
+        point: Point3,
+        admits: impl Fn(Vector3) -> bool,
+    ) -> Option<Vector3> {
+        let work = &self.entry_work;
+        let mut found: Option<Vector3> = None;
+        for cap in &self.read()?.caps {
+            let outward = cap.normal.scale(cap.sense);
+            if !admits(outward) || !cap.supports(point, work) {
+                continue;
+            }
+            if found.is_some_and(|other| other.dot(outward) <= 1.0 - EPS_CAP_ALIGNMENT) {
+                return None;
+            }
+            found = Some(outward);
+        }
+        found.filter(|_| work.charge())
+    }
 }
 
 /// The name and the id of a record, or its id where it has no name.

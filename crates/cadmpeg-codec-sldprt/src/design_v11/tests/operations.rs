@@ -32,6 +32,7 @@ use crate::resolved_features::terminations::CombineSelection;
 
 mod class_operations;
 mod helix;
+mod rib;
 
 /// The operation that a record of `class` alone, with the dimensions
 /// `dimensions`, states beside operands that the loss names.
