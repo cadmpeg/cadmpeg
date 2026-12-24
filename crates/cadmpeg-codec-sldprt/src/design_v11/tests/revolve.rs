@@ -1156,6 +1156,41 @@ fn a_sensed_two_sided_turn_binds_both_angles() {
     assert!(!unread.iter().any(|note| note.contains("second direction")));
 }
 
+/// A configuration can set the angle to zero.
+#[test]
+fn an_angle_of_zero_is_the_extent_of_the_revolve() {
+    let part = part(
+        r#"<Dimension Name="Angle">0deg</Dimension>"#,
+        &with_centreline(),
+        vec![about_y()],
+    );
+    let (revolve, unread) = part.revolve("Revolve1");
+    assert!(matches!(revolve.span, Some(Span::Between { end, .. })
+        if matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
+    assert!(!unread
+        .iter()
+        .any(|note| note.contains("the angle of a revolve")));
+}
+
+/// A second angle without an end condition is an assumption.
+#[test]
+fn a_second_angle_alone_turns_the_revolve_both_ways() {
+    let part = part(
+        r#"<Dimension Name="D1">90deg</Dimension><Dimension Name="D2">30deg</Dimension>"#,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    let (revolve, unread) = part.revolve("Revolve1");
+    assert!(matches!(revolve.span, Some(Span::Between { start, end })
+        if matches!(*start, Limit::Amount(Dimension::Parameter(_)))
+            && matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
+    assert!(!unread.iter().any(|note| note.contains("second direction")));
+    let objects = part.objects();
+    let (_, _, typed) = typed_timeline_with_read(&part.ir, &part.native, None, objects, &part.read);
+    let code = SldprtLossCode::DesignRevolveSecondAngleAssumed;
+    assert!(noted(&typed.operations, code).is_some());
+}
+
 #[test]
 fn a_symmetric_turn_is_not_stated_one_sided() {
     let mut part = part(
