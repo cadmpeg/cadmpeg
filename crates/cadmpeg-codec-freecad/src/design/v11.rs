@@ -64,6 +64,7 @@ mod ownership;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
+mod text_outlines;
 
 /// The link records of a document, its joint records, and the decoded
 /// topology the joints' element names select.
@@ -81,15 +82,25 @@ pub(crate) struct Document<'a> {
     pub(crate) features: &'a [ReadFeature],
 }
 
+/// What the projection found that decides which losses the caller charges.
+pub(crate) struct Projection {
+    /// The features that the design states and that were read as native ones:
+    /// the texts whose outline is a sketch.
+    pub(crate) texts: BTreeSet<FeatureId>,
+    /// The loss of each object with a binding that no design parameter holds, by
+    /// the object. The caller charges it where the process records do not read
+    /// the object's bindings either.
+    pub(crate) unheld: Vec<(String, LossNote)>,
+}
+
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
 /// the root definition `definition`. A record the projection cannot state in
 /// full is stated as far as it is read, with a loss in `losses` (§3.3). The
 /// scope's `unproduced` bodies are stated once the root owns its bodies
 /// ([`state_unproduced`]).
 ///
-/// Returns the loss of each object with a binding that no design parameter
-/// holds, by the object. The caller charges it where the process records do not
-/// read the object's bindings either.
+/// Returns what the caller needs to charge the losses of native objects and
+/// of bindings.
 ///
 /// # Errors
 ///
@@ -102,7 +113,7 @@ pub(crate) fn project(
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<(String, LossNote)>, CodecError> {
+) -> Result<Projection, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
@@ -255,13 +266,19 @@ pub(crate) fn project(
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
-            return Ok(unheld);
+            return Ok(Projection {
+                texts: BTreeSet::new(),
+                unheld,
+            });
         }
         ir.design.containers = containers;
         ir.design.features = features;
         ir.design.parameters = parameters;
         ir.design.scopes.push(design_scope(current));
-        return Ok(unheld);
+        return Ok(Projection {
+            texts: BTreeSet::new(),
+            unheld,
+        });
     }
     let bodies = objects
         .iter()
@@ -306,7 +323,10 @@ pub(crate) fn project(
         );
     }
     if features.is_empty() && parameters.is_empty() {
-        return Ok(unheld);
+        return Ok(Projection {
+            texts: BTreeSet::new(),
+            unheld,
+        });
     }
     let scope = sketches::Scope {
         ctx,
@@ -325,7 +345,8 @@ pub(crate) fn project(
         grouped: &grouped,
         containers: &containers,
     };
-    let sketches = sketches::project(&scope, &mut features, losses)?;
+    let mut texts = text_outlines::read(ctx, ir, &source, &history, losses)?;
+    let mut sketches = sketches::project(&scope, &mut texts, &mut features, losses)?;
     let stated_features = features
         .iter()
         .map(|feature| feature.id.clone())
@@ -373,6 +394,7 @@ pub(crate) fn project(
         bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,
+        texts: &texts,
         geometry: &ir.geometry,
     };
     for feature in &mut features {
@@ -398,6 +420,7 @@ pub(crate) fn project(
     }
     native_values::project(
         &mut features,
+        &mut sketches.sketches,
         &history.features,
         &parameters,
         &document.read.parameters,
@@ -432,7 +455,10 @@ pub(crate) fn project(
         });
     }
     ir.design.scopes.push(design_scope(current));
-    Ok(unheld)
+    Ok(Projection {
+        texts: texts.outlines.into_keys().collect(),
+        unheld,
+    })
 }
 
 /// List as unproduced each body that a definition the scope spans owns and
