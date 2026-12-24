@@ -729,15 +729,7 @@ fn entity_pick_filter_handles_mixed_sketch_and_entity_picks() {
         .unwrap()
         .id
         .clone();
-    let pick = |target| Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let pick = |target| Picked::new(target);
     let mixed = OrderedSelection {
         at: Anchor::Input,
         picks: Picks::Named(

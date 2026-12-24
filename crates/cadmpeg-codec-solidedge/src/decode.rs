@@ -316,16 +316,7 @@ pub(crate) fn decode(
                     unread_partitions.join(", ")
                 )));
         }
-        let mut layers = dialect::layers();
-        let report = cadmpeg_parasolid::add_layers(&mut layers, kernels, &[]);
-        for message in report.collisions {
-            body.losses
-                .push(SolidEdgeLossCode::DialectLayerCollision.note(message));
-        }
-        for message in report.unverified {
-            body.losses
-                .push(SolidEdgeLossCode::KernelUnverified.note(message));
-        }
+        let layers = dialect::classify_layers(kernels, &mut body.losses);
         ir.source = Some(SourceMeta::classified(
             layers,
             std::collections::BTreeMap::default(),
@@ -697,8 +688,7 @@ impl Partitions {
                 return Ok(None);
             }
         };
-        let mut cause = Cause::Unreadable;
-        let result = ctx.run_part(|| {
+        let read = || {
             let payload = partition::payload(source).map_err(CodecError::from)?;
             if primary {
                 let assumption = match (kind, delta) {
@@ -748,14 +738,13 @@ impl Partitions {
                 ),
             );
             let Some(records) = PrimaryRecords::read(payload.window())? else {
-                cause = Cause::Undecoded;
                 let message = match partition::schema(payload) {
                     Ok(token) => {
                         format!("unsupported Parasolid schema {token} in partition header")
                     }
                     Err(_) => "unsupported Parasolid partition header".to_owned(),
                 };
-                return Err(CodecError::NotImplemented(message));
+                return Err(Cause::Undecoded.error(message));
             };
             self.kernels.push((
                 partition::schema(payload).map_err(CodecError::from)?,
@@ -774,10 +763,8 @@ impl Partitions {
                     records.stop_offset().unwrap_or(0)
                 )));
             }
-            let stream = u32::try_from(ordinal).map_err(|_| {
-                cause = Cause::Undecoded;
-                CodecError::NotImplemented("too many partition streams".into())
-            })?;
+            let stream = u32::try_from(ordinal)
+                .map_err(|_| Cause::Undecoded.error("too many partition streams"))?;
             let nodes = brep::index_nodes(&records)?;
             let projected = brep::project(
                 ctx,
@@ -801,22 +788,19 @@ impl Partitions {
                 construction,
             } = projected;
             candidate.finalize();
-            // Past the projection, the decoder cannot tell a source defect
-            // from a form it does not decode.
-            cause = Cause::Undecoded;
             // The decoded document states one root over the bodies of every
             // partition, so the rules of a whole document do not hold here.
             let report = admit(ctx, &candidate, DRAFT_CORE)?;
             if !report.is_ok() {
-                return Err(CodecError::Malformed(
-                    report
-                        .findings
-                        .iter()
-                        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-                        .map(|finding| finding.message.as_str())
-                        .collect::<Vec<_>>()
-                        .join("; "),
-                ));
+                // The decoder cannot tell a source defect from a form that it
+                // does not decode.
+                let errors = report
+                    .findings
+                    .iter()
+                    .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+                    .map(|finding| finding.message.as_str())
+                    .collect::<Vec<_>>();
+                return Err(Cause::Undecoded.error(errors.join("; ")));
             }
             ctx.charge_entities(
                 cadmpeg_core::decode::u64_from_index(candidate.geometry.entity_count()),
@@ -856,18 +840,13 @@ impl Partitions {
                 resolutions,
                 names: face_names::read_partition(&nodes, stream, !embedded),
             })
-        })?;
-        match result {
-            Ok(admitted) => {
-                losses.extend(partition_losses);
-                Ok(Some(admitted))
-            }
-            Err(error) => {
-                self.given_up
-                    .push(ctx.give_up_part(part(source.window()), cause, error)?);
-                Ok(None)
-            }
+        };
+        let part = part(source.window());
+        let admitted = ctx.decode_part(part, Cause::Unreadable, &mut self.given_up, read)?;
+        if admitted.is_some() {
+            losses.extend(partition_losses);
         }
+        Ok(admitted)
     }
 }
 
