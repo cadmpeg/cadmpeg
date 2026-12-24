@@ -29,11 +29,12 @@ pub(crate) struct CatiaE5NurbsLimitRecord {
 
 fn axis_control_count(view: &mut View<'_>) -> Option<usize> {
     let degree = usize::try_from(view.u32_le()?).ok()?;
-    if degree == 0 || view.u32_le()? != 0 || view.u32_le()? != 0 {
+    if degree == 0 || view.u32_le()? != 0 || view.u32_le()? > 1 {
         return None;
     }
     let count = usize::try_from(view.u32_le()?).ok()?;
-    if count < 2 || view.u32_le()? != 0 {
+    let _first_arc = view.i32_le()?;
+    if count < 2 {
         return None;
     }
     view.counted(u64_from_index(count), 12)?;
@@ -67,6 +68,17 @@ fn finite_coordinates(view: &mut View<'_>, count: usize, dimensions: usize) -> O
     Some(())
 }
 
+fn usable_weights(view: &mut View<'_>, count: usize) -> Option<()> {
+    view.counted(u64_from_index(count), 8)?;
+    for _ in 0..count {
+        let weight = view.f64_le()?;
+        if !weight.is_finite() || weight == 0.0 {
+            return None;
+        }
+    }
+    Some(())
+}
+
 fn program(payload: &[u8], class_word: u16) -> Option<(usize, LimitProgram)> {
     let mut view = View::over_retained(payload);
     match class_word {
@@ -75,13 +87,17 @@ fn program(payload: &[u8], class_word: u16) -> Option<(usize, LimitProgram)> {
                 return None;
             }
             let mut position = 1;
-            crate::wire::tokens::object_ref(payload, &mut position, false)?;
+            crate::families::e5::graph::e5_object_ref(payload, &mut position)?;
             view.seek(position)?;
-            if view.u16_le()? != 0 {
+            let mode = view.u16_le()?;
+            if !matches!(mode, 0 | 1) {
                 return None;
             }
             let count = axis_control_count(&mut view)?;
             finite_coordinates(&mut view, count, 2)?;
+            if mode == 1 {
+                usable_weights(&mut view, count)?;
+            }
             let offset = payload.len().checked_sub(view.remaining())?;
             let limits = CurveLimits::read(&mut view)?;
             Some((offset, LimitProgram::Pcurve(limits)))
@@ -99,13 +115,7 @@ fn program(payload: &[u8], class_word: u16) -> Option<(usize, LimitProgram)> {
             let count = u.checked_mul(v)?;
             finite_coordinates(&mut view, count, 3)?;
             if mode == 1 {
-                view.counted(u64_from_index(count), 8)?;
-                for _ in 0..count {
-                    let weight = view.f64_le()?;
-                    if !weight.is_finite() || weight == 0.0 {
-                        return None;
-                    }
-                }
+                usable_weights(&mut view, count)?;
             }
             let offset = payload.len().checked_sub(view.remaining())?;
             let limits = SurfaceLimits::read(&mut view)?;

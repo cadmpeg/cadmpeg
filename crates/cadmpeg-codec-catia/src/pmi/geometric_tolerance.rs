@@ -19,7 +19,8 @@ use super::source::{entry, same_entity_frame};
 use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
-use crate::wire::source_frame::{compact, framed, identity, schema};
+use crate::wire::source_frame::{compact, framed, identity};
+use crate::wire::tokens::read_catalog_entry;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 const OPERATION: &str = "transfer inline CATIA geometric tolerances";
@@ -79,8 +80,8 @@ fn inline_type<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Opt
     if view.u8()? != 3 {
         return None;
     }
-    entry(catalog, schema(&mut view)?)?;
-    let name = entry(catalog, schema(&mut view)?)?;
+    entry(catalog, read_catalog_entry(&mut view)?)?;
+    let name = entry(catalog, read_catalog_entry(&mut view)?)?;
     (view.u8()? == 0xea && view.u32_le()? == entity.entity_id).then_some(name)
 }
 
@@ -179,7 +180,10 @@ fn field<'a>(body: &'a [u8], catalog: &CatiaCatalog, names: [&str; 2]) -> Option
     let mut selected = None;
     let mut fields_read = 0_u32;
     while !view.is_empty() {
-        let schema = [schema(&mut view)?, schema(&mut view)?];
+        let schema = [
+            read_catalog_entry(&mut view)?,
+            read_catalog_entry(&mut view)?,
+        ];
         *schemas.get_mut(index_from_u32(fields_read))? = schema;
         let fields = [entry(catalog, schema[0])?, entry(catalog, schema[1])?];
         let references = group(&mut view)?;
@@ -230,8 +234,8 @@ fn scalar_declaration(entity: &CatiaEntityRecord, selected: &Field<'_>) -> Optio
     if header.u8()? != 3 {
         return None;
     }
-    schema(&mut header)?;
-    schema(&mut header)?;
+    read_catalog_entry(&mut header)?;
+    read_catalog_entry(&mut header)?;
     if header.u8()? != 0xea || header.u32_le()? != entity.entity_id {
         return None;
     }
@@ -254,7 +258,11 @@ fn scalar_declaration(entity: &CatiaEntityRecord, selected: &Field<'_>) -> Optio
         }
         let mut candidate = body.child(at, body.end())?;
         let found = (|| {
-            if [schema(&mut candidate)?, schema(&mut candidate)?] != selected.schema {
+            if [
+                read_catalog_entry(&mut candidate)?,
+                read_catalog_entry(&mut candidate)?,
+            ] != selected.schema
+            {
                 return None;
             }
             let count = usize::from(candidate.u8()?.checked_sub(0x81)?);
@@ -289,8 +297,10 @@ fn scalar_declaration(entity: &CatiaEntityRecord, selected: &Field<'_>) -> Optio
                 _ => return None,
             };
             if selected.schema_position + 1 < selected.schema_count {
-                if [schema(&mut candidate)?, schema(&mut candidate)?]
-                    != selected.schemas[selected.schema_position + 1]
+                if [
+                    read_catalog_entry(&mut candidate)?,
+                    read_catalog_entry(&mut candidate)?,
+                ] != selected.schemas[selected.schema_position + 1]
                 {
                     return None;
                 }
@@ -307,7 +317,10 @@ fn scalar_declaration(entity: &CatiaEntityRecord, selected: &Field<'_>) -> Optio
         let mut token = body.child(at, body.end())?;
         let mut pair = token;
         let known_pair = (|| {
-            let pair_indices = [schema(&mut pair)?, schema(&mut pair)?];
+            let pair_indices = [
+                read_catalog_entry(&mut pair)?,
+                read_catalog_entry(&mut pair)?,
+            ];
             selected.schemas[..selected.schema_count]
                 .contains(&pair_indices)
                 .then_some(pair.position().checked_sub(at)?)
@@ -443,14 +456,14 @@ impl<'a> Graph<'a, '_> {
         ) {
             return None;
         }
-        let kind = entry(self.catalog, schema(&mut definition)?)?;
+        let kind = entry(self.catalog, read_catalog_entry(&mut definition)?)?;
         let expected = if role == "Label" || role.ends_with("TabValue") {
             "String"
         } else {
             "LENGTH"
         };
         if kind != expected
-            || entry(self.catalog, schema(&mut definition)?)? != role
+            || entry(self.catalog, read_catalog_entry(&mut definition)?)? != role
             || !definition.is_empty()
         {
             return None;
@@ -499,7 +512,7 @@ impl<'a> Graph<'a, '_> {
         };
         let mut definition = View::over_retained(definition_prefix);
         definition.skip(2)?;
-        let kind = schema(&mut definition)?;
+        let kind = read_catalog_entry(&mut definition)?;
         if entry(self.catalog, kind)? != "LENGTH" {
             return None;
         }
@@ -507,7 +520,7 @@ impl<'a> Graph<'a, '_> {
         for _ in 0..3 {
             compact(&mut suffix)?;
         }
-        if schema(&mut suffix)? != kind {
+        if read_catalog_entry(&mut suffix)? != kind {
             return None;
         }
         let value = (|| {
@@ -546,18 +559,18 @@ impl<'a> Graph<'a, '_> {
         }
         let mut definition = View::over_retained(definition_prefix);
         definition.skip(2)?;
-        let kind = schema(&mut definition)?;
+        let kind = read_catalog_entry(&mut definition)?;
         let mut suffix = View::over_retained(record_suffix);
         for _ in 0..3 {
             compact(&mut suffix)?;
         }
-        if schema(&mut suffix)? != kind {
+        if read_catalog_entry(&mut suffix)? != kind {
             return None;
         }
         match suffix.unread().first()? {
             0x37 => suffix.skip(1)?,
             0x32 => {
-                entry(self.catalog, schema(&mut suffix)?)?;
+                entry(self.catalog, read_catalog_entry(&mut suffix)?)?;
             }
             _ => return None,
         }
@@ -632,8 +645,8 @@ impl<'a> Graph<'a, '_> {
                         if body.u8()? != 3 {
                             return None;
                         }
-                        entry(self.catalog, schema(&mut body)?)?;
-                        entry(self.catalog, schema(&mut body)?)?;
+                        entry(self.catalog, read_catalog_entry(&mut body)?)?;
+                        entry(self.catalog, read_catalog_entry(&mut body)?)?;
                         (body.u8()? == 0xea
                             && body.u32_le()? == id
                             && body.array::<2>()? == [0x81, 0x80]
@@ -666,15 +679,15 @@ impl<'a> Graph<'a, '_> {
         };
         let mut definition = View::over_retained(definition_prefix);
         definition.skip(2)?;
-        let kind = schema(&mut definition)?;
+        let kind = read_catalog_entry(&mut definition)?;
         if entry(self.catalog, kind)? != "String" {
             return None;
         }
         let mut suffix = View::over_retained(record_suffix);
-        if suffix.array::<3>()? != [0x84, 0x93, 0x82] || schema(&mut suffix)? != kind {
+        if suffix.array::<3>()? != [0x84, 0x93, 0x82] || read_catalog_entry(&mut suffix)? != kind {
             return None;
         }
-        let label = entry(self.catalog, schema(&mut suffix)?)?;
+        let label = entry(self.catalog, read_catalog_entry(&mut suffix)?)?;
         (!label.trim().is_empty() && matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9b | 0xdb]))
             .then_some(label)
     }
