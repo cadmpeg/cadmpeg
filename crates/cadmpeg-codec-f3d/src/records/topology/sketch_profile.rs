@@ -396,17 +396,22 @@ impl DesignSketchProfileRegionSelection {
     }
 
     /// The exterior loops of each selected region that has atomic regions and
-    /// states more than one exterior loop.
+    /// states more than one exterior loop, each loop once.
     pub(crate) fn exteriors_beside_atomic_regions(&self) -> Vec<&DesignSketchProfileRegion> {
         self.selected_regions()
             .into_iter()
             .filter(|selected| !selected.atomic.is_empty())
             .map(|selected| {
-                selected
-                    .own
-                    .into_iter()
-                    .filter(|ring| !ring.hole)
-                    .collect::<Vec<_>>()
+                let mut exteriors = Vec::<&DesignSketchProfileRegion>::new();
+                for ring in selected.own.into_iter().filter(|ring| !ring.hole) {
+                    if !exteriors
+                        .iter()
+                        .any(|listed| listed.members == ring.members)
+                    {
+                        exteriors.push(ring);
+                    }
+                }
+                exteriors
             })
             .filter(|exteriors| exteriors.len() > 1)
             .flatten()

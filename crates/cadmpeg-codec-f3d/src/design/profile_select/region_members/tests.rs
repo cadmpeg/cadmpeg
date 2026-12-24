@@ -512,64 +512,94 @@ fn island(flag: u32, primaries: std::ops::RangeInclusive<u32>) -> Vec<StoredMemb
     primaries.map(|primary| (primary, flag, [1, 1])).collect()
 }
 
-/// The exterior curves of each region selected on [`plate_with_island`].
-fn selected_exteriors(profile: &DesignSketchProfileOperand) -> Vec<Vec<u32>> {
-    let entities = plate_with_island();
-    let curves = (1u32..=8)
-        .map(|primary| curve_identity(primary, None))
+/// The exterior curves of each region that `profile` selects on `entities`.
+/// `None` when the selection stays unread.
+fn selected_exteriors(
+    entities: &[SketchEntity],
+    profile: &DesignSketchProfileOperand,
+) -> Option<Vec<Vec<u32>>> {
+    let curves = (1u32..)
+        .zip(entities)
+        .map(|(primary, _)| curve_identity(primary, None))
         .collect::<Vec<_>>();
     let sketch = sketch_of(rounded_id());
-    let selected = with_resolution(&entities, |work, resolution| {
-        let selected = resolve(
-            "stream", profile, &sketch, &curves, &entities, resolution, false,
-        )?;
-        work.finish_selection();
-        assert!(work.losses().is_empty());
-        Ok(selected)
+    let selected = with_resolution(entities, |_, resolution| {
+        resolve(
+            "stream", profile, &sketch, &curves, entities, resolution, false,
+        )
     });
-    let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selected else {
-        panic!("selected regions");
+    let PlanarProfileRef::SketchRegions { regions, .. } = selected? else {
+        panic!("sketch regions");
     };
-    regions
-        .iter()
-        .map(|region| {
-            let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
-                panic!("a trimmed region");
-            };
-            let mut curves = outer_boundary
-                .iter()
-                .map(|use_| {
-                    (1u32..)
-                        .zip(&entities)
-                        .find(|(_, entity)| *entity.id() == use_.entity)
-                        .unwrap()
-                        .0
-                })
-                .collect::<Vec<_>>();
-            curves.sort_unstable();
-            curves.dedup();
-            curves
-        })
-        .collect()
+    let exteriors = regions.iter().map(|region| {
+        let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
+            panic!("a trimmed region");
+        };
+        let named = |entity: &SketchEntityId| {
+            (1u32..)
+                .zip(entities)
+                .find(|(_, listed)| listed.id() == entity)
+                .unwrap()
+                .0
+        };
+        outer_boundary
+            .iter()
+            .map(|use_| named(&use_.entity))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    });
+    Some(exteriors.collect())
 }
 
 #[test]
-fn a_second_exterior_loop_that_the_atomic_regions_leave_open_is_selected() {
-    let (hole, inner) = (island(1, 5..=8), island(0, 5..=8));
+fn a_clockwise_exterior_loop_selects_the_face_that_the_atomic_regions_leave_open() {
+    let entities = plate_with_island();
+    let (clockwise, inner) = (island(1, 5..=8), island(0, 5..=8));
     let plate_loop = island(0, 1..=4);
-    let plate = (plate_loop.as_slice(), Some(hole.as_slice()));
-    let both = [(plate_loop.as_slice(), false), (inner.as_slice(), false)];
-    let profile = atomic_operand_of_loops(&both, &[plate]);
-    let filled = selected_exteriors(&profile);
-    assert_eq!(filled.len(), 2, "{filled:?}");
-    assert_eq!(filled[1], [5, 6, 7, 8]);
-    // Atomic regions that hold the face inside the loop gain no copy of it.
-    let profile = atomic_operand_of_loops(&both, &[plate, (inner.as_slice(), None)]);
-    assert_eq!(selected_exteriors(&profile), filled);
-    // The same loop as a hole stays open.
-    let profile = atomic_operand_of_loops(
-        &[(plate_loop.as_slice(), false), (hole.as_slice(), true)],
-        &[plate],
-    );
-    assert_eq!(selected_exteriors(&profile), filled[..1]);
+    let plate = (plate_loop.as_slice(), Some(clockwise.as_slice()));
+    let loops = |island_is_hole: bool| {
+        [
+            (plate_loop.as_slice(), false),
+            (clockwise.as_slice(), island_is_hole),
+        ]
+    };
+    let hole = atomic_operand_of_loops(&loops(true), &[plate]);
+    let plate_only = selected_exteriors(&entities, &hole).unwrap();
+    assert_eq!(plate_only.len(), 1);
+
+    let exterior = atomic_operand_of_loops(&loops(false), &[plate]);
+    let filled = selected_exteriors(&entities, &exterior).unwrap();
+    assert_eq!(filled, [plate_only[0].clone(), (5..=8).collect()]);
+
+    // The atomic regions hold the face already.
+    let held = atomic_operand_of_loops(&loops(false), &[plate, (inner.as_slice(), None)]);
+    assert_eq!(selected_exteriors(&entities, &held).unwrap(), filled);
+}
+
+#[test]
+fn a_clockwise_exterior_loop_around_two_faces_leaves_the_selection_unread() {
+    let mut entities = plate_with_island();
+    entities.push(line(&rounded_id(), 9, (3., 4.), (5., 4.)));
+    let clockwise: Vec<StoredMember> = vec![
+        (5, 1, [1, 1]),
+        (6, 1, [1, 2]),
+        (6, 1, [2, 2]),
+        (7, 1, [1, 1]),
+        (8, 1, [1, 2]),
+        (8, 1, [2, 2]),
+    ];
+    let plate_loop = island(0, 1..=4);
+    let plate = (plate_loop.as_slice(), Some(clockwise.as_slice()));
+    for (island_is_hole, selected) in [(true, Some(1)), (false, None)] {
+        let profile = atomic_operand_of_loops(
+            &[
+                (plate_loop.as_slice(), false),
+                (clockwise.as_slice(), island_is_hole),
+            ],
+            &[plate],
+        );
+        let exteriors = selected_exteriors(&entities, &profile);
+        assert_eq!(exteriors.map(|exteriors| exteriors.len()), selected);
+    }
 }

@@ -4,7 +4,7 @@
 use super::{sketch_profile_member_entity, ScopedExtrudeProfileResolution};
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ring_assumptions::RingAssumptions;
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::sketch_profile::{
@@ -199,7 +199,7 @@ fn resolve_with_bridge(
         if later_retry {
             return Ok(None);
         }
-        if let Some(resolved) = crate::design::geometry::member_loop_union::resolve_rings(
+        if let Some(mut regions) = crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
             &rings,
@@ -207,10 +207,21 @@ fn resolve_with_bridge(
             resolution.profile_work,
             resolution.ctx,
             allow_assumptions,
-        )?
-        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
-        {
-            return Ok(Some(resolved));
+        )? {
+            if !has_bridge
+                && !add_open_exteriors(
+                    (stream, owner, selection),
+                    (sketch, curves),
+                    resolution,
+                    &unnamed,
+                    &mut regions,
+                )?
+            {
+                return Ok(None);
+            }
+            if let Ok(resolved) = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions) {
+                return Ok(Some(resolved));
+            }
         }
         if !has_bridge && !selection.atomic_regions.is_empty() {
             return resolve_atomic_regions(
@@ -230,14 +241,16 @@ fn resolve_with_bridge(
         return Ok(None);
     }
     let mut regions = selected.regions;
-    if !has_bridge {
-        add_unlisted_exteriors(
+    if !has_bridge
+        && !add_open_exteriors(
             (stream, owner, selection),
             (sketch, curves),
             resolution,
             &unnamed,
             &mut regions,
-        )?;
+        )?
+    {
+        return Ok(None);
     }
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
     if profile.is_some() {
@@ -249,20 +262,21 @@ fn resolve_with_bridge(
     Ok(profile)
 }
 
-/// Add the face inside each exterior loop that a selected region states beside
-/// another exterior loop, when its atomic regions leave that face out.
+/// Add the face inside each exterior loop that runs clockwise around a face
+/// that `regions` leave open.
 ///
-/// The atomic regions of such a region can list the loop only as a hole: every
-/// curve of the loop then bounds one of them, and the face inside it is stated
-/// by the loop alone. A loop that is not the boundary of exactly one face, or
-/// that needs an assumption to be one, adds nothing.
-fn add_unlisted_exteriors(
+/// A selected region can state such a loop beside its other exterior loops.
+/// Its atomic regions border the loop from outside, and the exterior byte
+/// states that the loop is no hole. Returns false when a loop leaves an open
+/// area that is not exactly one face, or that only an assumption settles: the
+/// regions are then a part of the selection.
+fn add_open_exteriors(
     (stream, owner, selection): (&str, u32, &DesignSketchProfileRegionSelection),
     (sketch, curves): (&Sketch, &[SketchCurveIdentity]),
     resolution: ScopedExtrudeProfileResolution<'_>,
     unnamed: &std::collections::HashSet<SketchEntityId>,
     regions: &mut Vec<SketchProfileRegion>,
-) -> Result<(), CodecError> {
+) -> Result<bool, CodecError> {
     let entities = resolution.entities;
     for ring in selection.exteriors_beside_atomic_regions() {
         let members = ring
@@ -283,6 +297,15 @@ fn add_unlisted_exteriors(
         let Some(members) = members else {
             continue;
         };
+        if !super::group_union::leaves_open_inside(
+            regions,
+            &members,
+            entities,
+            resolution.linear_tolerance,
+            resolution.ctx,
+        )? {
+            continue;
+        }
         let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
             sketch,
             entities,
@@ -293,26 +316,20 @@ fn add_unlisted_exteriors(
             resolution.ctx,
         )?
         else {
-            continue;
+            return Ok(false);
         };
-        if selected.assumptions.coincident_direction
-            || selected.assumptions.island_absence
-            || selected.assumptions.coincident_circle_piece
-            || selected.crossing_runs_assumed()
-        {
-            continue;
-        }
+        let assumed = selected.assumed(false);
+        let settled = RingAssumptions::PIECE_PARTITION.holds(assumed);
         let [face] = selected.regions.as_slice() else {
-            continue;
+            return Ok(false);
         };
-        if !regions
-            .iter()
-            .any(|region| super::group_union::same_exterior(region, face))
-        {
-            regions.push(face.clone());
+        if !settled || !super::group_union::borders(regions, face) {
+            return Ok(false);
         }
+        assumed.charge(resolution.profile_work);
+        regions.push(face.clone());
     }
-    Ok(())
+    Ok(true)
 }
 
 fn resolve_atomic_regions(
@@ -423,13 +440,15 @@ fn resolve_atomic_regions(
             }
         }
     }
-    add_unlisted_exteriors(
+    if !add_open_exteriors(
         (stream, owner, selection),
         (sketch, curves),
         resolution,
         &unnamed,
         &mut all_regions,
-    )?;
+    )? {
+        return Ok(None);
+    }
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), all_regions).ok();
     if profile.is_some() {
         all_assumed.charge(resolution.profile_work);
