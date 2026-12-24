@@ -290,7 +290,7 @@ impl MergeSession<'_, '_> {
             operation_poses: &self.occurrence_poses.operation,
             superseded: &self.occurrence_poses.superseded,
             instance_scopes: self.instance_scopes,
-            joints: &self.joints,
+            joints: &mut self.joints,
         }
         .place(
             self.ctx,
@@ -3778,6 +3778,7 @@ mod tests {
     mod linked_members;
     mod occurrence;
     mod operation_poses;
+    mod rigid_groups;
     mod unplaced;
 
     use super::define_member;

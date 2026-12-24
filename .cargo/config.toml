@@ -6,7 +6,7 @@
 # --no-fail-fast makes one run report every failing crate. Without it cargo
 # stops at the first crate whose suite fails, so a gate over eleven codecs
 # costs one whole suite run per failing crate to find them all.
-test-fast = "test -q --workspace --lib --bins --tests --no-fail-fast"
+test-workspace = "test -q --workspace --lib --bins --tests --no-fail-fast"
 
 [build]
 # Linking is never incremental, and this workspace's test binaries run from

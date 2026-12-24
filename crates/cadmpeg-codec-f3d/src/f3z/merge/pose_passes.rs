@@ -30,7 +30,7 @@ pub(crate) struct PosePasses<'a> {
     /// The local occurrence carriers whose two-element component path gives no pose.
     pub(crate) superseded: &'a BTreeSet<String>,
     pub(crate) instance_scopes: &'a InstanceScopes,
-    pub(crate) joints: &'a [ScopeJoint],
+    pub(crate) joints: &'a mut [ScopeJoint],
 }
 
 impl PosePasses<'_> {
@@ -38,7 +38,7 @@ impl PosePasses<'_> {
     /// then the members of the rigid groups. An occurrence that a stored pose
     /// places joins `protected`.
     pub(crate) fn place(
-        &self,
+        self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         protected: &mut BTreeSet<OccurrenceId>,

@@ -121,7 +121,7 @@ pub(crate) fn place_with_rigid_groups(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
-    joints: &[ScopeJoint],
+    joints: &mut [ScopeJoint],
     (operations, superseded): (Projection, &BTreeSet<String>),
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {

@@ -1,6 +1,4 @@
-use crate::families::b5::graph::tests::b5_record;
-use crate::families::b5::graph::tests::offset_record;
-use crate::families::b5::graph::{parse_offset_surface, parse_surface, B5Surface};
+use crate::families::b5::graph::{parse_offset_surface, parse_surface, B5Record, B5Surface};
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -39,8 +37,14 @@ fn cone_native_and_neutral_charts_preserve_reference_radius_and_signed_slant() {
         for value in values {
             payload.extend_from_slice(&value.to_le_bytes());
         }
-        let surface = parse_surface(&b5_record(0x29, 7, payload))
-            .expect("a finite cone with a negative slant start");
+        let surface = parse_surface(&B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x29,
+            object_id: 7,
+            payload,
+        })
+        .expect("a finite cone with a negative slant start");
         let B5Surface::Cone {
             surface: Some(neutral),
             ..
@@ -119,8 +123,14 @@ fn cone_offset_uses_signed_normal_distance_and_generator_chart_translation() {
             for value in values {
                 payload.extend_from_slice(&value.to_le_bytes());
             }
-            parse_surface(&b5_record(0x29, id, payload))
-                .expect("the cone has finite positive active radii")
+            parse_surface(&B5Record {
+                offset: 0,
+                family: 0xb5,
+                class: 0x29,
+                object_id: id,
+                payload,
+            })
+            .expect("the cone has finite positive active radii")
         };
         let source = cone(3, 0.0, 20.0, [3.0, 9.0], source_shift);
         let carrier = cone(
@@ -130,11 +140,19 @@ fn cone_offset_uses_signed_normal_distance_and_generator_chart_translation() {
             [3.0 - translation, 9.0 - translation],
             source_shift + translation,
         );
-        let record = offset_record(
-            distance,
-            0x11,
-            [-1.5, 1.5, 3.0 + source_shift, 9.0 + source_shift],
-        );
+        let mut payload = vec![0x82, 0x82, 0x83];
+        payload.extend_from_slice(&distance.to_le_bytes());
+        payload.push(0x11);
+        for value in [-1.5, 1.5, 3.0 + source_shift, 9.0 + source_shift] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        let record = B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x30,
+            object_id: 9,
+            payload,
+        };
         let surfaces = BTreeMap::from([(2, carrier.clone()), (3, source.clone())]);
         let result = parse_offset_surface(&record, &surfaces, &BTreeMap::new(), &HashMap::new())
             .expect("signed normal offset with shifted local charts");
@@ -251,7 +269,14 @@ fn cone_offset_gate_matches_the_native_negative_axis_normal() {
         for value in values {
             payload.extend_from_slice(&value.to_le_bytes());
         }
-        parse_surface(&b5_record(0x29, id, payload)).expect("the complete native cone frame")
+        parse_surface(&B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x29,
+            object_id: id,
+            payload,
+        })
+        .expect("the complete native cone frame")
     };
     let source = cone(source_values, 3);
     let carrier = cone(result_values, 2);

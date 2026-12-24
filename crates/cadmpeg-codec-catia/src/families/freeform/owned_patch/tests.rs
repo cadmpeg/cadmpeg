@@ -108,3 +108,20 @@ fn sheet_rolling_bridge_accepts_the_alternate_terminal_with_ordered_controls() {
     bytes[17] = 0x05;
     assert!(super::bridge_radius(&bytes, true).is_none());
 }
+
+#[test]
+fn sheet_rolling_bridge_accepts_uncompressed_28_byte_tail() {
+    let mut bytes = vec![0x85, 0x15, 0x11, 0x0d, 0x09, 0x05];
+    bytes.extend(4_u16.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(8.0_f64.to_le_bytes());
+    bytes.extend((-1_i16).to_le_bytes());
+    bytes.extend(1_i16.to_le_bytes());
+    bytes.extend([0; 8]);
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    assert_eq!(
+        super::bridge_radius(&bytes, true).map(|(_, radius)| radius),
+        Some(8.0)
+    );
+}
