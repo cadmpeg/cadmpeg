@@ -54,7 +54,8 @@ pub fn curve_endpoints_coincident(endpoints: [Point3; 2], tolerance: f64) -> boo
 /// Resource policies for geometry evaluation.
 pub mod admission;
 
-/// The radius of a blend along a straight edge, from the rails of the blend.
+/// The radius of a blend along the edge that it replaced, from the rails of the
+/// blend.
 pub mod blend_rails;
 
 /// Evaluation under the caller decode resource limits.

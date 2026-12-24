@@ -18,6 +18,12 @@ use serde_json::Value;
 /// A fillet of the edge of the cube from (0, 0, 10) to (10, 0, 10), with a
 /// radius at each fraction of `stations` and the curve `curve` of its edge.
 fn fillet(stations: &[f64], curve: &Value) -> Feature {
+    fillet_chain(stations, curve, &[[0.0, 10.0]])
+}
+
+/// A fillet of the parts of that edge from the first to the second x of each of
+/// `parts`.
+fn fillet_chain(stations: &[f64], curve: &Value, parts: &[[f64; 2]]) -> Feature {
     let points = stations
         .iter()
         .map(|fraction| {
@@ -28,11 +34,19 @@ fn fillet(stations: &[f64], curve: &Value) -> Feature {
         })
         .collect::<Vec<_>>();
     let point = |x: f64| json!({"x": x, "y": 0.0, "z": 10.0});
-    let edges = json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": [{
-        "target": {"kind": "native", "value": {}},
-        "native": {"codec": "sldprt", "value": {"kind": "text", "value": "an edge"}},
-        "witness": {"endpoints": [point(0.0), point(10.0)], "curves": [curve]}
-    }]}});
+    let picks = parts
+        .iter()
+        .map(|&[from, to]| {
+            json!({
+                "target": {"kind": "native", "value": {}},
+                "native": {"codec": "sldprt", "value": {
+                    "kind": "text", "value": format!("the edge from {from}")
+                }},
+                "witness": {"endpoints": [point(from), point(to)], "curves": [curve]}
+            })
+        })
+        .collect::<Vec<_>>();
+    let edges = json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": picks}});
     let operation: FeatureOperation = json::from_value(json!({"kind": "fillet", "value": {
         "sets": [{
             "kind": "edges",
@@ -152,11 +166,51 @@ fn straight_rails_that_open_along_the_edge_state_a_linear_radius() {
 }
 
 #[test]
-fn rails_that_do_not_prove_a_linear_radius_state_no_law() {
+fn rails_that_are_level_at_both_ends_state_a_smooth_radius() {
+    let field = "definition.operation.value.sets.0.section.size.value.law";
+    let depths = [3.0, 3.0, 1.0, 1.0];
+    let geometry = blend(&depths, &depths, 10.0);
+    assert_eq!(
+        law(fillet(&ENDS, &line()), &geometry, 0),
+        (Some(Interpolation::Smooth), vec![field.to_owned()])
+    );
+}
+
+#[test]
+fn a_chain_states_a_linear_radius_only_where_its_edges_follow_each_other() {
+    let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
+    let stated = |parts: &[[f64; 2]]| law(fillet_chain(&ENDS, &line(), parts), &geometry, 0).0;
+    let linear = Some(Interpolation::Linear);
+    assert_eq!(stated(&[[0.0, 4.0], [4.0, 10.0]]), linear);
+    assert_eq!(stated(&[[0.0, 4.0], [10.0, 4.0]]), linear);
+    assert_eq!(stated(&[[0.0, 4.0], [5.0, 10.0]]), None);
+    // A radius that is smooth over the chain is not smooth over each edge.
+    let smooth = [3.0, 3.0, 1.0, 1.0];
+    let geometry = blend(&smooth, &smooth, 10.0);
+    let feature = fillet_chain(&ENDS, &line(), &[[0.0, 4.0], [4.0, 10.0]]);
+    assert_eq!(law(feature, &geometry, 0).0, None);
+}
+
+#[test]
+fn a_closed_edge_states_no_law() {
+    let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
+    let circle = json!({
+        "kind": "circle",
+        "center": {"x": 5.0, "y": 0.0, "z": 10.0},
+        "axis": {"x": 0.0, "y": 1.0, "z": 0.0},
+        "ref_direction": {"x": 1.0, "y": 0.0, "z": 0.0},
+        "radius": 5.0
+    });
+    let feature = fillet_chain(&ENDS, &circle, &[[0.0, 0.0]]);
+    assert_eq!(law(feature, &geometry, 0), (None, Vec::new()));
+}
+
+#[test]
+fn rails_that_do_not_prove_a_radius_state_no_law() {
     let none = (None, Vec::new());
     for (front, top, reach) in [
-        // A smooth radius, level at both ends.
-        (&[3.0, 3.0, 1.0, 1.0][..], &[3.0, 3.0, 1.0, 1.0][..], 10.0),
+        // A radius that is level at the end only.
+        (&[3.0, 1.0, 1.0][..], &[3.0, 1.0, 1.0][..], 10.0),
         // One rail bends.
         (&[3.0, 2.0, 1.0], &[3.0, 2.5, 1.0], 10.0),
         // The rails open unlike each other.
@@ -172,7 +226,7 @@ fn rails_that_do_not_prove_a_linear_radius_state_no_law() {
 }
 
 #[test]
-fn a_fillet_other_than_one_straight_edge_with_its_own_blend_states_no_law() {
+fn a_fillet_without_its_own_blend_on_its_edge_states_no_law() {
     let none = (None, Vec::new());
     let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
     // Another feature made the face.
