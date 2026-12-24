@@ -79,6 +79,31 @@ fn a_target_plane_states_the_direction_against_an_opposed_normal() {
     assert!(!stated.noted(OPPOSED) && stated.noted(target));
 }
 
+/// The target at z 8 does not say on which side of the profile plane the start
+/// lies.
+#[test]
+fn an_offset_start_before_a_target_is_charged() {
+    for (start, offset, charged) in [
+        (DesignExtrudeStart::OffsetProfilePlane, 3.0, true),
+        (DesignExtrudeStart::OffsetProfilePlane, 0.0, false),
+        (DesignExtrudeStart::ProfilePlane, 0.0, false),
+        (DesignExtrudeStart::FromFace, 3.0, true),
+    ] {
+        let form = Form {
+            start,
+            ..to(DesignExtrudeExtent::OneSidedToFace)
+        };
+        let document = over_face(form, UP, false).groups([end(1, 120, 121)]);
+        let document = match start {
+            DesignExtrudeStart::ProfilePlane => document,
+            _ => length(document, "ProfileOffset", offset),
+        };
+        let stated = opposed(document, None).stated();
+        assert_eq!(reversed(&stated), Some(false), "{start:?} {offset}");
+        assert_eq!(stated.noted(OPPOSED), charged, "{start:?} {offset}");
+    }
+}
+
 #[test]
 fn an_offset_start_keeps_its_place_when_the_caps_turn_the_direction() {
     let form = Form {

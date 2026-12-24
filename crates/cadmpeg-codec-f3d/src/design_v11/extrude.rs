@@ -263,7 +263,13 @@ pub(super) fn extrude(
         source,
         losses,
     );
-    let reversed = opposed_normal::direction(stored, prologue, reversed, source, losses);
+    let reversed = opposed_normal::direction(
+        stored,
+        reversed,
+        starts_at_an_offset(prologue, &measures, &faces),
+        source,
+        losses,
+    );
     if reversed.is_none() {
         source.unstated("the direction");
     }
@@ -1128,6 +1134,21 @@ fn target_direction(source: &Source<'_>, reading: &str) -> LossNote {
         "Extrude {} travels {reading} (DR-461).",
         source.feature
     ))
+}
+
+/// Whether the start is the profile plane at an offset that is not 0.
+fn starts_at_an_offset(
+    prologue: DesignExtrudePrologue,
+    measures: &Measures,
+    faces: &LimitGroups<'_>,
+) -> bool {
+    let offset = measures.profile_offset.as_ref();
+    offset.is_some_and(|offset| offset.value != 0.0)
+        && match prologue.start() {
+            DesignExtrudeStart::ProfilePlane => false,
+            DesignExtrudeStart::OffsetProfilePlane => true,
+            DesignExtrudeStart::FromFace => absent_start_group(prologue, faces),
+        }
 }
 
 /// Whether an extrusion with a selected-face start holds no start group, and

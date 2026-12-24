@@ -4390,7 +4390,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The decoder takes the direction of a one-sided distance from the caps and reports `feature.extrude-direction-by-caps-assumed` where they lie against the signed distance. Other extents without a target, a start at a face, a distance whose caps decide no side, and a Sketch that is not known to belong to the component of the `Extrude` keep the z axis of the Sketch and report `feature.extrude-opposed-normal-assumed`, where the direction changes the result. A start offset runs along the z axis of the Sketch in both cases. The search for the profile regions uses the direction along the z axis of the Sketch.
+**Note.** The decoder takes the direction of a one-sided distance from the caps and reports `feature.extrude-direction-by-caps-assumed` where they lie against the signed distance. Other extents without a target, a target with a nonzero `ProfileOffset` from the profile plane, a start at a face, a distance whose caps decide no side, and a Sketch that is not known to belong to the component of the `Extrude` keep the z axis of the Sketch and report `feature.extrude-opposed-normal-assumed`, where the direction changes the result. A start offset runs along the z axis of the Sketch in both cases. The search for the profile regions uses the direction along the z axis of the Sketch.
 
 ### DR-465. Matrix Scale prologue word
 

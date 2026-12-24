@@ -13,11 +13,12 @@ use crate::records::feature::scope::DesignExtrudeScope;
 /// The direction that the stored caps give in place of `reversed`, the
 /// direction along the present sketch normal. The caps and the stored normal
 /// decide nothing where the sketch is not known to have their frame, the
-/// component of the extrusion.
+/// component of the extrusion. `offset_start` states that the extrusion starts at
+/// an offset from the profile plane.
 pub(super) fn direction(
     stored: &DesignExtrudeScope,
-    prologue: DesignExtrudePrologue,
     reversed: Option<bool>,
+    offset_start: bool,
     source: &Source<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<bool> {
@@ -38,7 +39,10 @@ pub(super) fn direction(
             Some(!stated)
         }
         None => {
-            if directed(prologue) {
+            let charged = stored
+                .extrude_prologue
+                .is_some_and(|prologue| depends_on_normal(prologue, offset_start));
+            if charged {
                 let reason = if opposed.caps.is_some() {
                     "the stored caps are not used, because the sketch is not known to belong to the component of the extrusion"
                 } else {
@@ -54,18 +58,33 @@ pub(super) fn direction(
     }
 }
 
-/// Whether the two directions of the extent give different results that no
+/// Whether the two senses of the profile normal give different results that no
 /// target states. The place of a target gives or confirms the direction of its
-/// extent, or `feature.extrude-target-direction-assumed` names the assumption.
-fn directed(prologue: DesignExtrudePrologue) -> bool {
-    matches!(
-        prologue.extent(),
-        None | Some(
-            DesignExtrudeExtent::OneSidedDistance
-                | DesignExtrudeExtent::OneSidedThroughNext
-                | DesignExtrudeExtent::OneSidedThroughAll
-                | DesignExtrudeExtent::TwoSidedDistance
-                | DesignExtrudeExtent::TwoSidedDistanceThroughAll
-        )
-    )
+/// extent, or `feature.extrude-target-direction-assumed` names the assumption. It
+/// does not give the side of the profile plane on which an offset start lies.
+fn depends_on_normal(prologue: DesignExtrudePrologue, offset_start: bool) -> bool {
+    use DesignExtrudeExtent as Form;
+    match prologue.extent() {
+        None
+        | Some(
+            Form::OneSidedDistance
+            | Form::OneSidedThroughNext
+            | Form::OneSidedThroughAll
+            | Form::TwoSidedDistance
+            | Form::TwoSidedDistanceThroughAll,
+        ) => true,
+        Some(Form::SymmetricDistance | Form::SymmetricThroughAll | Form::TwoSidedThroughAll) => {
+            false
+        }
+        Some(
+            Form::OneSidedToFace
+            | Form::TwoSidedDistanceToFace
+            | Form::TwoSidedDistanceToFaceControlOne
+            | Form::TwoSidedThroughAllToFace
+            | Form::TwoSidedTargetToDistanceOptionZero
+            | Form::TwoSidedToTargetsOptionZero
+            | Form::TwoSidedToTargetsOptionTwo
+            | Form::TwoSidedToFaces,
+        ) => offset_start,
+    }
 }
