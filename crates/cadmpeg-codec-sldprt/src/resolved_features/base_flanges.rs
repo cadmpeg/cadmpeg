@@ -8,8 +8,10 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
+use super::lane_objects;
 use super::sheet_classes::{GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sole::unanimous;
 
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
 
@@ -80,7 +82,10 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
         {
             let reading = feature
                 .source_value()
-                .map(|source| agreed(lanes, source, &by_source))
+                .and_then(|source| {
+                    let lanes = lanes.iter();
+                    unanimous(lanes.filter_map(|lane| lane_reading(lane, source, &by_source)))
+                })
                 .unwrap_or_default();
             flanges.push(BaseFlange {
                 feature: feature.id.clone(),
@@ -94,22 +99,6 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
     flanges
 }
 
-/// The reading of the lanes that hold the object `source`, where they agree.
-fn agreed(
-    lanes: &[FeatureInputLane],
-    source: u32,
-    by_source: &HashMap<u32, Option<&Feature>>,
-) -> Reading {
-    let readings = lanes
-        .iter()
-        .filter_map(|lane| lane_reading(lane, source, by_source))
-        .collect::<Vec<_>>();
-    match readings.split_first() {
-        Some((first, rest)) if rest.iter().all(|other| other == first) => first.clone(),
-        _ => Reading::default(),
-    }
-}
-
 /// What `lane` states of the base flange object `source`, or `None` where the
 /// lane holds no such object.
 fn lane_reading(
@@ -117,33 +106,17 @@ fn lane_reading(
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
 ) -> Option<Reading> {
-    let mut first = HashMap::<u32, u64>::new();
-    for name in &lane.names {
-        if let Some(id) = name.object_id.and_then(ObjectId::value) {
-            first
-                .entry(id)
-                .and_modify(|offset| *offset = (*offset).min(name.offset))
-                .or_insert(name.offset);
-        }
-    }
-    let start = *first.get(&source)?;
-    let mut order = first
-        .into_iter()
-        .map(|(id, offset)| (offset, id))
-        .collect::<Vec<_>>();
-    order.sort_unstable();
-    let at = order.iter().position(|&(_, id)| id == source)?;
-    let end = match order.get(at + 1) {
-        Some(&(offset, _)) => usize::try_from(offset).ok()?,
-        None => lane.native_payload.len(),
-    };
-    let window = lane.native_payload.get(usize::try_from(start).ok()?..end)?;
+    let (start, after) = lane_objects::from_object(lane, source)?;
+    let end = after
+        .first()
+        .map_or(lane.native_payload.len(), |(offset, _)| *offset);
+    let window = lane.native_payload.get(start..end)?;
     let words = tail_words(window);
     let side = words.and_then(side_of);
     let first_flag_unread = side.is_some() && matches!(words, Some((1, 1)));
     let mut profile = None;
     let mut template = None;
-    for &(_, id) in order[..at].iter().rev() {
+    for id in lane_objects::before(lane, start) {
         let Some(Some(candidate)) = by_source.get(&id) else {
             break;
         };
@@ -235,7 +208,7 @@ mod tests {
     use crate::test_support::history::history;
 
     use super::*;
-    use crate::records::FeatureInputName;
+    use crate::records::{FeatureInputName, ObjectId};
 
     fn closing_block(first: u32, second: u32) -> Vec<u8> {
         let mut bytes = Vec::new();

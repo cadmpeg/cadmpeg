@@ -1001,3 +1001,37 @@ fn a_chamfer_scope_with_fixed_lanes_and_a_set_list_round_trips_as_one_payload() 
         .to_string();
     assert!(error.contains("more than one payload family: fixed_fillet_parameters, chamfer"));
 }
+
+#[test]
+fn the_name_of_an_assembly_item_belongs_to_a_scope_of_its_family() {
+    let mut wire = json::to_value(super::DesignParameterScope::empty(
+        "f3d:scope#1",
+        super::DesignScopePayload::Assemble(None),
+        1,
+    ))
+    .unwrap();
+    let ordinal = cadmpeg_core::json!({"value": 2, "offset": 40});
+    let numbered = |relation: &str, ordinal: &serde_json::Value| cadmpeg_core::json!({"numbered": {"relation": relation, "ordinal": ordinal}});
+    let mut admits = |name: serde_json::Value| {
+        wire["item_name"] = name.clone();
+        match json::from_value::<super::DesignParameterScope>(wire.clone()) {
+            Ok(scope) => {
+                assert_eq!(json::to_value(scope).unwrap()["item_name"], name);
+                true
+            }
+            Err(_) => false,
+        }
+    };
+    assert!(admits(numbered("rigid", &ordinal)));
+    assert!(admits(
+        cadmpeg_core::json!({"stored": {"value": "Hinge", "offset": 40}})
+    ));
+    for refused in [
+        numbered("motion_link", &ordinal),
+        numbered("rigid", &cadmpeg_core::json!({"value": 0, "offset": 40})),
+        cadmpeg_core::json!({"stored": {"value": " ", "offset": 40}}),
+        serde_json::Value::Null,
+    ] {
+        assert!(!admits(refused.clone()), "{refused}");
+    }
+}

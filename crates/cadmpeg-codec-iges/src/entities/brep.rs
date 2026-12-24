@@ -23,8 +23,8 @@ use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, Surfa
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundary, PcurveUse, Point,
-    Region, Sense, Shell, Vertex,
+    radial_rings, AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundary,
+    PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
@@ -142,50 +142,12 @@ fn vertex_use_anchor(
     })
 }
 
-fn first_coedge_positions(coedges: &[Coedge]) -> BTreeMap<CoedgeId, usize> {
-    let mut positions = BTreeMap::new();
-    for (position, coedge) in coedges.iter().enumerate() {
-        positions.entry(coedge.id.clone()).or_insert(position);
-    }
-    positions
-}
-
-fn closed_shell_radial_is_inconsistent(
-    coedges: &[Coedge],
-    positions: &BTreeMap<CoedgeId, usize>,
-    radial: &BTreeMap<(u32, u32, usize), Vec<CoedgeId>>,
-) -> bool {
-    radial.values().any(|ring| {
-        if ring.len() != 2 {
-            return true;
-        }
-        let mut senses = ring.iter().filter_map(|id| {
-            positions
-                .get(id)
-                .and_then(|position| coedges.get(*position))
-                .map(|coedge| coedge.sense)
-        });
-        match (senses.next(), senses.next()) {
-            (Some(first), Some(second)) => first == second,
-            _ => true,
-        }
-    })
-}
-
-fn assign_radial_next(
-    coedges: &mut [Coedge],
-    positions: &BTreeMap<CoedgeId, usize>,
-    radial: &BTreeMap<(u32, u32, usize), Vec<CoedgeId>>,
-) {
-    for ring in radial.values() {
-        for (index, id) in ring.iter().enumerate() {
-            if let Some(&position) = positions.get(id) {
-                if let Some(coedge) = coedges.get_mut(position) {
-                    coedge.radial_next = ring[(index + 1) % ring.len()].clone();
-                }
-            }
-        }
-    }
+/// Whether an edge of a closed shell lacks the two uses of opposite senses,
+/// given the uses of each edge.
+fn closed_shell_radial_is_inconsistent(radial: &BTreeMap<(u32, u32, usize), Vec<Sense>>) -> bool {
+    radial
+        .values()
+        .any(|uses| !matches!(uses[..], [first, second] if first != second))
 }
 
 fn list_index(record: &ParameterRecord, index: usize) -> Option<usize> {
@@ -663,7 +625,7 @@ fn stage_brep_body<'a, 'entry>(
     let region_id = crate::ids::region(&stem);
     let mut vertex_ids = BTreeMap::<(u32, usize), VertexId>::new();
     let mut edge_ids = BTreeMap::<(u32, usize), EdgeId>::new();
-    let mut radial = BTreeMap::<(u32, u32, usize), Vec<CoedgeId>>::new();
+    let mut radial = BTreeMap::<(u32, u32, usize), Vec<Sense>>::new();
     let mut region_shells = Vec::new();
     let mut consumed = BTreeSet::new();
     let mut read_curves = BTreeSet::new();
@@ -1068,19 +1030,19 @@ fn stage_brep_body<'a, 'entry>(
                         break;
                     };
                     let coedge_id = coedge_ids[coedge_position].clone();
-                    let radial_key = (shell_sequence, edge_key.0, edge_key.1);
-
-                    let ring = radial.entry(radial_key).or_default();
-
-                    ring.push(coedge_id.clone());
+                    let use_sense = compose_sense(*sense, face_sense);
+                    radial
+                        .entry((shell_sequence, edge_key.0, edge_key.1))
+                        .or_default()
+                        .push(use_sense);
 
                     ctx.charge_entities(1, "iges_geometry_brep")?;
                     candidate.geometry_mut().coedges.push(Coedge {
                         id: coedge_id.clone(),
                         owner_loop: loop_id.clone(),
                         edge: edge_id,
-                        radial_next: coedge_id.clone(),
-                        sense: compose_sense(*sense, face_sense),
+                        radial_next: coedge_id,
+                        sense: use_sense,
                         pcurves: projected,
                         use_curve: None,
                     });
@@ -1236,14 +1198,7 @@ fn stage_brep_body<'a, 'entry>(
             candidate: None,
         });
     }
-    let coedge_positions = first_coedge_positions(&candidate.geometry().coedges);
-    if definition.closed
-        && closed_shell_radial_is_inconsistent(
-            &candidate.geometry().coedges,
-            &coedge_positions,
-            &radial,
-        )
-    {
+    if definition.closed && closed_shell_radial_is_inconsistent(&radial) {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1264,11 +1219,7 @@ fn stage_brep_body<'a, 'entry>(
             candidate: None,
         });
     }
-    assign_radial_next(
-        candidate.geometry_mut().coedges.as_mut_slice(),
-        &coedge_positions,
-        &radial,
-    );
+    radial_rings::link(&mut candidate.geometry_mut().coedges);
 
     ctx.charge_entities(1, "iges_geometry_brep")?;
     candidate.geometry_mut().regions.push(Region::new(

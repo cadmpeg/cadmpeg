@@ -6,6 +6,8 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const SETTINGS_GUID: &str = "E75C86D6-76D8-4F1F-BC16-AB8CB74958B0";
+/// The versions of the settings type whose frame is known.
+pub(crate) const SETTINGS_VERSIONS: std::ops::RangeInclusive<u32> = 1..=3;
 pub(crate) const RULE_GUID: &str = "B42ED662-8999-4C1B-A744-759D1D446D55";
 pub(crate) const PRESENTATION_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 pub(crate) const PAIRED_GUID: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
@@ -19,12 +21,13 @@ pub(crate) const RELIEF_GUID: &str = "7C03CB51-CA81-4670-9B00-1A7C08692A8D";
 /// A feature's own corner shape.
 pub(crate) const CORNER_GUID: &str = "26B67EF0-ACDA-4DCD-A34C-F7E2BEBE1B76";
 
+const CONVERT_SLOT: usize = 0;
 const BEND_RADIUS_SLOT: usize = 1;
 const BEND_RADIUS_MASK: u32 = 4;
 /// Each optional slot of a known role, the type of the record it names, and
 /// the mask bits that a present slot sets.
 const SLOT_ROLES: [(usize, &str, u32); 4] = [
-    (0, CONVERT_GUID, 0),
+    (CONVERT_SLOT, CONVERT_GUID, 0),
     (BEND_RADIUS_SLOT, BEND_RADIUS_GUID, BEND_RADIUS_MASK),
     (2, RELIEF_GUID, 0xf0),
     (8, CORNER_GUID, 0x700),
@@ -52,10 +55,19 @@ pub(crate) fn slot_roles_hold(
     mask == expected
 }
 
+/// The bytes that an inline type GUID adds to a local reference.
+const INLINE_TYPE_WIDTH: u64 = 40;
+
 /// The version fixes the number of optional input references.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "version", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum DesignSheetMetalSettingsInputs {
+    V1 {
+        slots: [Option<u64>; 6],
+        /// The number of local references of the primary frame that carry an
+        /// inline type GUID.
+        inline_types: u32,
+    },
     V2 {
         slots: [Option<u64>; 7],
     },
@@ -77,12 +89,14 @@ pub(crate) enum V3RuleReferenceTail {
 impl DesignSheetMetalSettingsInputs {
     pub(crate) fn version(&self) -> u32 {
         match self {
+            Self::V1 { .. } => 1,
             Self::V2 { .. } => 2,
             Self::V3 { .. } => 3,
         }
     }
     pub(crate) fn slots(&self) -> &[Option<u64>] {
         match self {
+            Self::V1 { slots, .. } => slots,
             Self::V2 { slots } => slots,
             Self::V3 { slots, .. } => slots,
         }
@@ -94,9 +108,16 @@ impl DesignSheetMetalSettingsInputs {
             .map(|slot| if slot.is_some() { 11 } else { 1 })
             .sum()
     }
+    /// Bytes of the inline type GUIDs that the primary frame holds.
+    pub(crate) fn inline_type_width(&self) -> u64 {
+        match self {
+            Self::V1 { inline_types, .. } => u64::from(*inline_types) * INLINE_TYPE_WIDTH,
+            Self::V2 { .. } | Self::V3 { .. } => 0,
+        }
+    }
     pub(crate) fn rule_reference_tail_width(&self) -> u64 {
         match self {
-            Self::V2 { .. } => 4,
+            Self::V1 { .. } | Self::V2 { .. } => 4,
             Self::V3 {
                 rule_reference_tail: V3RuleReferenceTail::ZeroPair,
                 ..
@@ -215,6 +236,10 @@ impl DesignSheetMetalSettings {
     pub(crate) fn overrides_bend_radius(&self) -> bool {
         let bundle = self.inputs.slots().get(BEND_RADIUS_SLOT);
         self.mask & BEND_RADIUS_MASK != 0 || bundle.is_some_and(Option::is_some)
+    }
+    /// The conversion that made the sheet-metal body of the feature.
+    pub(crate) fn converted_by(&self) -> Option<u64> {
+        self.inputs.slots().get(CONVERT_SLOT).copied().flatten()
     }
     pub(crate) fn id(&self) -> &str {
         self.id.text()

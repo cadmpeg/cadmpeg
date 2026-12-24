@@ -298,10 +298,7 @@ pub(crate) fn project_spatial_relation_bindings(
         }
     }
     for lane in lanes {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         for relation in &lane.relation_instances {
             let Some(sketch) = sketches_by_feature.get(relation.feature_ref.as_str()) else {
                 continue;
@@ -591,10 +588,7 @@ pub(crate) fn project_relation_point_geometry(
     let mut indexed = 0;
     let mut native_indexed = 0;
     for lane in lanes {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         for (index, entity) in entities.iter().enumerate().skip(indexed) {
             by_sketch
                 .entry(entity.sketch.clone())
@@ -1122,10 +1116,7 @@ pub(crate) fn project_relation_solved_line_geometry(
     }
 
     for lane in lanes {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         let marker_roster: Vec<_> = lane.sketch_entities.iter().collect();
         let marker_roster =
             super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster);
@@ -1741,10 +1732,7 @@ pub(crate) fn project_relation_solved_point_geometry(
     let loci_by_marker = profile_loci_by_marker(ctx, nodes, sketches, entities, lanes)?;
 
     for lane in lanes {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         for relation in &lane.relation_instances {
             let Some(family) = PointPointDistanceFamily::of(relation.family) else {
                 continue;
@@ -2812,10 +2800,7 @@ pub(crate) fn project_relation_bindings_with_cache(
     }
     for lane in lanes {
         let cached = cache.and_then(|cache| cache.get(lane));
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         let owned_ids;
         let ids = if let Some(cached) = cached {
             cached.lane_ids()
