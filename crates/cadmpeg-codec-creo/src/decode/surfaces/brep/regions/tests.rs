@@ -609,10 +609,20 @@ fn nested_same_winding_planar_loop_becomes_its_own_region() {
         Some(vec![vec![0, 1], vec![2]])
     );
     assert!(group_planar_polygons(&[outer.clone(), hole], true).is_none());
-    let disjoint = vec![outer, square(20.0, 30.0, true)];
+    assert!(group_planar_polygons(&[outer.clone(), square(3.0, 7.0, true)], true).is_none());
+    let touching_hole = vec![[0.0, 0.0], [2.0, 4.0], [4.0, 2.0]];
+    assert!(group_planar_polygons(&[outer.clone(), touching_hole.clone()], false).is_none());
+    assert!(group_planar_polygons(&[outer.clone(), touching_hole], true).is_none());
+    let disjoint = vec![outer.clone(), square(20.0, 30.0, true)];
     assert_eq!(
         group_planar_polygons(&disjoint, false),
         Some(vec![vec![0], vec![1]])
     );
     assert!(group_planar_polygons(&disjoint, true).is_none());
+    let touching = vec![outer, square(10.0, 20.0, true)];
+    assert_eq!(
+        group_planar_polygons(&touching, false),
+        Some(vec![vec![0], vec![1]])
+    );
+    assert!(group_planar_polygons(&touching, true).is_none());
 }

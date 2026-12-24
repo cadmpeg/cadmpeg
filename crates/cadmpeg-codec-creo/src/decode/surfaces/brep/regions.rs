@@ -16,7 +16,9 @@ use super::{
     bounded_planar_circle_loop_parameters, parameter_points_agree, vectors_are_parallel,
     NativeCurveEvidence,
 };
-use crate::decode::analytic::carriers::polygon_strictly_contains_polygon;
+use crate::decode::analytic::carriers::{
+    polygon_strictly_contains, polygon_strictly_contains_polygon,
+};
 
 const EPS_REGION: f64 = 1.0e-9;
 
@@ -625,6 +627,94 @@ fn planar_regions<'a>(
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PointSide {
+    Inside,
+    Outside,
+    Boundary,
+}
+
+fn polygon_point_side(polygon: &[[f64; 2]], point: [f64; 2]) -> PointSide {
+    let scale = polygon
+        .iter()
+        .chain(std::iter::once(&point))
+        .flatten()
+        .map(|value| value.abs())
+        .fold(1.0_f64, f64::max);
+    let tolerance = EPS_REGION * scale;
+    for (index, start) in polygon.iter().enumerate() {
+        let end = polygon[(index + 1) % polygon.len()];
+        let dx = end[0] - start[0];
+        let dy = end[1] - start[1];
+        let length = dx.hypot(dy);
+        if !length.is_finite() || length <= 0.0 {
+            continue;
+        }
+        let cross = ((point[0] - start[0]) * dy - (point[1] - start[1]) * dx).abs();
+        let along = (point[0] - start[0]) * dx + (point[1] - start[1]) * dy;
+        if cross <= tolerance * length
+            && along >= -tolerance * length
+            && along <= length * length + tolerance * length
+        {
+            return PointSide::Boundary;
+        }
+    }
+    if polygon_strictly_contains(polygon, point) {
+        PointSide::Inside
+    } else {
+        PointSide::Outside
+    }
+}
+
+fn unshared_points_and_midpoints(polygon: &[[f64; 2]], other: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut points = Vec::new();
+    for (index, point) in polygon.iter().enumerate() {
+        if !other
+            .iter()
+            .any(|other| parameter_points_agree(*point, *other))
+        {
+            points.push(*point);
+        }
+        let next = polygon[(index + 1) % polygon.len()];
+        points.push([0.5 * (point[0] + next[0]), 0.5 * (point[1] + next[1])]);
+    }
+    points
+}
+
+fn uniform_side(points: &[[f64; 2]], polygon: &[[f64; 2]]) -> Option<PointSide> {
+    let mut side = None;
+    for point in points {
+        let current = polygon_point_side(polygon, *point);
+        if current == PointSide::Boundary {
+            return None;
+        }
+        if side.is_some_and(|previous| previous != current) {
+            return None;
+        }
+        side = Some(current);
+    }
+    side
+}
+
+enum TouchingRelation {
+    Disjoint,
+    FirstContainsSecond,
+    SecondContainsFirst,
+}
+
+fn touching_relation(first: &[[f64; 2]], second: &[[f64; 2]]) -> Option<TouchingRelation> {
+    let first_points = unshared_points_and_midpoints(first, second);
+    let second_points = unshared_points_and_midpoints(second, first);
+    let first_side = uniform_side(&first_points, second)?;
+    let second_side = uniform_side(&second_points, first)?;
+    match (first_side, second_side) {
+        (PointSide::Inside, PointSide::Outside) => Some(TouchingRelation::SecondContainsFirst),
+        (PointSide::Outside, PointSide::Inside) => Some(TouchingRelation::FirstContainsSecond),
+        (PointSide::Outside, PointSide::Outside) => Some(TouchingRelation::Disjoint),
+        _ => None,
+    }
+}
+
 fn group_planar_polygons(polygons: &[Vec<[f64; 2]>], nested_only: bool) -> Option<Vec<Vec<usize>>> {
     let signed_area = |polygon: &[[f64; 2]]| -> f64 {
         let mut sum = 0.0;
@@ -647,25 +737,40 @@ fn group_planar_polygons(polygons: &[Vec<[f64; 2]>], nested_only: bool) -> Optio
         return None;
     }
     let count = polygons.len();
-    let mut contains = vec![vec![false; count]; count];
+    let mut contains = vec![vec![false; polygons.len()]; polygons.len()];
     let mut has_containment = false;
-    let mut has_nested_same_sign = false;
     for (index, first) in polygons.iter().enumerate() {
         for (other, second) in polygons.iter().enumerate().skip(index + 1) {
-            let first_contains = polygon_strictly_contains_polygon(first, second);
-            let second_contains = polygon_strictly_contains_polygon(second, first);
-            if first_contains || second_contains {
-                has_containment = true;
-                if areas[index].signum() == areas[other].signum() {
-                    has_nested_same_sign = true;
+            let shared_vertex = first.iter().any(|point| {
+                second
+                    .iter()
+                    .any(|candidate| parameter_points_agree(*point, *candidate))
+            });
+            if shared_vertex {
+                match touching_relation(first, second)? {
+                    TouchingRelation::Disjoint => {}
+                    TouchingRelation::FirstContainsSecond => {
+                        has_containment = true;
+                        contains[index][other] = true;
+                    }
+                    TouchingRelation::SecondContainsFirst => {
+                        has_containment = true;
+                        contains[other][index] = true;
+                    }
                 }
-                if first_contains {
-                    contains[index][other] = true;
+            } else {
+                let first_contains = polygon_strictly_contains_polygon(first, second);
+                let second_contains = polygon_strictly_contains_polygon(second, first);
+                if first_contains || second_contains {
+                    has_containment = true;
+                    if first_contains {
+                        contains[index][other] = true;
+                    }
+                    if second_contains {
+                        contains[other][index] = true;
+                    }
+                    continue;
                 }
-                if second_contains {
-                    contains[other][index] = true;
-                }
-                continue;
             }
             let scale = first
                 .iter()
@@ -694,6 +799,25 @@ fn group_planar_polygons(polygons: &[Vec<[f64; 2]>], nested_only: bool) -> Optio
                     }
                 }
             }
+        }
+    }
+    let mut has_nested_same_sign = false;
+    for inner in 0..count {
+        for container in 0..count {
+            if !contains[container][inner] || areas[container].signum() != areas[inner].signum() {
+                continue;
+            }
+            let opposite_between = (0..count).any(|between| {
+                between != container
+                    && between != inner
+                    && contains[container][between]
+                    && contains[between][inner]
+                    && areas[between].signum() != areas[inner].signum()
+            });
+            if !opposite_between {
+                return None;
+            }
+            has_nested_same_sign = true;
         }
     }
     if nested_only {
