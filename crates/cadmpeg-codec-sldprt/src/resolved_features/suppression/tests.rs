@@ -97,9 +97,15 @@ fn references_move_the_flag_by_their_length() {
 }
 
 #[test]
-fn an_input_written_in_place_leaves_the_flag_unread() {
+fn an_input_written_in_place_leaves_the_place_of_a_zero_unsettled() {
     let inputs: &[u8] = &[0x05, 0x80, 0x00, 0x00];
-    assert_eq!(flag_of(Form::String, (1, inputs), 1), Some(Flag::Unread));
+    for (flag, expected) in [
+        (0, Flag::Unsettled),
+        (1, Flag::Suppressed),
+        (2, Flag::Unread),
+    ] {
+        assert_eq!(flag_of(Form::String, (1, inputs), flag), Some(expected));
+    }
 }
 
 #[test]
@@ -125,6 +131,20 @@ fn a_flag_other_than_zero_or_one_is_unread() {
 fn a_header_of_another_identifier_states_no_flag() {
     let lane = lane(&[(9, object(Form::String, 10, (0, &[]), 1))]);
     assert!(flags(&lane, None).is_empty());
+}
+
+#[test]
+fn the_other_words_of_the_header_do_not_hide_the_flag() {
+    for (at, value) in [(0, 1_u32), (12, 0x6000_0000)] {
+        let mut bytes = object(Form::String, 9, (0, &[]), 1);
+        let header = 6 + "F1".len() * 2;
+        bytes[header + at..header + at + 4].copy_from_slice(&value.to_le_bytes());
+        assert_eq!(
+            flags(&lane(&[(9, bytes)]), None).get(&9),
+            Some(&Flag::Suppressed),
+            "{at}"
+        );
+    }
 }
 
 #[test]

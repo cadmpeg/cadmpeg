@@ -215,6 +215,51 @@ pub(crate) fn resolved_feature_objects(entries: &[(&str, &str, u32, u16)]) -> Ve
     payload
 }
 
+/// The end of a feature-object block: `head`, the bytes from the end of its
+/// inputs to its fixed bytes, then the fixed bytes, the +55 string and the
+/// block tail (`sldprt.md` §2.3).
+pub(crate) fn in_place_block(head: &[u8]) -> Vec<u8> {
+    let mut bytes = head.to_vec();
+    bytes.extend([0; 35]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0x00, 0xff, 0xff, 0x00, 0x00]);
+    bytes.extend([0; 64]);
+    bytes
+}
+
+/// A named object `name` with the identifier `object_id` whose block holds
+/// one input written in place, an object of a class that it declares with the
+/// body `input`, and ends with [`in_place_block`] of `head`.
+pub(crate) fn in_place_feature(name: &str, object_id: u32, input: &[u8], head: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x04, 0x80, 0xff, 0xfe, 0xff];
+    bytes.push(u8::try_from(name.len()).expect("length fits u8"));
+    bytes.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes.extend([0; 8]);
+    bytes.extend(object_id.to_le_bytes());
+    bytes.extend([0; 4]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0, 0, 0, 0, 0, 0, 1, 0]);
+    bytes.extend(crate::test_support::carchive::inline_declaration(
+        "moInput_c",
+    ));
+    bytes.extend(input);
+    bytes.extend(in_place_block(head));
+    bytes
+}
+
+/// A feature object with a null name pointer, no object identifier and a
+/// block with no inputs.
+pub(crate) fn nameless_feature() -> Vec<u8> {
+    let mut bytes = vec![0x05, 0x80, 0, 0];
+    bytes.extend([0; 8]);
+    bytes.extend([0xff; 4]);
+    bytes.extend([0; 4]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0; 8]);
+    bytes.extend(in_place_block(&[0; 12]));
+    bytes
+}
+
 fn resolved_features_payload_with_names_and_relation(
     codes: &[u32],
     names: &[&str],
