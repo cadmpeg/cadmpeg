@@ -67,6 +67,7 @@ fn silhouette_unit_light_direction_keeps_the_raw_construction_and_wire() {
         SilhouetteKind::Standard {},
         cast_surface.clone(),
         light,
+        None,
     )
     .unwrap();
     let typed = SilhouetteCurveConstruction::from_unit_direction(
@@ -74,6 +75,7 @@ fn silhouette_unit_light_direction_keeps_the_raw_construction_and_wire() {
         SilhouetteKind::Standard {},
         cast_surface,
         UnitVector3::Z_AXIS,
+        None,
     );
     assert_eq!(raw, typed);
     assert_eq!(json::to_vec(&raw).unwrap(), json::to_vec(&typed).unwrap());
@@ -90,14 +92,23 @@ fn third_ranged_pcurve_requires_a_nonzero_context_interval() {
             ranged.then(|| DirectedParameterRange::new([2.0, -1.0]).unwrap()),
         )),
     };
-    assert!(
-        ThreeSurfaceIntersectionCurvePayload::try_new(context([1.0, 1.0]), 0, third(false)).is_ok()
-    );
-    assert!(
-        ThreeSurfaceIntersectionCurvePayload::try_new(context([1.0, 1.0]), 0, third(true)).is_err()
-    );
+    assert!(ThreeSurfaceIntersectionCurvePayload::try_new(
+        context([1.0, 1.0]),
+        0,
+        third(false),
+        None
+    )
+    .is_ok());
+    assert!(ThreeSurfaceIntersectionCurvePayload::try_new(
+        context([1.0, 1.0]),
+        0,
+        third(true),
+        None
+    )
+    .is_err());
     let valid = ProceduralCurveDefinition::ThreeSurfaceIntersection(
-        ThreeSurfaceIntersectionCurvePayload::try_new(context([0.0, 1.0]), 0, third(true)).unwrap(),
+        ThreeSurfaceIntersectionCurvePayload::try_new(context([0.0, 1.0]), 0, third(true), None)
+            .unwrap(),
     );
     let mut wire = json::to_value(&valid).unwrap();
     assert_eq!(
@@ -120,6 +131,7 @@ fn projection_payload_admits_finite_ordered_source_intervals() {
                 parameter_range: range,
                 role: ProjectionRole::Surf1,
             },
+            None,
         )
     };
     let valid = ProceduralCurveDefinition::Projection(projection([1.0, 1.0]).unwrap());

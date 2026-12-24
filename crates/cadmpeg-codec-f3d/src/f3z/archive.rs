@@ -565,13 +565,11 @@ pub(super) fn merge_member_layers(
                 member_path,
             )
             .with_instance(instance);
-        if let Err(cadmpeg_core::dialect::DuplicateDialectLayer(rejected)) = target.insert(matched)
-        {
-            let format = rejected.format();
-            let collision_instance = rejected.instance().unwrap_or("unidentified");
-            super::push_loss(&mut losses, F3dLossCode::DialectLayerCollision, format_args!(
-                    "archive member {member_path} produced a duplicate {format} dialect layer at instance {collision_instance}; the later layer was omitted"
-                ));
+        if let Err(duplicate) = target.insert(matched) {
+            losses.push(
+                F3dLossCode::DialectLayerCollision
+                    .note(duplicate.omission(format_args!("archive member {member_path}"))),
+            );
         }
     }
     losses

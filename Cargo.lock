@@ -595,6 +595,7 @@ name = "cadmpeg-container"
 version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
+ "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",

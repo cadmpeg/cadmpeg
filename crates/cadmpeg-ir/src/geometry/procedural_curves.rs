@@ -127,6 +127,9 @@ impl ProceduralCurveDefinition {
             Self::Subset(payload) => payload.legacy_cache(),
             Self::VectorOffset(payload) => payload.legacy_cache(),
             Self::TwoSidedOffset(payload) => payload.legacy_cache(),
+            Self::ThreeSurfaceIntersection(payload) => payload.legacy_cache(),
+            Self::Silhouette(payload) => payload.legacy_cache(),
+            Self::Projection(payload) => payload.legacy_cache(),
             Self::Spring(payload) => payload.legacy_cache(),
             Self::SurfaceOffset(payload) => payload.legacy_cache(),
             Self::Exact { cache }
@@ -135,10 +138,7 @@ impl ProceduralCurveDefinition {
             | Self::TolerantIntersection { cache, .. }
             | Self::Unknown { cache, .. } => *cache,
             Self::SurfaceCurve { fit_tolerance, .. } => fit_tolerance.map(LegacyCache::new),
-            Self::ThreeSurfaceIntersection(_)
-            | Self::Silhouette(_)
-            | Self::Deformable(_)
-            | Self::Projection(_)
+            Self::Deformable(_)
             | Self::Offset(_)
             | Self::SpatialOffset(_)
             | Self::Replica { .. }
@@ -160,6 +160,9 @@ impl ProceduralCurveDefinition {
             Self::Subset(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::VectorOffset(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::TwoSidedOffset(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::ThreeSurfaceIntersection(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::Silhouette(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::Projection(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::Spring(payload) => payload.legacy_cache_slot_mut(),
             Self::SurfaceOffset(payload) => payload.legacy_cache_slot_mut(),
             Self::Exact { cache }
@@ -167,11 +170,8 @@ impl ProceduralCurveDefinition {
             | Self::Intersection { cache, .. }
             | Self::TolerantIntersection { cache, .. }
             | Self::Unknown { cache, .. } => Some(cache),
-            Self::ThreeSurfaceIntersection(_)
-            | Self::SurfaceCurve { .. }
-            | Self::Silhouette(_)
+            Self::SurfaceCurve { .. }
             | Self::Deformable(_)
-            | Self::Projection(_)
             | Self::Offset(_)
             | Self::SpatialOffset(_)
             | Self::Replica { .. }

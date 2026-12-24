@@ -8,10 +8,10 @@ use crate::nurbs::blend::{
     surface_ranges,
 };
 use crate::nurbs::core::{
-    curve_block, decode_curve_block, decode_surface_block, owned_curve_cache_resolving_refs,
-    owned_surface_cache_resolving_refs, surface_block,
+    curve_block, owned_curve_cache_resolving_refs, owned_surface_cache_resolving_refs,
+    solved_curve_block, surface_block, take_curve_block, take_surface_block,
 };
-use crate::nurbs::pcurve::{decode_pcurve_block_with_end, pcurve_block_with_end};
+use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_surface::{
     decode_nullable_embedded_pcurve, ellipse_to_nurbs, law_formula, nullable_embedded_pcurve,
     EmbeddedLawFormula,
@@ -1010,25 +1010,8 @@ fn procedural_curve_recursive(
     let compound = (present & B_COMPOUND != 0)
         .then(|| compound_definition(toks))
         .flatten();
-    // Wrapper constructions serialize their source curves before the record's
-    // own cache, so the cache is the last decodable curve block. Every other
-    // intcurve opens with its cache — the first block, followed by the fit
-    // tolerance; later blocks belong to nested construction machinery
-    // (support surfaces, blend spines, progenitors) and are not the carrier.
-    let cache_scope = crate::nurbs::toks::cache_scope_from_owned(toks, &owned)?;
-    let positions = crate::nurbs::toks::owned_marker_positions(cache_scope)?;
-    let solved = if vector_offset.is_some() || subset.is_some() || compound.is_some() {
-        positions
-            .into_iter()
-            .rev()
-            .find_map(|position| curve_block(cache_scope, position))
-    } else {
-        positions
-            .into_iter()
-            .find_map(|position| curve_block(cache_scope, position))
-    };
-    if let Some(decoded) = solved {
-        let (curve, end) = decoded;
+    let (_, cache_scope) = crate::nurbs::toks::cache_scope_from_owned(toks, &owned)?;
+    if let Some((curve, end)) = solved_curve_block(cache_scope) {
         let cache_fit_tolerance = match cache_scope.get(end) {
             Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
             _ => None,
@@ -1494,11 +1477,13 @@ pub fn spring_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<SpringPa
         take_double_payload(bytes, &mut position)?;
         take_double_payload(bytes, &mut position)?;
     } else {
-        position = decode_pcurve_block_with_end(bytes, saved, int_width)?.1;
+        position = saved;
+        take_pcurve_block(bytes, &mut position, int_width)?;
     }
     let saved = position;
     if take_native_ident(bytes, &mut position).as_deref() != Some("nullbs") {
-        position = decode_pcurve_block_with_end(bytes, saved, int_width)?.1;
+        position = saved;
+        take_pcurve_block(bytes, &mut position, int_width)?;
     }
     let parameter_range = take_double_range(bytes, &mut position)?;
     let discontinuities = [
@@ -1597,7 +1582,7 @@ fn owned_subtype_payload(bytes: &[u8], name: &[u8], int_width: RefWidth) -> Opti
 /// Locate the subset range by consuming the subtype-owned parent curve.
 pub fn subset_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<SubsetPatchLayout> {
     let mut position = owned_subtype_payload(bytes, b"subset_int_cur", int_width)?;
-    position = decode_curve_block(bytes, position, int_width)?.end();
+    take_curve_block(bytes, &mut position, int_width)?;
     let parameter_range = take_double_range(bytes, &mut position)?;
     Some(SubsetPatchLayout { parameter_range })
 }
@@ -1609,7 +1594,7 @@ pub fn vector_offset_patch_layout(
 ) -> Option<VectorOffsetPatchLayout> {
     let mut position = owned_subtype_payload(bytes, b"offset_int_cur", int_width)?;
     take_bool(bytes, &mut position)?;
-    position = decode_curve_block(bytes, position, int_width)?.end();
+    take_curve_block(bytes, &mut position, int_width)?;
     let parameter_range = take_double_range(bytes, &mut position)?;
     let offset = position + 1;
     take_native_vec3(bytes, &mut position, 0x14)?;
@@ -1699,7 +1684,7 @@ pub fn rolling_ball_patch_layout(
                 Err(limit) => return Some(Err(limit)),
             }
         }
-        position = decode_curve_block(span, position, int_width)?.end();
+        take_curve_block(span, &mut position, int_width)?;
         Some(Ok([
             start + take_double_payload(span, &mut position)?,
             start + take_double_payload(span, &mut position)?,
@@ -1713,9 +1698,9 @@ pub fn rolling_ball_patch_layout(
             if !matches!(support_kind.as_str(), "plane" | "sphere" | "cone" | "torus") {
                 return None;
             }
-            position = decode_surface_block(span, position, int_width)?.end();
+            take_surface_block(span, &mut position, int_width)?;
         }
-        position = decode_curve_block(span, position, int_width)?.end();
+        take_curve_block(span, &mut position, int_width)?;
         Some(Ok([
             start + take_double_payload(span, &mut position)?,
             start + take_double_payload(span, &mut position)?,
@@ -1946,7 +1931,7 @@ pub fn surface_offset_patch_layout(
     take_bool(bytes, &mut position)?;
     let base_u_range = take_double_range(bytes, &mut position)?;
     let base_v_range = take_double_range(bytes, &mut position)?;
-    position = decode_curve_block(bytes, position, int_width)?.end();
+    take_curve_block(bytes, &mut position, int_width)?;
     let base_range = take_double_range(bytes, &mut position)?;
     let distance = take_double_payload(bytes, &mut position)?;
     let shift = take_double_payload(bytes, &mut position)?;
@@ -2036,8 +2021,8 @@ pub fn silhouette_patch_layout(
     let mut position = marker + name.len() + 3;
     decode_embedded_surface(bytes, &mut position, int_width)?;
     decode_embedded_surface(bytes, &mut position, int_width)?;
-    position = decode_pcurve_block_with_end(bytes, position, int_width)?.1;
-    position = decode_pcurve_block_with_end(bytes, position, int_width)?.1;
+    take_pcurve_block(bytes, &mut position, int_width)?;
+    take_pcurve_block(bytes, &mut position, int_width)?;
     take_double_payload(bytes, &mut position)?;
     take_double_payload(bytes, &mut position)?;
     for _ in 0..3 {
@@ -2903,8 +2888,8 @@ fn context_patch_layout(
 ) -> Option<SurfaceCurvePatchLayout> {
     decode_embedded_surface(bytes, position, int_width)?;
     decode_embedded_surface(bytes, position, int_width)?;
-    *position = decode_pcurve_block_with_end(bytes, *position, int_width)?.1;
-    *position = decode_pcurve_block_with_end(bytes, *position, int_width)?.1;
+    take_pcurve_block(bytes, position, int_width)?;
+    take_pcurve_block(bytes, position, int_width)?;
     let parameter_range = take_double_range(bytes, position)?;
     let discontinuities = [
         take_float_array_payloads(bytes, position, int_width)?,
@@ -2993,7 +2978,7 @@ pub fn three_surface_patch_layout(
     let selector = position;
     take_tagged_int(bytes, &mut position, 0x04, int_width)?;
     decode_embedded_surface(bytes, &mut position, int_width)?;
-    decode_pcurve_block_with_end(bytes, position, int_width)?;
+    take_pcurve_block(bytes, &mut position, int_width)?;
     Some(ThreeSurfacePatchLayout {
         parameter_range,
         discontinuities,
@@ -3108,7 +3093,7 @@ pub fn projection_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<Proj
     } = context_patch_layout(bytes, &mut position, int_width)?;
     let discontinuity_flag = position;
     take_bool(bytes, &mut position)?;
-    position = decode_curve_block(bytes, position, int_width)?.end();
+    take_curve_block(bytes, &mut position, int_width)?;
     let tail_flag = position;
     take_bool(bytes, &mut position)?;
     let tail = if bytes.get(position) == Some(&0x10) {
@@ -3500,19 +3485,17 @@ pub(super) fn decode_embedded_surface_with_ranges(
         .map(|support| (support.surface, support.ranges))
 }
 
-/// Lex the payload at `position` and read one embedded support with the token
-/// grammar of [`embedded_surface_fields`], advancing `position` past it.
+/// [`embedded_surface_fields`] over the bytes at `position`, advanced past the
+/// support.
 fn decode_embedded_surface_fields(
     bytes: &[u8],
     position: &mut usize,
     int_width: RefWidth,
     preserve_ranges: bool,
 ) -> Option<EmbeddedSupport> {
-    let (tokens, offsets) = crate::sab::lex_payload(bytes, *position, int_width);
-    let mut cur = Cur::at(&tokens, 0);
-    let support = embedded_surface_fields(&mut cur, preserve_ranges)?;
-    *position = *offsets.get(cur.pos())?;
-    Some(support)
+    crate::nurbs::toks::read_payload(bytes, position, int_width, |cur| {
+        embedded_surface_fields(cur, preserve_ranges)
+    })
 }
 
 /// Native support presence, standalone geometry, the native chart of the

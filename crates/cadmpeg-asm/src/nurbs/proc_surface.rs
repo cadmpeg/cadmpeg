@@ -7,7 +7,7 @@ use crate::nurbs::blend::{
     var_blend_spl_sur, vertex_blend_spl_sur, SupportCaches,
 };
 use crate::nurbs::core::{curve_block, surface_block};
-use crate::nurbs::pcurve::{decode_pcurve_block_with_end, pcurve_block_with_end};
+use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_curve::{
     embedded_base_curve_resolving_refs, embedded_support, embedded_surface,
     embedded_surface_with_ranges, optional_embedded_surface_with_bounds, optional_helix_revision,
@@ -699,9 +699,7 @@ pub(super) fn decode_nullable_embedded_pcurve(
     int_width: RefWidth,
 ) -> Option<Nullable<PcurveNurbs>> {
     decode_nullable(bytes, position, "nullbs", |position| {
-        let (pcurve, end) = decode_pcurve_block_with_end(bytes, *position, int_width)?;
-        *position = end;
-        Some(pcurve)
+        take_pcurve_block(bytes, position, int_width)
     })
 }
 

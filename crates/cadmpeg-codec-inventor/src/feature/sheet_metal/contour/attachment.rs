@@ -47,7 +47,7 @@ pub(super) fn read(
     let ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
         return Ok(resolved);
     };
-    if carrier.family != crate::kernel::KernelFamily::Asm
+    if carrier.family != cadmpeg_asm::kernel_header::KernelFamily::Asm
         || !historical::supported_schema(carrier.schema)
     {
         return Ok(resolved);

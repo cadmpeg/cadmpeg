@@ -12,6 +12,7 @@ mod embedded_documents;
 mod body_targets;
 mod family_assemblies;
 
+use cadmpeg_test_support::bytes::put_u32;
 use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
 
@@ -618,6 +619,42 @@ fn unreadable_partition_preserves_another_partition() {
     let mut stream = b"broken".to_vec();
     stream.resize(4096, 0);
     assert_eq!(retained.data(), Some(stream.as_slice()));
+}
+
+#[test]
+fn a_partition_with_a_broken_sector_chain_leaves_a_stub_with_the_digest_of_its_sectors() {
+    let broken = test_support::sphere_partition();
+    let mut bytes =
+        test_support::with_partitions(&[broken.clone(), test_support::sphere_partition()]);
+    // The first partition runs from sector 2 to sector 9. The allocation table
+    // is sector 18. Sector 4 now leads back to sector 3.
+    put_u32(&mut bytes, 19 * 512 + 4 * 4, 3);
+    let result = test_support::decode(bytes);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let given_up: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .cloned()
+        .collect();
+    let [given_up] = given_up.as_slice() else {
+        panic!("one given-up partition: {given_up:?}");
+    };
+    let stubs = result.ir().native_unknowns("solidedge").unwrap();
+    let [stub] = stubs.as_slice() else {
+        panic!("one stub: {stubs:?}");
+    };
+    assert!(given_up.message.contains(&format!("record={}", stub.id)));
+    let (_, _, fidelity) = result.into_parts();
+    let retained = fidelity.retained_record(stub.id.as_str()).unwrap();
+    let mut stream = broken;
+    stream.resize(4096, 0);
+    assert_eq!(retained.data(), None);
+    assert_eq!(
+        retained.sha256(),
+        cadmpeg_ir::hash::sha256_hex(&stream[..3 * 512])
+    );
 }
 
 #[test]
