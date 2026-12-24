@@ -8,7 +8,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{design_stream, evaluated, extra_offset_zero, sole_type, work_plane, RuleReading};
+use super::{design_stream, evaluated, extra_offset_zero, work_plane, RuleReading};
 use crate::design::decode::meta::OriginEntity;
 use crate::design::decode::placement_construction::work_planes::{
     unique_placement, LINE_ANGLE_REF_TYPE,
@@ -203,7 +203,11 @@ pub(super) fn rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'stat
         let extra = members.get(3).map(|extra| u64::from(*extra));
         checked_table(source, placement, u64::from(owner), extra)?;
         let stream = design_stream(source)?;
-        if !sole_type(source, &stream, selection).is_some_and(form.admits) {
+        if !source
+            .read
+            .sole_type(&stream, selection)
+            .is_some_and(form.admits)
+        {
             return Err(form.refused);
         }
         let angle = source
