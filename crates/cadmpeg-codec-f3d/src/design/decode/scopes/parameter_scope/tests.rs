@@ -1042,13 +1042,30 @@ fn named_reciprocal_hole_retains_its_label_preceding_state_and_suppression() {
 /// The named form of `reciprocal`, a two-member reciprocal Hole tail: the
 /// label follows the four zero bytes, and a zero byte follows the second
 /// suppression flag.
-fn named_reciprocal_hole_tail(mut reciprocal: Vec<u8>) -> Vec<u8> {
+fn named_reciprocal_hole_tail(mut reciprocal: Vec<u8>, label: &str) -> Vec<u8> {
     let closing_references_width = 2 * 11 + 1;
     reciprocal.insert(reciprocal.len() - closing_references_width, 0);
     let mut tail = reciprocal[..8].to_vec();
-    lp_utf16(&mut tail, "Tapped Hole");
+    lp_utf16(&mut tail, label);
     tail.extend_from_slice(&reciprocal[12..]);
     tail
+}
+
+#[test]
+fn a_named_reciprocal_hole_reads_a_label_of_256_code_units() {
+    let label = "x".repeat(256);
+    for (length, further) in [(110, false), (120, true)] {
+        let tail =
+            named_reciprocal_hole_tail(reciprocal_hole_tail(&[12, 100], further, true), &label);
+        assert_eq!(tail.len(), length + 512);
+        let scope = parse_hole_scope(&tail).expect("named reciprocal Hole");
+        assert_eq!(
+            scope.label.as_ref().map(|label| label.value.as_str()),
+            Some(label.as_str())
+        );
+        assert_eq!(scope.previous_history_state_id(), Some(8));
+        assert_eq!(scope.stored_suppression(), Some(true));
+    }
 }
 
 /// With a Thread member, the first flag is the Hole state and the second flag
@@ -1066,7 +1083,7 @@ fn a_threaded_reciprocal_hole_reads_only_its_first_flag() {
         for (first, second) in [(0, 0), (1, 1), (1, 0), (0, 1)] {
             let tail = reciprocal_hole_tail_with_flags(&[12, 100], further, [first, second]);
             let tail = if named {
-                named_reciprocal_hole_tail(tail)
+                named_reciprocal_hole_tail(tail, "Tapped Hole")
             } else {
                 tail
             };

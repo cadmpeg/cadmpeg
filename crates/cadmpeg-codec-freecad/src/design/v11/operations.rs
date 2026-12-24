@@ -337,6 +337,34 @@ pub(super) fn project(
     Some(stated)
 }
 
+/// The unfold that follows `feature`, a wall whose object stores its unfolded
+/// shape. No object stores that step.
+pub(super) fn unfold(
+    feature: &ReadFeature,
+    context: &Context<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<FeatureOperation> {
+    let ReadOperation::BendWall(read) = &feature.operation else {
+        return None;
+    };
+    let wall = read.wall.as_ref().ok()?;
+    let stating = Stating {
+        feature: &feature.id,
+        object: &feature.object,
+        anchor: Anchor::Input,
+        context,
+        named_only: Cell::new(false),
+        assumed_pull: Cell::new(false),
+        unread_line: Cell::new(false),
+    };
+    Some(bend_wall::unfold(
+        wall,
+        wall.flat.as_ref()?,
+        &stating,
+        losses,
+    ))
+}
+
 /// The feature a statement is for: what its dimensions bind to, and the
 /// state its picks are anchored in.
 struct Stating<'a> {

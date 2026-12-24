@@ -881,7 +881,7 @@ at the edge are planar and perpendicular, and exactly one assignment of them to 
 agreement.
 
 A wall that this rule does not cover stays a native operation with blocking loss
-`feature.sheet-metal-wall-not-transferred`, which names the object and the reason: `unfold`,
+`feature.sheet-metal-wall-not-transferred`, which names the object and the reason:
 `invert`, `Perforate`, `UseReliefFactor`, or `SupplAngleRef` is set; `Sketch`, `AngleFaceReference`,
 or `OffsetFaceReference` links an object; `extend1`, `extend2`, `miterangle1`, or `miterangle2` is not
 zero; `LengthSpec` is `Leg` or `Tangential`; `BendType` is `Offset` or `Thickness Outside`; a round relief is cut; edges meet with a gap or without `AutoMiter`; the
@@ -895,6 +895,30 @@ away from the plate gives a second leg that lies over the plate, so the section 
 contour flange. `bendAList` holds one bend angle in degrees for each line, there 90 and −90, and
 `LengthList` one length for each line, there the length of the line less `r + t`. The loss names the
 section where each edge of the wall is normal to the sketch plane, and only the sketch elsewhere.
+
+#### Walls stored in their unfolded state
+
+Where `unfold` is `true`, the `Shape` of the wall is flat. The properties still give the folded wall,
+and the features after it in the Body take the flat shape. The decoder states two members in the place
+of the object: the `Flange`, which keeps the identity of the object's feature, and after it an
+`Unfold` with `bends` `All`. No object stores the unfold. The decoder derives it from `unfold` and
+the flat shape, marks it `derived`, gives it the native option `fcstd:unfold`, and charges
+`feature.sheet-metal-unfold-derived` with the two lengths below. The evaluation of the stored shape is
+that of the state after the unfold. A selection or a sketch that links the object names the unfold.
+`fixed` is the face of the plate that the wall turns towards, in the state after the plate.
+
+The decoder states both members only where the stored shape agrees within `1e-6` mm. The bend is
+`a (r + kfactor t)` long, so `kfactor` is measured from the inside face, and the wall beyond it is as
+long as that of the folded wall. The section has vertices at `m = -s`, at `-s + a (r + kfactor t)`,
+and at that value plus the length of the wall beyond the bend, each at `n = 0` and `n = -t`, at both
+ends of the edge. The other vertices are those of the plate with `m < -s`. With `a` 90 degrees, `r` 1,
+`t` 2, `kfactor` 0.44, `Material Inside`, and `length` 20 from the outer sharp on a plate 60 mm wide,
+the bend starts at 57 mm and is 2.9530971 mm long, the wall beyond it is 17 mm long, and the flat sheet
+ends at 76.9530971 mm.
+
+Such a wall stays native, with the loss of the other walls and its own reason, where its edges are more
+than one, it has a gap, `kfactor` is not a number, no Body holds it, the plate has a curved face that is
+not the wall of a hole through the sheet, or the flat shape does not agree (open item SM-07).
 
 ### Sheet metal base walls and folds
 
@@ -939,6 +963,32 @@ same applies to a base wall that has a `BaseFeature`, whose profile is not one o
 arcs, or whose first curve is no line; to a fold that is unfolded, is no Body member, or whose sketch does not
 hold exactly one line; to an object with a `Placement` other than the identity; and to a decode that does
 not read the stored body.
+
+#### Folds that fold a wall back
+
+A fold whose line is on the bend of an unfolded wall before it in the Body is a `Refold` with `bends`
+`All`, and not a `Bend`: it makes no new bend. The decoder states it only where all of these agree:
+
+- The line runs along the bend on a face of the flat sheet, at the start, the middle, or the end of the
+  bend zone.
+- `angle`, `radius`, and `kfactor` are those of the wall, and one wall is unfolded.
+- `baseObject` links the wall or a member between the wall and the fold.
+- The stored shape has cylinders of radius `r` and `r + t` on the axis of the wall's bend.
+- The vertices of the stored shape are, within `1e-6` mm, those of the flat sheet folded back. A
+  point at `m` from the start of the bend and `n` from the inner face stays in place for `m <= 0`. In the
+  zone of length `z` it turns by `a m / z` about the axis at distance `r - n`. Beyond the zone it
+  turns by `a` and moves `m - z` along the wall. Where a straight edge of the flat sheet crosses a limit of
+  the zone, the folded shape has a vertex. A curved edge that crosses a limit gives a vertex that this
+  comparison does not have, so that fold stays native.
+
+With the bend above, a rectangular pocket from 7 mm before the start of the zone to 9 mm after it
+gives a refolded shape with 32 vertices, the 16 of the flat sheet and 16 at the limits of the zone. The
+pocket ends 9.0469029 mm above the outer face of the plate, which is `r + t + 9 - z`.
+
+`kfactor` of a refold is its bend allowance. `BendLine`, `angle`, and `radius` are the native options
+`fcstd:BendLine`, `fcstd:angle`, and `fcstd:radius`, and each charges
+`feature.operand-not-transferred`. A fold whose line is on the bend of an unfolded wall and that fails
+another of these tests stays native, with the failed test as the cause.
 
 ### Sheet-metal corner reliefs
 
