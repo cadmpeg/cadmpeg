@@ -121,6 +121,9 @@ pub(crate) fn decode_part_with_datums<'a>(
     let step = container.stream(ctx, STEP_STREAM)?;
     let history =
         match crate::part21::parse(ctx, step.window()).and_then(|part| {
+            if let Some(message) = part.unread.message() {
+                losses.push(AlibreLossCode::HistoryRecordUnread.note(message));
+            }
             if let Some((values, _)) = &mut datums {
                 **values = crate::assembly::datums(&part);
             }
