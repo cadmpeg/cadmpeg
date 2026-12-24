@@ -201,6 +201,7 @@ fn circle_interval(
 ) -> Option<[f64; 2]> {
     use crate::decode::surfaces::intersection_resolve::curve_contains_points;
     use crate::vecmath::{dot, normalize};
+    use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     let SolvedCurveGeometry::Circle(circle) = geometry.solved()? else {
         return None;
@@ -208,16 +209,12 @@ fn circle_interval(
     curve_contains_points(geometry, points).then_some(())?;
     let center = <[f64; 3]>::from(circle.center().get());
     let axis = <[f64; 3]>::from(*circle.frame().axis().as_raw());
-    let reference = <[f64; 3]>::from(*circle.frame().reference().as_raw());
-    let second = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-    );
-    let parameter = |point: [f64; 3]| {
-        let relative = std::array::from_fn(|i| point[i] - center[i]);
-        dot(relative, second).atan2(dot(relative, reference))
+    let parameter =
+        |point: [f64; 3]| conic_angle(&SolvedCurveGeometry::Circle(*circle), point.into());
+    let [Some(first_angle), Some(last_angle)] = points.map(parameter) else {
+        return None;
     };
-    let first_angle = parameter(points[0]);
-    let positive_span = (parameter(points[1]) - first_angle).rem_euclid(std::f64::consts::TAU);
+    let positive_span = (last_angle - first_angle).rem_euclid(std::f64::consts::TAU);
     (positive_span > EPS_INTERVAL_ANGLE
         && positive_span < std::f64::consts::TAU - EPS_INTERVAL_ANGLE)
         .then_some(())?;
@@ -272,17 +269,12 @@ fn circle_interval(
             origin[i] + radius * (u[i] * theta.cos() + v[i] * theta.sin()) + n[i] * height
         });
         curve_contains_points(geometry, [interior; 2]).then_some(())?;
-        let interior_angle = (parameter(interior) - first_angle).rem_euclid(std::f64::consts::TAU);
-        let span = if interior_angle > EPS_INTERVAL_ANGLE
-            && interior_angle < positive_span - EPS_INTERVAL_ANGLE
+        let interior_angle = parameter(interior)?;
+        let span = if arc_runs_forward(first_angle, last_angle, interior_angle, EPS_INTERVAL_ANGLE)?
         {
             positive_span
-        } else if interior_angle > positive_span + EPS_INTERVAL_ANGLE
-            && interior_angle < std::f64::consts::TAU - EPS_INTERVAL_ANGLE
-        {
-            positive_span - std::f64::consts::TAU
         } else {
-            return None;
+            positive_span - std::f64::consts::TAU
         };
         if selected.is_some_and(|previous| (previous - span).abs() > EPS_INTERVAL_ANGLE) {
             return None;

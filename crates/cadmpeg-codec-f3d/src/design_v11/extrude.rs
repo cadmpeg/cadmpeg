@@ -3,6 +3,7 @@
 
 mod at_target;
 mod chain;
+mod target_side;
 
 use cadmpeg_ir::design::construction::{
     kinds, Construction, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
@@ -210,6 +211,14 @@ pub(super) fn extrude(
         &mut native_options,
         source,
     );
+    if matches!(sides, Sides::Ahead { .. })
+        && (draft.is_some() || matches!(&body, Some(BodyForm::Thin(wall)) if wall.start.is_some()))
+    {
+        losses.push(F3dLossCode::FeatureExtrudeSameSideShapeAssumed.note(format!(
+            "Extrude {} has its two target planes on one side of its start; the taper and the wall of each side are assumed to run from the start to the target of that side (DR-4564).",
+            source.feature
+        )));
+    }
     let targets = targets(prologue.operation(), source);
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
@@ -364,7 +373,16 @@ fn thin_wall(
             start: Some(wall(1)?),
             ..ThinWall::new(wall(0)?)
         }),
-        Sides::One | Sides::Symmetric | Sides::Two | Sides::Second | Sides::Same => None,
+        Sides::Ahead { last } if second => Some(ThinWall {
+            start: Some(wall(1 - last)?),
+            ..ThinWall::new(wall(last)?)
+        }),
+        Sides::One
+        | Sides::Symmetric
+        | Sides::Two
+        | Sides::Second
+        | Sides::Same
+        | Sides::Ahead { .. } => None,
     }
 }
 
@@ -599,7 +617,9 @@ fn extent(
     source: &mut Source<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Extent {
-    let StoredSides { reversed, extent } = StoredSides::read(prologue, measures, faces);
+    let mut stored = StoredSides::read(prologue, measures, faces);
+    let assumed = target_side::settle(&mut stored, prologue, measures, faces, source);
+    let StoredSides { reversed, extent } = stored;
     let (span, sides) = match extent {
         StoredExtent::Unread => (None, Sides::One),
         StoredExtent::Symmetric {
@@ -643,6 +663,14 @@ fn extent(
             (Some(span), sides)
         }
     };
+    if let Some(reading) = assumed {
+        losses.push(
+            F3dLossCode::FeatureExtrudeTargetDirectionAssumed.note(format!(
+                "Extrude {} travels {reading} (DR-461).",
+                source.feature
+            )),
+        );
+    }
     Extent {
         reversed,
         span,
@@ -773,6 +801,14 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
 
+/// Whether an extrusion with a selected-face start holds no start group, and
+/// so starts at the offset profile plane (DR-322).
+fn absent_start_group(prologue: DesignExtrudePrologue, faces: &LimitGroups<'_>) -> bool {
+    faces.start.is_empty()
+        && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
+        && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
+}
+
 /// The start, with `sign` the sign of the direction along the profile normal.
 fn origin(
     prologue: DesignExtrudePrologue,
@@ -787,11 +823,7 @@ fn origin(
     let offset = match prologue.start() {
         DesignExtrudeStart::ProfilePlane => return Some(ExtrudeOrigin::ProfilePlane),
         DesignExtrudeStart::OffsetProfilePlane => true,
-        DesignExtrudeStart::FromFace => {
-            faces.start.is_empty()
-                && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
-                && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
-        }
+        DesignExtrudeStart::FromFace => absent_start_group(prologue, faces),
     };
     if offset {
         let offset = stored.and_then(|offset| offset.length(sign));
@@ -808,12 +840,12 @@ fn origin(
     }
     let stored = stored.filter(|offset| offset.value != 0.0);
     let cosine = match faces.start[..] {
-        [group] => facing(group, source),
+        [group] => facing(group, source).or_else(|| target_side::facing(group, prologue, source)),
         _ => None,
     };
     if stored.is_some() && cosine.is_none_or(|cosine| 1.0 - cosine.abs() > EPS_PARALLEL) {
         losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
-            "Extrude {} assumes the travel reading of its start-face offset; the specification settles it only for a planar start face whose outward normal the decoder resolves parallel or antiparallel to the travel. An inclined planar face reads the stored distance divided by the normal-travel cosine, and any other start face keeps the stored distance along the travel (DR-1085).",
+            "Extrude {} assumes the direction of its start offset; the specification settles it only for a start plane or a planar start face whose normal the decoder resolves parallel or antiparallel to the travel. An inclined one reads the stored distance divided by the normal-travel cosine, and any other start keeps the stored distance along the travel (DR-1085).",
             source.feature
         )));
     }
@@ -828,7 +860,8 @@ fn origin(
             return Some(ExtrudeOrigin::Plane(plane));
         }
     }
-    // The stored offset runs along the outward normal of the start face.
+    // The stored offset runs along the outward normal of the start face, or
+    // along the normal of the start plane.
     let offset = stored.and_then(|offset| match cosine {
         Some(cosine) if 1.0 - cosine.abs() > EPS_PARALLEL => {
             Length::new(offset.value / (cosine * sign)).map(Dimension::Literal)
@@ -892,6 +925,34 @@ fn side_controls(
         losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
             "Extrude {feature} assumes that {} does not change the stored extent of its side for these side extents in the {} spelling (DR-4208).",
             assumed.join(", "),
+            spelling.name()
+        )));
+    }
+    let mut unread = Vec::new();
+    for (key, name, value) in [
+        (
+            cadmpeg_ir::codec_name!("f3d:first_side_target_option"),
+            "target option",
+            controls.target_option,
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:second_side_extent_word"),
+            "second-side extent word",
+            controls.second_extent_word,
+        ),
+    ] {
+        if let Some(value) = value {
+            native_options.insert(
+                key,
+                NativeOption::Integer(Dimension::Literal(i64::from(value.get()))),
+            );
+            unread.push(format!("{name} {value}"));
+        }
+    }
+    if !unread.is_empty() {
+        losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
+            "Extrude {feature} assumes that {} does not change the stored extent in the {} spelling (DR-4683).",
+            unread.join(", "),
             spelling.name()
         )));
     }
@@ -1092,8 +1153,9 @@ fn draft(
             Some(DesignExtrudeExtent::SymmetricThroughAll) => [first, first],
             _ => [first, None],
         }),
-        Sides::Two => Some([first, second]),
+        Sides::Two | Sides::Ahead { last: 0 } => Some([first, second]),
         Sides::Second => Some([second, None]),
+        Sides::Ahead { .. } => Some([second, first]),
         Sides::One | Sides::Symmetric | Sides::Same => None,
     };
     if ends.is_none() {

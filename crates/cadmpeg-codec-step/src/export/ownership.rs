@@ -48,13 +48,9 @@ impl<'a> ConstructionOnly<'a> {
             pcurve.visit_references(ctx, &mut name)?;
         }
         for curve in &ir.geometry.curves {
-            let Some(mut geometry) = curve.geometry.solved() else {
-                continue;
-            };
-            while let SolvedCurveGeometry::Transformed(placed) = geometry {
-                geometry = placed.basis();
-            }
-            if let SolvedCurveGeometry::Composite { segments, .. } = geometry {
+            if let Some(SolvedCurveGeometry::Composite { segments, .. }) =
+                curve.geometry.solved().map(SolvedCurveGeometry::unplaced)
+            {
                 for segment in segments {
                     name(segment.curve.as_str())?;
                 }

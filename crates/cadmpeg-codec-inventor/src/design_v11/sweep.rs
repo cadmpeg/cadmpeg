@@ -11,7 +11,7 @@ use cadmpeg_ir::CadIr;
 
 use super::operations::boolean;
 use super::operations::selections::{path_selection, profile_selection, SketchData};
-use super::partial_operands::{Kind, Partial};
+use super::partial_operands::{Kind, Partial, Records};
 use super::Reads;
 use crate::design::PmDcParameter;
 use crate::feature::loft_sweep::ResolvedSelection;
@@ -39,10 +39,12 @@ pub(super) fn project(
     super::partial_operands::project(
         ctx,
         ir,
-        inventory,
-        parameters,
-        reads.parameters,
-        Kind {
+        Records {
+            inventory,
+            parameters,
+            reads: reads.parameters,
+        },
+        &Kind {
             native: "inventor:Sweep",
             word: "sweep",
             charge: "project partial Inventor Sweep",

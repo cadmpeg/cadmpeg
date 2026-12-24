@@ -274,11 +274,7 @@ impl<'a> BodyIndex<'a> {
 
 /// The segments of a composite curve, also of one below placements.
 pub(crate) fn composite_segments(geometry: &CurveGeometry) -> Option<&CompositeCurveSegments> {
-    let mut solved = geometry.solved()?;
-    while let SolvedCurveGeometry::Transformed(placed) = solved {
-        solved = placed.basis();
-    }
-    match solved {
+    match geometry.solved()?.unplaced() {
         SolvedCurveGeometry::Composite { segments, .. } => Some(segments),
         _ => None,
     }

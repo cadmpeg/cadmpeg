@@ -88,7 +88,7 @@ pub(super) fn resolve(
     else {
         return Ok(None);
     };
-    if initial.assumptions != RingAssumptions::default()
+    if initial.assumptions != RingAssumptions::NONE
         || work.assumed_flags().into_iter().any(|assumed| assumed)
         || !rings_are_boundaries(&stored.region, &rings, &initial.regions)
     {

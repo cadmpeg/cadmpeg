@@ -41,7 +41,7 @@ use crate::records::{
         sketch_profile::DesignSketchProfileRegionSelection,
     },
 };
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use picked_loops::{
@@ -161,6 +161,7 @@ mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
+pub(crate) mod named_curves;
 mod own_rings;
 mod picked_loops;
 mod region_members;
@@ -2649,7 +2650,7 @@ pub(super) fn resolved_extrude_profile_selection(
             using
                 .iter()
                 .copied()
-                .min_by_key(|index| sketch.profiles[*index as usize].len())
+                .min_by_key(|index| sketch.profiles[index_from_u32(*index)].len())
         };
         resolved_profiles = loops_of_curves(&sketch.profiles, curves, shortest)
             .map(ResolvedProfileSelection::Loops);
@@ -5642,7 +5643,7 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
     let mut regions = Vec::new();
     let mut assumed = false;
     let mut flags_read = false;
-    let mut ring_assumptions = RingAssumptions::default();
+    let mut ring_assumptions = RingAssumptions::NONE;
     let mut unions = Vec::new();
     let mut cursor = 0usize;
     for (ordinal, member) in group.members().iter().enumerate() {
@@ -5765,7 +5766,7 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
                         };
                         if let Some(selected) = matched {
                             if selected.identity_unique
-                                && selected.assumptions.within(RingAssumptions::PIECES)
+                                && RingAssumptions::PIECE_PARTITION.holds(selected.assumptions)
                             {
                                 if let [region] = selected.regions.as_slice() {
                                     ring_assumptions |= selected.assumptions;
@@ -5866,7 +5867,8 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
                         return Ok(None);
                     };
                     assumed = true;
-                    ring_assumptions.island_absence |= split.island_absence_assumed;
+                    ring_assumptions |=
+                        RingAssumptions::ISLAND_ABSENCE.when(split.island_absence_assumed);
                     for region in split.regions {
                         if position > 0 {
                             further_found.push(region.clone());
@@ -5877,7 +5879,8 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
                     }
                     continue;
                 };
-                ring_assumptions.island_absence |= found.island_absence_assumed;
+                ring_assumptions |=
+                    RingAssumptions::ISLAND_ABSENCE.when(found.island_absence_assumed);
                 if position > 0 {
                     further_found.push(found.region.clone());
                 }
@@ -5914,7 +5917,7 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
     // the union of its further regions; the further regions still cover it.
     regions.retain(|region| !unions.contains(region));
     if !allow_assumptions
-        && (assumed || flags_read || !ring_assumptions.within(RingAssumptions::PIECES))
+        && (assumed || flags_read || !RingAssumptions::PIECE_PARTITION.holds(ring_assumptions))
     {
         return Ok(None);
     }
@@ -6072,6 +6075,47 @@ fn profile_curve_selection_candidates(
     cadmpeg_ir::design::ids::SketchId,
     Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
 )> {
+    let (sketch, curves) = profile_curve_selection_names(
+        group,
+        stream,
+        resolution,
+        allow_compact_fragments,
+        allow_missing,
+    )?;
+    let entities: std::collections::HashSet<_> = resolution
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch == sketch
+                && !matches!(
+                    entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Point(_))
+                )
+        })
+        .map(super::sketches::SketchEntity::id)
+        .collect();
+    if curves
+        .iter()
+        .flatten()
+        .any(|curve| !entities.contains(curve))
+    {
+        return None;
+    }
+    Some((sketch, curves))
+}
+
+/// The Sketch of a profile selection and the curves that each entry names, also
+/// where a named curve has no neutral entity.
+fn profile_curve_selection_names(
+    group: &DesignConstructionOperandGroup,
+    stream: &str,
+    resolution: &EntitySelectionPathResolution<'_>,
+    allow_compact_fragments: bool,
+    allow_missing: bool,
+) -> Option<(
+    cadmpeg_ir::design::ids::SketchId,
+    Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
+)> {
     macro_rules! available {
         ($value:expr) => {
             match $value {
@@ -6182,25 +6226,6 @@ fn profile_curve_selection_candidates(
             candidates.push(ids);
         }
         curves.extend(candidates);
-    }
-    let entities: std::collections::HashSet<_> = resolution
-        .sketch_entities
-        .iter()
-        .filter(|entity| {
-            entity.sketch == sketch
-                && !matches!(
-                    entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Point(_))
-                )
-        })
-        .map(super::sketches::SketchEntity::id)
-        .collect();
-    if curves
-        .iter()
-        .flatten()
-        .any(|curve| !entities.contains(curve))
-    {
-        return None;
     }
     Some((sketch, curves))
 }
@@ -6645,7 +6670,7 @@ fn loop_holding(
 ) -> Option<u32> {
     let mut using = loops_using(&sketch.profiles, *members.first()?);
     let index = using.next()?;
-    let profile = &sketch.profiles[index as usize];
+    let profile = &sketch.profiles[index_from_u32(index)];
     (using.next().is_none() && members.iter().all(|member| profile.uses(member))).then_some(index)
 }
 
