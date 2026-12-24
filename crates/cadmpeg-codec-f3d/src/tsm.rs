@@ -200,15 +200,15 @@ pub(crate) fn decode(
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
-                given_up.extend(scan.give_up_entry(
-                    ctx,
-                    &entry.name,
-                    cadmpeg_ir::unknown::part::Cause::Undecoded,
-                    crate::loss::give_up_error(
+                given_up.extend(
+                    scan.give_up_entry(
+                        ctx,
+                        &entry.name,
                         cadmpeg_ir::unknown::part::Cause::Undecoded,
-                        format_args!("T-spline control cage not decoded: {error}"),
-                    ),
-                )?);
+                        cadmpeg_ir::unknown::part::Cause::Undecoded
+                            .error(format!("T-spline control cage not decoded: {error}")),
+                    )?,
+                );
             }
         }
     }

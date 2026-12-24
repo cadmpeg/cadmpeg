@@ -67,6 +67,7 @@ const EXPECTED_FORMATS: &[&str] = &[
     "ironcad",
     "nx",
     "parasolid",
+    "property_set",
     "protein",
     "rhino",
     "sldprt",
@@ -1496,7 +1497,13 @@ fn generated_layout_code_matches_the_tables() {
                         "{}: format must match the mapping key",
                         table.display()
                     );
-                    let mut rendered = emit_layout_rs(file, root.join(relative).parent().unwrap())?;
+                    let source_root = root
+                        .join(relative)
+                        .ancestors()
+                        .find(|directory| directory.join("lib.rs").is_file())
+                        .unwrap_or_else(|| panic!("{relative}: no crate root above it"))
+                        .to_owned();
+                    let mut rendered = emit_layout_rs(file, &source_root)?;
                     if *format == "asm" {
                         assert!(
                             rendered.contains("`coedge`"),

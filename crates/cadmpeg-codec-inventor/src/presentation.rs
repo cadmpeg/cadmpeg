@@ -1093,18 +1093,8 @@ impl<'a> Cursor<'a> {
     }
 
     fn guid(&mut self, field: &'static str) -> Result<String, CodecError> {
-        let first = self.u32(field)?;
-        let second = self.u16(field)?;
-        let third = self.u16(field)?;
-        let tail: [u8; 8] = self.source.array().ok_or_else(|| {
-            CodecError::malformed(format_args!("truncated Inventor presentation {field}"))
-        })?;
-        Ok(format!(
-            "{first:08x}-{second:04x}-{third:04x}-{:02x}{:02x}-{}",
-            tail[0],
-            tail[1],
-            cadmpeg_core::text::lower_hex(&tail[2..])
-        ))
+        let bytes = crate::reader::array(&mut self.source, field)?;
+        Ok(cadmpeg_core::text::stored_guid_text(bytes))
     }
 
     fn remainder(&mut self) -> Result<View<'a>, CodecError> {

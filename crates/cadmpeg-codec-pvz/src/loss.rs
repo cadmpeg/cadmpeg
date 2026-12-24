@@ -10,12 +10,10 @@
 //! [`LossNote`] in this crate: it fixes the loss category and severity from
 //! the code, and it leaves only the per-instance message to the caller.
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::{
     LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
 };
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::unknown::part::Cause;
 
 use crate::brep::resolve::ENDPOINT_TOLERANCE;
 
@@ -329,16 +327,6 @@ impl PvzLossCode {
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
-    }
-}
-
-/// How the unit that a decode stops on with `error` is given up: a form,
-/// version, or bound the decoder has no reading for is
-/// [`Cause::Undecoded`], and broken bytes are [`Cause::Unreadable`].
-pub(crate) const fn give_up_cause(error: &CodecError) -> Cause {
-    match error {
-        CodecError::NotImplemented(_) => Cause::Undecoded,
-        _ => Cause::Unreadable.of(error),
     }
 }
 

@@ -14,6 +14,7 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::TessellationId;
 
+use super::super::source_entities::{topology_entities, SourceEntity};
 use super::super::topology::TopologyData;
 use super::super::{source_numeric_id, step_source_id, RecordExt, ValueExt};
 use super::{
@@ -69,6 +70,24 @@ impl Carriers {
         let meshes = ir.model.tessellations.iter();
         carriers.meshes = meshes.map(|mesh| mesh.id.clone()).collect();
         carriers
+    }
+
+    /// The points, curves and surfaces made from record `id`, and its mesh.
+    fn of_record(&self, id: u64) -> impl Iterator<Item = SourceEntity> + '_ {
+        let points = self.points.get(&id).into_iter().flatten();
+        let curves = self.curves.get(&id).into_iter().flatten();
+        let surfaces = self.surfaces.get(&id).into_iter().flatten();
+        let mesh = TessellationId::from(ids::tessellation(kind!("mesh"), id));
+        points
+            .cloned()
+            .map(SourceEntity::Point)
+            .chain(curves.cloned().map(SourceEntity::Curve))
+            .chain(surfaces.cloned().map(SourceEntity::Surface))
+            .chain(
+                self.meshes
+                    .contains(&mesh)
+                    .then_some(SourceEntity::Mesh(mesh)),
+            )
     }
 }
 
@@ -476,6 +495,13 @@ impl<'a> Aspects<'a> {
         }
     }
 
+    /// The datums that the common datum `aspect` consists of, or `None` when it
+    /// is another aspect.
+    pub(super) fn members_of_common_datum(&self, aspect: u64) -> Option<Vec<u64>> {
+        self.has_partial(aspect, |name| name == "COMMON_DATUM")
+            .then(|| self.parts(aspect).iter().map(|link| link.aspect).collect())
+    }
+
     /// The aspects that `aspect` consists of: the members of a composite, the
     /// feature of a datum, or the targets of a datum with no feature. A plain
     /// aspect with no item of its own is read as the aspects it relates to.
@@ -571,36 +597,25 @@ impl<'a> Aspects<'a> {
     }
 
     fn item_targets(&self, item: u64) -> Vec<PmiTarget> {
-        let topology = self.topology;
-        let carriers = &self.carriers;
-        let mut targets = Vec::new();
-        let bodies = topology.body_by_root.get(&item).into_iter().flatten();
-        targets.extend(bodies.map(|body| PmiTarget::Body { body: body.clone() }));
-        let faces = topology.faces_by_source.get(&item).into_iter().flatten();
-        targets.extend(faces.map(|face| PmiTarget::Face { face: face.clone() }));
-        let edges = topology.edges_by_source.get(&item).into_iter().flatten();
-        targets.extend(edges.map(|edge| PmiTarget::Edge { edge: edge.clone() }));
-        let vertices = topology.vertices_by_source.get(&item).into_iter().flatten();
-        targets.extend(vertices.map(|vertex| PmiTarget::Vertex {
-            vertex: vertex.clone(),
-        }));
-        let points = carriers.points.get(&item).into_iter().flatten();
-        targets.extend(points.map(|point| PmiTarget::Point {
-            point: point.clone(),
-        }));
-        let curves = carriers.curves.get(&item).into_iter().flatten();
-        targets.extend(curves.map(|curve| PmiTarget::Curve {
-            curve: curve.clone(),
-        }));
-        let surfaces = carriers.surfaces.get(&item).into_iter().flatten();
-        targets.extend(surfaces.map(|surface| PmiTarget::Surface {
-            surface: surface.clone(),
-        }));
-        let mesh = TessellationId::from(ids::tessellation(kind!("mesh"), item));
-        if carriers.meshes.contains(&mesh) {
-            targets.push(PmiTarget::Tessellation { tessellation: mesh });
+        topology_entities(item, self.topology)
+            .chain(self.carriers.of_record(item))
+            .map(PmiTarget::from)
+            .collect()
+    }
+}
+
+impl From<SourceEntity> for PmiTarget {
+    fn from(entity: SourceEntity) -> Self {
+        match entity {
+            SourceEntity::Body(body) => Self::Body { body },
+            SourceEntity::Face(face) => Self::Face { face },
+            SourceEntity::Edge(edge) => Self::Edge { edge },
+            SourceEntity::Vertex(vertex) => Self::Vertex { vertex },
+            SourceEntity::Point(point) => Self::Point { point },
+            SourceEntity::Curve(curve) => Self::Curve { curve },
+            SourceEntity::Surface(surface) => Self::Surface { surface },
+            SourceEntity::Mesh(tessellation) => Self::Tessellation { tessellation },
         }
-        targets
     }
 }
 

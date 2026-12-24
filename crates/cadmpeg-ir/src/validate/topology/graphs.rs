@@ -2,10 +2,9 @@
 //! Radial-ring, child-list, wire ownership and shell connectivity checks.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
@@ -36,29 +35,13 @@ fn run_indexed_chunks<T: Send>(
     workers: usize,
     f: impl Fn(usize, usize) -> T + Sync,
 ) -> Vec<T> {
-    let chunk_count = total.div_ceil(chunk_size);
-    if chunk_count <= 1 || workers <= 1 {
+    if workers <= 1 || total <= chunk_size {
         return vec![f(0, total)];
     }
-    let next = AtomicUsize::new(0);
-    let out: Mutex<Vec<Option<T>>> = Mutex::new((0..chunk_count).map(|_| None).collect());
-    let helper = || loop {
-        let idx = next.fetch_add(1, Ordering::Relaxed);
-        if idx >= chunk_count {
-            break;
-        }
-        let start = idx * chunk_size;
-        let end = (start + chunk_size).min(total);
-        let value = f(start, end);
-        out.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)[idx] = Some(value);
-    };
-    cadmpeg_core::parallelism::join_pool(workers.min(chunk_count) - 1, &helper, helper);
-    out.into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .into_iter()
-        .flatten()
-        .collect()
+    Schedule::at_once(workers).map(total.div_ceil(chunk_size), |at| {
+        let start = at * chunk_size;
+        f(start, (start + chunk_size).min(total))
+    })
 }
 
 /// Each coedge is in a ring of coedges of its edge that closes, and the two of
@@ -848,58 +831,13 @@ pub(in crate::validate) fn check_child_list_reciprocity(
 
     let total = ir.geometry.coedges.len() + ir.geometry.loops.len() + ir.geometry.faces.len();
     let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
-    let (mut d0, mut d1, mut d2) = if total >= 4096 && workers >= 2 {
-        let next = AtomicUsize::new(0);
-        let slot0 = Mutex::new(None);
-        let slot1 = Mutex::new(None);
-        let slot2 = Mutex::new(None);
-        let worker = || loop {
-            match next.fetch_add(1, Ordering::Relaxed) {
-                0 => {
-                    *slot0
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(run_regions_shells());
-                }
-                1 => {
-                    *slot1
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(run_faces_loops());
-                }
-                2 => {
-                    *slot2
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(run_loops_coedges());
-                }
-                _ => break,
-            }
-        };
-        cadmpeg_core::parallelism::join_pool(workers.min(3) - 1, &worker, worker);
-        (
-            slot0
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .unwrap_or_default(),
-            slot1
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .unwrap_or_default(),
-            slot2
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .unwrap_or_default(),
-        )
-    } else {
-        (run_regions_shells(), run_faces_loops(), run_loops_coedges())
-    };
-    findings.append(&mut d0.0);
-    findings.append(&mut d1.0);
-    findings.append(&mut d2.0);
-    findings.append(&mut d0.1);
-    findings.append(&mut d1.1);
-    findings.append(&mut d2.1);
+    let checks: [&(dyn Fn() -> (Vec<Finding>, Vec<Finding>) + Sync); 3] =
+        [&run_regions_shells, &run_faces_loops, &run_loops_coedges];
+    let found = Schedule::at_once(workers)
+        .when(total >= 4096)
+        .map(checks.len(), |at| checks[at]());
+    let (parents, children): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+    findings.extend(parents.into_iter().chain(children).flatten());
 }
 
 fn reciprocity_error(findings: &mut Vec<Finding>, owner: &str, kind: &str, child: &str) {

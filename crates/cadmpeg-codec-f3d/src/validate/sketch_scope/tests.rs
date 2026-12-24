@@ -194,10 +194,10 @@ fn the_members_of_a_linked_region_selection_have_a_size_of_their_kind() {
         });
         let profile = scope.extrude_profile().unwrap();
         let mut selection = profile.region_selection.clone().unwrap();
-        assert!(super::profile_region_link(&scope, profile, &selection));
+        assert!(super::profile_region_link(profile, &selection));
         selection.regions[0].members[0].kind = 2;
         assert_eq!(
-            super::profile_region_link(&scope, profile, &selection),
+            super::profile_region_link(profile, &selection),
             member_len == 40
         );
     }

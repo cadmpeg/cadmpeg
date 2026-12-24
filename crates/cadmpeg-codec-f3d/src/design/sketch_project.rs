@@ -8,6 +8,7 @@ use crate::design::face_resolve::{
 use crate::design::feature_project::sweep_loft::closed_spatial_sketch_profiles;
 
 use crate::design::geometry::closed_sketch_profiles;
+use crate::design::sketch_curves::SketchCurveIndex;
 use crate::design::sketches::{
     Sketch, SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity, SpatialSketchGeometry,
@@ -116,23 +117,6 @@ fn distinct_return_member_indices(
         seen.insert(index);
     }
     true
-}
-
-/// Curve identity pairs that more than one curve record of one owning Sketch
-/// carries. Such a pair names no single curve record.
-fn shared_curve_identities(curves: &[SketchCurveIdentity]) -> HashSet<(&str, u32, u64, u64)> {
-    let mut seen = HashSet::new();
-    let mut shared = HashSet::new();
-    for curve in curves {
-        let (Some(scope), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) else {
-            continue;
-        };
-        let key = (scope, owner, curve.primary_id.get(), curve.secondary_id);
-        if !seen.insert(key) {
-            shared.insert(key);
-        }
-    }
-    shared
 }
 
 fn spatial_geometry_owners<'a>(
@@ -480,7 +464,7 @@ pub(crate) fn project_planar_sketches(
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
 
-    let shared_identities = shared_curve_identities(curves);
+    let sketch_curves = SketchCurveIndex::new(curves);
     let mut entities = Vec::new();
     // A point id repeats only the `pt_tag` of an earlier point of the same
     // owner when the point is the center of a fillet arc; the later point
@@ -537,16 +521,7 @@ pub(crate) fn project_planar_sketches(
         };
         let sketch = crate::record_ids::neutral_sketch_id(placement);
         let native_ref = curve.id.clone();
-        let entity_id = if shared_identities.contains(&(
-            scope,
-            owner,
-            curve.primary_id.get(),
-            curve.secondary_id,
-        )) {
-            crate::ids::neutral_sketch_record_id(&sketch, curve.record_index)
-        } else {
-            crate::ids::neutral_sketch_curve_id(&sketch, curve.primary_id.get(), curve.secondary_id)
-        };
+        let entity_id = sketch_curves.entity_id(&sketch, curve);
         let is_construction = text_frame_curves.contains(&(scope, curve.record_index))
             || curve.construction == Some(true);
         entities.push(
@@ -746,7 +721,7 @@ pub(crate) fn project_spatial_sketch_design(
     };
     let transform_vector = placement_vector;
 
-    let shared_identities = shared_curve_identities(curves);
+    let sketch_curves = SketchCurveIndex::new(curves);
     let mut entities = Vec::new();
     for curve in curves {
         let Some(scope) = native_stream(&curve.id) else {
@@ -875,20 +850,7 @@ pub(crate) fn project_spatial_sketch_design(
         let geometry = geometry.unwrap_or_else(|kind| SpatialSketchGeometry::Native { kind });
         let sketch = crate::record_ids::neutral_spatial_sketch_id(placement);
         let native_ref = curve.id.clone();
-        let entity_id = if shared_identities.contains(&(
-            scope,
-            owner,
-            curve.primary_id.get(),
-            curve.secondary_id,
-        )) {
-            crate::ids::neutral_spatial_sketch_record_id(&sketch, curve.record_index)
-        } else {
-            crate::ids::neutral_spatial_sketch_curve_id(
-                &sketch,
-                curve.primary_id.get(),
-                curve.secondary_id,
-            )
-        };
+        let entity_id = sketch_curves.spatial_entity_id(&sketch, curve);
         entities.push(
             SpatialSketchEntity::new(entity_id, sketch, geometry).with_native_ref(Some(native_ref)),
         );

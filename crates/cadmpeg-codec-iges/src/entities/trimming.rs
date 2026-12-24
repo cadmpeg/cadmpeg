@@ -17,6 +17,7 @@ use crate::parameter::{ParameterRecord, TokenValue};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
@@ -32,6 +33,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
@@ -49,6 +51,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// with more endpoints than this is not projected and reports a geometry loss.
 // resource-cap: MAX_BOUNDARY_CLUSTER_ENDPOINTS = 4
 pub(super) const MAX_BOUNDARY_CLUSTER_ENDPOINTS: usize = 16_384;
+
+/// Fraction of a closed edge at which a point of its pcurve is compared with
+/// its model curve to tell the direction of the pcurve.
+const CLOSED_EDGE_PROBE: f64 = 1.0 / 64.0;
 
 struct BoundarySegment {
     model_curve: Option<u32>,
@@ -1279,18 +1285,7 @@ fn planar_point_is_strictly_inside(point: [f64; 2], ring: &SimpleRing) -> bool {
             return false;
         }
     }
-    let mut inside = false;
-    for segment in ring.points().windows(2) {
-        let [left, right] = [segment[0], segment[1]];
-        if (left[1] > point[1]) != (right[1] > point[1]) {
-            let crossing =
-                left[0] + (right[0] - left[0]) * (point[1] - left[1]) / (right[1] - left[1]);
-            if point[0] < crossing {
-                inside = !inside;
-            }
-        }
-    }
-    inside
+    encloses(ring.interior().iter().copied(), point)
 }
 
 /// The points that [`linear_boundary_rings`] validates in `space`: those of
@@ -1646,29 +1641,6 @@ fn surface_parameter_bounds(
     visit(index, surface_id, &mut BTreeSet::new(), ctx)
 }
 
-fn pcurves_agree(
-    index: &ModelIndex<'_>,
-    surface_id: &SurfaceId,
-    pcurves: &[(PcurveGeometry, [f64; 2])],
-    expected_start: Point3,
-    expected_end: Point3,
-    tolerance: f64,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    let Some(mapped) = mapped_pcurve_ends(index, surface_id, pcurves, ctx)? else {
-        return Ok(false);
-    };
-    Ok(mapped
-        .first()
-        .is_some_and(|(start, _)| close(start.get(), expected_start, tolerance))
-        && mapped
-            .last()
-            .is_some_and(|(_, end)| close(end.get(), expected_end, tolerance))
-        && mapped
-            .windows(2)
-            .all(|pair| close(pair[0].1.get(), pair[1].0.get(), tolerance)))
-}
-
 fn edge_range_matches_curve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     edge: &Edge,
@@ -1787,35 +1759,38 @@ fn select_boundary_edge_from_resolved(
         };
     }
 
-    let agreeing_in = |direction: Sense| {
-        let mut agreeing = Vec::new();
-        for candidate @ (_, start, end) in &candidates {
-            let (expected_start, expected_end) = if direction == Sense::Forward {
-                (*start, *end)
-            } else {
-                (*end, *start)
-            };
-            if pcurves_agree(
-                carrier_index,
-                surface_id,
-                pcurves,
-                expected_start.get(),
-                expected_end.get(),
-                tolerance,
-                ctx,
-            )
-            .map_err(BoundaryEdgeSelectionError::Resource)?
+    let chain = evaluate_pcurve_endpoints(carrier_index, surface_id, pcurves, tolerance, ctx)
+        .map_err(BoundaryEdgeSelectionError::Resource)?;
+    let order = |start: FinitePoint3, end: FinitePoint3| {
+        let (first, last) = chain?;
+        EndMisses::new([first.get(), last.get()], [start.get(), end.get()]).within(tolerance)
+    };
+    let agreeing_in = |direction: Sense| -> Vec<_> {
+        candidates
+            .iter()
+            .copied()
+            .filter(|&(_, start, end)| {
+                order(start, end)
+                    .is_some_and(|order| order.sense().is_none_or(|sense| sense == direction))
+            })
+            .collect()
+    };
+    let mut agreeing = agreeing_in(sense);
+    let mut direction = PcurveDirection::Traversal;
+    if sense == Sense::Reversed {
+        if agreeing.is_empty() {
+            agreeing = agreeing_in(Sense::Forward);
+            direction = PcurveDirection::ModelCurve;
+        } else if let [(edge, start, end)] = agreeing.as_slice() {
+            // The ends of a closed edge agree with both directions.
+            if order(*start, *end) == Some(EndOrder::Either)
+                && closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, ctx)
+                    .map_err(BoundaryEdgeSelectionError::Resource)?
+                    == Some(Sense::Forward)
             {
-                agreeing.push(*candidate);
+                direction = PcurveDirection::ModelCurve;
             }
         }
-        Ok(agreeing)
-    };
-    let mut agreeing = agreeing_in(sense)?;
-    let mut direction = PcurveDirection::Traversal;
-    if agreeing.is_empty() && sense == Sense::Reversed {
-        agreeing = agreeing_in(Sense::Forward)?;
-        direction = PcurveDirection::ModelCurve;
     }
     match agreeing.as_slice() {
         [(edge, start, end)] => Ok((clone_boundary_edge(edge), *start, *end, direction)),
@@ -1915,51 +1890,95 @@ fn synthesize_bounded_edge_for_curve(
     )))
 }
 
-/// The model points at both ends of each pcurve use on the surface, or `None`
-/// when an end does not evaluate.
-fn mapped_pcurve_ends(
+/// The direction in which the one pcurve of a closed `edge` runs along its
+/// model curve, by a point [`CLOSED_EDGE_PROBE`] of its range from its start.
+/// `None` for a collection of several pcurves, a point that does not evaluate
+/// and a point as near both ends.
+fn closed_pcurve_direction(
+    edge: &Edge,
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
     pcurves: &[(PcurveGeometry, [f64; 2])],
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<(FinitePoint3, FinitePoint3)>>, CodecError> {
-    let mut mapped = Vec::new();
-    for (geometry, range) in pcurves {
-        let Some(start_uv) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::pcurve_uv(ctx, geometry, range[0]),
+) -> Result<Option<Sense>, CodecError> {
+    let ([(pcurve, [first, last])], Some(curve), Some(range)) = (
+        pcurves,
+        edge.curve()
+            .and_then(|curve| index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)),
+        edge.param_range(),
+    ) else {
+        return Ok(None);
+    };
+    let [start, end] = range.get();
+    let at = |parameter: f64| -> Result<_, CodecError> {
+        Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::curve_point(ctx, &curve.geometry, parameter),
         )?)?
-        else {
-            return Ok(None);
-        };
-        let Some(start) = finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(
+        .map(FinitePoint3::get))
+    };
+    let step = (end - start) * CLOSED_EDGE_PROBE;
+    let inside = first + (last - first) * CLOSED_EDGE_PROBE;
+    let (Some(probe), Some(early), Some(late)) = (
+        mapped_pcurve_point(index, surface_id, pcurve, inside, ctx)?,
+        at(start + step)?,
+        at(end - step)?,
+    ) else {
+        return Ok(None);
+    };
+    Ok(sense_from_inside(probe.get(), [early, late]))
+}
+
+/// The model point of a pcurve on the surface, or `None` when it does not
+/// evaluate.
+fn mapped_pcurve_point(
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    pcurve: &PcurveGeometry,
+    parameter: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<FinitePoint3>, CodecError> {
+    let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+        cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
+    )?)?
+    else {
+        return Ok(None);
+    };
+    Ok(finite_or_refusal(
+        cadmpeg_ir::eval::model_surface_point_by_id(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
             index,
             surface_id,
-            start_uv.u,
-            start_uv.v,
-        ))?
-        else {
-            return Ok(None);
-        };
-        let Some(end_uv) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::pcurve_uv(ctx, geometry, range[1]),
-        )?)?
-        else {
-            return Ok(None);
-        };
-        let Some(end) = finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
-            index,
-            surface_id,
-            end_uv.u,
-            end_uv.v,
-        ))?
-        else {
-            return Ok(None);
-        };
-        mapped.push((start, end));
-    }
-    Ok(Some(mapped))
+            uv.u,
+            uv.v,
+        ),
+    )?)
+}
+
+/// The model points at both ends of a pcurve use on the surface, or `None`
+/// when an end does not evaluate.
+pub(super) fn mapped_pcurve_ends(
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    (pcurve, [start, end]): &(PcurveGeometry, [f64; 2]),
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<(FinitePoint3, FinitePoint3)>, CodecError> {
+    let Some(start) = mapped_pcurve_point(index, surface_id, pcurve, *start, ctx)? else {
+        return Ok(None);
+    };
+    Ok(mapped_pcurve_point(index, surface_id, pcurve, *end, ctx)?.map(|end| (start, end)))
+}
+
+/// The first and the last point of a chain of mapped pcurves, where each one
+/// ends within `tolerance` of the start of the next.
+pub(super) fn chain_ends(
+    mapped: &[(FinitePoint3, FinitePoint3)],
+    tolerance: f64,
+) -> Option<(FinitePoint3, FinitePoint3)> {
+    let (first, last) = (mapped.first()?.0, mapped.last()?.1);
+    mapped
+        .windows(2)
+        .all(|pair| close(pair[0].1.get(), pair[1].0.get(), tolerance))
+        .then_some((first, last))
 }
 
 fn evaluate_pcurve_endpoints(
@@ -1969,19 +1988,14 @@ fn evaluate_pcurve_endpoints(
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(FinitePoint3, FinitePoint3)>, CodecError> {
-    let Some(mapped) = mapped_pcurve_ends(index, surface_id, pcurves, ctx)? else {
-        return Ok(None);
-    };
-    let (Some(first), Some(last)) = (mapped.first(), mapped.last()) else {
-        return Ok(None);
-    };
-    if !mapped
-        .windows(2)
-        .all(|pair| close(pair[0].1.get(), pair[1].0.get(), tolerance))
-    {
-        return Ok(None);
+    let mut mapped = Vec::with_capacity(pcurves.len());
+    for pcurve in pcurves {
+        let Some(ends) = mapped_pcurve_ends(index, surface_id, pcurve, ctx)? else {
+            return Ok(None);
+        };
+        mapped.push(ends);
     }
-    Ok(Some((first.0, last.1)))
+    Ok(chain_ends(&mapped, tolerance))
 }
 
 fn expand_degraded_boundary_segments(

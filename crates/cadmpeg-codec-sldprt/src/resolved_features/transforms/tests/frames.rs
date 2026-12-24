@@ -3,9 +3,7 @@
 use super::marker;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
-use crate::design_read::relations::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchLocus,
-};
+use crate::design_read::relations::{SketchConstraint, SketchConstraintDefinitionInput};
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
 };
@@ -46,6 +44,7 @@ use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::AnnotationBuilder;

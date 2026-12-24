@@ -4,12 +4,15 @@
 use std::borrow::Cow;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, ParabolaCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     CurveGeometry, PlacedCurve, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
 };
+use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
@@ -535,22 +538,22 @@ fn an_offset_support_stays_while_its_offset_is_written() {
 
     let mut ir = cube();
     let offset_over = |ir: &mut CadIr, ordinal: usize| {
+        // The writer omits an unreferenced sweep by a vector of this length.
+        let sweep = ProceduralSurfaceId::mint(format!("test:model:sweep#{ordinal}"))
+            .expect("identity grammar");
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            sweep.clone(),
+            linear_sweep(ir, [0.0, 0.0, 2.0]),
+            None,
+        ));
         let support =
             SurfaceId::mint(format!("test:model:support#{ordinal}")).expect("identity grammar");
         ir.geometry.surfaces.push(Surface {
             id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
-                cadmpeg_ir::geometry::sampled::PolygonalSurface::new(
-                    vec![
-                        Point3::new(0.0, 0.0, 0.0),
-                        Point3::new(1.0, 0.0, 0.0),
-                        Point3::new(0.0, 1.0, 0.0),
-                    ],
-                    vec![[0, 1, 2]],
-                    0.0,
-                )
-                .expect("an admitted mesh"),
-            )),
+            geometry: SurfaceGeometry::Procedural {
+                construction: sweep,
+                cache: None,
+            },
             source_object: None,
         });
         let construction = ProceduralSurfaceId::mint(format!("test:model:offset#{ordinal}"))
@@ -593,6 +596,95 @@ fn an_offset_support_stays_while_its_offset_is_written() {
     assert!(written.contains(&&kept_support));
     assert!(!written.contains(&&omitted));
     assert!(!written.contains(&&omitted_support));
+}
+
+/// An elliptical cone. No record states it.
+fn elliptical_cone() -> SurfaceGeometry {
+    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            0.5,
+            0.3,
+        )
+        .expect("an elliptical cone"),
+    ))
+}
+
+/// The offset by one of the first surface of `ir`.
+fn offset_of_first_surface(ir: &CadIr) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+        ir.geometry.surfaces[0].id.clone(),
+        FiniteReal::ONE,
+    ))
+}
+
+/// The cube beside an unfaced copy of its first surface and of its first
+/// curve, and its first face on the cacheless construction `definition` of
+/// the copies. `surface` and `curve` replace the copied geometry.
+fn face_on_construction(
+    surface: Option<SurfaceGeometry>,
+    curve: Option<CurveGeometry>,
+    definition: impl FnOnce(&CadIr) -> ProceduralSurfaceDefinition,
+) -> CadIr {
+    let mut ir = cube();
+    let mut support = ir.geometry.surfaces[0].clone();
+    support.id = SurfaceId::mint("test:model:surface#named").expect("identity grammar");
+    support.geometry = surface.unwrap_or(support.geometry);
+    ir.geometry.surfaces.insert(0, support);
+    let mut directrix = ir.geometry.curves[0].clone();
+    directrix.id = CurveId::mint("test:model:curve#named").expect("identity grammar");
+    directrix.geometry = curve.unwrap_or(directrix.geometry);
+    ir.geometry.curves.insert(0, directrix);
+    let mut ir = derived_model(ir, definition);
+    let derived = ir.geometry.surfaces.last().expect("the derived surface");
+    ir.geometry.faces[0].surface = derived.id.clone();
+    ir
+}
+
+#[test]
+fn a_face_whose_construction_names_a_carrier_with_no_record_is_omitted() {
+    let parabola = CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("a parabola"),
+    ));
+    let sweep = |ir: &CadIr| linear_sweep(ir, [0.0, 0.0, 1.0]);
+    let cases = [
+        (face_on_construction(None, None, sweep), 0),
+        (face_on_construction(None, Some(parabola), sweep), 1),
+        (face_on_construction(None, None, offset_of_first_surface), 0),
+        (
+            face_on_construction(Some(elliptical_cone()), None, offset_of_first_surface),
+            1,
+        ),
+    ];
+    for (position, (ir, omitted)) in cases.into_iter().enumerate() {
+        let writable = writable_model(&ir).expect("the model is writable");
+        let model = &writable.ir.geometry;
+        assert_eq!(writable.opaque.faces.len(), omitted, "case {position}");
+        assert_eq!(
+            model.faces.len(),
+            ir.geometry.faces.len() - omitted,
+            "case {position}"
+        );
+        // The named carrier stays only where a record names it.
+        let named = model
+            .surfaces
+            .iter()
+            .any(|row| row.id.as_str() == "test:model:surface#named")
+            && model
+                .curves
+                .iter()
+                .any(|row| row.id.as_str() == "test:model:curve#named");
+        assert_eq!(named, omitted == 0, "case {position}");
+    }
 }
 
 /// The cube with one unreferenced cacheless procedural surface over the

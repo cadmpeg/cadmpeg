@@ -144,6 +144,9 @@ fn profile_of_an_unregistered_sketch_remains_native_with_one_loss() {
         losses[0].code.local_code(),
         "feature.extrude-profile-sketch-absent"
     );
+    assert!(losses[0]
+        .message
+        .contains(crate::record_ids::neutral_feature_id(&scope).as_str()));
     assert!(scope.extrude_profile().is_none());
     let profiles = scope.extrude_native_profiles().unwrap();
     assert_eq!(

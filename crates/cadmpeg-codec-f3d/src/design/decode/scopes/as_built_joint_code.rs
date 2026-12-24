@@ -3,9 +3,9 @@
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
-use super::assembly_operand_paths::StreamTypes;
 use crate::design::decode::joint_motion::entries::{skip_properties, skip_reference};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
+use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::identity::Located;
 

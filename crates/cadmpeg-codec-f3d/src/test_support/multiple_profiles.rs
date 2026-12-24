@@ -197,7 +197,7 @@ pub(crate) fn fixture_with_nested_records(
         })
         .unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, options);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
         .unwrap();
@@ -208,7 +208,7 @@ pub(crate) fn fixture_with_nested_records(
 /// The records of the region selection of operand `record` with one member of
 /// kind 0 that has `member_len` bytes.
 pub(crate) fn kind_zero_selection(bytes: &mut Vec<u8>, record: u32, member_len: usize) {
-    region_selection(bytes, record, &[(5, 0, true)], [0, 1, 1]);
+    region_selection(bytes, record, &[(&[(5, 0)], true)], [0, 1, 1]);
     // The member, its exterior byte, the count of the atomic regions and the
     // companion header end the records.
     let member = bytes.len() - 11 - 4 - 1 - 40;

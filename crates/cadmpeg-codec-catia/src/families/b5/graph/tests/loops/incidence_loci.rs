@@ -2,23 +2,20 @@
 //! incidence loci tests.
 
 use super::{
-    bind_edge_vertices, canonical_point, counted_references, distance_squared,
-    incidence_vertex_coordinates, interval_end, parameter_incidence, pcurve_endpoints, point_index,
-    sphere_great_circle_point, test_loop_members, test_loop_metadata, B5IncidenceLane, B5Loop,
-    B5OpaquePcurve, B5ParameterIncidence, B5Pcurve, B5PcurveContext, B5PcurveParameterization,
-    B5Record, B5SphereGreatCirclePcurve, B5Surface, B5VertexIncidenceControl,
-    B5VertexIncidenceLink, BTreeMap, HashMap,
+    bind_edge_vertices, counted_references, distance_squared, incidence_vertex_coordinates,
+    interval_end, parameter_incidence, pcurve_endpoints, sphere_great_circle_point,
+    test_loop_members, test_loop_metadata, B5IncidenceLane, B5Loop, B5OpaquePcurve,
+    B5ParameterIncidence, B5Pcurve, B5PcurveContext, B5PcurveParameterization, B5Record,
+    B5SphereGreatCirclePcurve, B5Surface, B5VertexIncidenceControl, B5VertexIncidenceLink,
+    BTreeMap, HashMap,
 };
 
 #[test]
 fn canonical_point_uses_the_on_carrier_tolerance() {
     let points = [[0.0, 0.0, 0.0]].map(crate::test_support::test_b5::point);
-    let index = point_index(&points);
-    assert_eq!(canonical_point(&points, &index, [1e-3, 0.0, 0.0]), Some(0));
-    assert_eq!(
-        canonical_point(&points, &index, [1.0001e-3, 0.0, 0.0]),
-        None
-    );
+    let grid = crate::families::b5::graph::on_carrier_points(&points);
+    assert_eq!(grid.first_near([1e-3, 0.0, 0.0].into()), Some(0));
+    assert_eq!(grid.first_near([1.0001e-3, 0.0, 0.0].into()), None);
 }
 
 #[test]

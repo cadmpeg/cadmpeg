@@ -79,13 +79,14 @@ fn curve_geometry_for_sheet_pcurve(
         }
         PcurveGeometry::Parabola(parabola_pcurve) => {
             let vertex = parabola_pcurve.vertex();
-            let x_axis = parabola_pcurve.x_axis();
+            let x_axis = parabola_pcurve.x_axis().get();
+            let length = x_axis.u.hypot(x_axis.v);
             let focal_distance = parabola_pcurve.focal_distance();
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
                 cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
                     point(vertex.get()),
                     Vector3::new(0.0, 0.0, 1.0),
-                    vector(x_axis.get()),
+                    vector(Point2::new(x_axis.u / length, x_axis.v / length)),
                     focal_distance.get(),
                 )
                 .unwrap(),
@@ -194,6 +195,90 @@ fn curve_geometry_for_sheet_pcurve(
         PcurveGeometry::Harmonic(_) => None,
         PcurveGeometry::Hyperbolic(_) => None,
     })
+}
+
+#[test]
+fn a_trim_against_the_direction_of_its_basis_is_written_as_it_was_read() {
+    let source = String::from_utf8_lossy(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
+        .replace(
+            "#54=LINE('',#51,#53);",
+            "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.);\n#71=LINE('',#51,#53);",
+        );
+    let decoded = decode_source(source.into_bytes());
+    let written = written_step(decoded.ir(), StepSchema::Ap214).0;
+    assert!(written.contains(",(1.),(0.),.F.,.PARAMETER.)"), "{written}");
+}
+
+/// The side of an offset follows the direction of the record of its basis, and
+/// ISO 10303-42 gives a `PARABOLA` record and a trim their own direction.
+#[test]
+fn an_offset_states_the_side_that_the_record_of_its_basis_gives(
+) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::pcurve_uv;
+    use cadmpeg_ir::geometry::pcurve::{
+        OffsetPcurve, ParabolaPcurve, PcurveGeometry, TrimmedPcurve,
+    };
+    use cadmpeg_ir::math::Point2;
+
+    let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
+    let template = decode_source(bytes).into_parts().0;
+    let parabola = |y_axis| {
+        PcurveGeometry::Parabola(
+            ParabolaPcurve::try_new(Point2::new(2.0, 3.0), Point2::new(1.0, 0.0), y_axis, 1.5)
+                .unwrap(),
+        )
+    };
+    let (counterclockwise, clockwise) = (Point2::new(0.0, 1.0), Point2::new(0.0, -1.0));
+    let trimmed = |basis, same_sense| {
+        PcurveGeometry::Trimmed(
+            TrimmedPcurve::try_new([0.0, 3.0], same_sense, Box::new(basis)).unwrap(),
+        )
+    };
+    let offset = |basis, distance| {
+        PcurveGeometry::Offset(OffsetPcurve::try_new(distance, Box::new(basis)).unwrap())
+    };
+    for (basis, stated) in [
+        (parabola(counterclockwise), "0.25"),
+        (parabola(clockwise), "-0.25"),
+        (trimmed(parabola(counterclockwise), true), "0.25"),
+        (trimmed(parabola(counterclockwise), false), "-0.25"),
+        (trimmed(parabola(clockwise), true), "0.25"),
+        (trimmed(parabola(clockwise), false), "-0.25"),
+    ] {
+        let geometry = offset(basis, 0.25);
+        let mut ir = template.clone();
+        align_sheet_edge_to_pcurve(&mut ir, &geometry)?;
+        ir.geometry.pcurves[0].geometry = geometry;
+
+        let written = written_step(&ir, StepSchema::Ap214).0;
+        let record = written
+            .lines()
+            .find(|line| line.contains("OFFSET_CURVE_2D("))
+            .expect("the record of the offset");
+        assert!(record.contains(&format!(",{stated},.F.")), "{record}");
+    }
+
+    // The record of the clockwise parabola runs with `-t / (2 F)`.
+    let record = ParabolaPcurve::with_curve_parameter(
+        Point2::new(2.0, 3.0),
+        Point2::new(1.0, 0.0),
+        Point2::new(0.0, 1.0),
+        1.5,
+    )
+    .unwrap();
+    for (geometry, parameter) in [
+        (offset(parabola(clockwise), 0.25), 1.0),
+        (offset(PcurveGeometry::Parabola(record), -0.25), -1.0 / 3.0),
+    ] {
+        let point = pcurve_uv(EvaluationAdmission::Standard, &geometry, parameter).unwrap();
+        assert!(
+            (point.u - 2.403_84).abs() < 1.0e-5 && (point.v - 2.079_06).abs() < 1.0e-5,
+            "{point:?}"
+        );
+    }
+    Ok(())
 }
 
 fn align_sheet_edge_to_pcurve(
@@ -543,11 +628,11 @@ fn writer_round_trips_every_exact_step_pcurve_family(
             .unwrap(),
         ),
         PcurveGeometry::Parabola(
-            cadmpeg_ir::geometry::pcurve::ParabolaPcurve::try_new(
+            cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
                 Point2::new(2.0, 3.0),
                 x_axis,
                 y_axis,
-                1.5,
+                0.5,
             )
             .unwrap(),
         ),
@@ -632,6 +717,76 @@ fn writer_round_trips_every_exact_step_pcurve_family(
             .losses
             .iter()
             .all(|loss| !loss.message.contains("has no decoded surface or 2D curve")));
+    }
+    Ok(())
+}
+
+/// A parabola whose unit axes and focal distance are not the parameterization
+/// of a `PARABOLA` record.
+#[test]
+fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
+) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::pcurve_uv;
+    use cadmpeg_ir::geometry::pcurve::{ParabolaPcurve, PcurveGeometry, TrimmedPcurve};
+    use cadmpeg_ir::math::Point2;
+
+    let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
+    let template = decode_source(bytes).into_parts().0;
+    // ISO 10303-42 has `C + F (u² x + 2 u y)`: the record has the parameter
+    // `u = t / (2 F)`. The second pair turns clockwise, so its record runs the
+    // other way.
+    for (y_axis, sense, trims) in [
+        (Point2::new(-0.8, 0.6), ".T.", [0.25, 2.0]),
+        (Point2::new(0.8, -0.6), ".F.", [-0.25, -2.0]),
+    ] {
+        let parabola = PcurveGeometry::Parabola(
+            ParabolaPcurve::try_new(Point2::new(2.0, 3.0), Point2::new(0.6, 0.8), y_axis, 1.5)
+                .unwrap(),
+        );
+        let mut ir = template.clone();
+        let trimmed = PcurveGeometry::Trimmed(
+            TrimmedPcurve::try_new([0.75, 6.0], true, Box::new(parabola.clone())).unwrap(),
+        );
+        align_sheet_edge_to_pcurve(&mut ir, &trimmed)?;
+        ir.geometry.pcurves[0].geometry = trimmed;
+
+        let written = written_step(&ir, StepSchema::Ap214).0;
+        let record = written
+            .lines()
+            .find(|line| line.contains("TRIMMED_CURVE("))
+            .expect("the record of the trim");
+        assert!(record.contains(&format!("{sense},.PARAMETER.")), "{record}");
+        let stated = record.split('(').skip(2).map(|rest| {
+            let (value, _) = rest.split_once(')').unwrap();
+            value.parse::<f64>().unwrap()
+        });
+        assert!(
+            stated
+                .zip(trims)
+                .filter(|(stated, expected)| (stated - expected).abs() < 1.0e-12)
+                .count()
+                == 2,
+            "{record}"
+        );
+        let decoded = decode_source(written.into_bytes());
+        let PcurveGeometry::Trimmed(trimmed) = &decoded.ir().geometry.pcurves[0].geometry else {
+            panic!("the pcurve is a trimmed curve");
+        };
+        let point = |geometry: &PcurveGeometry, parameter: f64| {
+            pcurve_uv(EvaluationAdmission::Standard, geometry, parameter).unwrap()
+        };
+        let mut read = trimmed.parameter_range().endpoints();
+        if sense == ".F." {
+            read.reverse();
+        }
+        for (source, target) in [0.75, 6.0].into_iter().zip(read) {
+            let (expected, actual) = (point(&parabola, source), point(trimmed.basis(), target));
+            assert!(
+                (expected.u - actual.u).hypot(expected.v - actual.v) < 1.0e-12,
+                "{expected:?} is not {actual:?}"
+            );
+        }
     }
     Ok(())
 }

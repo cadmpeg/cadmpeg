@@ -24,7 +24,7 @@ fn declared_text_versions_are_admitted() {
         (text(Cookie::Usda, "1.3"), USD_USDA_1_3),
         (text(Cookie::Sdf, "1.4.32"), USD_SDF_1_4_32),
     ] {
-        let (matched, loss) = classify(&header).admit().unwrap();
+        let (matched, loss) = classify(&header).unwrap();
         assert_eq!(matched.dialect(), &row);
         assert_eq!(matched.admission(), &Admission::Admitted);
         assert!(loss.is_none());
@@ -32,10 +32,10 @@ fn declared_text_versions_are_admitted() {
 }
 
 #[test]
-fn an_undeclared_text_version_is_residual_and_charged() {
-    let (matched, loss) = classify(&text(Cookie::Usda, "9.9")).admit().unwrap();
+fn an_undeclared_text_version_names_the_grammar_it_borrows() {
+    let (matched, loss) = classify(&text(Cookie::Usda, "9.9")).unwrap();
     assert_eq!(matched.dialect(), &USD_UNKNOWN);
-    assert_eq!(matched.admission(), &Admission::Residual);
+    assert_eq!(matched.using(), Some(USD_USDA_1_3));
     assert_eq!(
         matched.declared().values().collect::<Vec<_>>(),
         ["#usda 9.9"]
@@ -48,9 +48,7 @@ fn an_undeclared_text_version_is_residual_and_charged() {
 
 #[test]
 fn a_declared_binary_version_is_admitted() {
-    let (matched, loss) = classify(&Header::Binary { version: [0, 8, 0] })
-        .admit()
-        .unwrap();
+    let (matched, loss) = classify(&Header::Binary { version: [0, 8, 0] }).unwrap();
     assert_eq!(matched.dialect(), &USD_USDC_0_8_0);
     assert_eq!(matched.admission(), &Admission::Admitted);
     assert_eq!(matched.declared().values().collect::<Vec<_>>(), ["0.8.0"]);
@@ -60,7 +58,7 @@ fn a_declared_binary_version_is_admitted() {
 #[test]
 fn an_undeclared_binary_version_is_identified_and_refused() {
     let Err(CodecError::UnsupportedDialect { dialects, .. }) =
-        classify(&Header::Binary { version: [0, 3, 0] }).admit()
+        classify(&Header::Binary { version: [0, 3, 0] })
     else {
         panic!("an undeclared binary version is refused");
     };

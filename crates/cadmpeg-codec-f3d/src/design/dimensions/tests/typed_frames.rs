@@ -180,8 +180,9 @@ mod merge {
     };
     use crate::design::sketches::{
         OffsetParameter, SketchConstraint, SketchConstraintDefinition, SketchDistanceMeasurement,
-        SketchLocus, SketchOffsetPair,
+        SketchOffsetPair,
     };
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
 
     const TYPED: &str = "f3d:A:design-dimension-annotation-frame#100";
     const OTHER_TYPED: &str = "f3d:A:design-dimension-annotation-frame#200";
