@@ -316,7 +316,7 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     .expect("bind");
     assert_eq!(bound, 1);
 
-    let tables = CarrierTables::build(&stream, &records, &mut refusal);
+    let tables = CarrierTables::build(&stream, &records);
     let a5_by_pos = HashMap::new();
     let resolver = tables.resolver(&ctx, &stream, &[], &journal, &a5_by_pos);
     let (cyl_geom, cyl_chart) = resolver
@@ -502,7 +502,7 @@ fn b2d_revolution_preserves_angular_chart_when_lifting_pcurves() {
         .expect("context");
     let journal = AllocationJournal::with_sources(&stream, &[], &records);
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    let tables = CarrierTables::build(&stream, &records, &mut refusal);
+    let tables = CarrierTables::build(&stream, &records);
     let a5_by_pos = HashMap::new();
     let resolver = tables.resolver(&ctx, &stream, &[], &journal, &a5_by_pos);
 

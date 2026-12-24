@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Knot lanes and the chart limits that carriers state against them.
+//! Knot lanes, the spline axes that store them, and the chart limits that
+//! carriers state against them.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
-use crate::wire::bytes::{allocation_reference, compact_int, f64_le};
+use super::spline_record::ChartSplineHead;
+use crate::wire::bytes::{allocation_reference, compact_int, compact_uint};
 
 /// Excess over the knot range at which a limit still counts as its end.
 const LIMIT_TOLERANCE: f64 = 1.0e-6;
 
-// resource-cap: MAX_LANE_KNOTS = 1
-const MAX_LANE_KNOTS: usize = 4096;
+/// Bytes of a chart pole, the smallest pole that a spline axis can count.
+const LEAST_POLE_BYTES: usize = 16;
+
+/// Largest degree of a stored spline.
+const LARGEST_DEGREE: u32 = 64;
 
 /// The distinct knots of a stored spline and the ordinal of the first knot of
 /// its active range. The knots before that ordinal belong to a leading
@@ -66,55 +71,160 @@ impl KnotLane {
         if matches!(class, 0x20 | 0x21) {
             allocation_reference(payload, &mut at)?;
         }
+        let mut view = View::over_retained(payload.get(at..)?);
         if class == 0x21 {
-            let form = *payload.get(at)?;
-            if payload.get(at..at + 2)? == [0, 0] {
-                at += 2;
-            } else {
-                at += 1;
-                if form & 0x04 == 0 {
-                    compact_int(payload, &mut at)?;
-                }
-                at += 8;
-            }
+            ChartSplineHead::read(&mut view)?;
         }
-        let (count, first_active) = if payload.get(at + 1..at + 4)? == [0, 0, 0] {
-            let mut view = View::over_retained(payload.get(at + 4..)?);
-            let count = view.u32_le()?;
-            let first_active = match view.u8()? {
-                0x04 => 0,
-                0x00 => view.u32_le()?,
-                _ => return None,
-            };
-            at = payload.len() - view.remaining();
-            (count, first_active)
+        let width = HeaderWidth::of(view)?;
+        Some(LaneHeader::read(&mut view, width)?.lane)
+    }
+}
+
+/// Integer width of the header of a spline or a jet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::families) enum HeaderWidth {
+    Compact,
+    U32,
+}
+
+impl HeaderWidth {
+    /// The width of the header that starts at `view`. A degree fits one byte,
+    /// so a `u32le` degree has three zero bytes, and no compact integer has a
+    /// zero lead.
+    pub(in crate::families) fn of(view: View<'_>) -> Option<Self> {
+        Some(if view.unread().get(1..4)? == [0; 3] {
+            Self::U32
         } else {
-            compact_int(payload, &mut at)?;
-            let count = compact_int(payload, &mut at)?;
-            let marker = *payload.get(at)?;
-            at += 1;
-            let first_active = match marker {
-                0x04 | 0x0c => 0,
-                0x00 | 0x08 => compact_int(payload, &mut at)?,
-                _ => return None,
-            };
-            (count, first_active)
-        };
-        Self::read_knots(payload, at, count, first_active)
+            Self::Compact
+        })
     }
 
-    fn read_knots(payload: &[u8], at: usize, count: u32, first_active: u32) -> Option<Self> {
-        let count = usize::try_from(count).ok()?;
-        if !(2..=MAX_LANE_KNOTS).contains(&count) {
+    fn integer(self, view: &mut View<'_>) -> Option<u32> {
+        match self {
+            Self::Compact => compact_uint(view),
+            Self::U32 => view.u32_le(),
+        }
+    }
+}
+
+/// The degree, the marker, and the knots that start a spline axis or a jet.
+struct LaneHeader {
+    degree: u32,
+    marker: u8,
+    lane: KnotLane,
+}
+
+impl LaneHeader {
+    fn read(view: &mut View<'_>, width: HeaderWidth) -> Option<Self> {
+        let degree = width.integer(view)?;
+        let count = width.integer(view)?;
+        let marker = view.u8()?;
+        let first_active = match (width, marker) {
+            (_, 0x04) | (HeaderWidth::Compact, 0x0c) => 0,
+            (_, 0x00) | (HeaderWidth::Compact, 0x08) => index_from_u32(width.integer(view)?),
+            _ => return None,
+        };
+        let count = view.counted(u64::from(count), 8)?.get();
+        if count < 2 {
             return None;
         }
-        let knots = (0..count)
-            .map(|index| Some(f64_le(payload, at + index * 8)?.get()))
-            .collect::<Option<Vec<_>>>()?;
+        let mut knots = Vec::with_capacity(count);
+        for _ in 0..count {
+            knots.push(view.f64_le().filter(|knot| knot.is_finite())?);
+        }
         cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&knots).then_some(Self {
-            knots,
-            first_active: usize::try_from(first_active).ok()?,
+            degree,
+            marker,
+            lane: KnotLane {
+                knots,
+                first_active,
+            },
         })
+    }
+}
+
+/// One axis of a stored spline (`docs/formats/catia.md` §6.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::families) struct SplineAxis {
+    pub(in crate::families) degree: u32,
+    pub(in crate::families) lane: KnotLane,
+    /// Each knot of the lane, repeated by its multiplicity.
+    pub(in crate::families) knots: Vec<f64>,
+    pub(in crate::families) pole_count: usize,
+    /// The header of a degree-4 axis has interior knots and no multiplicities.
+    /// The axis then repeats these knots twice.
+    pub(in crate::families) degree4_inferred: bool,
+}
+
+impl SplineAxis {
+    /// Read the axis at `view`. The poles that it counts must fit the bytes
+    /// after it.
+    pub(in crate::families) fn read(view: &mut View<'_>, width: HeaderWidth) -> Option<Self> {
+        let LaneHeader {
+            degree,
+            marker,
+            lane,
+        } = LaneHeader::read(view, width)?;
+        if !(1..=LARGEST_DEGREE).contains(&degree) {
+            return None;
+        }
+        let order = degree + 1;
+        let count = lane.knots.len();
+        let stored = match width {
+            HeaderWidth::Compact => marker & 0x08 == 0,
+            HeaderWidth::U32 => match view.u8()? {
+                0 => true,
+                1 => false,
+                _ => return None,
+            },
+        };
+        let mut multiplicities = Vec::with_capacity(count);
+        if stored {
+            for _ in 0..count {
+                let multiplicity = width.integer(view)?;
+                if !(1..=order).contains(&multiplicity) {
+                    return None;
+                }
+                multiplicities.push(multiplicity);
+            }
+        } else {
+            let interior = match degree {
+                _ if count == 2 => 1,
+                1..=3 => 1,
+                4 => 2,
+                5 => 3,
+                _ => return None,
+            };
+            multiplicities.resize(count, interior);
+            multiplicities[0] = order;
+            multiplicities[count - 1] = order;
+        }
+        let knot_count = multiplicities
+            .iter()
+            .try_fold(0_usize, |sum, &m| sum.checked_add(index_from_u32(m)))?;
+        let pole_count = knot_count.checked_sub(index_from_u32(order))?;
+        if pole_count < index_from_u32(order) {
+            return None;
+        }
+        view.counted(u64_from_index(pole_count), LEAST_POLE_BYTES)?;
+        let mut knots = Vec::with_capacity(knot_count);
+        for (&knot, multiplicity) in lane.knots.iter().zip(multiplicities) {
+            knots.extend(std::iter::repeat_n(knot, index_from_u32(multiplicity)));
+        }
+        Some(Self {
+            degree,
+            degree4_inferred: degree == 4 && count > 2 && !stored,
+            lane,
+            knots,
+            pole_count,
+        })
+    }
+
+    /// Whether each end knot has the multiplicity `degree + 1`.
+    pub(in crate::families) fn is_clamped(&self) -> bool {
+        let degree = index_from_u32(self.degree);
+        let last = self.knots.len() - 1;
+        self.knots[0] == self.knots[degree] && self.knots[last - degree] == self.knots[last]
     }
 }
 

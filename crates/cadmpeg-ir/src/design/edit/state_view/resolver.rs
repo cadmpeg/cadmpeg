@@ -6,12 +6,13 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
+use cadmpeg_core::decode::ResourceLimits;
 
 use super::super::states::{apply_map, reach_counted, State};
 use super::super::EditError;
+use super::chains::StateChains;
 use super::{ResolvedState, StateResolutionError};
-use crate::design::evaluation::{StateBase, StateDelta};
+use crate::design::evaluation::StateDelta;
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Position, RecordRef};
@@ -719,69 +720,14 @@ impl StateCache {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum ChainRoot {
-    Empty,
-    Current {
-        scope_idx: usize,
-        current_idx: usize,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum ChainOutcome {
-    Ready {
-        depth: u64,
-        root: ChainRoot,
-        parent: Option<usize>,
-    },
-    MissingEvaluation {
-        depth: u64,
-        missing: EvaluationId,
-    },
-    MissingContent {
-        depth: u64,
-        missing: EvaluationId,
-    },
-    MissingCurrentState {
-        depth: u64,
-        scope: ProductDefinitionId,
-        at: Position,
-    },
-    Cycle {
-        depth: u64,
-        cycle: EvaluationId,
-    },
-}
-
-#[derive(Debug, Clone)]
-enum MetaSlot {
-    Unvisited,
-    Visiting(usize),
-    Done(ChainOutcome),
-}
-
-enum TailError {
-    Evaluation(EvaluationId),
-    Content(EvaluationId),
-    CurrentState {
-        scope: ProductDefinitionId,
-        at: Position,
-    },
-}
-
-enum Propagate {
-    Root(ChainRoot),
-    TailError(TailError),
-    Cycle(usize),
-    FromDone(ChainOutcome),
-}
+/// The place of a current state: its scope and its place in the scope.
+type CurrentIndex = (usize, usize);
 
 enum StartSource<'b> {
     Cursor(Box<WorkingState>),
     Snapshot(Box<SharedState>),
     ParentHint(&'b ResolvedState),
-    Root(ChainRoot),
+    Root(Option<CurrentIndex>),
 }
 
 /// A document-borrowing session for resolving stored evaluation states
@@ -795,9 +741,8 @@ enum StartSource<'b> {
 #[derive(Debug)]
 pub struct EvaluationResolver<'a> {
     ir: &'a CadIr,
-    eval_by_id: HashMap<&'a str, usize, FastBuildHasher>,
+    chains: StateChains<'a, CurrentIndex>,
     scope_by_id: HashMap<&'a str, usize, FastBuildHasher>,
-    meta: Vec<MetaSlot>,
     cache: StateCache,
     extent_errors: HashMap<(usize, usize), EditError, FastBuildHasher>,
     body_owners: Option<HashMap<&'a BodyId, &'a ProductDefinitionId, FastBuildHasher>>,
@@ -809,31 +754,33 @@ pub struct EvaluationResolver<'a> {
 
 impl<'a> EvaluationResolver<'a> {
     pub(super) fn new(ir: &'a CadIr) -> Self {
-        let mut eval_by_id = HashMap::with_capacity_and_hasher(
-            ir.design.evaluations.len(),
-            FastBuildHasher::default(),
-        );
-        let mut hashed = 0_usize;
-        for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
-            hashed += 1;
-            eval_by_id.entry(evaluation.id.as_str()).or_insert(index);
-        }
+        let hashed = ir.design.evaluations.len() + ir.design.scopes.len();
         let mut scope_by_id =
             HashMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
         for (index, scope) in ir.design.scopes.iter().enumerate() {
-            hashed += 1;
             scope_by_id
                 .entry(scope.definition.as_str())
                 .or_insert(index);
         }
-        let meta = (0..ir.design.evaluations.len())
-            .map(|_| MetaSlot::Unvisited)
-            .collect();
+        let current = ir
+            .design
+            .scopes
+            .iter()
+            .enumerate()
+            .filter(|(index, scope)| scope_by_id[scope.definition.as_str()] == *index)
+            .flat_map(|(scope_idx, scope)| {
+                scope
+                    .current
+                    .iter()
+                    .enumerate()
+                    .map(move |(current_idx, current)| {
+                        (&scope.definition, &current.at, (scope_idx, current_idx))
+                    })
+            });
         Self {
             ir,
-            eval_by_id,
+            chains: StateChains::new(&ir.design.evaluations, current),
             scope_by_id,
-            meta,
             cache: StateCache::new(DEFAULT_MAX_CACHED_STATES),
             extent_errors: HashMap::with_hasher(FastBuildHasher::default()),
             body_owners: None,
@@ -882,7 +829,7 @@ impl<'a> EvaluationResolver<'a> {
     /// Evicts the cached state snapshot for `id`, returning whether one was
     /// retained.
     pub fn evict_state(&mut self, id: &EvaluationId) -> bool {
-        let Some(&idx) = self.eval_by_id.get(id.as_str()) else {
+        let Some(idx) = self.chains.index(id.as_str()) else {
             return false;
         };
         self.cache.evict(StateKey::Evaluation(idx))
@@ -994,53 +941,15 @@ impl<'a> EvaluationResolver<'a> {
     ) -> Result<ResolvedState, StateResolutionError> {
         self.stats.evaluation_lookups += 1;
         self.stats.hashed_identities += 1;
-        let Some(&target_idx) = self.eval_by_id.get(id.as_str()) else {
+        let Some(target_idx) = self.chains.index(id.as_str()) else {
             return Err(StateResolutionError::MissingEvaluation(id.clone()));
         };
-        self.ensure_meta(target_idx);
-        let limit = limits.max_state_chain_depth;
-        let (target_depth, root) = match &self.meta[target_idx] {
-            MetaSlot::Done(ChainOutcome::Ready { depth, root, .. }) => {
-                if *depth > limit {
-                    return Err(StateResolutionError::ChainDepthExceeded { limit });
-                }
-                (*depth, root.clone())
-            }
-            MetaSlot::Done(ChainOutcome::MissingEvaluation { depth, missing }) => {
-                return Err(if *depth > limit {
-                    StateResolutionError::ChainDepthExceeded { limit }
-                } else {
-                    StateResolutionError::MissingEvaluation(missing.clone())
-                });
-            }
-            MetaSlot::Done(ChainOutcome::MissingContent { depth, missing }) => {
-                return Err(if *depth > limit {
-                    StateResolutionError::ChainDepthExceeded { limit }
-                } else {
-                    StateResolutionError::MissingContent(missing.clone())
-                });
-            }
-            MetaSlot::Done(ChainOutcome::MissingCurrentState { depth, scope, at }) => {
-                return Err(if *depth > limit {
-                    StateResolutionError::ChainDepthExceeded { limit }
-                } else {
-                    StateResolutionError::MissingCurrentState {
-                        scope: scope.clone(),
-                        at: at.clone(),
-                    }
-                });
-            }
-            MetaSlot::Done(ChainOutcome::Cycle { depth, cycle }) => {
-                return Err(if *depth > limit {
-                    StateResolutionError::ChainDepthExceeded { limit }
-                } else {
-                    StateResolutionError::Cycle(cycle.clone())
-                });
-            }
-            MetaSlot::Unvisited | MetaSlot::Visiting(_) => {
-                return Err(StateResolutionError::MissingEvaluation(id.clone()));
-            }
-        };
+        let chain = self.chains.root(target_idx, limits);
+        let followed = self.chains.take_followed();
+        self.stats.traversed_links += followed;
+        self.stats.evaluation_lookups += followed;
+        self.stats.hashed_identities += followed;
+        let (target_depth, root) = chain?;
 
         let target_key = StateKey::Evaluation(target_idx);
         if let Some(cursor) = self
@@ -1066,9 +975,8 @@ impl<'a> EvaluationResolver<'a> {
         let parent_hint_match = parent_hint.and_then(|(pid, parent_state)| {
             self.stats.evaluation_lookups += 1;
             self.stats.hashed_identities += 1;
-            self.eval_by_id
-                .get(pid.as_str())
-                .copied()
+            self.chains
+                .index(pid.as_str())
                 .map(|idx| (idx, parent_state))
         });
 
@@ -1092,11 +1000,8 @@ impl<'a> EvaluationResolver<'a> {
             if let Some(shared) = self.cache.touch_and_clone_snapshot(key) {
                 break StartSource::Snapshot(Box::new(shared));
             }
-            let (depth, parent) = match &self.meta[idx] {
-                MetaSlot::Done(ChainOutcome::Ready { depth, parent, .. }) => (*depth, *parent),
-                _ => return Err(StateResolutionError::MissingEvaluation(id.clone())),
-            };
-            suffix.push((idx, depth));
+            let parent = self.chains.base(idx);
+            suffix.push((idx, self.chains.depth(idx)));
             if parent.is_some() {
                 self.stats.traversed_links += 1;
             }
@@ -1113,14 +1018,11 @@ impl<'a> EvaluationResolver<'a> {
                 self.cache.flush_cursor();
                 WorkingState::from_shared(SharedState::from_state_ref(parent_state))
             }
-            StartSource::Root(ChainRoot::Empty) => {
+            StartSource::Root(None) => {
                 self.cache.flush_cursor();
                 WorkingState::default()
             }
-            StartSource::Root(ChainRoot::Current {
-                scope_idx,
-                current_idx,
-            }) => {
+            StartSource::Root(Some((scope_idx, current_idx))) => {
                 let current_key = StateKey::Current {
                     scope_idx,
                     current_idx,
@@ -1208,153 +1110,6 @@ impl<'a> EvaluationResolver<'a> {
             .iter()
             .position(|current| &current.at == at)?;
         Some((scope_idx, current_idx))
-    }
-
-    fn ensure_meta(&mut self, start_idx: usize) {
-        if matches!(self.meta[start_idx], MetaSlot::Done(_)) {
-            return;
-        }
-        let mut path: Vec<usize> = Vec::new();
-        let mut cur = start_idx;
-        let outcome = loop {
-            match &self.meta[cur] {
-                MetaSlot::Done(done) => break Propagate::FromDone(done.clone()),
-                MetaSlot::Visiting(cycle_pos) => break Propagate::Cycle(*cycle_pos),
-                MetaSlot::Unvisited => {}
-            }
-            if cur != start_idx {
-                self.stats.evaluation_lookups += 1;
-            }
-            let evaluation = &self.ir.design.evaluations[cur];
-            let Some(content) = &evaluation.content else {
-                let missing = evaluation.id.clone();
-                self.meta[cur] = MetaSlot::Done(ChainOutcome::MissingContent {
-                    depth: 0,
-                    missing: missing.clone(),
-                });
-                break Propagate::TailError(TailError::Content(missing));
-            };
-            let pos = path.len();
-            self.meta[cur] = MetaSlot::Visiting(pos);
-            path.push(cur);
-            match &content.base {
-                StateBase::Empty => break Propagate::Root(ChainRoot::Empty),
-                StateBase::Current(at) => {
-                    if let Some((scope_idx, current_idx)) =
-                        self.find_current_state(&evaluation.scope, at)
-                    {
-                        break Propagate::Root(ChainRoot::Current {
-                            scope_idx,
-                            current_idx,
-                        });
-                    }
-                    break Propagate::TailError(TailError::CurrentState {
-                        scope: evaluation.scope.clone(),
-                        at: at.clone(),
-                    });
-                }
-                StateBase::Evaluation(base) => {
-                    self.stats.traversed_links += 1;
-                    self.stats.evaluation_lookups += 1;
-                    self.stats.hashed_identities += 1;
-                    if let Some(&base_idx) = self.eval_by_id.get(base.as_str()) {
-                        cur = base_idx;
-                    } else {
-                        break Propagate::TailError(TailError::Evaluation(base.clone()));
-                    }
-                }
-            }
-        };
-
-        let n = path.len();
-        match outcome {
-            Propagate::Root(root) => {
-                for (i, &idx) in path.iter().enumerate() {
-                    let depth = u64_from_index(n - i);
-                    let parent = path.get(i + 1).copied();
-                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Ready {
-                        depth,
-                        root: root.clone(),
-                        parent,
-                    });
-                }
-            }
-            Propagate::TailError(err) => {
-                for (i, &idx) in path.iter().enumerate() {
-                    let depth = u64_from_index(n - i);
-                    self.meta[idx] = MetaSlot::Done(match &err {
-                        TailError::Evaluation(missing) => ChainOutcome::MissingEvaluation {
-                            depth,
-                            missing: missing.clone(),
-                        },
-                        TailError::Content(missing) => ChainOutcome::MissingContent {
-                            depth,
-                            missing: missing.clone(),
-                        },
-                        TailError::CurrentState { scope, at } => {
-                            ChainOutcome::MissingCurrentState {
-                                depth,
-                                scope: scope.clone(),
-                                at: at.clone(),
-                            }
-                        }
-                    });
-                }
-            }
-            Propagate::Cycle(cycle_pos) => {
-                let cycle_len = u64_from_index(n - cycle_pos);
-                for &idx in &path[cycle_pos..n] {
-                    let cycle = self.ir.design.evaluations[idx].id.clone();
-                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Cycle {
-                        depth: cycle_len,
-                        cycle,
-                    });
-                }
-                let entry_id = self.ir.design.evaluations[path[cycle_pos]].id.clone();
-                for (i, &idx) in path[..cycle_pos].iter().enumerate() {
-                    let depth = u64_from_index(cycle_pos - i) + cycle_len;
-                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Cycle {
-                        depth,
-                        cycle: entry_id.clone(),
-                    });
-                }
-            }
-            Propagate::FromDone(done) => {
-                for (i, &idx) in path.iter().enumerate() {
-                    let dist = u64_from_index(n - i);
-                    self.meta[idx] = MetaSlot::Done(match &done {
-                        ChainOutcome::Ready { depth, root, .. } => ChainOutcome::Ready {
-                            depth: dist + *depth,
-                            root: root.clone(),
-                            parent: Some(path.get(i + 1).copied().unwrap_or(cur)),
-                        },
-                        ChainOutcome::MissingEvaluation { depth, missing } => {
-                            ChainOutcome::MissingEvaluation {
-                                depth: dist + *depth,
-                                missing: missing.clone(),
-                            }
-                        }
-                        ChainOutcome::MissingContent { depth, missing } => {
-                            ChainOutcome::MissingContent {
-                                depth: dist + *depth,
-                                missing: missing.clone(),
-                            }
-                        }
-                        ChainOutcome::MissingCurrentState { depth, scope, at } => {
-                            ChainOutcome::MissingCurrentState {
-                                depth: dist + *depth,
-                                scope: scope.clone(),
-                                at: at.clone(),
-                            }
-                        }
-                        ChainOutcome::Cycle { depth, cycle } => ChainOutcome::Cycle {
-                            depth: dist + *depth,
-                            cycle: cycle.clone(),
-                        },
-                    });
-                }
-            }
-        }
     }
 
     fn load_current_extent(
