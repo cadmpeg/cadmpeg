@@ -237,7 +237,7 @@ fn type_rows(types: &StreamTypes<'static>) -> Vec<SegmentType> {
     for (entity, row) in types {
         let order =
             u8::from(row.0 != OTHER_GUID) + u8::from(!matches!(row.0, OTHER_GUID | TYPE_GUID));
-        rows.entry((order, *row)).or_default().push(*entity);
+        rows.entry((order, row)).or_default().push(entity);
     }
     rows.into_iter()
         .enumerate()

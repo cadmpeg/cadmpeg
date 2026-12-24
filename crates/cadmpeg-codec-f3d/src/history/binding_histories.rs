@@ -301,7 +301,7 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
                 let to_warm = histories_needing_warm(all, &checkpoint_warm);
                 let chunk_count = chunks.len();
                 let chunk_workers = if max_history_len > 128 {
-                    workers.min(8)
+                    workers.min(12)
                 } else {
                     workers
                 }
@@ -527,7 +527,7 @@ pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
             let to_warm = histories_needing_warm(histories, &checkpoint_warm);
             let chunk_count = chunks.len();
             let chunk_workers = if max_history_len > 128 {
-                workers.min(8)
+                workers.min(12)
             } else {
                 workers
             }
@@ -845,7 +845,58 @@ pub(crate) fn bind_related_history_sweep(
                     FusedJob::FaceOp(job) => face_op_group.push(job),
                 }
             }
+            let held = crate::history_records::HeldTopologies::new(all);
             let mut stepped_by_state = FastMap::default();
+            if let Some(history) = all.get(history_index) {
+                if let Some(previous_state) = history.states().get(previous_index) {
+                    let previous_state_id = previous_state.state_id;
+                    let mut ensure_stepped = |state_index: usize| {
+                        if stepped_by_state.contains_key(&state_index) {
+                            return;
+                        }
+                        let Some(state) = history.states().get(state_index) else {
+                            return;
+                        };
+                        let Some(transition) = state
+                            .transition
+                            .as_ref()
+                            .filter(|t| t.previous_state_id == Some(previous_state_id))
+                        else {
+                            return;
+                        };
+                        let mut next = topology.clone();
+                        let ok = transition
+                            .apply_topology_without_envelopes(&mut next)
+                            .is_ok()
+                            && (history.topology_scope
+                                != crate::history_records::AsmTopologyScope::Retained
+                                || next.has_retained_rows());
+                        stepped_by_state.insert(state_index, ok.then(|| Box::new(next)));
+                    };
+                    if edge_id_plan.is_some() {
+                        for job in &edge_id_group {
+                            if let Some(current_state_id) = job.current_state_id {
+                                let mut matches = history
+                                    .states()
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, s)| s.state_id == current_state_id);
+                                if let Some((idx, _)) = matches.next() {
+                                    if matches.next().is_none() {
+                                        ensure_stepped(idx);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if edge_op_plan.is_some() {
+                        for job in &edge_op_group {
+                            ensure_stepped(job.state_index);
+                        }
+                    }
+                }
+            }
+            let mut treatment_cache = super::treatment_index::TreatmentCache::default();
             if !edge_id_group.is_empty() {
                 if let Some(plan) = edge_id_plan.as_ref() {
                     plan.visit(
@@ -853,7 +904,7 @@ pub(crate) fn bind_related_history_sweep(
                         (history_index, previous_index),
                         topology,
                         edge_id_group,
-                        &mut stepped_by_state,
+                        (&stepped_by_state, &held, &mut treatment_cache),
                         &mut out.edge_id,
                     );
                 }
@@ -865,12 +916,14 @@ pub(crate) fn bind_related_history_sweep(
                         (history_index, previous_index),
                         topology,
                         edge_op_group,
-                        &mut stepped_by_state,
+                        (&stepped_by_state, &held, &mut treatment_cache),
                         &mut out.edge_op,
                     );
                 }
             }
+            drop(treatment_cache);
             drop(stepped_by_state);
+            drop(held);
             if !vertex_group.is_empty() {
                 super::vertex_recipes::visit_edge_treatment_vertex_group(
                     topology,
@@ -956,7 +1009,7 @@ mod tests {
             let prev = (step > 1).then_some(state_id - 1);
             let mut s = crate::test_support::history::linked_state(state_id, prev);
             s.1 = Some(AsmHistoricalTopology {
-                faces: vec![state_id],
+                faces: vec![state_id].into(),
                 ..Default::default()
             });
             states.push(s);

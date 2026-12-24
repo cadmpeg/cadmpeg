@@ -135,9 +135,9 @@ pub(super) fn exact_assembly_alignment_with_types(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
     if stream_types
-        .get(&u64::from(scope.record_index))
+        .get(u64::from(scope.record_index))
         .is_some_and(|(guid, version)| {
-            *version == 5 && guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID)
+            version == 5 && guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID)
         })
     {
         return super::assembly_v3::alignment(
@@ -220,9 +220,9 @@ fn legacy_assembly_alignment(
             return Ok(None);
         };
         if !stream_types
-            .get(&u64::from(scope.record_index))
+            .get(u64::from(scope.record_index))
             .is_some_and(|(guid, version)| {
-                *version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
+                version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
             })
             || bytes.get(start + 11..start + layout::FIRST_LEADING_REFERENCE) != Some(&[0; 10])
             || [
@@ -323,14 +323,14 @@ fn legacy_assembly_alignment(
                 }
             }
             if !stream_types
-                .get(&u64::from(scope.record_index))
+                .get(u64::from(scope.record_index))
                 .is_some_and(|(guid, version)| {
-                    *version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
+                    version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
                 })
                 || !stream_types
-                    .get(&u64::from(joint))
+                    .get(u64::from(joint))
                     .is_some_and(|(guid, version)| {
-                        matches!(*version, 4 | 5)
+                        matches!(version, 4 | 5)
                             && guid.eq_ignore_ascii_case(
                                 crate::design::decode::joint_motion::JOINT_TYPE_GUID,
                             )

@@ -58,7 +58,7 @@ fn local(view: &mut View<'_>, types: &StreamTypes<'_>) -> Option<LocalReference>
             let value = u32::try_from(target).ok()?;
             if inline_type_guid.is_some_and(|inline| {
                 types
-                    .get(&target)
+                    .get(target)
                     .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
             }) {
                 return None;
@@ -226,7 +226,7 @@ fn offset_wrapper(
     edge: &DesignReferenceFlangeEdge,
 ) -> Option<DesignReferenceFlangeEdge> {
     let index = edge.wrapper.as_ref()?.value;
-    let (guid, version) = *types.get(&u64::from(index))?;
+    let (guid, version) = types.get(u64::from(index))?;
     if !guid.eq_ignore_ascii_case(OFFSET_WRAPPER_GUID) || version != 1 {
         return None;
     }
@@ -304,7 +304,7 @@ pub(super) fn bind(
         {
             continue;
         }
-        let Some((guid, version)) = types.get(&u64::from(scope.record_index)) else {
+        let Some((guid, version)) = types.get(u64::from(scope.record_index)) else {
             continue;
         };
         if !guid.eq_ignore_ascii_case(OPERATION_GUID) || !matches!(version, 4 | 6 | 7) {
@@ -329,11 +329,11 @@ pub(super) fn bind(
             for (wide_radius, wide_group) in
                 [(false, false), (false, true), (true, false), (true, true)]
             {
-                if *version == 7 && !wide_radius {
+                if version == 7 && !wide_radius {
                     continue;
                 }
                 if let Some(candidate) =
-                    candidate(view, scope, types, wide_radius, wide_group, *version == 7)
+                    candidate(view, scope, types, wide_radius, wide_group, version == 7)
                 {
                     if found.replace(candidate).is_some() {
                         ambiguous = true;
