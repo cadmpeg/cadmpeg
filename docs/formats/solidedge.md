@@ -966,9 +966,21 @@ as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
 states. Lengths are metres and angles are radians.
 
 A feature with function `JMSheetMetalCutoutFunction` stores its profiles,
-extent kind, side and profile side at the offsets of a cutout. The decoder
-reads it as a cutout along the profile normal and charges
-`feature.sheet-cutout-assumed`. Its other cutout options are unread.
+extent kind, side and profile side at the offsets of a cutout. The `u32` 352
+bytes after the end of its function name, plus the shift for several profiles,
+names the cut option, a `Double Value Object`. A `CLSID_JMPart` feature with
+function `JMCutoutFunction` stores `0` in this slot. A plain cutout of the older
+class `PartObject` (§4.2) can store other data there.
+
+The decoder assumes that cut option `181` selects walls that are square to the
+sheet. It states the profile and the extent of a cutout and the CADIR sheet cut
+`both`: the cut goes through the thickness as if the sheet were flat. This
+reading applies only when a sheet-metal feature that is not suppressed comes
+before the cut. In all other cases the decoder assumes a cut along the profile
+normal. A cut option value that the decoder does not state as a sheet cut stays
+as the real native option `solidedge:sheet-cutout-option`. Each sheet-metal
+cutout that the decoder reads charges `feature.sheet-cutout-assumed`, and the
+loss text names the assumption (DR-4532).
 
 A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first

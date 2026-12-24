@@ -491,6 +491,14 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part template and change only one of the six settings per copy. Save the template again in an earlier program version. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
 
+### DR-4532. Cut option of a sheet-metal cutout
+
+**Question.** Which cut option values does a sheet-metal cutout store, and what does each one select? On which face of the sheet does the outline of the profile lie?
+
+**Known.** §6.1 states the slot of the cut option. In the documents read, each sheet-metal cutout stores value `181`. In the stored bodies of these documents, the straight corner edges of the cut walls through the thickness are square to the sheet, also where the sheet is tilted to the profile plane. One end of such an edge is on the profile outline along the profile normal. This end can be on either face of the sheet, also in one cut. The decoder states the sheet cut `both` and charges `feature.sheet-cutout-assumed`. No document read shows a second value, so the relation between the value and the walls is assumed.
+
+**Need.** Save a base tab with one flange at 45 degrees. Make one rectangular cutout through the flange and its bend with the profile on the plane of the base tab. Save one copy for each cutout command and each cut option that the Solid Edge user interface gives, and export STEP of each copy. Compare the cut option, the direction of the wall edges and the face that holds the outline.
+
 ### DR-4247. Material side of an open profile
 
 **Question.** Which way does the walk of an open chain go when other members

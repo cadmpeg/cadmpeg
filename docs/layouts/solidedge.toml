@@ -8071,6 +8071,27 @@ size = 64
 note = "The bytes after the count are not read."
 
 [[record]]
+name = "sheet_cutout_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/sheet_cut.rs"
+section = "6.1"
+anchor = "names the cut option, a `Double Value Object`."
+size = 356
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 352
+note = "Cutout slots and other feature fields."
+
+[[record.field]]
+name = "cut_option"
+offset = 352
+type = "u32"
+source = "spec"
+anchor = "names the cut option, a `Double Value Object`."
+
+[[record]]
 name = "reference_engine"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/embedded.rs"

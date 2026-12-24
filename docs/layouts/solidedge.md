@@ -3426,6 +3426,23 @@ Unstated regions:
 
 - `4..68` (64 B): The bytes after the count are not read.
 
+## `sheet_cutout_slots`
+
+Spec §6.1 · layout: byte offsets · size: 356 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents/sheet_cut.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 352 | 4 | `cut_option` | `u32` | little | spec | names the cut option, a `Double Value Object`. |
+
+Unstated regions:
+
+- `0..352` (352 B): Cutout slots and other feature fields.
+
 ## `reference_engine`
 
 Spec §9.17 · layout: byte offsets · size: 12 B

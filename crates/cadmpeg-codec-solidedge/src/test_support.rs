@@ -1871,6 +1871,7 @@ pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<
 }
 
 pub(crate) mod legacy;
+pub(crate) mod sheet_cutout;
 
 /// One body record of a `CLSID_JMPartOwner` object (§12.3).
 pub(crate) fn body_record(
