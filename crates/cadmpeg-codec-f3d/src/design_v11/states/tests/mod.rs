@@ -40,11 +40,11 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
-    attach_bound, bind, bridged, contest, creates, held, history_owners, holding, inherited_bodies,
-    linked, mark_current, marked, omitted, parts, placed, plan, poses_assumed, project, resolve,
-    role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts, wants,
-    BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan,
-    Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
+    attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
+    inherited_bodies, linked, mark_current, marked, omitted, parts, placed, plan, poses_assumed,
+    project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts,
+    wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves,
+    Plan, Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -57,6 +57,7 @@ mod linked_scopes;
 mod member_bindings;
 mod native_carry;
 mod revision_changes;
+mod starts;
 mod suppressed_groups;
 mod tail_states;
 
@@ -1185,12 +1186,9 @@ fn a_body_before_the_first_item_of_a_history_is_charged() {
             .iter()
             .map(|state| format!("f3d:asm:state#{state}"))
             .collect();
-        unstated_starts(
-            &design.scope.definition,
-            &entries,
-            &histories(&stored),
-            &held,
-        )
+        let histories = histories(&stored);
+        let starts = body_starts(&entries, &histories, &held);
+        unstated_starts(&design.scope.definition, &entries, &histories, &starts)
     };
     assert!(losses(&[13, 14]).is_empty());
     let [loss] = losses(&[12, 13, 14]).try_into().expect("one loss");
@@ -1230,14 +1228,11 @@ fn a_first_item_whose_preceding_state_is_its_state_charges_no_body_before_it() {
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let [loss] = unstated_starts(
-        &design.scope.definition,
-        &entries,
-        &histories(&stored),
-        &held,
-    )
-    .try_into()
-    .expect("one loss");
+    let histories = histories(&stored);
+    let starts = body_starts(&entries, &histories, &held);
+    let [loss] = unstated_starts(&design.scope.definition, &entries, &histories, &starts)
+        .try_into()
+        .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
     assert!(
         loss.message.contains(&format!(
