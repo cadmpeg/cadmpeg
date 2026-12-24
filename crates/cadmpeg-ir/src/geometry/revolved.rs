@@ -50,7 +50,10 @@ pub enum RevolvedProfile {
 }
 
 impl RevolvedForm {
-    fn new(origin: FinitePoint3, frame: &OrthonormalFrame3, profile: RevolvedProfile) -> Self {
+    /// The form about the axis of `frame`, with the angle zero at its reference
+    /// direction.
+    #[must_use]
+    pub fn new(origin: FinitePoint3, frame: &OrthonormalFrame3, profile: RevolvedProfile) -> Self {
         let z = *frame.axis().as_raw();
         let x = *frame.reference().as_raw();
         Self {
@@ -86,6 +89,15 @@ impl RevolvedForm {
             RevolvedProfile::Circular { offset, radius } => {
                 radius.mul_add(v.portable_cos(), offset)
             }
+        }
+    }
+
+    /// The height `h` at the second parameter `v`.
+    #[must_use]
+    pub fn height_at(&self, v: f64) -> f64 {
+        match self.profile {
+            RevolvedProfile::Ruled { .. } => v,
+            RevolvedProfile::Circular { radius, .. } => radius * v.portable_sin(),
         }
     }
 }

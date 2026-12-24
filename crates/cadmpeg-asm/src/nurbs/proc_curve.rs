@@ -28,10 +28,10 @@ use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{Cur, SubtypeTable};
 use crate::sab::Token;
 use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
-use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, pcurve::PcurveNurbs, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::{pcurve::PcurveNurbs, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
 
@@ -2393,9 +2393,9 @@ pub(crate) fn conic_edge_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<Ratio
     RationalArc::circular(angles, domain).filter(|arc| arc.spans() <= CONIC_EDGE_QUARTER_TURNS)
 }
 
-/// Exact 3D curve of a linear 2-pole pcurve along an analytic surface (plane
-/// line, or constant-parameter ruling / circle / ellipse on cylinder, cone,
-/// sphere, or torus).
+/// Exact 3D curve of a linear 2-pole pcurve along an analytic surface: a line
+/// of a plane, or a ruling, circle or ellipse of a cylinder, cone, sphere or
+/// torus along which one parameter is constant.
 pub(crate) fn analytic_surface_isoline_along(
     support: &SolvedSurfaceGeometry,
     pcurve: &PcurveNurbs,
@@ -2407,185 +2407,38 @@ pub(crate) fn analytic_surface_isoline_along(
     let start = poles.point_at(0)?.get();
     let end = poles.point_at(1)?.get();
     let domain = [*pcurve.knots().first()?, *pcurve.knots().last()?];
-    if !(domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1]) {
-        return None;
+    if let SolvedSurfaceGeometry::Plane(plane) = support {
+        return exact_line_nurbs(plane.point(start), plane.point(end), domain);
     }
-    match support {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let u_axis = *plane.frame().reference().as_raw();
-            let v_axis = plane.frame().axis().as_raw().cross(u_axis);
-            let origin = plane.origin().get();
-            let at = |u: f64, v: f64| {
-                Point3::new(
-                    origin.x + u * u_axis.x + v * v_axis.x,
-                    origin.y + u * u_axis.y + v * v_axis.y,
-                    origin.z + u * u_axis.z + v * v_axis.z,
-                )
-            };
-            exact_line_nurbs(at(start.u, start.v), at(end.u, end.v), domain)
+    let v_scale = match support {
+        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
+            start.v.abs().max(end.v.abs()).max(1.0)
         }
-        SolvedSurfaceGeometry::Cylinder(cyl) => {
-            let axis = *cyl.frame().axis().as_raw();
-            let ref_dir = *cyl.frame().reference().as_raw();
-            let v_dir = axis.cross(ref_dir);
-            let r = cyl.radius().get();
-            let origin = cyl.origin().get();
-            if agree(start.u, end.u, std::f64::consts::TAU) {
-                let (su, cu) = start.u.sin_cos();
-                let at = |v: f64| {
-                    Point3::new(
-                        origin.x + r * (cu * ref_dir.x + su * v_dir.x) + v * axis.x,
-                        origin.y + r * (cu * ref_dir.y + su * v_dir.y) + v * axis.y,
-                        origin.z + r * (cu * ref_dir.z + su * v_dir.z) + v * axis.z,
-                    )
-                };
-                exact_line_nurbs(at(start.v), at(end.v), domain)
-            } else if agree(start.v, end.v, start.v.abs().max(end.v.abs()).max(1.0)) {
-                let center = Point3::new(
-                    origin.x + start.v * axis.x,
-                    origin.y + start.v * axis.y,
-                    origin.z + start.v * axis.z,
-                );
-                let major = Vector3::new(r * ref_dir.x, r * ref_dir.y, r * ref_dir.z);
-                let minor = Vector3::new(r * v_dir.x, r * v_dir.y, r * v_dir.z);
-                conic_edge_arc([start.u, end.u], domain)?
-                    .curve(center, major, minor)
-                    .ok()
-            } else {
-                None
-            }
+        _ => std::f64::consts::TAU,
+    };
+    let (fixed, at, travel) = if agree(start.u, end.u, std::f64::consts::TAU) {
+        (SurfaceParameterAxis::U, start.u, [start.v, end.v])
+    } else if agree(start.v, end.v, v_scale) {
+        (SurfaceParameterAxis::V, start.v, [start.u, end.u])
+    } else {
+        return None;
+    };
+    let isoline = Isoline::of(support, fixed, at)?;
+    match isoline {
+        Isoline::Line { .. } => {
+            exact_line_nurbs(isoline.point(travel[0]), isoline.point(travel[1]), domain)
         }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            let axis = *cone.frame().axis().as_raw();
-            let ref_dir = *cone.frame().reference().as_raw();
-            let v_dir = axis.cross(ref_dir);
-            let origin = cone.origin().get();
-            let tan_half = cone.half_angle().get().tan();
-            let base_r = cone.radius().get();
-            let ratio = cone.ratio().get();
-            if agree(start.u, end.u, std::f64::consts::TAU) {
-                let (su, cu) = start.u.sin_cos();
-                let at = |v: f64| {
-                    let lr = base_r + v * tan_half;
-                    Point3::new(
-                        origin.x + lr * (cu * ref_dir.x + ratio * su * v_dir.x) + v * axis.x,
-                        origin.y + lr * (cu * ref_dir.y + ratio * su * v_dir.y) + v * axis.y,
-                        origin.z + lr * (cu * ref_dir.z + ratio * su * v_dir.z) + v * axis.z,
-                    )
-                };
-                exact_line_nurbs(at(start.v), at(end.v), domain)
-            } else if agree(start.v, end.v, start.v.abs().max(end.v.abs()).max(1.0)) {
-                let lr = base_r + start.v * tan_half;
-                let center = Point3::new(
-                    origin.x + start.v * axis.x,
-                    origin.y + start.v * axis.y,
-                    origin.z + start.v * axis.z,
-                );
-                let major = Vector3::new(lr * ref_dir.x, lr * ref_dir.y, lr * ref_dir.z);
-                let minor = Vector3::new(
-                    lr * ratio * v_dir.x,
-                    lr * ratio * v_dir.y,
-                    lr * ratio * v_dir.z,
-                );
-                conic_edge_arc([start.u, end.u], domain)?
-                    .curve(center, major, minor)
-                    .ok()
-            } else {
-                None
-            }
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            let axis = *sphere.frame().axis().as_raw();
-            let ref_dir = *sphere.frame().reference().as_raw();
-            let v_dir = axis.cross(ref_dir);
-            let r = sphere.radius().get();
-            let center = sphere.center().get();
-            if agree(start.u, end.u, std::f64::consts::TAU) {
-                let (su, cu) = start.u.sin_cos();
-                let radial = Vector3::new(
-                    r * (cu * ref_dir.x + su * v_dir.x),
-                    r * (cu * ref_dir.y + su * v_dir.y),
-                    r * (cu * ref_dir.z + su * v_dir.z),
-                );
-                let minor = Vector3::new(r * axis.x, r * axis.y, r * axis.z);
-                conic_edge_arc([start.v, end.v], domain)?
-                    .curve(center, radial, minor)
-                    .ok()
-            } else if agree(start.v, end.v, std::f64::consts::PI) {
-                let (sv, cv) = start.v.sin_cos();
-                let ring_r = r * cv;
-                let ring_center = Point3::new(
-                    center.x + r * sv * axis.x,
-                    center.y + r * sv * axis.y,
-                    center.z + r * sv * axis.z,
-                );
-                let major =
-                    Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
-                let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
-                conic_edge_arc([start.u, end.u], domain)?
-                    .curve(ring_center, major, minor)
-                    .ok()
-            } else {
-                None
-            }
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            let (u0, v0, u1, v1) = if torus.parameter_frame_reversed() {
-                (
-                    start.u + std::f64::consts::PI,
-                    std::f64::consts::PI - start.v,
-                    end.u + std::f64::consts::PI,
-                    std::f64::consts::PI - end.v,
-                )
-            } else {
-                (start.u, start.v, end.u, end.v)
-            };
-            let axis = *torus.frame().axis().as_raw();
-            let ref_dir = *torus.frame().reference().as_raw();
-            let v_dir = axis.cross(ref_dir);
-            let center = torus.center().get();
-            let major_r = torus.major_radius().get();
-            let minor_r = torus.minor_radius().get();
-            if agree(u0, u1, std::f64::consts::TAU) {
-                let (su, cu) = u0.sin_cos();
-                let radial_unit = Vector3::new(
-                    cu * ref_dir.x + su * v_dir.x,
-                    cu * ref_dir.y + su * v_dir.y,
-                    cu * ref_dir.z + su * v_dir.z,
-                );
-                let tube_center = Point3::new(
-                    center.x + major_r * radial_unit.x,
-                    center.y + major_r * radial_unit.y,
-                    center.z + major_r * radial_unit.z,
-                );
-                let major = Vector3::new(
-                    minor_r * radial_unit.x,
-                    minor_r * radial_unit.y,
-                    minor_r * radial_unit.z,
-                );
-                let minor = Vector3::new(minor_r * axis.x, minor_r * axis.y, minor_r * axis.z);
-                conic_edge_arc([v0, v1], domain)?
-                    .curve(tube_center, major, minor)
-                    .ok()
-            } else if agree(v0, v1, std::f64::consts::TAU) {
-                let (sv, cv) = v0.sin_cos();
-                let ring_r = major_r + minor_r * cv;
-                let ring_center = Point3::new(
-                    center.x + minor_r * sv * axis.x,
-                    center.y + minor_r * sv * axis.y,
-                    center.z + minor_r * sv * axis.z,
-                );
-                let major =
-                    Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
-                let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
-                conic_edge_arc([u0, u1], domain)?
-                    .curve(ring_center, major, minor)
-                    .ok()
-            } else {
-                None
-            }
-        }
-        _ => None,
+        Isoline::Conic {
+            center,
+            frame,
+            semiaxes: [first, second],
+        } => conic_edge_arc(travel, domain)?
+            .curve(
+                center,
+                frame.reference().as_raw().scale(first),
+                frame.binormal().as_raw().scale(second),
+            )
+            .ok(),
     }
 }
 
@@ -2649,8 +2502,7 @@ fn surface_isoline_along(
     support: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     pcurve: &PcurveNurbs,
 ) -> Result<Option<NurbsCurve>, cadmpeg_core::decode::ResourceLimit> {
-    use cadmpeg_ir::eval::IsolineDirection;
-    let Some((direction, at)) = (|| {
+    let Some((fixed, at)) = (|| {
         let poles = pcurve.pole_rows();
         (pcurve.degree() == 1 && poles.count() == 2 && poles.weight_at(0).is_none())
             .then_some(())?;
@@ -2659,20 +2511,10 @@ fn surface_isoline_along(
         let domain = [*pcurve.knots().first()?, *pcurve.knots().last()?];
         let u_domain = [*support.u_knots().first()?, *support.u_knots().last()?];
         let v_domain = [*support.v_knots().first()?, *support.v_knots().last()?];
-        let (direction, at, free_domain, travel) = if agree(start.u, end.u, width(u_domain)) {
-            (
-                IsolineDirection::ConstantU,
-                start.u,
-                v_domain,
-                [start.v, end.v],
-            )
+        let (fixed, at, free_domain, travel) = if agree(start.u, end.u, width(u_domain)) {
+            (SurfaceParameterAxis::U, start.u, v_domain, [start.v, end.v])
         } else if agree(start.v, end.v, width(v_domain)) {
-            (
-                IsolineDirection::ConstantV,
-                start.v,
-                u_domain,
-                [start.u, end.u],
-            )
+            (SurfaceParameterAxis::V, start.v, u_domain, [start.u, end.u])
         } else {
             return None;
         };
@@ -2685,11 +2527,11 @@ fn surface_isoline_along(
             && agree(free_domain[0], domain[0], scale)
             && agree(free_domain[1], domain[1], scale))
         .then_some(())?;
-        Some((direction, at))
+        Some((fixed, at))
     })() else {
         return Ok(None);
     };
-    cadmpeg_ir::eval::nurbs_surface_isoline(admission, support, direction, at)
+    cadmpeg_ir::eval::nurbs_surface_isocurve(admission, support, fixed, at)
 }
 
 /// Span of a parameter domain.

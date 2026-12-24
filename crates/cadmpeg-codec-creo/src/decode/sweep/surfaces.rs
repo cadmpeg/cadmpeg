@@ -1512,11 +1512,10 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
 }
 
 fn chart_circle(
-    ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
     path: usize,
     surface: &SurfaceGeometry,
-) -> Result<Option<CurveGeometry>, CodecError> {
+) -> Option<CurveGeometry> {
     if record.samples.len() < 3
         || !matches!(
             surface,
@@ -1525,7 +1524,7 @@ fn chart_circle(
             )
         )
     {
-        return Ok(None);
+        return None;
     }
     let mut endpoints = [
         record.samples[0][path],
@@ -1535,19 +1534,14 @@ fn chart_circle(
         record.samples.iter().all(|sample| {
             (sample[path][*coordinate] - endpoints[0][*coordinate]).abs() <= EPS_SAMPLE_PARAMETER
         })
-    });
-    let Some(constant) = constant else {
-        return Ok(None);
-    };
+    })?;
     endpoints[1][constant] = endpoints[0][constant];
-    Ok(
-        linear_pcurve_carrier(ctx, surface, endpoints)?.filter(|candidate| {
-            matches!(
-                candidate,
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-            )
-        }),
-    )
+    linear_pcurve_carrier(surface, endpoints).filter(|candidate| {
+        matches!(
+            candidate,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        )
+    })
 }
 
 fn sampled_carrier(
@@ -1565,8 +1559,7 @@ fn sampled_carrier(
         let Some(surface) = index.unique(face) else {
             return Ok(None);
         };
-        let Some(candidate) =
-            chart_circle(ctx, record, path, source_carriers.surface_geometry(surface))?
+        let Some(candidate) = chart_circle(record, path, source_carriers.surface_geometry(surface))
         else {
             continue;
         };
@@ -1651,8 +1644,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
         for (path, face) in record.faces.into_iter().enumerate() {
             if let Some(surface) = index.unique(face) {
                 circular |=
-                    chart_circle(ctx, record, path, source_carriers.surface_geometry(surface))?
-                        .is_some();
+                    chart_circle(record, path, source_carriers.surface_geometry(surface)).is_some();
             }
         }
         if !circular {

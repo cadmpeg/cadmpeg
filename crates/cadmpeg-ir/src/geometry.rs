@@ -48,6 +48,7 @@ pub mod tsplines;
 pub mod variable_blends;
 
 pub mod analytic;
+pub mod isoline;
 pub mod nurbs;
 pub mod parallel;
 pub mod pcurve;

@@ -21,6 +21,7 @@ use surface_local::{
 };
 
 use crate::geometry::helix::HelixCurveConstruction;
+use crate::geometry::isoline::{Isoline, IsolineCurve};
 use crate::geometry::laws::{LawExpression, LawFormula};
 use crate::geometry::nurbs::bezier::{homogeneous_spans, positive_controls, split_into};
 use crate::geometry::nurbs::bounds::speed_bound_by;
@@ -807,7 +808,7 @@ fn complete_nurbs_surface_starts(
     const MAX_PATCHES: usize = 1_000_000;
     const STACK_PATCH_CONTROLS: usize = 16;
 
-    let Some(mut patches) = rational_surface_residual_patches(surface, point, budget) else {
+    let Some(patches) = rational_surface_residual_patches(surface, point, budget) else {
         return Ok(None);
     };
     let mut coordinate_scale = 1.0_f64;
@@ -832,6 +833,21 @@ fn complete_nurbs_surface_starts(
         None => 0.0,
     };
     let distance_tolerance = requested_tolerance.max(256.0 * f64::EPSILON * coordinate_scale);
+    // A patch whose control hull lies beyond the tolerance has no fitting
+    // parameter. The allowance covers the rounding of the residual controls.
+    let reach = fit_tolerance.map_or(f64::INFINITY, |tolerance| {
+        let magnitude = [point.x, point.y, point.z]
+            .into_iter()
+            .fold(coordinate_scale, |largest, value| largest.max(value.abs()));
+        tolerance + 256.0 * f64::EPSILON * magnitude
+    });
+    let mut near = Vec::with_capacity(patches.len());
+    for patch in patches {
+        let bounds = rational_patch_distance_bounds_with_budget(&patch, budget);
+        if bounds.is_none_or(|(lower_bound, _)| lower_bound <= reach) {
+            near.push((patch, bounds));
+        }
+    }
     let distance_from = |position: FinitePoint3| {
         let distance = (position.x - point.x)
             .portable_hypot(position.y - point.y)
@@ -895,7 +911,7 @@ fn complete_nurbs_surface_starts(
         };
     let mut best_distance = f64::INFINITY;
     let mut best_upper_parameters = Vec::new();
-    let mut initial_uppers = Vec::with_capacity(patches.len());
+    let mut initial_uppers = Vec::with_capacity(near.len());
     {
         let mut consider_upper =
             |(parameters, distance): (FinitePoint2, f64)| -> Result<(), ResourceLimit> {
@@ -925,7 +941,7 @@ fn complete_nurbs_surface_starts(
                 consider_upper(candidate)?;
             }
         }
-        for patch in &patches {
+        for (patch, _) in &near {
             let Some(candidate) =
                 refined_upper(center(patch), patch.u_domain.into(), patch.v_domain.into())?
             else {
@@ -945,10 +961,8 @@ fn complete_nurbs_surface_starts(
     }
     let mut queue = BinaryHeap::new();
     let mut sequence = 0usize;
-    for (patch, upper) in patches.drain(..).zip(initial_uppers) {
-        let Some((lower_bound, diameter)) =
-            rational_patch_distance_bounds_with_budget(&patch, budget)
-        else {
+    for ((patch, bounds), upper) in near.into_iter().zip(initial_uppers) {
+        let Some((lower_bound, diameter)) = bounds else {
             return Ok(None);
         };
         queue.push(SurfacePatchQueueEntry {
@@ -960,7 +974,6 @@ fn complete_nurbs_surface_starts(
         });
         sequence += 1;
     }
-    drop(patches);
     let mut terminal = Vec::<(FinitePoint2, f64)>::new();
     let mut examined = 0usize;
     while let Some(entry) = queue.pop() {
@@ -1173,8 +1186,10 @@ fn solve_nurbs_surface_parameter(
             }
         }
     }
+    // The block above has settled the seed of a fit.
+    let start = seed.filter(|_| fit_tolerance.is_none());
     let Some(starts) =
-        complete_nurbs_surface_starts(ctx, surface, point, seed, fit_tolerance, budget)?
+        complete_nurbs_surface_starts(ctx, surface, point, start, fit_tolerance, budget)?
     else {
         return Ok(None);
     };
@@ -2768,37 +2783,31 @@ fn finite_vector([x, y, z]: [FiniteReal; 3]) -> FiniteVector3 {
     FiniteVector3::from_components(x, y, z)
 }
 
-/// The parametric direction a surface isoline holds fixed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IsolineDirection {
-    /// `u` is fixed; the curve runs along `v` in the surface's `v` parameter.
-    ConstantU,
-    /// `v` is fixed; the curve runs along `u` in the surface's `u` parameter.
-    ConstantV,
-}
-
-/// The isoline of `surface` at `at` in `direction`, as an exact NURBS curve.
-///
-/// A tensor-product surface restricted to a constant parameter in one direction
-/// is a NURBS curve of the free direction's degree over the free direction's
-/// knot vector, whose poles are the fixed direction's pole rows blended by the
-/// basis at `at`. The result is exact, not a fit; its parameter is the
-/// surface's own parameter in the free direction.
-pub fn nurbs_surface_isoline<'ctx, 'arena: 'ctx>(
+/// The curve of a plane, of an analytic surface of revolution or of a spline
+/// surface on which the parameter `fixed` is `at`. A line starts at the
+/// parameter `line_start`. Another kind of surface has no closed form.
+pub fn surface_isocurve<'ctx, 'arena: 'ctx>(
     admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
-    surface: &NurbsSurface,
-    direction: IsolineDirection,
+    surface: &SolvedSurfaceGeometry,
+    fixed: SurfaceParameterAxis,
     at: f64,
-) -> Result<Option<NurbsCurve>, ResourceLimit> {
-    let fixed_axis = match direction {
-        IsolineDirection::ConstantU => SurfaceParameterAxis::U,
-        IsolineDirection::ConstantV => SurfaceParameterAxis::V,
-    };
-    nurbs_surface_isocurve(admission, surface, fixed_axis, at)
+    line_start: f64,
+) -> Result<Option<IsolineCurve>, ResourceLimit> {
+    if let SolvedSurfaceGeometry::Nurbs(surface) = surface {
+        let curve = nurbs_surface_isocurve(admission, surface, fixed, at)?;
+        return Ok(curve
+            .map(SolvedCurveGeometry::Nurbs)
+            .map(IsolineCurve::on_surface_parameter));
+    }
+    Ok(Isoline::of(surface, fixed, at).and_then(|isoline| isoline.curve(line_start)))
 }
 
 /// Extract the exact rational NURBS curve obtained by fixing one parameter of
 /// a tensor-product NURBS surface.
+///
+/// The curve has the degree and the knots of the surface along the other
+/// parameter, so its parameter is that surface parameter. Its poles are the
+/// pole rows of the surface blended by the basis at the fixed parameter.
 pub fn nurbs_surface_isocurve<'ctx, 'arena: 'ctx>(
     admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
     surface: &NurbsSurface,

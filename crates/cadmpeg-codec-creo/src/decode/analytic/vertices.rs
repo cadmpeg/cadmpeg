@@ -643,7 +643,7 @@ pub(in crate::decode) fn solve_topological_vertices(
         }
         pcurve_constraints.push((vertices, points, ordered, complete, authoritative));
     }
-    let zero_stations = cap_ruling_zero_stations(ctx, scan, ir, source_carriers)?;
+    let zero_stations = cap_ruling_zero_stations(scan, ir, source_carriers);
     let mut partial_points = Vec::new();
     if !zero_stations.is_empty() {
         for row in &topology_rows {

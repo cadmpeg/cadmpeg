@@ -8,10 +8,8 @@
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::{
-    finite_or_refusal, model_surface_point, nurbs_surface_isoline, IsolineDirection,
-};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::eval::{finite_or_refusal, model_surface_point, nurbs_surface_isocurve};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -258,14 +256,14 @@ fn parameter_rectangle(
         }
     }
     let mut sides = Vec::with_capacity(4);
-    for (direction, at) in [
-        (IsolineDirection::ConstantV, v0),
-        (IsolineDirection::ConstantU, u1),
-        (IsolineDirection::ConstantV, v1),
-        (IsolineDirection::ConstantU, u0),
+    for (fixed, at) in [
+        (SurfaceParameterAxis::V, v0),
+        (SurfaceParameterAxis::U, u1),
+        (SurfaceParameterAxis::V, v1),
+        (SurfaceParameterAxis::U, u0),
     ] {
         let Some(side) =
-            nurbs_surface_isoline(EvaluationAdmission::Write(context), nurbs, direction, at)?
+            nurbs_surface_isocurve(EvaluationAdmission::Write(context), nurbs, fixed, at)?
         else {
             return Ok(Err("a side of the parameter rectangle does not evaluate"));
         };

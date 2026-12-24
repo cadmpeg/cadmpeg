@@ -8,9 +8,9 @@ use std::f64::consts::TAU;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_surface_isoline, IsolineDirection};
+use cadmpeg_ir::eval::{finite_or_refusal, nurbs_surface_isocurve};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
@@ -249,13 +249,13 @@ fn nurbs_bound(
         return Ok(None);
     };
     let mut sides = Vec::new();
-    for (direction, at) in [
-        (IsolineDirection::ConstantV, v0),
-        (IsolineDirection::ConstantU, u1),
-        (IsolineDirection::ConstantV, v1),
-        (IsolineDirection::ConstantU, u0),
+    for (fixed, at) in [
+        (SurfaceParameterAxis::V, v0),
+        (SurfaceParameterAxis::U, u1),
+        (SurfaceParameterAxis::V, v1),
+        (SurfaceParameterAxis::U, u0),
     ] {
-        let Some(curve) = nurbs_surface_isoline(admission, n, direction, at)? else {
+        let Some(curve) = nurbs_surface_isocurve(admission, n, fixed, at)? else {
             return Ok(None);
         };
         sides.push(curve);
