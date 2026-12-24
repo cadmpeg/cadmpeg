@@ -385,13 +385,8 @@ fn map_two_chart_endpoint_sets(
             };
         }
     }
-    let canonical = canonicalized_pcurve_endpoints(
-        scan,
-        pcurve.faces.map(NonZeroU32::new),
-        [first[0], last[0]],
-        [first[1], last[1]],
-    );
-    let endpoint_sets = std::array::from_fn(|index| mapped[index].then_some(canonical[index]));
+    let endpoint_sets =
+        std::array::from_fn(|index| mapped[index].then_some([first[index], last[index]]));
     let mut endpoint_sets = match endpoint_sets {
         [Some(first), Some(second)] => Some(TwoChartEndpointSets::Both([first, second])),
         [Some(first), None] => Some(TwoChartEndpointSets::First(first)),

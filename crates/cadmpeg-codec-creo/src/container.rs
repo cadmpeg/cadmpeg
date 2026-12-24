@@ -3363,7 +3363,7 @@ pub(crate) fn scan_bytes<'a>(
         &curve_topology_rows,
         &mut local_work_cap_losses,
     );
-    let two_chart_scan =
+    let mut two_chart_scan =
         two_chart_pcurves_with_modes(ctx, &model_curve_sections, &mut local_work_cap_losses)?;
     if matches!(layout, Layout::LegacyAscii(_)) {
         append_legacy_curve_witnesses(
@@ -3372,6 +3372,7 @@ pub(crate) fn scan_bytes<'a>(
             &legacy_geometry.topology_rows,
             &legacy_geometry.pcurves,
         );
+        two_chart_scan.samples = legacy_geometry.two_chart_pcurves;
     }
     let fc_curve_coordinates = curve::fc_coordinates(&curve_parameters);
     let fc05_circles = curve::fc05_circles(&curve_parameters);

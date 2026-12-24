@@ -1870,10 +1870,6 @@ fn sampled_chart_loop_polygon(
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     native_pcurves: &NativePcurveCandidates,
 ) -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
-    let sign = scan
-        .surfaces
-        .legacy_pcurve_v_signs
-        .canonicalize(face.0, [[0.0, 1.0], [0.0, 1.0]])[0][1];
     let mut polygon = Vec::new();
     for half_edge in lp.half_edges() {
         let Some(binding) = incidence.get(half_edge) else {
@@ -1904,11 +1900,8 @@ fn sampled_chart_loop_polygon(
                 if pcurve_face != face.0 {
                     continue;
                 }
-                let points: Vec<[f64; 2]> = pcurve
-                    .samples
-                    .iter()
-                    .map(|sample| [sample[index][0], sample[index][1] * sign])
-                    .collect();
+                let points: Vec<[f64; 2]> =
+                    pcurve.samples.iter().map(|sample| sample[index]).collect();
                 let (Some(first), Some(last)) = (points.first(), points.last()) else {
                     continue;
                 };
@@ -3680,6 +3673,16 @@ fn one_coedge_pcurve_use(value: Option<PcurveUse>) -> Vec<PcurveUse> {
     pcurves
 }
 
+/// Remove the unresolved-carrier losses of `curve_id`: a carrier that every
+/// stored sample of its chart paths agrees with is now transferred.
+fn settle_sampled_path_losses(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, curve_id: u32) {
+    let prefix = format!("Curve {curve_id} chart on face ");
+    losses.retain(|loss| {
+        loss.code != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
+            || !loss.message.starts_with(&prefix)
+    });
+}
+
 /// Transfer the native `VisibGeom` B-rep: bodies, faces, loops, and coedges.
 ///
 /// A coedge whose projected pcurve lane the IR carrier refuses is emitted
@@ -3974,6 +3977,7 @@ pub(in super::super) fn transfer_native_brep(
                         "sampled_surface_intersection",
                         Exactness::Derived,
                     )?;
+                    settle_sampled_path_losses(losses, row.id);
                     for (face_index, pcurve) in sampled.pcurves.into_iter().enumerate() {
                         if let Some(pcurve) = pcurve {
                             sampled_pcurves.insert((row.id, faces[face_index]), pcurve);
@@ -4019,14 +4023,7 @@ pub(in super::super) fn transfer_native_brep(
                         witness,
                         Exactness::Derived,
                     )?;
-                    if witness == "paired_cylinder_intersection" {
-                        let prefix = format!("Curve {} chart on face ", row.id);
-                        losses.retain(|loss| {
-                            loss.code
-                                != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
-                                || !loss.message.starts_with(&prefix)
-                        });
-                    }
+                    settle_sampled_path_losses(losses, row.id);
                     model_curve_counts.insert(row.id, 1);
                     if matches!(
                         witness,
@@ -5206,8 +5203,7 @@ pub(in super::super) fn transfer_native_brep(
                             None
                         } else if let Some(record) = record {
                             let index = usize::from(record.faces[0] != *face_id);
-                            let built =
-                                sampled_curve::chart_pcurve(ctx, scan, record, index, *face_id)?;
+                            let built = sampled_curve::chart_pcurve(ctx, record, index)?;
                             built.map(|geometry| {
                                 (
                                     geometry,
