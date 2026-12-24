@@ -1424,6 +1424,7 @@ mod arrangement_routes;
 mod branched_profiles;
 mod certified_boundaries;
 mod circular_regions;
+mod elliptical_profiles;
 mod exact_arc_containment;
 mod predicates;
 mod profile_work;

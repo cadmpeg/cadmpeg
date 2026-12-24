@@ -28,9 +28,10 @@ use cadmpeg_ir::math::planar::segment::{
     chord_distance, chords_meet, directed_angle_parameter, point_chord_distance, PlanarSegment,
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -1494,7 +1495,7 @@ impl ProfileGeometryWork {
         let island_absence = self.island_absence_assumed_selections.get();
         if island_absence != 0 {
             losses.push(F3dLossCode::FeatureProfileIslandAbsenceAssumed.note(format!(
-                "{island_absence} extrude profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS whose box meets or holds a piece of the face boundary or lies in a face with islands, or another curve without a box. The region was taken without an island of that curve (DR-124)."
+                "{island_absence} extrude profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS or an ellipse whose box meets or holds a piece of the face boundary or lies in a face with islands, an open elliptical arc in the face, or another curve without a box. The region was taken without an island of that curve (DR-124)."
             )));
         }
         let polyline_side = self.polyline_side_assumed_selections.get();
@@ -2123,7 +2124,7 @@ pub(super) fn arrangement_region_containing_points(
 }
 
 /// A box that holds the whole of `entity`, or `None` when the curve has no
-/// bounded box this reading knows: a reference line or a bounded ellipse.
+/// bounded box this reading knows, such as a reference line.
 fn arrangement_focus_bounds(entity: &crate::design::sketches::SketchEntity) -> Option<[Point2; 2]> {
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Point(position)) => {
@@ -2333,8 +2334,8 @@ pub(super) fn arrangement_region_matching_curve_program(
 }
 
 /// The regions that counted member rings select in the arrangement of the
-/// non-construction lines, circles, circular arcs, bounded ellipses, and
-/// nonperiodic NURBS of `sketch`. Each ring names its curves and whether the
+/// non-construction lines, circles, circular arcs, and nonperiodic NURBS of
+/// `sketch`. Each ring names its curves and whether the
 /// boundary traverses each against the curve's direction. A ring that
 /// matches the outer ring of a face selects that face, and a ring that
 /// matches the outer walk of an island of a selected face is a hole ring of
@@ -3203,8 +3204,8 @@ impl MemberRingRegions {
 }
 
 /// Whether the arrangement of every curve holds `entity`: a line, circle,
-/// circular arc, bounded ellipse, or nonperiodic NURBS, or a point or text,
-/// which bound no face.
+/// circular arc, or nonperiodic NURBS, or a point or text, which bound no
+/// face.
 fn arrangement_family(entity: &crate::design::sketches::SketchEntity) -> bool {
     matches!(
         &entity.geometry,
@@ -3215,7 +3216,8 @@ fn arrangement_family(entity: &crate::design::sketches::SketchEntity) -> bool {
 
 /// The lowest and highest corners of a box that holds a curve outside the
 /// arrangement families: the box of the control points of a periodic NURBS
-/// without a negative weight. `None` for every other curve.
+/// without a negative weight, or the box of the whole ellipse of an ellipse or
+/// an arc of one. `None` for every other curve.
 fn outside_curve_bounds(entity: &crate::design::sketches::SketchEntity) -> Option<[Point2; 2]> {
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Nurbs(curve))
@@ -3230,6 +3232,21 @@ fn outside_curve_bounds(entity: &crate::design::sketches::SketchEntity) -> Optio
                     .map(cadmpeg_ir::units::FinitePoint2::get)
                     .collect::<Vec<_>>(),
             )
+        }
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center,
+            major,
+            radii,
+            ..
+        }) => {
+            let [along, across] = radii.map(PositiveLength::get);
+            let [axis_u, axis_v] = major.get();
+            let half_u = (along * axis_u).portable_hypot(across * axis_v);
+            let half_v = (along * axis_v).portable_hypot(across * axis_u);
+            Some([
+                Point2::new(center.u - half_u, center.v - half_v),
+                Point2::new(center.u + half_u, center.v + half_v),
+            ])
         }
         _ => None,
     }
@@ -3271,15 +3288,16 @@ fn excluded_side(
 }
 
 /// How one curve outside the arrangement relates to each face, from its
-/// side of each face in `sides`. When every side is decided, the curve lies
-/// in the region of the smallest face that holds it and outside every
-/// other face. Otherwise each face that holds or can hold it can have it as
-/// an island.
+/// side of each face in `sides`. When every side is decided and the curve
+/// `closes`, it lies in the region of the smallest face that holds it and
+/// outside every other face. Otherwise each face that holds or can hold it can
+/// have it as an island.
 fn excluded_islands(
     faces: &[SketchArrangementFace],
     sides: &[Option<bool>],
+    closes: bool,
 ) -> Vec<ExcludedIsland> {
-    if sides.iter().any(Option::is_none) {
+    if !closes || sides.iter().any(Option::is_none) {
         return sides
             .iter()
             .map(|side| match side {
@@ -3336,9 +3354,9 @@ enum ArrangementMode {
 }
 
 /// The bounded faces of the arrangement of the non-construction lines,
-/// circles, circular arcs, bounded ellipses, and nonperiodic NURBS of
-/// `sketch` when `all_curves` holds or the sketch has no profile loop, and
-/// otherwise of the curves of its profile loops. The nodes are the end points
+/// circles, circular arcs, and nonperiodic NURBS of `sketch` when
+/// `all_curves` holds or no profile loop of the sketch consists of such
+/// curves, and otherwise of the profile loops that do. The nodes are the end points
 /// of these curves and the intersection points of every two non-construction
 /// lines, circular arcs, or circles that are not collinear line segments. A
 /// node splits a line, circular arc, or circle that passes through it.
@@ -4144,14 +4162,32 @@ fn sketch_arrangement_faces_with_nodes(
 ) -> Result<Option<Vec<SketchArrangementFace>>, CodecError> {
     use crate::design::profiles::SketchProfileBoundaryUse;
 
-    let all_curves = !matches!(mode, ArrangementMode::ProfileLoops);
     let intersection_count = nodes.points().len();
     let mut endpoint_nodes = crate::history_records::fast_map::FastSet::default();
     let mut pending = Vec::<(SketchProfileBoundaryUse, usize)>::new();
     let mut circles = Vec::new();
     let mut closed_nurbs = Vec::new();
     let mut candidate_uses = Vec::new();
-    if all_curves || sketch.profiles.is_empty() {
+    let mut entity_map: FastMap<
+        &cadmpeg_ir::design::ids::SketchEntityId,
+        &crate::design::sketches::SketchEntity,
+    > = FastMap::default();
+    for entity in work.sketch_members(sketch, entities) {
+        entity_map.entry(entity.id()).or_insert(entity);
+    }
+    let loops = sketch
+        .profiles
+        .iter()
+        .filter(|profile| {
+            profile.iter().all(|use_| {
+                entity_map
+                    .get(&use_.entity)
+                    .is_none_or(|entity| arrangement_family(entity))
+            })
+        })
+        .collect::<Vec<_>>();
+    let every_curve = !matches!(mode, ArrangementMode::ProfileLoops) || loops.is_empty();
+    if every_curve {
         for entity in work
             .sketch_members(sketch, entities)
             .into_iter()
@@ -4170,20 +4206,7 @@ fn sketch_arrangement_faces_with_nodes(
             });
         }
     } else {
-        for use_ in sketch.profiles.iter().flat_map(|profile| profile.iter()) {
-            let entity = use_.entity.clone();
-            candidate_uses.push(SketchEntityUse {
-                entity,
-                reversed: use_.reversed,
-            });
-        }
-    }
-    let mut entity_map: FastMap<
-        &cadmpeg_ir::design::ids::SketchEntityId,
-        &crate::design::sketches::SketchEntity,
-    > = FastMap::default();
-    for entity in work.sketch_members(sketch, entities) {
-        entity_map.entry(entity.id()).or_insert(entity);
+        candidate_uses.extend(loops.into_iter().flatten().cloned());
     }
     for use_ in candidate_uses {
         let index = geometric!(work.entity_position(entities, &use_.entity));
@@ -4767,23 +4790,35 @@ fn sketch_arrangement_faces_with_nodes(
             }
         }
     }
-    if all_curves || sketch.profiles.is_empty() {
-        let outside = work
-            .sketch_members(sketch, entities)
-            .into_iter()
-            .filter(|entity| !entity.construction && !arrangement_family(entity))
-            .map(outside_curve_bounds)
-            .collect::<Vec<_>>();
+    let outside = work
+        .sketch_members(sketch, entities)
+        .into_iter()
+        .filter(|entity| !entity.construction && !arrangement_family(entity))
+        .filter(|entity| {
+            every_curve
+                || sketch
+                    .profiles
+                    .iter()
+                    .flatten()
+                    .any(|use_| &use_.entity == entity.id())
+        })
+        .map(|entity| {
+            let closes = entity.geometry.curve().is_some_and(PlanarCurve::closes);
+            (outside_curve_bounds(entity), closes)
+        })
+        .collect::<Vec<_>>();
+    if !outside.is_empty() {
         let mut relations = faces
             .iter()
             .map(|_| ExcludedIsland::Absent)
             .collect::<Vec<_>>();
-        for bounds in &outside {
+        for (bounds, closes) in &outside {
             let sides = faces
                 .iter()
                 .map(|face| excluded_side(face, *bounds, tolerance))
                 .collect::<Vec<_>>();
-            for (relation, island) in relations.iter_mut().zip(excluded_islands(&faces, &sides)) {
+            let islands = excluded_islands(&faces, &sides, *closes);
+            for (relation, island) in relations.iter_mut().zip(islands) {
                 *relation = (*relation).max(island);
             }
         }
@@ -6672,6 +6707,20 @@ fn nesting_spline_loop(
         let mut added = Vec::new();
         if let Some(segment) = profile_use_segment(entity, usage.reversed) {
             added.push(CertifiedPiece::Exact(segment));
+        } else if let SketchGeometry::Curve(curve @ PlanarCurve::Ellipse { center, radii, .. }) =
+            &entity.geometry
+        {
+            let scale = [
+                center.u.abs(),
+                center.v.abs(),
+                radii[0].get(),
+                radii[1].get(),
+            ]
+            .into_iter()
+            .fold(1.0_f64, f64::max);
+            let target_error = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
+            let tubes = certified_ellipse_tubes(curve, target_error, work)?;
+            added.extend(tubes.into_iter().map(CertifiedPiece::Tube));
         } else {
             let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
                 return None;
@@ -6745,12 +6794,12 @@ fn nesting_spline_loop(
                     }
                 }
             }
-            if usage.reversed {
-                added.reverse();
-                for piece in &mut added {
-                    if let CertifiedPiece::Tube(tube) = piece {
-                        std::mem::swap(&mut tube.start, &mut tube.end);
-                    }
+        }
+        if usage.reversed {
+            added.reverse();
+            for piece in &mut added {
+                if let CertifiedPiece::Tube(tube) = piece {
+                    std::mem::swap(&mut tube.start, &mut tube.end);
                 }
             }
         }
@@ -6790,7 +6839,7 @@ struct CertifiedProfileLoop {
 enum CertifiedPiece {
     /// A sketch line or circular arc, which the tests use exactly.
     Exact(PlanarSegment),
-    /// A chord within `error` of one NURBS span.
+    /// A chord within `error` of a part of a NURBS span or of an ellipse.
     Tube(CertifiedCurveTube),
 }
 
@@ -7361,13 +7410,15 @@ fn certified_profile_loop(
         let entity_pieces = if let Some(segment) = profile_use_segment(entity, use_.reversed) {
             vec![CertifiedPiece::Exact(segment)]
         } else {
-            let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
-                return Ok(None);
+            let mut tubes = match &entity.geometry {
+                SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
+                    geometric!(certified_nurbs_tubes(curve, target_error, work, ctx)?)
+                }
+                SketchGeometry::Curve(curve) => {
+                    geometric!(certified_ellipse_tubes(curve, target_error, work))
+                }
+                SketchGeometry::Text(_) => return Ok(None),
             };
-            if curve.periodic() {
-                return Ok(None);
-            }
-            let mut tubes = geometric!(certified_nurbs_tubes(curve, target_error, work, ctx)?);
             if use_.reversed {
                 tubes.reverse();
                 for tube in &mut tubes {
@@ -7479,6 +7530,39 @@ fn certified_nurbs_tubes_in_range(
         }
     }
     Ok((!tubes.is_empty()).then_some(tubes))
+}
+
+/// Chords of an ellipse or of an arc of one, each within `error` of its part
+/// of the curve. No second derivative by the parameter is longer than the
+/// larger radius, so a chord over the parameter step `h` errs by at most
+/// `h * h / 8` times that radius.
+fn certified_ellipse_tubes(
+    curve: &PlanarCurve,
+    target_error: f64,
+    work: &ProfileGeometryWork,
+) -> Option<Vec<CertifiedCurveTube>> {
+    let PlanarCurve::Ellipse { radii, range, .. } = curve else {
+        return None;
+    };
+    let [first, last] = range.map_or([0.0, std::f64::consts::TAU], |range| range.map(Angle::get));
+    let sweep = last - first;
+    let radius = radii[0].get().max(radii[1].get());
+    let step = (8.0 * target_error / radius)
+        .sqrt()
+        .min(std::f64::consts::FRAC_PI_2);
+    let steps = subdivision_count(sweep.abs(), step, work)?;
+    let count = f64_from_index(steps)?;
+    let error = radius * (sweep / count).powi(2) / 8.0;
+    let mut tubes = Vec::new();
+    let mut start = curve.conic_point(first)?.get();
+    for index in 1..=steps {
+        let end = curve
+            .conic_point(first + sweep * (f64_from_index(index)? / count))?
+            .get();
+        tubes.push(CertifiedCurveTube { start, end, error });
+        start = end;
+    }
+    Some(tubes)
 }
 
 fn subdivision_count(
@@ -8191,7 +8275,9 @@ pub(super) fn closed_sketch_profiles<'a>(
     {
         if matches!(
             entity.geometry,
-            SketchGeometry::Curve(PlanarCurve::Circle { .. })
+            SketchGeometry::Curve(
+                PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. }
+            )
         ) {
             let id = entity.id().clone();
             let profile = vec![SketchEntityUse {
@@ -8268,7 +8354,11 @@ pub(super) fn closed_sketch_profiles<'a>(
         let lines_and_arcs = component.iter().all(|edge| {
             matches!(
                 &edges[*edge].0.geometry,
-                SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. })
+                SketchGeometry::Curve(
+                    PlanarCurve::Line { .. }
+                        | PlanarCurve::Arc { .. }
+                        | PlanarCurve::Ellipse { .. }
+                )
             )
         });
         if !lines_and_arcs {
@@ -8446,7 +8536,8 @@ pub(super) fn closed_sketch_profiles<'a>(
     })
 }
 
-/// How a half-edge along a line or an arc leaves its start node.
+/// How a half-edge along a line or an arc of a circle or an ellipse leaves
+/// its start node.
 fn half_edge_departure(
     half_edge: usize,
     edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
@@ -8471,6 +8562,25 @@ fn half_edge_departure(
             Departure {
                 angle: (turn * at.cos()).atan2(-turn * at.sin()),
                 curvature: DepartureCurvature::Exact(turn / radius.get()),
+            }
+        }
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            major,
+            radii,
+            range: Some(range),
+            ..
+        }) => {
+            let counterclockwise = (range[1].get() >= range[0].get()) != reversed;
+            let turn = if counterclockwise { 1.0 } else { -1.0 };
+            let (sin, cos) = range[usize::from(reversed)].get().portable_sin_cos();
+            let [along, across] = radii.map(PositiveLength::get);
+            let (x, y) = (-turn * along * sin, turn * across * cos);
+            let [axis_u, axis_v] = major.get();
+            Departure {
+                angle: (x * axis_v + y * axis_u).portable_atan2(x * axis_u - y * axis_v),
+                curvature: DepartureCurvature::Exact(
+                    turn * along * across / x.portable_hypot(y).powi(3),
+                ),
             }
         }
         _ => {
@@ -8500,7 +8610,7 @@ fn order_outgoing_half_edges(
     *half_edges = order.into_iter().map(|index| half_edges[index]).collect();
 }
 
-/// Half-edge walk over one branched line component. The local `outgoing` map
+/// Half-edge walk over one branched component of lines and arcs. The local `outgoing` map
 /// is the only adjacency this walk needs: it is built here from `edge_nodes`,
 /// so every half-edge reaches its twin by construction.
 fn branched_line_profiles(
@@ -8578,6 +8688,17 @@ fn branched_line_profiles(
                     let r = radius.get();
                     let c = center.get();
                     twice_area += r * r * d_theta + c.u * (to.v - from.v) - c.v * (to.u - from.u);
+                }
+                SketchGeometry::Curve(PlanarCurve::Ellipse {
+                    center,
+                    radii: [along, across],
+                    range: Some([start, end]),
+                    ..
+                }) => {
+                    let swept = end.get() - start.get();
+                    let swept = if reversed { -swept } else { swept };
+                    twice_area += along.get() * across.get() * swept + center.u * (to.v - from.v)
+                        - center.v * (to.u - from.u);
                 }
                 _ => {
                     twice_area += from.u * to.v - from.v * to.u;
@@ -8810,53 +8931,17 @@ fn tangent_nested_line_profile(
         .then_some(profile)
 }
 
+/// The start and the end of the curve of `entity`, where it has them.
 pub(super) fn sketch_entity_endpoints(
     entity: &crate::design::sketches::SketchEntity,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[Point2; 2]>, CodecError> {
-    Ok(match &entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => Some([start.get(), end.get()]),
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) => Some([
-            Point2::new(
-                center.u + radius.get() * start_angle.get().cos(),
-                center.v + radius.get() * start_angle.get().sin(),
-            ),
-            Point2::new(
-                center.u + radius.get() * end_angle.get().cos(),
-                center.v + radius.get() * end_angle.get().sin(),
-            ),
-        ]),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
-            let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
-            let start_parameter = curve.knots()[index_from_u32(curve.degree())];
-            let end_parameter = curve.knots()[lanes.points().len()];
-            let start = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
-                ctx,
-                curve.degree(),
-                curve.knots(),
-                lanes.points(),
-                lanes.weights(),
-                start_parameter,
-            ))?;
-            let end = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
-                ctx,
-                curve.degree(),
-                curve.knots(),
-                lanes.points(),
-                lanes.weights(),
-                end_parameter,
-            ))?;
-            start
-                .zip(end)
-                .map(|(start, end)| [*start.as_raw(), *end.as_raw()])
-        }
-        _ => None,
-    })
+    let Some(curve) = entity.geometry.curve() else {
+        return Ok(None);
+    };
+    Ok(curve
+        .evaluated_ends(ctx)?
+        .map(|ends| ends.map(cadmpeg_ir::units::FinitePoint2::get)))
 }
 
 fn sketch_endpoints_close(first: Point2, second: Point2, tolerance: f64) -> bool {
