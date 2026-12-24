@@ -409,7 +409,8 @@ pub(super) fn decode_scope_images(
     }) {
         return Ok(ProjectedImages::default());
     }
-    let decals = crate::design::decode::decal::decode_decal_images(scan, scopes)?;
+    let decals =
+        crate::design::decode::decal::decode_decal_images(scan, scopes, &prereqs.design_types)?;
     project_scope_images(
         &ScopeImages {
             ctx,
@@ -2157,8 +2158,9 @@ fn extend_related_design_records(
             });
             let h_canvas = scope
                 .spawn(move || crate::design::decode::canvas::decode_canvas_images(scan, scopes));
-            let h_decal = scope
-                .spawn(move || crate::design::decode::decal::decode_decal_images(scan, scopes));
+            let h_decal = scope.spawn(move || {
+                crate::design::decode::decal::decode_decal_images(scan, scopes, types)
+            });
             let face_sources =
                 crate::design::decode::operands::face_sources::decode_face_source_groups(
                     ctx,
@@ -2206,6 +2208,7 @@ fn extend_related_design_records(
         design.design_decal_images = crate::design::decode::decal::decode_decal_images(
             scan,
             &design.design_parameter_scopes,
+            &prereqs.design_types,
         )?;
     }
     crate::design::decode::operands::fillets::disambiguate_fixed_fillet_parameters(
