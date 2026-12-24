@@ -54,7 +54,10 @@ impl CurvePoint {
         curve: &PlanarCurve,
     ) -> Result<Option<FinitePoint2>, ResourceLimit> {
         let PlanarCurve::Nurbs(curve) = curve else {
-            return Ok(curve.role_point(&self.role()).and_then(FinitePoint2::new));
+            // The stored curve has its ends in the order of its record.
+            return Ok(curve
+                .role_point(&self.role(None))
+                .and_then(FinitePoint2::new));
         };
         let poles = curve.pole_rows();
         let knots = curve.knots().as_slice();
