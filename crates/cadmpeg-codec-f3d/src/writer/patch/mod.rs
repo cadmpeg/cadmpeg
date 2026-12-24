@@ -535,7 +535,8 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         != decode::document_local_sha256(ctx, &stated)?
     {
         return Err(CodecError::NotImplemented(
-            "the F3D patch writes edits of the design and of stored records only; another part of the document changed"
+            "the document has an edit outside its design, in a record or a field that the F3D \
+             patch does not write"
                 .into(),
         ));
     }
