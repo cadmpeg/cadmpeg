@@ -18,12 +18,13 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 use std::io::Read;
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
 use cadmpeg_core::decode::{
     ArenaClass, DecodeArena, DecodeCheckpoint, DecodeContext, LimitScope, ResourceLimit, View,
 };
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_core::{CodecError, ContainerEntry};
+use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
@@ -39,25 +40,45 @@ use crate::manifest;
 
 // resource-cap: MAX_ARCHIVE_BYTES = N
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(test)]
 use crate::zip_write::MAX_INFLATED_ENTRY_BYTES;
 
 /// Top-level container entry holding the external-reference table.
 pub(crate) const REDIRECTIONS_ENTRY: &str = "RedirectionsStream.dat";
 
-/// The f3d marker substrings used for confident detection from a byte prefix
-/// (ZIP local file headers store entry names in cleartext near the start).
-pub(crate) const DETECT_MARKERS: &[&[u8]] = &[
-    b"Breps.BlobParts",
-    b"FusionAssetName",
-    b"FusionDocType",
-    b".smbh",
+/// Text in the member names of a design archive and of a multi-document archive
+/// that other ZIP packages do not have in theirs.
+const MARKERS: [&str; 7] = [
+    "Breps.BlobParts",
+    "FusionAssetName",
+    "FusionDocType",
+    ".smbh",
+    "Manifest.json",
+    "DesignDescription.json",
+    ".f3d",
 ];
+
+/// Whether `name` is the name of a member of an f3d or f3z archive.
+pub(crate) fn is_marker_name(name: &str) -> bool {
+    MARKERS.iter().any(|marker| name.contains(marker))
+}
+
+/// How strongly a byte prefix names an f3d or f3z archive: High when a local
+/// header names one of its members, Medium when only the directory does, and
+/// Low for any other ZIP, as for every ZIP-based format.
+pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
+    Ok(
+        match PackageEvidence::read(ctx, prefix, is_marker_name, |_| false)? {
+            PackageEvidence::Signed | PackageEvidence::Named => Confidence::High,
+            PackageEvidence::Listed => Confidence::Medium,
+            PackageEvidence::Zip => Confidence::Low,
+            PackageEvidence::None => Confidence::No,
+        },
+    )
+}
+
 /// The kind of the part an archive entry gives up as.
 pub(crate) const ENTRY_PART: &str = "archive-entry";
-
-/// Marker names that distinguish a multi-document F3Z archive from a generic ZIP.
-pub(crate) const F3Z_DETECT_MARKERS: &[&[u8]] =
-    &[b"Manifest.json", b"DesignDescription.json", b".f3d"];
 
 #[cfg(test)]
 pub(crate) fn read_entry_bounded(
@@ -493,19 +514,7 @@ impl<'a> ContainerScan<'a> {
         &self,
         name: &str,
         entry: &zip::read::ZipFile<'_, R>,
-        allowance: u64,
     ) -> Result<&'a [u8], CodecError> {
-        let size = entry.size();
-        if size > MAX_INFLATED_ENTRY_BYTES {
-            return Err(CodecError::malformed(format_args!(
-                "ZIP entry {name} exceeds the {MAX_INFLATED_ENTRY_BYTES}-byte inflated limit"
-            )));
-        }
-        if entry.compression() != zip::CompressionMethod::Stored && size > allowance {
-            return Err(CodecError::NotImplemented(format!(
-                "ZIP entry {name} declares {size} expanded bytes, past the                  {allowance}-byte per-expansion allowance of the session"
-            )));
-        }
         let expected = entry.data_start().and_then(|start| {
             start
                 .checked_add(entry.compressed_size())
@@ -1203,18 +1212,6 @@ fn inspect_brep_with_header(buf: &[u8], cache_history_header: bool) -> Inspected
     }
 }
 
-fn stored_payload<'a>(
-    source: &'a [u8],
-    file: &cadmpeg_container::EntryRecord,
-) -> Result<View<'a>, CodecError> {
-    let range = file.stored_range()?;
-    usize::try_from(range.start)
-        .ok()
-        .zip(usize::try_from(range.end).ok())
-        .and_then(|(start, end)| View::over_retained(source).child(start, end))
-        .ok_or_else(|| CodecError::malformed("F3D ZIP payload escapes the archive"))
-}
-
 /// Open the BREP member `name` in `ctx` and keep its view only where the
 /// stream holds a history partition.
 fn open_history_brep<'a>(
@@ -1260,7 +1257,7 @@ fn scan_in_with_arena<'a, 'h: 'a>(
     const WAVE_ENTRIES: usize = 128;
     #[cfg(test)]
     crate::test_support::scan_counts::record(root);
-    let source_image = root.window();
+    let source_image = View::over_retained(root.window());
     let archive = Arc::new(ArchiveSnapshot::new(ctx, root)?);
     let defer_members = scope != ScanScope::Write
         && archive.entry("Manifest.dat").is_none()
@@ -1328,13 +1325,13 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                 |local, file| {
                     let role = classify(&file.name);
                     if skip(role, &file.name) {
-                        stored_payload(source_image, file).ok()?;
+                        file.stored(source_image).ok()?;
                         return Some((local.take_trace(), Payload::Discard, None));
                     }
                     let is_brep_role =
                         matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb);
                     if lazy_breps && is_brep_role {
-                        stored_payload(source_image, file).ok()?;
+                        file.stored(source_image).ok()?;
                         return Some((local.take_trace(), Payload::LazyBrep, None));
                     }
                     let view = archive.open(local, &file.name).ok()?;
@@ -1351,14 +1348,14 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                         {
                             Payload::Discard
                         } else if file.compression == cadmpeg_container::ZipCompression::Stored {
-                            Payload::Stored(stored_payload(source_image, file).ok()?.window())
+                            Payload::Stored(file.stored(source_image).ok()?.window())
                         } else {
                             Payload::Expanded(view.window().into())
                         }
                     } else if scan_only(role, &file.name) {
                         Payload::Discard
                     } else if file.compression == cadmpeg_container::ZipCompression::Stored {
-                        Payload::Stored(stored_payload(source_image, file).ok()?.window())
+                        Payload::Stored(file.stored(source_image).ok()?.window())
                     } else {
                         let bytes = view.window();
                         match &framing {
@@ -1519,9 +1516,9 @@ fn scan_in_with_arena<'a, 'h: 'a>(
             } else {
                 ctx.run_part(|| {
                     if skip(role, &name) {
-                        stored_payload(source_image, file).map(|_| None)
+                        file.stored(source_image).map(|_| None)
                     } else if lazy_breps && is_brep {
-                        stored_payload(source_image, file).map(|_| {
+                        file.stored(source_image).map(|_| {
                             lazy_brep = true;
                             None
                         })
@@ -1538,7 +1535,7 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                         })
                     } else if is_metadata && is_brep {
                         if compression == cadmpeg_container::ZipCompression::Stored {
-                            let stored = stored_payload(source_image, file)?;
+                            let stored = file.stored(source_image)?;
                             framing = Some(inspect_brep_metadata(stored.window()));
                             dropped_brep = true;
                             Ok(None)
@@ -1653,7 +1650,7 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                         })
                     ) =>
                 {
-                    let stored = stored_payload(source_image, file)?;
+                    let stored = file.stored(source_image)?;
                     attributes.insert("payload_error".to_owned(), error.to_string());
                     // The source image record keeps every stored byte of the archive.
                     let mut part = Part::new(
@@ -1904,17 +1901,15 @@ fn scan_in_with_arena<'a, 'h: 'a>(
             .collect(),
         F3dContainerKind::Document { .. } => Vec::new(),
     };
-    let working_bytes = archive
-        .entries()
-        .iter()
-        .try_fold(u64_from_index(source_image.len()), |total, entry| {
-            total.checked_add(entry.uncompressed_size)
-        });
+    let working_bytes = archive.entries().iter().try_fold(
+        u64_from_index(source_image.window().len()),
+        |total, entry| total.checked_add(entry.uncompressed_size),
+    );
     let archive = (matches!(kind, F3dContainerKind::MultiDocument { .. })
         || !deferred_breps.is_empty())
     .then_some(archive);
     let mut scan = ContainerScan {
-        source_image,
+        source_image: source_image.window(),
         entries,
         archive_member_sizes,
         breps,
@@ -2269,8 +2264,8 @@ mod tests {
             updates_per_state: 1,
         }
         .history_smbh();
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        let deflated = crate::zip_write::file_options(zip::CompressionMethod::Deflated);
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        let deflated = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(

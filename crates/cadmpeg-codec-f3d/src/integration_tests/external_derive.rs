@@ -64,7 +64,7 @@ fn design(elements: &[(u64, &str)], referenced: &str) -> Vec<u8> {
 fn with_references(bytes: &[u8], extension: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();

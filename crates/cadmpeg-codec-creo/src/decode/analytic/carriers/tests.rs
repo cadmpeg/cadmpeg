@@ -601,6 +601,35 @@ fn parameter_loop_classifier_orders_unique_outer() {
 }
 
 #[test]
+fn the_loop_around_all_others_comes_first() {
+    let square = |low: f64, high: f64| vec![[low, low], [high, low], [high, high], [low, high]];
+    let loops: Vec<_> = (0..3)
+        .map(|loop_index| {
+            crate::test_support::closed_loop(
+                std::num::NonZeroU32::new(5),
+                (0..4)
+                    .map(|index| crate::topology::HalfEdgeId {
+                        curve_id: 10 * loop_index + index,
+                        side: crate::topology::Side::Zero,
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    let ordered = |polygons: &[Vec<[f64; 2]>]| {
+        super::ordered_parameter_face_loops(loops.iter().collect(), polygons)
+            .map(|ordered| ordered[0].half_edges()[0].curve_id)
+    };
+
+    let apart = [square(1.0, 2.0), square(0.0, 9.0), square(3.0, 4.0)];
+    assert_eq!(ordered(&apart), Some(10));
+    let island = [square(1.0, 6.0), square(0.0, 9.0), square(3.0, 4.0)];
+    assert_eq!(ordered(&island), Some(10));
+    let none = [square(1.0, 2.0), square(5.0, 9.0), square(3.0, 4.0)];
+    assert_eq!(ordered(&none), None);
+}
+
+#[test]
 fn topology_bound_cylinder_uses_coaxial_circles_and_line_chart() {
     let face = std::num::NonZeroU32::new(9).expect("one-based face");
     let mut scan = crate::test_support::empty_container_scan();

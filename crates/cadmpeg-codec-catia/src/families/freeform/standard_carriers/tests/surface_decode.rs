@@ -217,75 +217,6 @@ fn recover_missing_plane_normals_marks_zero_thickness_fallback_inferred() {
 }
 
 #[test]
-fn offset_analytic_surface_shifts_along_exact_unit_normal() {
-    use cadmpeg_ir::geometry::analytic::{
-        ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
-    };
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::math::Vector3;
-
-    const TOL: f64 = 1.0e-9;
-    let dist = 2.5;
-    let origin = Point3::new(1.0, -2.0, 3.0);
-    let z = Vector3::new(0.0, 0.0, 1.0);
-    let x = Vector3::new(1.0, 0.0, 0.0);
-
-    let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, z, x).expect("plane"));
-    let Some(SolvedSurfaceGeometry::Plane(off_plane)) =
-        super::super::offset_analytic_surface(&plane, dist)
-    else {
-        panic!("plane offset");
-    };
-    assert!((off_plane.origin().get().z - (origin.z + dist)).abs() < TOL);
-
-    let cyl = SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(origin, z, x, 10.0).expect("cylinder"),
-    );
-    let Some(SolvedSurfaceGeometry::Cylinder(off_cyl)) =
-        super::super::offset_analytic_surface(&cyl, dist)
-    else {
-        panic!("cylinder offset");
-    };
-    assert!((off_cyl.radius().get() - 12.5).abs() < TOL);
-
-    let sph =
-        SolvedSurfaceGeometry::Sphere(SphereSurface::try_new(origin, z, x, 10.0).expect("sphere"));
-    let Some(SolvedSurfaceGeometry::Sphere(off_sph)) =
-        super::super::offset_analytic_surface(&sph, -dist)
-    else {
-        panic!("sphere offset");
-    };
-    assert!((off_sph.radius().get() - 7.5).abs() < TOL);
-
-    let tor = SolvedSurfaceGeometry::Torus(
-        TorusSurface::try_new(origin, z, x, 20.0, 5.0).expect("torus"),
-    );
-    let Some(SolvedSurfaceGeometry::Torus(off_tor)) =
-        super::super::offset_analytic_surface(&tor, dist)
-    else {
-        panic!("torus offset");
-    };
-    assert!((off_tor.major_radius().get() - 20.0).abs() < TOL);
-    assert!((off_tor.minor_radius().get() - 7.5).abs() < TOL);
-
-    let half = std::f64::consts::FRAC_PI_6;
-    let cone = SolvedSurfaceGeometry::Cone(
-        ConeSurface::try_new(origin, z, x, 4.0, 1.0, half).expect("cone"),
-    );
-    let Some(SolvedSurfaceGeometry::Cone(off_cone)) =
-        super::super::offset_analytic_surface(&cone, dist)
-    else {
-        panic!("cone offset");
-    };
-    assert!((off_cone.origin().get().z - (origin.z - dist / half.sin())).abs() < TOL);
-
-    let ell_cone = SolvedSurfaceGeometry::Cone(
-        ConeSurface::try_new(origin, z, x, 4.0, 1.5, half).expect("elliptical cone"),
-    );
-    assert!(super::super::offset_analytic_surface(&ell_cone, dist).is_none());
-}
-
-#[test]
 fn uncompressed_axis_mask_plane_decodes_full_and_elided_zero_axes() {
     const TOL: f64 = 1.0e-12;
     // Full 73-byte plane (mask 0xc0): u=(1,0,0), v=(0,1,0) -> normal +Z.
@@ -1204,9 +1135,12 @@ fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
     assert!(apex.distance(Point3::new(center.x, center.y - radius, center.z)) < TOL);
 }
 
-#[test]
-fn fit_adaptive_rolling_ball_surface_handles_high_station_count() {
-    use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+/// A rolling ball with `count` stations along a winding spine. Its radius grows
+/// by `growth` for each unit of the spine parameter.
+fn winding_ball(
+    count: u16,
+    growth: f64,
+) -> cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition {
     use cadmpeg_ir::geometry::blends::{
         RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,
     };
@@ -1214,88 +1148,75 @@ fn fit_adaptive_rolling_ball_surface_handles_high_station_count() {
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-    // 120 stations (> MAX_NATIVE_FIT_STATIONS=64) along a winding spine with R=5, theta=1.6 rad
-    let count = 120usize;
-    let radius = 5.0_f64;
-    let theta = 1.6_f64;
-    let half = 0.5 * theta;
-    let mut stations = Vec::with_capacity(count);
-    for idx in 0..count {
-        let u_param = f64::from(u32::try_from(idx).expect("idx")) * 2.5;
-        let freq = 0.02_f64;
-        let sin_val = (freq * u_param).sin();
-        let cos_val = (freq * u_param).cos();
-        let y_pos = 10.0 * sin_val;
-        let dy = 10.0 * freq * cos_val;
-        let ddy = -10.0 * freq * freq * sin_val;
-        let center = Point3::new(u_param, y_pos, radius);
-        let l1 = Point3::new(
-            u_param,
-            y_pos - radius * half.sin(),
-            radius * (1.0 - half.cos()),
-        );
-        let l2 = Point3::new(
-            u_param,
-            y_pos + radius * half.sin(),
-            radius * (1.0 - half.cos()),
-        );
-        let d1 = FiniteVector3::from_components(
-            FiniteReal::new(1.0).expect("1"),
-            FiniteReal::new(dy).expect("dy"),
-            FiniteReal::ZERO,
-        );
-        let d2 = FiniteVector3::from_components(
-            FiniteReal::ZERO,
-            FiniteReal::new(ddy).expect("ddy"),
-            FiniteReal::ZERO,
-        );
-        stations.push(RollingBallJetStation {
-            knot: FiniteReal::new(u_param).expect("knot"),
-            multiplicity: 6,
-            site: RollingBallJetSite {
-                first_limit: FinitePoint3::new(l1).expect("l1"),
-                second_limit: FinitePoint3::new(l2).expect("l2"),
-                center: FinitePoint3::new(center).expect("center"),
-                angle: FiniteReal::new(theta).expect("theta"),
-                first_derivative: RollingBallJetDerivative {
-                    first_limit: d1,
-                    second_limit: d1,
-                    center: d1,
-                    angle: FiniteReal::ZERO,
-                },
-                second_derivative: RollingBallJetDerivative {
-                    first_limit: d2,
-                    second_limit: d2,
-                    center: d2,
-                    angle: FiniteReal::ZERO,
-                },
-            },
-        });
-    }
-    let u_hi = stations.last().expect("last").knot.get();
-    let def = ProceduralSurfaceDefinition::RollingBallJet(
-        RollingBallJetStations::from_parts(5, stations).expect("valid rolling-ball stations"),
-    );
-    let fitted = super::super::fit_adaptive_rolling_ball_surface(&def, [0.0, u_hi])
-        .expect("adaptive rolling-ball surface");
-    assert_eq!(fitted.u_degree(), 3);
-    assert_eq!(fitted.v_degree(), 5);
-    for ui in 0..=20 {
-        let u = u_hi * (f64::from(ui) / 20.0);
-        for vi in 0..=10 {
-            let v = f64::from(vi) / 10.0;
-            let exact = eval::rolling_ball_jet_point(&def, u, v)
-                .expect("exact point")
-                .get();
-            let approx =
-                eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &fitted, u, v)
-                    .expect("fitted point")
-                    .get();
-            assert!(
-                exact.distance(approx) <= 0.0005,
-                "fit error at u={u}, v={v}: {}",
-                exact.distance(approx)
+    const FREQUENCY: f64 = 0.02;
+    const OPENING: f64 = 1.6;
+    let (side, depth) = (0.5 * OPENING).sin_cos();
+    let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite point");
+    let vector = |x, y, z| {
+        let [x, y, z] = [x, y, z].map(|value| FiniteReal::new(value).expect("finite value"));
+        FiniteVector3::from_components(x, y, z)
+    };
+    let stations = (0..count)
+        .map(|index| {
+            let u = f64::from(index) * 2.5;
+            let (sin, cos) = (FREQUENCY * u).sin_cos();
+            let (y, dy, ddy) = (
+                10.0 * sin,
+                10.0 * FREQUENCY * cos,
+                -10.0 * FREQUENCY * FREQUENCY * sin,
             );
+            let radius = 5.0 + growth * u;
+            let bend = vector(0.0, ddy, 0.0);
+            RollingBallJetStation {
+                knot: FiniteReal::new(u).expect("knot"),
+                multiplicity: 6,
+                site: RollingBallJetSite {
+                    first_limit: point(u, y - radius * side, radius * (1.0 - depth)),
+                    second_limit: point(u, y + radius * side, radius * (1.0 - depth)),
+                    center: point(u, y, radius),
+                    angle: FiniteReal::new(OPENING).expect("angle"),
+                    first_derivative: RollingBallJetDerivative {
+                        first_limit: vector(1.0, dy - growth * side, growth * (1.0 - depth)),
+                        second_limit: vector(1.0, dy + growth * side, growth * (1.0 - depth)),
+                        center: vector(1.0, dy, growth),
+                        angle: FiniteReal::ZERO,
+                    },
+                    second_derivative: RollingBallJetDerivative {
+                        first_limit: bend,
+                        second_limit: bend,
+                        center: bend,
+                        angle: FiniteReal::ZERO,
+                    },
+                },
+            }
+        })
+        .collect();
+    ProceduralSurfaceDefinition::RollingBallJet(
+        RollingBallJetStations::from_parts(5, stations).expect("valid rolling-ball stations"),
+    )
+}
+
+#[test]
+fn rolling_balls_with_few_and_many_stations_have_a_fitted_surface() {
+    for (count, growth) in [(120_u16, 0.0), (1200, 0.0), (1200, 0.001)] {
+        let ball = winding_ball(count, growth);
+        let variable_radius = growth != 0.0;
+        let fitted = super::super::rolling_ball_form(&ball, variable_radius)
+            .unwrap_or_else(|| panic!("{count} stations and growth {growth} have no fit"));
+        let end = f64::from(count - 1) * 2.5;
+        for step in 0..=37 {
+            let u = end * (f64::from(step) / 37.0);
+            let section = eval::jet_section::rolling_ball_jet_section(&ball, u, variable_radius)
+                .expect("section of the rolling ball");
+            for v in [0.0, 0.1, 0.35, 0.5, 0.77, 1.0] {
+                let exact = section.point(v).expect("exact point").get();
+                let approximate =
+                    eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &fitted, u, v)
+                        .expect("fitted point")
+                        .get();
+                let error = exact.distance(approximate);
+                assert!(error <= 0.0005, "{count} {growth} at {u} {v}: {error}");
+            }
         }
     }
 }

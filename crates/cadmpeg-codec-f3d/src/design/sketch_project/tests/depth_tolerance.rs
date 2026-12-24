@@ -163,7 +163,8 @@ fn point_depth_uses_document_tolerance_and_projection_removes_it() {
 #[test]
 fn curve_depth_uses_document_tolerance_and_projection_removes_it() {
     let placement = placement();
-    for kind in ["line", "arc", "ellipse", "nurbs"] {
+    // The ellipse closes a loop of its own beside the square.
+    for (kind, loops) in [("line", 1), ("arc", 1), ("ellipse", 2), ("nurbs", 1)] {
         let project = |curves: &[SketchCurveIdentity], tolerance| {
             crate::test_support::with_decode_context(|ctx| {
                 project_sketch_design(
@@ -194,7 +195,7 @@ fn curve_depth_uses_document_tolerance_and_projection_removes_it() {
                     assert!(entities.is_empty());
                 } else {
                     assert_eq!(sketches.len(), 1);
-                    assert_eq!(sketches[0].profiles.len(), 1, "{kind}");
+                    assert_eq!(sketches[0].profiles.len(), loops, "{kind}");
                     assert_eq!(sketches[0], flat_sketches[0]);
                     assert_eq!(entities, flat_entities);
                 }

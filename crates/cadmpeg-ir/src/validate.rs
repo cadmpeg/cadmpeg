@@ -110,28 +110,6 @@ fn record_related_finding(
     findings.push(finding);
 }
 
-/// The refusal of a chain of state bases `depth` states long where it is
-/// past the caller's ceiling `limit`: a refusal of the session, and no
-/// finding on the document (§2.5).
-pub(crate) fn state_chain_refusal(
-    limit: u64,
-    depth: u64,
-) -> Option<cadmpeg_core::decode::ResourceLimit> {
-    let additional = depth
-        .checked_sub(limit)
-        .filter(|additional| *additional > 0)?;
-    Some(
-        cadmpeg_core::decode::ResourceLimit::budget_exceeded(
-            cadmpeg_core::decode::ResourceDimension::RecursionDepth,
-            limit,
-            limit,
-            additional,
-            "CADIR state base chain depth",
-        )
-        .with_scope(cadmpeg_core::decode::LimitScope::Session),
-    )
-}
-
 /// The findings a validation run produces.
 #[derive(Clone, Copy)]
 enum Scope<'r> {
@@ -694,7 +672,7 @@ fn validate_model_with_index<'ir>(
             native_links::check_native_links(ir, ids, findings);
         }),
         Pass::plain(&["drawings"], |findings| {
-            drawings::check_drawings(ir, ids, findings);
+            drawings::check_drawings(ir, findings);
         }),
         // A typed reference that an earlier referential-integrity finding of
         // its owner names is not reported again.

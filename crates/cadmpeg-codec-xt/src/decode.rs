@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode of standalone transmit files through the shared XT driver.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -11,6 +11,7 @@ use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity};
 use cadmpeg_parasolid::records::primary::bare;
@@ -32,7 +33,7 @@ use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, Strea
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 
-use crate::detect::{preamble_attributes, preamble_losses};
+use crate::detect::{insert_text, preamble_metadata};
 use crate::dialect::{StreamForm, STREAM_CARRIER};
 use crate::loss::{assembly_loss, completion_losses, project_issue_loss, xt_loss, XtLossCode};
 use crate::open::open;
@@ -60,10 +61,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 .to_owned(),
         });
     }
-    let mut losses = preamble_losses(&opened.preamble);
-    let mut attributes = preamble_attributes(&opened.preamble);
+    let (mut attributes, mut losses) = preamble_metadata(&opened.preamble);
     if let Some(description) = opened.description() {
-        attributes.insert("transmit_description".to_owned(), description);
+        insert_text(
+            &mut attributes,
+            "transmit_description",
+            description,
+            &mut losses,
+        );
     }
     if let Some(schema) = opened.schema() {
         attributes.insert("parasolid_schema".to_owned(), schema);
@@ -165,13 +170,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             }
             state_root(ctx, &mut ir)?;
             let mut source_fidelity = SourceFidelity::new(decode_digest);
-            commit_given_up(
+            losses.extend(GivenUpPart::commit_all(
+                refused.given_up,
                 ctx,
                 &mut ir,
                 &mut source_fidelity,
-                refused.given_up,
-                &mut losses,
-            )?;
+            )?);
             return Ok(self::decoded(ctx, ir, source_fidelity, losses, false));
         }
     };
@@ -203,13 +207,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     source_fidelity
         .annotations
         .append(std::mem::take(&mut host.attribute_annotations).build())?;
-    commit_given_up(
+    losses.extend(GivenUpPart::commit_all(
+        given_up,
         ctx,
         &mut decoded.ir,
         &mut source_fidelity,
-        given_up,
-        &mut losses,
-    )?;
+    )?);
     losses.extend(decoded.losses.primary.iter().filter_map(xt_loss));
     losses.extend(decoded.projection_issues.iter().map(project_issue_loss));
     losses.extend(decoded.losses.native.iter().filter_map(xt_loss));
@@ -235,24 +238,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 fn framed_without_carriers() -> LossNote {
     XtLossCode::GeometryFramedWithoutCarriers
         .note("the transmit stream framed but its nodes decoded no surfaces, points, or faces")
-}
-
-/// Commits each given-up part once: a record that two refusals name is one
-/// part.
-fn commit_given_up(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    source_fidelity: &mut SourceFidelity,
-    given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    let mut committed = BTreeSet::new();
-    for part in given_up {
-        if committed.insert(part.id().clone()) {
-            losses.push(part.commit(ctx, ir, source_fidelity)?);
-        }
-    }
-    Ok(())
 }
 
 /// The decode result of one transmit file.

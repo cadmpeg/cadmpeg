@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned document structure and canonical arena ordering.
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
@@ -20,7 +21,7 @@ use cadmpeg_core::CodecError;
 
 use crate::appearance::{Appearance, AppearanceBinding};
 use crate::attributes::SourceAttribute;
-use crate::design::evaluation::Cycles;
+use crate::design::state_chain::{ArenaChains, Cycles};
 use crate::drawings::Drawing;
 use crate::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
@@ -786,6 +787,17 @@ macro_rules! declare_home_arenas {
                 })*
             }
 
+            fn append_arenas(&mut self, other: &mut Self) {
+                $(self.$field.append(&mut other.$field);)*
+            }
+
+            /// Keeps the records whose id `keep` selects.
+            pub(crate) fn retain_records(&mut self, keep: &dyn Fn(&str) -> bool) {
+                $(self.$field.retain(|record| {
+                    keep(crate::schema::ArenaRecord::record_identity(record))
+                });)*
+            }
+
             fn repro_select_arenas(&self, ids: &std::collections::BTreeSet<String>) -> Self {
                 use crate::schema::ArenaRecord;
                 let mut selected = Self::default();
@@ -797,14 +809,10 @@ macro_rules! declare_home_arenas {
     };
 }
 
-/// The merges of a home whose records rewrite their identities.
+/// The merge of a home whose records rewrite their identities.
 macro_rules! declare_home_rewrite {
     ($home:ident, $($field:ident: $ty:ty;)*) => {
         impl $home {
-            fn append_arenas(&mut self, other: &mut Self) {
-                $(self.$field.append(&mut other.$field);)*
-            }
-
             fn extend_rewritten_arenas<R: EntityRewrite>(
                 &mut self, other: &mut Self, rewrite: &mut R,
             ) -> Result<(), ModelRewriteError<R::Error>> {
@@ -813,6 +821,26 @@ macro_rules! declare_home_rewrite {
                         self.$field.push(rewrite.rewrite(entity).map_err(ModelRewriteError::Rewrite)?);
                     }
                 )*
+                Ok(())
+            }
+        }
+    };
+}
+
+/// The identity rewrite of a home whose record types have no typed one.
+macro_rules! declare_home_rescope {
+    ($home:ident, $($field:ident: $ty:ty;)*) => {
+        impl $home {
+            /// Moves the identities that the records hold, as
+            /// [`member::rescoped`](crate::codec::member::rescoped) does.
+            pub(crate) fn rescope_arenas(
+                &mut self,
+                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                identity: crate::codec::member::Moved<'_>,
+            ) -> Result<(), CodecError> {
+                $(for record in &mut self.$field {
+                    *record = crate::codec::member::rescoped(ctx, record, identity)?;
+                })*
                 Ok(())
             }
         }
@@ -932,44 +960,21 @@ macro_rules! declare_topology {
                 let mut topology = Self {
                     $($field: model_read_value!(wire, $field),)*
                 };
-                if !procedural_surfaces.is_empty() {
-                    let mut admission = procedural::ReconstructedAdmission::new(topology.surfaces.iter().map(|carrier| {
-                        (carrier.id.as_str(), carrier.geometry.procedural_construction().map(|id| id.as_str()))
-                    }));
-                    for wire in procedural_surfaces {
-                        let (owner, procedural) = wire.into_parts();
-                        let id = procedural.id.as_str().to_owned();
-                        let slot = match admission.owner("surface", owner.as_str(), &id) {
-                            Ok(slot) => slot,
-                            Err(error) => {
-                                refused("procedural_surfaces", &id, error.to_string())?;
-                                continue;
-                            }
-                        };
-                        admission.accept(&id);
-                        if let Err(error) = topology.attach_procedural_surface(&owner, slot, procedural) {
-                            refused("procedural_surfaces", &id, error.to_string())?;
-                        }
+                let mut admission = procedural::ProceduralAdmission::new(&topology);
+                for wire in procedural_surfaces {
+                    let (owner, procedural) = wire.into_parts();
+                    let id = procedural.id.as_str().to_owned();
+                    let attached = admission.add_surface(&mut topology, &owner, procedural);
+                    if let Some(error) = procedural::refusal(attached) {
+                        refused("procedural_surfaces", &id, error)?;
                     }
                 }
-                if !procedural_curves.is_empty() {
-                    let mut admission = procedural::ReconstructedAdmission::new(topology.curves.iter().map(|carrier| {
-                        (carrier.id.as_str(), carrier.geometry.procedural_construction().map(|id| id.as_str()))
-                    }));
-                    for wire in procedural_curves {
-                        let (owner, procedural) = wire.into_parts();
-                        let id = procedural.id.as_str().to_owned();
-                        let slot = match admission.owner("curve", owner.as_str(), &id) {
-                            Ok(slot) => slot,
-                            Err(error) => {
-                                refused("procedural_curves", &id, error.to_string())?;
-                                continue;
-                            }
-                        };
-                        admission.accept(&id);
-                        if let Err(error) = topology.attach_procedural_curve(&owner, slot, procedural) {
-                            refused("procedural_curves", &id, error.to_string())?;
-                        }
+                for wire in procedural_curves {
+                    let (owner, procedural) = wire.into_parts();
+                    let id = procedural.id.as_str().to_owned();
+                    let attached = admission.add_curve(&mut topology, &owner, procedural);
+                    if let Some(error) = procedural::refusal(attached) {
+                        refused("procedural_curves", &id, error)?;
                     }
                 }
                 Ok(topology)
@@ -1163,6 +1168,7 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
+        declare_home_rescope!(Design, $($field: $ty;)*);
         declare_home_zero!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
@@ -1200,6 +1206,12 @@ macro_rules! declare_design {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
                     names: home.names(),
                 }
+            }
+
+            /// Moves every arena and every name from another design.
+            pub(crate) fn append(&mut self, mut other: Self) {
+                self.append_arenas(&mut other);
+                self.names.entries_mut().append(other.names.entries_mut());
             }
 
             /// Whether every design arena and the current name table are empty.
@@ -1249,6 +1261,7 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
+        declare_home_rescope!(Process, $($field: $ty;)*);
         declare_home_zero!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
@@ -1282,6 +1295,11 @@ macro_rules! declare_process {
                 Self {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
                 }
+            }
+
+            /// Moves every arena from another process.
+            pub(crate) fn append(&mut self, mut other: Self) {
+                self.append_arenas(&mut other);
             }
 
             /// Whether every process arena is empty.
@@ -2542,50 +2560,28 @@ impl Topology {
                 Ok(owner_index)
             },
         )?;
-        self.attach_procedural_surface(owner, index, procedural)
+        self.attach_procedural_surface(index, procedural)
     }
 
     fn attach_procedural_surface(
         &mut self,
-        owner: &SurfaceId,
         index: usize,
         procedural: ProceduralSurface,
     ) -> Result<(), ProceduralCarrierError> {
-        let surface = &mut self.surfaces[index];
-        match &surface.geometry {
-            SurfaceGeometry::Procedural {
-                construction,
-                cache: None,
-            } if construction.as_str() == procedural.id.as_str() => {
-                if procedural.cache_fit_tolerance().is_some() {
-                    return Err(ProceduralCarrierError::new(format!(
-                        "direct procedural surface {owner} cannot carry a solved-cache tolerance"
-                    )));
-                }
-            }
-            SurfaceGeometry::Procedural { construction, .. } => {
-                return Err(ProceduralCarrierError::new(format!(
-                    "surface {owner} is already owned by procedural construction {construction}"
-                )));
-            }
-            SurfaceGeometry::Solved(_) => {
-                let construction = procedural.id.clone();
-                let previous = std::mem::replace(
-                    &mut surface.geometry,
-                    SurfaceGeometry::Procedural {
-                        construction,
-                        cache: None,
-                    },
-                );
-                if let (
-                    SurfaceGeometry::Solved(geometry),
-                    SurfaceGeometry::Procedural { cache, .. },
-                ) = (previous, &mut surface.geometry)
-                {
-                    *cache = Some(geometry);
-                }
-            }
-        }
+        self.surfaces[index].attach(&procedural)?;
+        self.procedural_surfaces.push(procedural);
+        Ok(())
+    }
+
+    /// Append a new surface with the construction that defines it. The model
+    /// holds neither identity yet.
+    pub fn add_constructed_surface(
+        &mut self,
+        mut surface: Surface,
+        procedural: ProceduralSurface,
+    ) -> Result<(), ProceduralCarrierError> {
+        surface.attach(&procedural)?;
+        self.surfaces.push(surface);
         self.procedural_surfaces.push(procedural);
         Ok(())
     }
@@ -2622,48 +2618,28 @@ impl Topology {
                 Ok(owner_index)
             },
         )?;
-        self.attach_procedural_curve(owner, index, procedural)
+        self.attach_procedural_curve(index, procedural)
     }
 
     fn attach_procedural_curve(
         &mut self,
-        owner: &CurveId,
         index: usize,
         procedural: ProceduralCurve,
     ) -> Result<(), ProceduralCarrierError> {
-        let curve = &mut self.curves[index];
-        match &mut curve.geometry {
-            CurveGeometry::Procedural {
-                construction,
-                cache: None,
-            } if construction.as_str() == procedural.id.as_str() => {
-                if procedural.cache_fit_tolerance().is_some() {
-                    return Err(ProceduralCarrierError::new(format!(
-                        "direct procedural curve {owner} cannot carry a solved-cache tolerance"
-                    )));
-                }
-            }
-            CurveGeometry::Procedural { construction, .. } => {
-                return Err(ProceduralCarrierError::new(format!(
-                    "curve {owner} is already owned by procedural construction {construction}"
-                )));
-            }
-            CurveGeometry::Solved(_) => {
-                let construction = procedural.id.clone();
-                let previous = std::mem::replace(
-                    &mut curve.geometry,
-                    CurveGeometry::Procedural {
-                        construction,
-                        cache: None,
-                    },
-                );
-                if let (CurveGeometry::Solved(geometry), CurveGeometry::Procedural { cache, .. }) =
-                    (previous, &mut curve.geometry)
-                {
-                    *cache = Some(geometry);
-                }
-            }
-        }
+        self.curves[index].attach(&procedural)?;
+        self.procedural_curves.push(procedural);
+        Ok(())
+    }
+
+    /// Append a new curve with the construction that defines it. The model
+    /// holds neither identity yet.
+    pub fn add_constructed_curve(
+        &mut self,
+        mut curve: Curve,
+        procedural: ProceduralCurve,
+    ) -> Result<(), ProceduralCarrierError> {
+        curve.attach(&procedural)?;
+        self.curves.push(curve);
         self.procedural_curves.push(procedural);
         Ok(())
     }
@@ -3107,8 +3083,9 @@ pub(crate) fn check_state_chain_limit(
 /// Walks every chain of state bases of `design` and `process` under the
 /// state chain ceiling.
 fn admit_state_chains(design: &Design, process: &Process, cycles: Cycles) -> Result<(), String> {
-    let evaluations = crate::design::evaluation::admit_state_chains(&design.evaluations, cycles)?;
-    crate::process::state::admit_state_chains(&process.states, &evaluations, cycles)
+    let evaluations = ArenaChains::of_evaluations(&design.evaluations);
+    evaluations.admit("evaluation", cycles)?;
+    ArenaChains::of_process_states(&process.states, &evaluations).admit("process state", cycles)
 }
 
 impl From<CadIrReadWire> for CadIr {
@@ -3595,48 +3572,15 @@ impl CadIr {
                 }
             }
         }
-        let count = jobs.len();
-        if count == 0 {
-            return Vec::new();
-        }
-        let mut order: Vec<usize> = (0..count).collect();
-        order.sort_unstable_by(|&a, &b| jobs[b].0.cmp(&jobs[a].0).then_with(|| a.cmp(&b)));
-        let slots: Vec<std::sync::Mutex<Option<ArenaRepeatedJob<'_>>>> = jobs
+        // The largest scans start first; the findings return in arena order.
+        let mut jobs = jobs.into_iter().enumerate().collect::<Vec<_>>();
+        jobs.sort_by_key(|(_, (len, _))| std::cmp::Reverse(*len));
+        let mut found = Schedule::at_once(workers).map_owned(jobs, |(at, (_, scan))| (at, scan()));
+        found.sort_unstable_by_key(|(at, _)| *at);
+        found
             .into_iter()
-            .map(|(_, job)| std::sync::Mutex::new(Some(job)))
-            .collect();
-        let results: Vec<std::sync::Mutex<Vec<RepeatedId>>> = (0..count)
-            .map(|_| std::sync::Mutex::new(Vec::new()))
-            .collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let run = || loop {
-            let pos = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(&slot) = order.get(pos) else {
-                break;
-            };
-            let job = slots[slot]
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(job) = job {
-                let found = job();
-                if !found.is_empty() {
-                    *results[slot]
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
-                }
-            }
-        };
-        let helpers = workers.min(count) - 1;
-        cadmpeg_core::parallelism::join_pool(helpers, &run, run);
-        let mut repeated = Vec::new();
-        for slot in results {
-            repeated.extend(
-                slot.into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
-        }
-        repeated
+            .flat_map(|(_, repeated)| repeated)
+            .collect()
     }
 
     /// Whether every arena of the document's homes and native namespaces
@@ -3740,23 +3684,8 @@ impl CadIr {
                 ));
             }
         }
-        jobs.sort_unstable_by_key(|(len, _)| *len);
-        let count = jobs.len();
-        let jobs = std::sync::Mutex::new(jobs);
-        let sort = |_| {
-            let job = jobs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .pop();
-            if let Some((_, run)) = job {
-                run();
-            }
-        };
-        cadmpeg_core::parallelism::Schedule {
-            workers,
-            serial_span: std::time::Duration::ZERO,
-        }
-        .ordered(count, sort, || Some(()), |(), at| sort(at));
+        jobs.sort_unstable_by_key(|(len, _)| std::cmp::Reverse(*len));
+        Schedule::at_once(workers).map_owned(jobs, |(_, sort)| sort());
     }
 
     /// Count arena rows and native loss tallies without running validation.

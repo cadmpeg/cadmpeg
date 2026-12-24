@@ -35,10 +35,11 @@ pub(crate) fn offset_face_selection(
         &crate::history_records::AsmHistoricalTopology,
         &crate::history_records::AsmHistoricalTopology,
     ),
+    members: &[u32],
     operand: &crate::records::topology::face::DesignFaceOperand,
 ) -> Option<Vec<i64>> {
     binding::selected_in_topologies(
-        &[operand.record_index()],
+        members,
         &FaceMotion::Offset { distance },
         std::slice::from_ref(history),
         history,

@@ -10,21 +10,20 @@ use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
-use crate::eval::model_surface_second_partials_by_id;
 use crate::eval::nurbs_curve_parameter_near_point;
+use crate::eval::test_support::model_surface_second_partials_by_id;
 
 use crate::eval::nurbs_curve_speed_bound;
-use crate::eval::nurbs_surface_isoline;
+use crate::eval::nurbs_surface_isocurve;
 use crate::eval::nurbs_surface_parameter_near_point;
 use crate::eval::nurbs_surface_parameter_segment_chord_bound;
 use crate::eval::nurbs_surface_parameter_within_tolerance;
 use crate::eval::nurbs_surface_parameter_within_tolerance_with_budget;
 
 use crate::eval::rolling_ball_jet_point;
-use crate::eval::IsolineDirection;
 use crate::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite};
 use crate::geometry::laws::LawExpression;
-use crate::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use crate::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::revision_forms::{
     RevisionCacheForm, RevisionSurfaceForm, RevisionSurfaceParameterization,
@@ -1027,22 +1026,22 @@ fn a_surface_isoline_reproduces_the_surface_along_its_free_parameter() {
     )
     .unwrap();
 
-    for (direction, at, samples) in [
-        (IsolineDirection::ConstantU, 0.4, [-2.0, 0.75, 3.0]),
-        (IsolineDirection::ConstantV, 1.25, [0.0, 0.6, 1.0]),
+    for (fixed, at, samples) in [
+        (SurfaceParameterAxis::U, 0.4, [-2.0, 0.75, 3.0]),
+        (SurfaceParameterAxis::V, 1.25, [0.0, 0.6, 1.0]),
     ] {
-        let curve = nurbs_surface_isoline(
+        let curve = nurbs_surface_isocurve(
             crate::eval::admission::EvaluationAdmission::Standard,
             &surface,
-            direction,
+            fixed,
             at,
         )
-        .expect("compute the NURBS surface isoline")
-        .expect("isoline");
+        .expect("compute the NURBS surface isocurve")
+        .expect("isocurve");
         for sample in samples {
-            let (u, v) = match direction {
-                IsolineDirection::ConstantU => (at, sample),
-                IsolineDirection::ConstantV => (sample, at),
+            let (u, v) = match fixed {
+                SurfaceParameterAxis::U => (at, sample),
+                SurfaceParameterAxis::V => (sample, at),
             };
             let expected = crate::eval::decode::nurbs_surface_point(
                 crate::eval::admission::EvaluationAdmission::Standard,

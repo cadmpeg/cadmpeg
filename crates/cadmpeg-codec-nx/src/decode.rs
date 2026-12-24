@@ -36,7 +36,6 @@ mod build;
 pub(crate) mod design_v11;
 pub(crate) mod emit;
 pub(crate) mod ids;
-pub(crate) mod jpeg;
 pub(crate) mod report;
 mod selection;
 mod xt_host;
@@ -114,6 +113,10 @@ pub(crate) fn decode<'a>(
     let decode_digest = Sha256Digest::digest(root.window());
     let scan = scan(ctx, root)?;
     let mut decoded = decode_scan(ctx, token, &scan, decode_digest)?;
+    decoded
+        .body
+        .losses
+        .extend(scan.container.deviation_losses());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
     // A record an attachment rolled back is not retained, and its note goes
     // with it.
@@ -152,7 +155,7 @@ fn decode_scan(
         body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         body.losses.extend(native_losses);
         report_untransferred_streams(scan, &mut body, TypedNative::ContainerOnly);
-        let mut decoded = decoded(
+        return decoded(
             ctx,
             token,
             decode_digest,
@@ -162,11 +165,10 @@ fn decode_scan(
                 annotations,
                 unknowns,
                 history,
+                given_up,
             },
             &mut admitted_entities,
-        )?;
-        commit_given_up(ctx, &mut decoded, given_up)?;
-        return Ok(decoded);
+        );
     }
 
     let refused = match try_decode_geometry(
@@ -179,7 +181,7 @@ fn decode_scan(
         &mut admitted_entities,
     )? {
         Ok((ir, body, annotations, unknowns, history, given_up)) => {
-            let mut decoded = decoded(
+            return decoded(
                 ctx,
                 token,
                 decode_digest,
@@ -189,11 +191,10 @@ fn decode_scan(
                     annotations,
                     unknowns,
                     history,
+                    given_up,
                 },
                 &mut admitted_entities,
-            )?;
-            commit_given_up(ctx, &mut decoded, given_up)?;
-            return Ok(decoded);
+            );
         }
         Err(refused) => refused,
     };
@@ -210,7 +211,7 @@ fn decode_scan(
     body.losses.extend(native_losses);
     given_up.extend(refused.given_up);
     report_untransferred_streams(scan, &mut body, TypedNative::Available);
-    let mut decoded = decoded(
+    decoded(
         ctx,
         token,
         decode_digest,
@@ -220,11 +221,10 @@ fn decode_scan(
             annotations,
             unknowns,
             history,
+            given_up,
         },
         &mut admitted_entities,
-    )?;
-    commit_given_up(ctx, &mut decoded, given_up)?;
-    Ok(decoded)
+    )
 }
 
 /// What the decoder reads of a file before it states the design.
@@ -234,6 +234,7 @@ struct Read {
     annotations: cadmpeg_ir::Annotations,
     unknowns: Vec<UnknownRecord>,
     history: History,
+    given_up: Vec<GivenUpPart>,
 }
 
 fn decoded(
@@ -249,9 +250,11 @@ fn decoded(
         annotations,
         unknowns,
         history,
+        given_up,
     } = read;
     let mut annotations = if ctx.depth() >= DecodeDepth::Geometry {
-        let (definition, minted) = design_v11::root_definition(&mut ir)?;
+        let (definition, minted) = design_v11::root_definition(ctx, &mut ir)?;
+        *admitted_entities += u64::from(minted);
         let mut builder = AnnotationBuilder::resume(annotations);
         if ctx.depth() >= DecodeDepth::Design {
             design_v11::project(ctx, token, &mut ir, &definition, &history, &mut body.losses)?;
@@ -283,28 +286,17 @@ fn decoded(
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::with_annotations(annotations, decode_digest);
     source_fidelity.attach_native_unknown_records(&mut ir, "nx", unknowns, ctx)?;
+    body.losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body,
         source_fidelity,
     })
-}
-
-/// Commits each given-up part once: a record that two refusals name is one
-/// part.
-fn commit_given_up(
-    ctx: &DecodeContext<'_>,
-    decoded: &mut Decoded,
-    given_up: Vec<GivenUpPart>,
-) -> Result<(), CodecError> {
-    let mut committed = BTreeSet::new();
-    for part in given_up {
-        if committed.insert(part.id().clone()) {
-            let loss = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
-            decoded.body.losses.push(loss);
-        }
-    }
-    Ok(())
 }
 
 /// Gives up each container entry whose indexed object-model section search

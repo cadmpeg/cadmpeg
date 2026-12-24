@@ -1350,8 +1350,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#141"
             }
@@ -1430,8 +1430,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#55"
             }
@@ -1502,8 +1502,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#80"
             }
@@ -1534,8 +1534,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#93"
             }
@@ -1558,8 +1558,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#98"
             }
@@ -1590,8 +1590,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                -1.0
+                -1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#112"
             }
@@ -1622,8 +1622,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#119"
             }
@@ -1654,8 +1654,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#131"
             }
@@ -8661,7 +8661,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a65599f7ad3a3a5068a50f66c30fdfd366a5eb8a80581d2fe0355ed7d1067bae",
+    "content_digest": "bc8c253bc27f2714a26a02a0ca692c134e64ee69abe849fbdd588ba34ac1951e",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {},

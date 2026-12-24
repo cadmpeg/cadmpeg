@@ -1,5 +1,6 @@
-use super::assembly_operand_paths::{exact_position_operand_path, StreamTypes};
+use super::assembly_operand_paths::exact_position_operand_path;
 use crate::bytes::reference_fields::{read_reference_fields, ReferenceFields};
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     captured_position_matrix as matrix, captured_position_prefix as prefix,
     captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,

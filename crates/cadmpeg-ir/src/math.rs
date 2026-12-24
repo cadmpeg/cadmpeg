@@ -12,6 +12,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod array;
+/// Whole periods of angles and closed parameters.
+#[doc(hidden)]
+pub mod period;
 /// Scaled planar intersections and exact orientation signs.
 #[doc(hidden)]
 pub mod planar;
@@ -285,6 +288,12 @@ pub struct Point2 {
     /// V parameter.
     #[serde(serialize_with = "serialize_one_zero")]
     pub v: f64,
+}
+
+impl From<[f64; 2]> for Point2 {
+    fn from([u, v]: [f64; 2]) -> Self {
+        Self { u, v }
+    }
 }
 
 impl From<Point2> for [f64; 2] {

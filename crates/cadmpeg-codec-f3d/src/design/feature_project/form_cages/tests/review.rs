@@ -172,7 +172,7 @@ fn form_partial_owned_list_and_complete_body_keep_both_members_and_conflicts() {
     ]);
     let cages = [neutral_form_cage("f3d:model:subd#2", SECOND_CAGE_UUID)];
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
     archive
         .start_file(
