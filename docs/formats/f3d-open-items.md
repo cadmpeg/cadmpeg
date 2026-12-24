@@ -2102,15 +2102,15 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 ### DR-160. EdgeFlange corner controls
 
-**Question.** Which fields select corner relief, miter, and the corner gap for adjacent flange edges?
+**Question.** Which fields select corner relief and the corner gap for adjacent flange edges, and which field selects the miter in a scope before version 7?
 
-**Known.** The two-edge distance form names two edge wrappers, two edge groups, two aggregate operands, and one settings record. The settings input mask can be zero. The operation contains one height and angle owner pair.
+**Known.** The two-edge distance form names two edge wrappers, two edge groups, two aggregate operands, and one settings record. The settings input mask can be zero. The operation contains one height and angle owner pair. `f3d.md` §3.1 defines the miter flag of version 7.
 
-**Need.** Controlled changes to each corner control with the same selected edges.
+**Need.** Controlled changes to the corner relief and the corner gap with the same selected edges, and a scope before version 7 with and without mitered corners.
 
 **Conflict.** None.
 
-**Note.** The fixed edge list does not identify an independent corner-control field.
+**Note.** The fixed edge list does not identify an independent field for the relief or the gap. `feature.design-operand-omitted` names the miter of a reference-framed scope of two or more edges that has no read miter flag.
 
 ### DR-161. Sheet-metal scope scalar before version 7
 
@@ -4735,11 +4735,11 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** How do wrapper members and boundary programs select the flange width law across reference-framed operation variants?
 
-**Known.** The operation prologue and closing group run have equal edge counts. Their wrapper and main-group slots pair by ordinal. A five-member wrapper carries a main-group reference, two boundary-group references and two owners named `EdgeOffset_1` and `EdgeOffset_2`. The signed owners retain zero and negative lengths. The boundary references retain independent source programs.
+**Known.** The operation prologue and closing group run have equal edge counts. Their wrapper and main-group slots pair by ordinal. `f3d.md` §3.1 defines the full-edge wrapper. A five-member wrapper carries a main-group reference, two boundary-group references and two owners named `EdgeOffset_1` and `EdgeOffset_2`. The signed owners retain zero and negative lengths. The boundary references retain independent source programs.
 
-**Need.** Controlled saves that vary each boundary object and each signed offset independently, and compare full-edge and offset modes while preserving the main-edge order.
+**Need.** Controlled saves that vary each boundary object and each signed offset independently, and a symmetric and a two-sided width in a version-7 scope, with the main-edge order unchanged.
 
-**Note.** `feature.edge-flange-signed-offsets-assumed` records the wrapper-linked offset association. `feature.design-operand-native` names the decoded boundary programs. `feature.design-operand-omitted` reports the width of reference-framed wrappers without a decoded offset pair. A missing construction reports `feature.design-operand-omitted` for its fields.
+**Note.** `feature.edge-flange-signed-offsets-assumed` records the wrapper-linked offset association. `feature.design-operand-native` names the decoded boundary programs. `feature.design-operand-omitted` reports the width where a reference-framed edge has no full-edge wrapper or the scope owns an `EdgeWidth`, `EdgeWidth_1` or `EdgeWidth_2` parameter. A missing construction reports `feature.design-operand-omitted` for its fields.
 
 ### DR-565. Independent EdgeFlange parameter recovery
 

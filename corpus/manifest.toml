@@ -1371,6 +1371,18 @@ sha256 = "37e87e3ada491c9052e5ae2cb9f8eea7795cf7299de530054cbaa6757c315bbe"
 notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with its top face picked as the face that stays in place; 1 body, 4800 mm3."
 
 [[file]]
+filename = "f3d/edge_flange_two_mitered.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "1b5cc498982bd50d98bd3f32ce47caf6eaa6dcdc2d8567b1aef308737964dbd8"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with one 20 mm edge flange along its full right and back edges, the corner between them mitered; 1 body, 8979.97 mm3."
+
+[[file]]
 filename = "f3d/sheet_rule_relief_width.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
