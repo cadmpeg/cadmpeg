@@ -126,6 +126,104 @@ fn usd_joint_conversion_matches_through_cadir_json() {
     }
 }
 
+/// The decode and the write report the files that a layer names as the layer
+/// names them, and no report states the folder that holds them.
+#[cfg(feature = "usd")]
+#[test]
+fn usd_reports_state_no_folder_of_the_user() {
+    let dir = tempdir().unwrap();
+    let folder = dir.path().file_name().unwrap().to_str().unwrap().to_owned();
+    let part = |looks: &str, references: &str| {
+        format!(
+            r#"#usda 1.0
+(
+    defaultPrim = "Part"
+)
+def Xform "Part" (
+    prepend references = [{references}]
+)
+{{
+    def Mesh "{looks}Quad" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </Part/{looks}Wood>
+    }}
+    def Material "{looks}Wood"
+    {{
+        token outputs:surface.connect = </Part/{looks}Wood/Surface.outputs:surface>
+        def Shader "Surface"
+        {{
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Part/{looks}Wood/Image.outputs:rgb>
+            token outputs:surface
+        }}
+        def Shader "Image"
+        {{
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./wood.png@
+            float3 outputs:rgb
+        }}
+    }}
+}}
+"#
+        )
+    };
+    fs::create_dir(dir.path().join("lib")).unwrap();
+    fs::write(
+        dir.path().join("root.usda"),
+        part(
+            "Root",
+            "@./lib/part.usda@, @./absent.usda@, @./broken.usda@",
+        ),
+    )
+    .unwrap();
+    fs::write(dir.path().join("lib/part.usda"), part("Library", "")).unwrap();
+    fs::write(
+        dir.path().join("broken.usda"),
+        "#usda 1.0\ndef Mesh \"Open\" {",
+    )
+    .unwrap();
+    fs::write(dir.path().join("wood.png"), "").unwrap();
+    fs::write(dir.path().join("lib/wood.png"), "").unwrap();
+
+    cadmpeg()
+        .current_dir(dir.path())
+        .args(["dump", "root.usda", "-o", "root.cadir.json"])
+        .assert()
+        .success();
+    let saved: serde_json::Value = read_json(dir.path().join("root.cadir.json"));
+    let ids: Vec<&str> = saved["model"]["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|asset| asset["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["usd:stage:asset#./wood.png", "usd:stage:asset#./wood.png:1"]
+    );
+
+    cadmpeg()
+        .current_dir(dir.path())
+        .args(["convert", "root.usda", "-o", "root.usdz"])
+        .args(["--report", "report.json"])
+        .assert()
+        .success();
+    let report = fs::read_to_string(dir.path().join("report.json")).unwrap();
+    for named in ["./absent.usda (", "./broken.usda (", "./wood.png (empty)"] {
+        assert!(report.contains(named), "{named}: {report}");
+    }
+    assert!(!report.contains(&folder), "{report}");
+}
+
 #[cfg(all(feature = "catia", feature = "step"))]
 #[test]
 fn convert_native_owned_sheet_preserves_shared_edge_in_step() {

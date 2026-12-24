@@ -1,3 +1,4 @@
+use crate::design::decode::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
 use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;
@@ -29,28 +30,20 @@ fn marked_u64_reference(bytes: &[u8], marker_offset: usize, marker_value: u8) ->
     View::u64_le_at(bytes, marker_offset + 1)
 }
 
-fn exact_body_based_on_faces_property(
-    bytes: &[u8],
-    start: usize,
-    property_marker: usize,
-) -> Option<()> {
-    if bytes.get(start + property_marker) != Some(&class_377::TAG_BODY_BASED_ON_FACES_MARKER_VALUE)
-        || View::u32_le_at(bytes, start + property_marker + 1)?
-            != class_377::TAG_BODY_BASED_ON_FACES_COUNT_VALUE
-        || View::u32_le_at(bytes, start + property_marker + 5)?
-            != class_377::TAG_BODY_BASED_ON_FACES_KEY_LENGTH_VALUE
-        || bytes.get(start + property_marker + 9..start + property_marker + 28)?
-            != b"TagBodyBasedOnFaces"
-        || View::u32_le_at(bytes, start + property_marker + 28)?
-            != class_377::TAG_BODY_BASED_ON_FACES_TYPE_LENGTH_VALUE
-        || bytes.get(start + property_marker + 32..start + property_marker + 53)?
-            != b"IntrinsicMetaTypebool"
-        || View::u16_le_at(bytes, start + property_marker + 53)?
-            != class_377::TAG_BODY_BASED_ON_FACES_VALUE_VALUE
-    {
-        return None;
-    }
-    Some(())
+/// Whether the block at `at` stores only a true `TagBodyBasedOnFaces` and a
+/// zero byte follows it.
+fn is_body_based_on_faces(bytes: &[u8], at: usize) -> bool {
+    PropertyBlock::read(bytes, at).is_some_and(|properties| {
+        properties.count() == 1
+            && matches!(
+                properties.find("TagBodyBasedOnFaces"),
+                Some(Property {
+                    value: PropertyValue::Bool(true),
+                    ..
+                })
+            )
+            && bytes.get(properties.end()) == Some(&0)
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -167,11 +160,12 @@ fn exact_base_feature_legacy_compact(
             start + class_452_compact::BODY_ENTITY_REFERENCE_FIELD
                 ..start + class_452_compact::TAG_BODY_BASED_ON_FACES_MARKER,
         )?)?;
-        exact_body_based_on_faces_property(
+        if !is_body_based_on_faces(
             bytes,
-            start,
-            class_452_compact::TAG_BODY_BASED_ON_FACES_MARKER,
-        )?;
+            start + class_452_compact::TAG_BODY_BASED_ON_FACES_MARKER,
+        ) {
+            return None;
+        }
         let mode = crate::records::feature::base_feature::DesignBaseFeatureCompactMode::try_from(
             *bytes.get(start + class_452_compact::MODE)?,
         )
@@ -341,11 +335,12 @@ fn exact_base_feature_legacy_expanded(
                     ..start + class_452_expanded::TAG_BODY_BASED_ON_FACES_MARKER,
             )?)?,
         ];
-        exact_body_based_on_faces_property(
+        if !is_body_based_on_faces(
             bytes,
-            start,
-            class_452_expanded::TAG_BODY_BASED_ON_FACES_MARKER,
-        )?;
+            start + class_452_expanded::TAG_BODY_BASED_ON_FACES_MARKER,
+        ) {
+            return None;
+        }
         let parameter_body_records = [
             marked_record_reference(bytes, start + class_452_expanded::PARAMETER_BODY_ONE_MARKER)?,
             marked_record_reference(bytes, start + class_452_expanded::PARAMETER_BODY_TWO_MARKER)?,
@@ -548,27 +543,7 @@ fn exact_base_feature_direct_body_based_on_faces(
         {
             return None;
         }
-        if bytes.get(start + class_377::TAG_BODY_BASED_ON_FACES_MARKER)
-            != Some(&class_377::TAG_BODY_BASED_ON_FACES_MARKER_VALUE)
-            || View::u32_le_at(bytes, start + class_377::TAG_BODY_BASED_ON_FACES_COUNT)?
-                != class_377::TAG_BODY_BASED_ON_FACES_COUNT_VALUE
-            || View::u32_le_at(bytes, start + class_377::TAG_BODY_BASED_ON_FACES_KEY_LENGTH)?
-                != class_377::TAG_BODY_BASED_ON_FACES_KEY_LENGTH_VALUE
-            || bytes.get(
-                start + class_377::TAG_BODY_BASED_ON_FACES_KEY
-                    ..start + class_377::TAG_BODY_BASED_ON_FACES_TYPE_LENGTH,
-            )? != b"TagBodyBasedOnFaces"
-            || View::u32_le_at(
-                bytes,
-                start + class_377::TAG_BODY_BASED_ON_FACES_TYPE_LENGTH,
-            )? != class_377::TAG_BODY_BASED_ON_FACES_TYPE_LENGTH_VALUE
-            || bytes.get(
-                start + class_377::TAG_BODY_BASED_ON_FACES_TYPE
-                    ..start + class_377::TAG_BODY_BASED_ON_FACES_VALUE,
-            )? != b"IntrinsicMetaTypebool"
-            || View::u16_le_at(bytes, start + class_377::TAG_BODY_BASED_ON_FACES_VALUE)?
-                != class_377::TAG_BODY_BASED_ON_FACES_VALUE_VALUE
-        {
+        if !is_body_based_on_faces(bytes, start + class_377::TAG_BODY_BASED_ON_FACES_MARKER) {
             return None;
         }
         if bytes.get(start + class_377::PARAMETER_REFERENCE_GROUP_MARKER)

@@ -10,9 +10,10 @@ use crate::index::identities::{BorrowedIdentities, IdentitySet};
 use crate::pmi::PmiTarget;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
-use crate::validate::cycles::cycles;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+use cadmpeg_core::graph::keyed_cycles;
 
 pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &mut Vec<Finding>) {
     if ir.model.drawings.is_empty() {
@@ -28,7 +29,11 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
             add(asset.id.as_str(), ());
         }
     });
-    let cyclic = cycles_of(&ir.model.drawings);
+    let cyclic = keyed_cycles(ir.model.drawings.iter().map(|drawing| {
+        let named = drawing.listed().into_iter().chain(drawing.derivation_of());
+        (drawing.id.as_str(), named.map(DrawingId::as_str))
+    }));
+    let cyclic: BTreeSet<&str> = cyclic.members().collect();
     for drawing in &ir.model.drawings {
         let id = drawing.id.as_str();
         let mut error = |message: crate::report::check::Ruled<'_>| {
@@ -209,22 +214,6 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
             DrawingDefinition::Native { .. } => {}
         }
     }
-}
-
-fn cycles_of(drawings: &[Drawing]) -> BTreeSet<&str> {
-    let held: BTreeSet<&str> = drawings.iter().map(|drawing| drawing.id.as_str()).collect();
-    let mut graph = BTreeMap::<&str, BTreeSet<&str>>::new();
-    for drawing in drawings {
-        graph.entry(drawing.id.as_str()).or_default().extend(
-            drawing
-                .listed()
-                .into_iter()
-                .chain(drawing.derivation_of())
-                .map(DrawingId::as_str)
-                .filter(|named| held.contains(named)),
-        );
-    }
-    cycles(&graph).into_iter().flatten().collect()
 }
 
 #[cfg(test)]

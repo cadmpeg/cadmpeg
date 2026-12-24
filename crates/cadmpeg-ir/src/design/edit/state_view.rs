@@ -17,6 +17,8 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 use crate::CadIr;
 
+mod chains;
+pub use chains::{StateBodies, StateChain, StateChains};
 mod resolver;
 pub(super) use resolver::apply_chain;
 pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};

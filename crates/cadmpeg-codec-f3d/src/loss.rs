@@ -103,6 +103,9 @@ pub(crate) enum F3dLossCode {
     SceneOverrideAmbiguous,
     /// A displayed path has no neutral occurrence.
     SceneOverrideUnbound,
+    /// A displayed path continues inside an external document that the decode
+    /// did not read.
+    SceneOverrideDocumentUnread,
     /// A direct operation-table pose is applied uniformly to its definition.
     OperationPoseApplied,
     /// A version-four operation table is applied with its path-ordinal value read as leaving the pose unchanged.
@@ -371,8 +374,9 @@ pub(crate) enum F3dLossCode {
     /// A version-5 joint scope that stores 0 in place of the marker 1 before
     /// its no-result and rolled-back flags; the flags are read at their places.
     AssemblyTailMarkerAssumed,
-    /// A version-5 joint scope with the no-result flag and no suppression keeps
-    /// its occurrence paths as the operands of its connectors.
+    /// A version-5 joint scope with the no-result flag and no suppression, or a
+    /// version-3 one of a fixed span with a set no-result or rolled-back flag,
+    /// keeps its occurrence paths as the operands of its connectors.
     AssemblyNoResultPathsAssumed,
     /// Design joints stated rigid where the motion record of their scope is
     /// unread: two motion records bind the scope, or the scope binds none
@@ -423,6 +427,9 @@ pub(crate) enum F3dLossCode {
     /// version-three grammar does not read; the decoder keeps the scope
     /// without the reference.
     AssemblyTailSlotUnverified,
+    /// A version-3 `Assemble` scope that is read with the fixed layout of its
+    /// span or class pair, without its facing, joint reference and tail flags.
+    AssemblyScopeGrammarUnread,
     /// A joint operand path continues inside an unmerged inserted document; the
     /// remaining keys stay a nested occurrence path.
     AssemblyOperandNestedPathRetained,
@@ -755,6 +762,12 @@ pub(crate) enum F3dLossCode {
     EmbossScalarOwnerAssumed,
     /// A source member of a mesh operation reads as its whole mesh body.
     MeshSourceWholeBodyAssumed,
+    /// The kept side of a mesh trim follows the normal of a cutting plane that
+    /// is no work plane.
+    MeshCutSideAssumed,
+    /// The operation and the kept tools of a version-1 mesh combine read as
+    /// those of version 2.
+    MeshCombineVersionAssumed,
     /// A duplicate scope envelope that differs from the kept envelope in
     /// payload or history state was superseded by the primary-indexed
     /// envelope, or by the later envelope when the two differ only in their
@@ -1067,7 +1080,7 @@ pub(crate) enum F3dLossCode {
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
     /// A control field of a side whose value the specification does not settle is
-    /// assumed to keep the extent (DR-4208).
+    /// assumed to keep the extent (DR-4208, DR-4683).
     FeatureExtrudeSideControlAssumed,
     /// Bytes that spell a shape target and a through-all side are read as the
     /// through-all side (DR-4208A).
@@ -1078,6 +1091,11 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeStartOffsetDirectionAssumed,
     /// An Extrude reads the offset of a target along the outward normal of the target face.
     FeatureExtrudeTargetOffsetAssumed,
+    /// The places of the start and the targets of an Extrude do not settle its direction (DR-461).
+    FeatureExtrudeTargetDirectionAssumed,
+    /// The taper and the wall of each side of an Extrude whose two targets lie on
+    /// one side of its start run to the target of that side (DR-4564).
+    FeatureExtrudeSameSideShapeAssumed,
     FeatureExtrudeZeroSideTaperIgnored,
     /// The taper of an Intersect, of a Cut with a wall thickness, or of a Cut
     /// whose profile is not known to have no hole, is read as the taper of an
@@ -1813,6 +1831,7 @@ impl F3dLossCode {
             Self::EdgeTangentDatumAssumed => "feature.edge-flange-tangent-datum-assumed",
             Self::SceneOverrideAmbiguous => "scene.override-ambiguous",
             Self::SceneOverrideUnbound => "scene.override-unbound",
+            Self::SceneOverrideDocumentUnread => "scene.override-document-unread",
             Self::ScopeOwnerUnresolved => "scope.owner-unresolved",
             Self::ScopeOutputOwnerMismatch => "scope.output-owner-mismatch",
             Self::ScopeOutputOwnerUnresolved => "scope.output-owner-unresolved",
@@ -1972,6 +1991,7 @@ impl F3dLossCode {
             Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
             Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
             Self::AssemblyTailSlotUnverified => "assembly.tail-slot-unverified",
+            Self::AssemblyScopeGrammarUnread => "assembly.scope-grammar-unread",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
             Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
@@ -2175,6 +2195,8 @@ impl F3dLossCode {
             Self::EmbossDepthSignAssumed => "feature.emboss-depth-sign-assumed",
             Self::EmbossScalarOwnerAssumed => "feature.emboss-scalar-owner-assumed",
             Self::MeshSourceWholeBodyAssumed => "feature.mesh-source-whole-body-assumed",
+            Self::MeshCutSideAssumed => "feature.mesh-cut-side-assumed",
+            Self::MeshCombineVersionAssumed => "feature.mesh-combine-version-assumed",
             Self::AlignOperandsUnresolved => "feature.align-operands-unresolved",
             Self::AlignEnvelopeUnparsed => "feature.align-envelope-unparsed",
             Self::AlignConstructionUnparsed => "feature.align-construction-unparsed",
@@ -2389,6 +2411,10 @@ impl F3dLossCode {
                 "feature.extrude-start-offset-direction-assumed"
             }
             Self::FeatureExtrudeTargetOffsetAssumed => "feature.extrude-target-offset-assumed",
+            Self::FeatureExtrudeTargetDirectionAssumed => {
+                "feature.extrude-target-direction-assumed"
+            }
+            Self::FeatureExtrudeSameSideShapeAssumed => "feature.extrude-same-side-shape-assumed",
             Self::FeatureExtrudeZeroSideTaperIgnored => "feature.extrude-zero-side-taper-ignored",
             Self::FeatureExtrudeToolTaperAssumed => "feature.extrude-tool-taper-assumed",
             Self::FeatureExtrudeProfileFaceOrderAssumed => {
@@ -2934,7 +2960,9 @@ impl F3dLossCode {
             Self::SettingsLengthUnitCustomAssumed => Severity::Warning,
             Self::SettingsLengthUnitRecordZeroAssumed => Severity::Warning,
             Self::SettingsLengthUnitPrefixAssumed => Severity::Warning,
-            Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
+            Self::SceneOverrideAmbiguous
+            | Self::SceneOverrideUnbound
+            | Self::SceneOverrideDocumentUnread => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
             Self::WriterProceduralReduced => Severity::Warning,
@@ -3133,6 +3161,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
+            | Self::AssemblyScopeGrammarUnread
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -3245,6 +3274,8 @@ impl F3dLossCode {
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
             | Self::MeshSourceWholeBodyAssumed
+            | Self::MeshCutSideAssumed
+            | Self::MeshCombineVersionAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -3372,6 +3403,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
+            | Self::FeatureExtrudeTargetDirectionAssumed
+            | Self::FeatureExtrudeSameSideShapeAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeToolTaperAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
@@ -3720,6 +3753,7 @@ impl F3dLossCode {
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => {
                 LossTaxonomy::FeatureHistoryRetained
             }
+            Self::SceneOverrideDocumentUnread => LossTaxonomy::AssemblyComponentsExternal,
             Self::ScopeOutputOwnerMismatch
             | Self::ScopeOutputOwnerUnresolved
             | Self::ScopeSketchOwnerMismatch => LossTaxonomy::FeatureHistoryRetained,
@@ -3976,6 +4010,8 @@ impl F3dLossCode {
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
             | Self::MeshSourceWholeBodyAssumed
+            | Self::MeshCutSideAssumed
+            | Self::MeshCombineVersionAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -4083,6 +4119,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
+            | Self::FeatureExtrudeTargetDirectionAssumed
+            | Self::FeatureExtrudeSameSideShapeAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeToolTaperAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
@@ -4312,6 +4350,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
+            | Self::AssemblyScopeGrammarUnread
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -4596,6 +4635,7 @@ mod tests {
                 "feature.convert-rule-assumed",
                 "scene.override-ambiguous",
                 "scene.override-unbound",
+                "scene.override-document-unread",
                 "assembly.operation-table-pose",
                 "assembly.operation-table-path-ordinal-assumed",
                 "assembly.operation-table-version-assumed",
@@ -4733,6 +4773,7 @@ mod tests {
                 "assembly.extended-tail-assumed",
                 "assembly.extended-typed-tail-assumed",
                 "assembly.tail-slot-unverified",
+                "assembly.scope-grammar-unread",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
                 "assembly.locator-prefix-frame-assumed",
@@ -4889,6 +4930,8 @@ mod tests {
                 "feature.emboss-depth-sign-assumed",
                 "feature.emboss-scalar-owner-assumed",
                 "feature.mesh-source-whole-body-assumed",
+                "feature.mesh-cut-side-assumed",
+                "feature.mesh-combine-version-assumed",
                 "feature.scope-envelope-superseded",
                 "parameter.unprojected",
                 "parameter.trailer-flag-uninterpreted",
@@ -5018,6 +5061,8 @@ mod tests {
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-target-offset-assumed",
+                "feature.extrude-target-direction-assumed",
+                "feature.extrude-same-side-shape-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-tool-taper-assumed",
                 "feature.extrude-profile-face-order-assumed",

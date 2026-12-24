@@ -67,7 +67,7 @@ pub fn primary_extras(source: &[u8]) -> PrimaryExtras {
 pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
     let mut body_types = BTreeMap::<u32, u8>::new();
     let mut edges = BTreeMap::<u32, (u32, Option<u32>)>::new();
-    let mut vertex_next = BTreeMap::<u32, Option<u32>>::new();
+    let mut vertex_nodes = BTreeMap::<u32, (Option<u32>, Option<u32>)>::new();
     let mut coedge_curves = Vec::new();
     let mut unserialized_pcurves = BTreeSet::new();
     let mut shells = Vec::<(
@@ -93,7 +93,13 @@ pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
                 edges.insert(node.index(), (node_id, node.pointer("next")));
             }
             node_type::VERTEX => {
-                vertex_next.insert(node.index(), node.pointer("next"));
+                vertex_nodes.insert(
+                    node.index(),
+                    (
+                        node.pointer("owner").filter(|owner| *owner != 1),
+                        node.pointer("next"),
+                    ),
+                );
             }
             node_type::FIN => {
                 if let Some(curve) = node.pointer("curve").filter(|curve| *curve != 1) {
@@ -175,11 +181,25 @@ pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
             if !vertex_visited.insert(xmt) {
                 break;
             }
-            if !vertex_next.contains_key(&xmt) {
+            let Some((_, next)) = vertex_nodes.get(&xmt) else {
                 break;
-            }
+            };
             vertices.push(xmt);
-            at = vertex_next.get(&xmt).copied().flatten();
+            at = *next;
+        }
+        // A shell-owned free vertex lies in the enclosing body's vertex list,
+        // so `next` can continue into other shells and into the body's edge
+        // vertices.
+        if vertices
+            .first()
+            .and_then(|head| vertex_nodes.get(head))
+            .is_some_and(|(owner, _)| *owner == Some(shell_xmt))
+        {
+            vertices.retain(|vertex| {
+                vertex_nodes
+                    .get(vertex)
+                    .is_some_and(|(owner, _)| *owner == Some(shell_xmt))
+            });
         }
         if chain.is_empty() && vertices.is_empty() {
             continue;
