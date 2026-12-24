@@ -4,15 +4,17 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+
 pub(super) struct SnapshotCache<'a, T, I> {
-    entries: HashMap<*const T, I>,
+    entries: FastMap<*const T, I>,
     inputs: PhantomData<&'a T>,
 }
 
 impl<T, I> Default for SnapshotCache<'_, T, I> {
     fn default() -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: FastMap::default(),
             inputs: PhantomData,
         }
     }
