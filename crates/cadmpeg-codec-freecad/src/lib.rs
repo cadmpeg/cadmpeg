@@ -1351,10 +1351,11 @@ impl CodecBackend for FcstdCodec {
             }
             if ctx.wants(Product::StoredStates) {
                 let pick_witnesses = design::resolve::collect_pick_witnesses(
+                    ctx,
                     &ir,
                     &graph.properties,
                     &topology_occurrences,
-                );
+                )?;
                 let mut state_ids = std::collections::HashMap::new();
                 design::v11::states::state(
                     ctx,
@@ -1370,6 +1371,7 @@ impl CodecBackend for FcstdCodec {
                     &mut state_ids,
                 )?;
                 design::resolve::resolve_state_picks(
+                    ctx,
                     &mut ir,
                     &graph.properties,
                     &topology_occurrences,
