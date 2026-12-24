@@ -312,6 +312,7 @@ fn each_wall_slot_selects_its_direction_and_scalar() {
     assert_eq!(inside.thickness_record_index, INSIDE);
     assert!(!inside.outward);
     assert_eq!(inside.outward_offset, 23);
+    assert_eq!(inside.group_record_index, Some(GROUP));
     assert_eq!(inside.wall_slots.unwrap().outside, None);
 
     let outside = Fixture::new(None, Some(OUTSIDE)).decode().unwrap();
@@ -458,6 +459,7 @@ fn each_prefix_starts_its_slots_at_its_offset() {
         assert!(!inside.outward);
         assert_eq!(inside.outward_offset, slots_at);
         assert_eq!(inside.wall_slots, None);
+        assert_eq!(inside.group_record_index, Some(GROUP));
         assert!(inside.auxiliary_references.is_empty());
 
         let outside = prefixed(prefix, None, Some(OUTSIDE)).decode().unwrap();
