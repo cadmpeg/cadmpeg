@@ -164,7 +164,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             state(
                 1,
                 AsmHistoricalTopology {
-                    faces: vec![7, 8, 9, 10],
+                    faces: vec![7, 8, 9, 10].into(),
                     persistent_subentity_tags: [
                         (7, "3", 203),
                         (8, "3", 203),
@@ -266,7 +266,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     let mut cylinder_history = history.clone();
     cylinder_history.id = "f3d:Breps.BlobParts/BREP.input:asm-history#1".into();
     crate::test_support::history::edit(&mut cylinder_history, 1, |topology, _| {
-        topology.surfaces = vec![70, 80];
+        topology.surfaces = vec![70, 80].into();
         topology.face_surfaces = vec![
             AsmHistoricalCarrierBinding {
                 entity: 7,
@@ -406,7 +406,7 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
             .map(|slot| i64::try_from(slot).unwrap())
             .collect::<Vec<_>>();
         AsmHistoricalTopology {
-            faces: slots.clone(),
+            faces: slots.clone().into(),
             surfaces: slots.iter().map(|slot| 100 + slot).collect(),
             face_surfaces: slots
                 .iter()
@@ -556,7 +556,7 @@ fn legacy_extrude_face_lane_prefers_history_then_source_identity() {
         source_face("new", 21),
     ];
     let topology = AsmHistoricalTopology {
-        faces: vec![20, 21],
+        faces: vec![20, 21].into(),
         ..AsmHistoricalTopology::default()
     };
     let mut changed = HashSet::new();
@@ -598,7 +598,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
     };
     let make_state = |state_id, faces: Vec<i64>, next_ref| {
         let mut topology = AsmHistoricalTopology {
-            faces: faces.clone(),
+            faces: faces.clone().into(),
             ..AsmHistoricalTopology::default()
         };
         for &face in &faces {

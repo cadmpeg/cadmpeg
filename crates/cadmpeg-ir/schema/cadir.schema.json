@@ -586,7 +586,7 @@
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 },
                 "far": {
-                  "description": "Where `target` picks bodies, whether the limit is the far side of\nthe body the profile meets.",
+                  "description": "Whether the limit is the farthest of the places where the profile\nmeets the target along the travel, or the nearest. On a body these\nare its far side and its near side.",
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 }
               },
@@ -28268,7 +28268,7 @@
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 },
                 "far": {
-                  "description": "Where `target` picks bodies, whether the limit is the far side of\nthe body the profile meets.",
+                  "description": "Whether the limit is the farthest of the places where the profile\nmeets the target along the travel, or the nearest. On a body these\nare its far side and its near side.",
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 }
               },

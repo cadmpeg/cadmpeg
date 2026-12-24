@@ -1110,24 +1110,73 @@ fn changed_bodies(
 /// Whether two tables sorted by `key` hold equal rows for each of `slots`,
 /// which are sorted. False where `work` runs out.
 fn sorted_rows_equal<T: PartialEq>(
-    left: &[T],
-    right: &[T],
+    left: &crate::history_records::SharedVec<T>,
+    right: &crate::history_records::SharedVec<T>,
     slots: &[i64],
     key: impl Fn(&T) -> i64,
     work: &WorkBudget,
 ) -> bool {
-    let mut l_cursor = 0usize;
-    let mut r_cursor = 0usize;
+    let range = |rows: &crate::history_records::SharedVec<T>,
+                 start_page: &mut usize,
+                 start_off: &mut usize,
+                 slot: i64|
+     -> (usize, usize) {
+        let pages = rows.pages();
+        let prefix = rows.page_prefix();
+        if *start_page >= pages.len() {
+            return (rows.len(), rows.len());
+        }
+        let mut p = *start_page;
+        let mut off = *start_off;
+        if key(&pages[p][pages[p].len() - 1]) < slot {
+            p += 1;
+            off = 0;
+            if p >= pages.len() {
+                *start_page = pages.len();
+                *start_off = 0;
+                return (rows.len(), rows.len());
+            }
+            p += gallop_partition_point(&pages[p..], |page| key(&page[page.len() - 1]) < slot);
+            if p >= pages.len() {
+                *start_page = pages.len();
+                *start_off = 0;
+                return (rows.len(), rows.len());
+            }
+        }
+        let ls_off = off + gallop_partition_point(&pages[p][off..], |row| key(row) < slot);
+        let ls = prefix[p] + ls_off;
+        let mut ep = p;
+        let mut eoff = ls_off;
+        while ep < pages.len() {
+            let page = &pages[ep];
+            let step = gallop_partition_point(&page[eoff..], |row| key(row) == slot);
+            eoff += step;
+            if eoff < page.len() {
+                break;
+            }
+            ep += 1;
+            eoff = 0;
+        }
+        let le = if ep < pages.len() {
+            prefix[ep] + eoff
+        } else {
+            rows.len()
+        };
+        *start_page = ep;
+        *start_off = eoff;
+        (ls, le)
+    };
+    let (mut lp, mut lo) = (0usize, 0usize);
+    let (mut rp, mut ro) = (0usize, 0usize);
     for &slot in slots {
-        let ls = l_cursor + gallop_partition_point(&left[l_cursor..], |row| key(row) < slot);
-        let le = ls + gallop_partition_point(&left[ls..], |row| key(row) == slot);
-        let rs = r_cursor + gallop_partition_point(&right[r_cursor..], |row| key(row) < slot);
-        let re = rs + gallop_partition_point(&right[rs..], |row| key(row) == slot);
-        if le - ls != re - rs || !work.charge_by(le - ls) || left[ls..le] != right[rs..re] {
+        let (ls, le) = range(left, &mut lp, &mut lo, slot);
+        let (rs, re) = range(right, &mut rp, &mut ro, slot);
+        if le - ls != re - rs || !work.charge_by(le - ls) {
             return false;
         }
-        l_cursor = le;
-        r_cursor = re;
+        if !(ls..le).zip(rs..re).all(|(li, ri)| left[li] == right[ri]) {
+            return false;
+        }
     }
     true
 }
@@ -1161,11 +1210,11 @@ fn same_body(
     let closure = |topology: &AsmHistoricalTopology, closures: &mut BodyClosures<'_>| {
         let mut slots = Vec::new();
         let bodies = if topology.bodies.contains(&body) {
-            std::slice::from_ref(&body)
+            crate::history_records::PagedSlots::from(vec![body])
         } else {
-            &[]
+            crate::history_records::PagedSlots::default()
         };
-        let walked = closures.walk(bodies, |_, slot| slots.push(slot));
+        let walked = closures.walk(&bodies, |_, slot| slots.push(slot));
         if !work.charge_by(work_units(slots.len())) {
             return None;
         }

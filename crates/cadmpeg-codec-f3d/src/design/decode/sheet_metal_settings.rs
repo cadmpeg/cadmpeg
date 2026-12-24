@@ -105,7 +105,7 @@ pub(crate) fn decode_settings(
         let mut by_entity = crate::design::decode::meta::StreamTypes::default();
         for row in &meta.types {
             for &id in row.entities.values() {
-                if by_entity.contains_key(&id) {
+                if by_entity.contains_key(id) {
                     return Err(CodecError::Malformed(
                         "F3D settings type registration repeats an entity ID".into(),
                     ));
@@ -131,14 +131,14 @@ pub(crate) fn decode_settings(
         };
         let mut rules = HashMap::new();
         for frame in &frames {
-            let Some((guid, version)) = by_entity.get(&frame.entity_id) else {
+            let Some((guid, version)) = by_entity.get(frame.entity_id) else {
                 continue;
             };
-            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(version) {
+            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(&version) {
                 continue;
             }
             let Some(record) = super::record::recover_frame(
-                stream.record(frame, *version, &mut rules),
+                stream.record(frame, version, &mut rules),
                 given_up,
                 cadmpeg_ir::unknown::part::Cause::Undecoded,
                 super::record::RecordFrame::new(&entry.name, frame.start, frame.end),
@@ -168,7 +168,7 @@ fn rule_thickness(
         let count = view.counted(u64::from(count), 11)?;
         for _ in 0..count.get() {
             let target = local(&mut view).ok()??;
-            let (guid, _) = types.get(&target)?;
+            let (guid, _) = types.get(target)?;
             if !guid.eq_ignore_ascii_case(SETTINGS_GUID) {
                 return None;
             }
@@ -226,7 +226,7 @@ fn typed_local(
             inline_type_guid,
         } => {
             if let Some(inline) = inline_type_guid {
-                let (registered, _) = types.get(&target)?;
+                let (registered, _) = types.get(target)?;
                 registered.eq_ignore_ascii_case(inline).then_some(())?;
             }
             (Some(target), inline_type_guid.is_some())
@@ -266,12 +266,12 @@ impl SettingsStream<'_> {
     }
 
     fn rule(&self, entity: u64) -> Option<Rule> {
-        let (_, version) = self.by_entity.get(&entity)?;
+        let (_, version) = self.by_entity.get(entity)?;
         let view = self.primary_view(entity)?;
-        let values = sheet_metal_rule_record::read(view, *version, self.by_entity, |index| {
+        let values = sheet_metal_rule_record::read(view, version, self.by_entity, |index| {
             self.primary_view(u64::from(index))
         });
-        let thickness = rule_thickness(view, *version, self.by_entity).or_else(|| {
+        let thickness = rule_thickness(view, version, self.by_entity).or_else(|| {
             let thickness = values.as_ref()?.thickness?;
             Some((thickness.value, thickness.offset))
         });
@@ -323,7 +323,7 @@ impl SettingsStream<'_> {
         );
         let slot_roles = slot_roles_hold(fields.mask, fields.inputs.slots(), |record, guid| {
             self.by_entity
-                .get(&record)
+                .get(record)
                 .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
         });
         DesignSheetMetalSettings::try_from(DesignSheetMetalSettingsWire {
@@ -486,13 +486,13 @@ fn parse_order(
     {
         return None;
     }
-    if !primary.contains(&rule) || !types.get(&rule)?.0.eq_ignore_ascii_case(RULE_GUID) {
+    if !primary.contains(&rule) || !types.get(rule)?.0.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
     let presentation = reference(&mut view)??;
     if !primary.contains(&presentation)
         || !types
-            .get(&presentation)?
+            .get(presentation)?
             .0
             .eq_ignore_ascii_case(PRESENTATION_GUID)
         || view.u8()? != 0
