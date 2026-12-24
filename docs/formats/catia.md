@@ -3029,7 +3029,7 @@ A design object that the decoder admits as a plane or a sketch states one native
 
 The root also lists records that hold no operation: `MechanicalPartProperties` (the part's properties), `TTRSSet` and `CATTPSSet` (its annotation sets), `RelationSet` and `ParameterSet` (its relation and parameter sets, §7.3.5), `String` (a parameter), `GSMWSupportSet` (its work-on-support set), and `StDynAnalysisRootNodeFeature` (its analysis root).
 
-A `CATTPSSet` record has an inline body (§7.3) and no compact definition prefix. The inline entity body opens with `03 <name:field> <class:field> EA <identity:u32le>`. The first field selects the name of the record, and the second selects its class. `identity` is the identity of the record itself. A listed member with this body has the class that the second field selects. A body with another opening, with the identity of another record, or with a class field outside the catalog states no class.
+A `CATTPSSet` record has an inline body (§7.3) and no compact definition prefix. The inline entity body opens with `03 <name:field> <class:field> EA <identity:u32le>`. The first field selects the name of the record, and the second selects its class. `identity` is the identity of the record itself. A listed member with this body has the class that the second field selects. A body with another opening, with the identity of another record, or with a class field outside the catalog states no class. The set owns the records of its annotations, so a value whose owner chain reaches the set before another feature is a member of the set.
 
 #### 7.3.3 Property tables and feature operands
 
