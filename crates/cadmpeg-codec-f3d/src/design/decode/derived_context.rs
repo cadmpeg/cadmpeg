@@ -38,20 +38,27 @@ const SOURCE_TYPES: [(&str, DesignDerivedSourceKind); 2] = [
 
 /// Whether the identity `element` equals that of the root component element
 /// `root`. `None` where an identity is zero, and where the asset GUID and the
-/// cloud file disagree.
+/// cloud file disagree. An element without a cloud file is compared without it.
 fn matches(element: &DesignDerivedIdentity, root: &DesignDerivedIdentity) -> Option<bool> {
     use DesignDerivedIdentity::{File, Occurrence};
     match (element, root) {
         (Occurrence(key), Occurrence(root)) => (*key != 0 && *root != 0).then_some(key == root),
         (
-            File { asset, version_urn },
             File {
+                segment,
+                asset,
+                version_urn,
+            },
+            File {
+                segment: root_segment,
                 asset: root_asset,
                 version_urn: root_urn,
             },
         ) if asset != ZERO_GUID && root_asset != ZERO_GUID => {
             let same = asset.eq_ignore_ascii_case(root_asset);
-            (same == (version_urn == root_urn)).then_some(same)
+            let urns = version_urn.as_ref().zip(root_urn.as_ref());
+            urns.is_none_or(|(urn, root)| same == (urn == root))
+                .then_some(same && segment == root_segment)
         }
         _ => None,
     }
@@ -133,6 +140,7 @@ impl Fields<'_> {
             let type_guid = element.document_type()?.to_owned();
             let Reference::CrossDocument {
                 target,
+                segment,
                 asset_guid,
                 version,
                 ..
@@ -148,7 +156,11 @@ impl Fields<'_> {
             (
                 target,
                 type_guid,
-                DesignDerivedIdentity::File { asset, version_urn },
+                DesignDerivedIdentity::File {
+                    segment,
+                    asset,
+                    version_urn,
+                },
             )
         } else {
             let ((record, key, type_guid), end) = external_element(self.frame, self.at)?;
@@ -207,6 +219,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
         Some(DesignDerivedIdentity::File {
             asset: repeated,
             version_urn,
+            ..
         }) => {
             repeated.eq_ignore_ascii_case(&asset).then_some(())?;
             version_urn.clone()

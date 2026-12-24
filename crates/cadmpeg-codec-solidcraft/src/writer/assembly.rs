@@ -408,7 +408,16 @@ impl AssemblyPlan {
             );
         }
         for product in self.external_documents(ir) {
-            let name = product.label.as_deref().unwrap_or(product.id.as_str());
+            // An id can hold the folders of a stored path, so it stands only
+            // where no label tells the documents apart.
+            let alone = |label: &&str| {
+                let mut same = self
+                    .external_documents(ir)
+                    .filter(|other| other.label.as_deref() == Some(*label));
+                same.nth(1).is_none()
+            };
+            let name = product.label.as_deref().filter(alone);
+            let name = name.unwrap_or(product.id.as_str());
             losses.push(
                 SolidcraftLossCode::WriterExternalDocumentOmitted.note(format!(
                     "The writer leaves out external document {name}. No occurrence places it."
@@ -647,6 +656,12 @@ mod tests {
         named.model.product_definitions[0].label = Some("Source v17".to_owned());
         let losses = plan.omission_losses(&named, &[]);
         assert!(losses[0].message.contains("external document Source v17."));
+        let mut second = named.model.product_definitions[0].clone();
+        second.id = "test:model:definition#second".try_into().unwrap();
+        named.model.product_definitions.insert(1, second);
+        let losses = plan.omission_losses(&named, &[]);
+        assert!(losses[0].message.contains(id.as_str()));
+        assert!(losses[1].message.contains("test:model:definition#second"));
 
         // An occurrence of the document makes it a component.
         let placed = Occurrence::new(

@@ -187,6 +187,7 @@ fn scope(
 ) -> DesignDerivedContextScope {
     let other = if form == DerivedContextForm::Urn {
         DesignDerivedIdentity::File {
+            segment: 0,
             asset: OTHER_ASSET.to_owned(),
             version_urn: Some(OTHER_URN.to_owned()),
         }
@@ -371,20 +372,37 @@ fn a_cloud_file_element_is_read_in_each_form_of_a_cross_document_reference() {
     let segment = [&[1, 5, 0, 0, 0], &text(ASSET)[..]].concat();
     let link = |name: &str| [&text(name)[..], &[1], &text(UNKEPT)].concat();
     let tail = [&[1], &text(UNKEPT)[..], &text(URN)].concat();
-    let read = |from: &[u8], to: &[u8], which: &[usize]| {
-        let changed = replaced(&bytes, from, to, which);
-        let parsed = parse(&changed, RECORD, DerivedContextForm::Urn).expect("a record");
+    let read = |bytes: &[u8]| {
+        let parsed = parse(bytes, RECORD, DerivedContextForm::Urn).expect("a record");
         let body = parsed.scopes[0].sources[0].clone().expect("a body");
+        assert_eq!(
+            body.other_identity.is_none(),
+            body.matches_source_identity == Some(true)
+        );
         (parsed.source_version_urn, body.matches_source_identity)
     };
-    let stated = (Some(URN.to_owned()), Some(true));
-    assert_eq!(read(&asset, &segment, &[0, 1]), stated);
+    let changed = |from: &[u8], to: &[u8], which: &[usize]| replaced(&bytes, from, to, which);
+    let urn = || Some(URN.to_owned());
+    assert_eq!(
+        read(&changed(&asset, &segment, &[0, 1])),
+        (urn(), Some(true))
+    );
+    // The record index of a body in another segment names no record beside the
+    // root component.
+    for which in [0, 1] {
+        let moved = changed(&asset, &segment, &[which]);
+        assert_eq!(read(&moved), (urn(), Some(false)));
+    }
     let named = link(&format!("{UNKEPT}_{URN}"));
-    assert_eq!(read(&link(UNKEPT), &named, &[0, 1]), stated);
-    // Two elements without a version URN agree in their asset GUID.
-    assert_eq!(read(&tail, &[0], &[0, 1]), (None, Some(true)));
-    assert_eq!(read(&tail, &[0], &[0]), (None, None));
-    assert_eq!(read(&tail, &[0], &[1]), (stated.0, None));
+    let named = changed(&link(UNKEPT), &named, &[0, 1]);
+    assert_eq!(read(&named), (urn(), Some(true)));
+    // The asset GUID decides where an element stores no version URN.
+    for (which, stated) in [(&[0, 1][..], None), (&[0], None), (&[1], urn())] {
+        let short = changed(&tail, &[0], which);
+        assert_eq!(read(&short), (stated.clone(), Some(true)), "{which:?}");
+        let other = replaced(&short, &text(ASSET), &text(OTHER_ASSET), &[2]);
+        assert_eq!(read(&other), (stated, Some(false)), "{which:?}");
+    }
 }
 
 #[test]

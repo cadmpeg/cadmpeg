@@ -59,9 +59,10 @@ pub(crate) enum DesignDerivedSourceKind {
 pub(crate) enum DesignDerivedIdentity {
     /// A source occurrence identity.
     Occurrence(u64),
-    /// An asset GUID and the URN of a cloud file with its version, which is
-    /// absent where the element stores none.
+    /// A segment, an asset GUID, and the URN of a cloud file with its version,
+    /// which is absent where the element stores none.
     File {
+        segment: u32,
         asset: String,
         #[serde(
             default,
@@ -80,10 +81,10 @@ pub(crate) struct DesignDerivedSource {
     /// The record of the element in its document.
     pub(crate) record_index: u64,
     /// Whether the source identity of the element equals that of the root
-    /// component element: its source occurrence identity, or its asset GUID
-    /// and cloud file. Absent where the record has no root
-    /// component element, where an identity is zero, and where the asset GUID
-    /// and the cloud file disagree.
+    /// component element: its source occurrence identity, or its segment, asset
+    /// GUID, and cloud file, which an element can leave out. Absent where the
+    /// record has no root component element, where an identity is zero, and
+    /// where the asset GUID and the cloud file disagree.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -181,10 +182,15 @@ impl TryFrom<Wire> for DesignDerivedContext {
             .scopes
             .iter()
             .flat_map(|scope| scope.sources.iter().flatten());
-        if wire.source_version_urn.is_some()
-            && wire.source_asset.is_none()
-            && sources.any(|source| source.matches_source_identity.is_some())
-        {
+        let compares_a_file = |source: &DesignDerivedSource| {
+            source.matches_source_identity.is_some()
+                && (wire.source_version_urn.is_some()
+                    || matches!(
+                        source.other_identity,
+                        Some(DesignDerivedIdentity::File { .. })
+                    ))
+        };
+        if wire.source_asset.is_none() && sources.any(compares_a_file) {
             return Err("derived context compares a source element without its asset".into());
         }
         if distinct.len() != wire.scopes.len()

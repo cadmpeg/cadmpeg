@@ -22,9 +22,10 @@ fn record() -> serde_json::Value {
                     { "kind": "sketch", "record_index": 860, "matches_source_identity": false,
                       "other_identity": { "occurrence": 7 } },
                     { "kind": "body", "record_index": 861, "other_identity": { "file": {
-                        "asset": ZERO_GUID, "version_urn": "urn:example:file?version=3" } } },
+                        "segment": 0, "asset": ZERO_GUID,
+                        "version_urn": "urn:example:file?version=3" } } },
                     { "kind": "body", "record_index": 862, "other_identity": { "file": {
-                        "asset": ZERO_GUID } } },
+                        "segment": 5, "asset": ZERO_GUID } } },
                     null
                 ]
             }
@@ -95,10 +96,6 @@ fn a_source_element_off_its_rules_is_refused() {
         ("matches_source_identity", serde_json::Value::Null),
         ("other_identity", serde_json::Value::Null),
         ("other_identity", cadmpeg_core::json!({ "occurrence": 7 })),
-        (
-            "other_identity",
-            cadmpeg_core::json!({ "file": { "asset": ZERO_GUID, "version_urn": null } }),
-        ),
         ("kind", cadmpeg_core::json!("face")),
         ("other", cadmpeg_core::json!(1)),
     ] {
@@ -106,6 +103,14 @@ fn a_source_element_off_its_rules_is_refused() {
         changed["scopes"][1]["sources"][0][key] = value.clone();
         assert!(read(changed).is_err(), "{key}: {value}");
     }
+}
+
+#[test]
+fn a_cloud_file_that_an_element_does_not_store_has_no_null_in_its_place() {
+    let mut changed = record();
+    changed["scopes"][1]["sources"][3]["other_identity"]["file"]["version_urn"] =
+        serde_json::Value::Null;
+    assert!(read(record()).is_ok() && read(changed).is_err());
 }
 
 #[test]
@@ -136,5 +141,9 @@ fn a_record_with_a_cloud_file_and_no_asset_compares_no_source_element() {
     let mut key = record();
     key.as_object_mut().unwrap().remove("source_asset");
     key.as_object_mut().unwrap().remove("source_version_urn");
+    assert!(read(key.clone()).is_ok());
+    key["scopes"][1]["sources"][3]["matches_source_identity"] = cadmpeg_core::json!(false);
+    assert!(read(key.clone()).is_err());
+    key["source_asset"] = record()["source_asset"].clone();
     assert!(read(key).is_ok());
 }
