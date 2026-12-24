@@ -249,11 +249,12 @@ fn with_design_stream(design: Vec<u8>, other: &[u8]) -> Vec<u8> {
 /// one, or with another version.
 #[test]
 fn the_two_derive_records_of_one_source_version_link_one_external_document() {
+    let path = "D:/stored-folder/Bracket.f3d";
     let everything = DecodeDemand::everything();
     for (version, shared) in [(7, true), (8, false)] {
         let version = format!("urn:adsk.wipprod:fs.file:vf.Source?version={version}");
         let older = design_of_names(&[NAME, "Renamed v17"], GUID, Some(&version));
-        let bytes = with_design_stream(super::external_derive::body_derive(), &older);
+        let bytes = with_design_stream(super::external_derive::body_derive(path), &older);
         for demand in [everything, everything.with_native(NativeDemand::None)] {
             let result = decode(&bytes, demand);
             let ir = result.ir();
@@ -264,7 +265,7 @@ fn the_two_derive_records_of_one_source_version_link_one_external_document() {
                 .filter(|row| matches!(row.storage, Storage::External(_)))
                 .map(|row| row.id.as_str())
                 .collect::<Vec<_>>();
-            let bracket = crate::xref::document_definition_id("Bracket.f3d");
+            let bracket = crate::xref::document_definition_id(path);
             assert!(external.contains(&bracket.as_str()));
             assert_eq!(external.len(), if shared { 1 } else { 2 });
             let linked = ir
@@ -292,8 +293,12 @@ fn the_two_derive_records_of_one_source_version_link_one_external_document() {
             assert_eq!(linked, if shared { 3 } else { 1 });
             let (_, others) = assumed(&result);
             let united = format!(
-                "the derive links {bracket} as the source `{NAME}` by its stored version URN alone (DR-4509)."
+                "the derive links Bracket.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
             );
+            let losses = &result.report().losses;
+            assert!(losses
+                .iter()
+                .all(|loss| !loss.message.contains("stored-folder")));
             assert_eq!(others.contains(&united.as_str()), shared);
             assert_eq!(
                 others.iter().any(|loss| loss.starts_with("no other")),
@@ -380,11 +385,10 @@ fn a_derive_links_the_external_document_that_its_design_references_at_its_versio
             assert_eq!(linked.path.is_some(), referenced);
             assert_eq!(assumed(&result).0, 1);
             if referenced {
-                let taken = &document.definition;
                 assert_eq!(
                     assumed(&result).1,
                     [format!(
-                        "the derive links {taken} as the source `{NAME}` by its stored version URN alone (DR-4509)."
+                        "the derive links child.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
                     )]
                 );
             } else {

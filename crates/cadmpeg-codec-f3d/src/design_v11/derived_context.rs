@@ -30,6 +30,7 @@ use crate::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSourceKind,
 };
 use crate::records::feature::scope::DesignParameterScope;
+use crate::xref::message_name;
 
 /// The operand that every link of a derive record leaves unread, except where
 /// a history holds the derived body.
@@ -497,8 +498,8 @@ fn is_derive_document(definition: &ProductDefinition) -> bool {
 /// document at that version, first one that the decode read (`cadir-v11.md`
 /// §8.1), and remove the definition of the derive. A loss names that
 /// definition with the others at the version, or the document that keeps its own
-/// definition, which a member of an `archive` can hold. Returns the removed
-/// definitions.
+/// definition, which a member of an `archive` can hold. It names a document by
+/// the file name of its path. Returns the removed definitions.
 pub(crate) fn unite(
     ir: &mut CadIr,
     archive: bool,
@@ -511,6 +512,15 @@ pub(crate) fn unite(
         .collect::<Vec<_>>();
     // The documents that the decode read go before the others.
     held.sort_by_key(|row| !matches!(row.storage, Storage::File { .. }));
+    let known = definitions
+        .iter()
+        .filter_map(|row| document(row)?.path.as_ref())
+        .map(NonBlankString::as_str)
+        .collect::<Vec<_>>();
+    let shown = |(id, held): &(&ProductDefinitionId, &ExternalDocument)| match &held.path {
+        Some(path) => message_name(path.as_str(), known.iter().copied()).into_owned(),
+        None => id.as_str().to_owned(),
+    };
     let mut by_version = BTreeMap::<_, Vec<_>>::new();
     for row in held {
         if let Some((version, held)) =
@@ -527,7 +537,6 @@ pub(crate) fn unite(
             .and_then(|source| Some((source, by_version.get(source.version.as_ref()?)?)))
             .into_iter()
             .flat_map(|(source, rows)| rows.iter().filter(|(_, held)| same_lineage(source, held)))
-            .map(|(id, _)| *id)
             .collect::<Vec<_>>();
         let assumed = match same.as_slice() {
             [first, others @ ..] => {
@@ -537,12 +546,15 @@ pub(crate) fn unite(
                         ", and these definitions have the same one: {}",
                         others
                             .iter()
-                            .map(|id| id.as_str())
+                            .map(|other| shown(other))
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
                 };
-                format!("the derive links {first} as the source `{name}` by its stored version URN alone{others}")
+                format!(
+                    "the derive links {} as the source `{name}` by its stored version URN alone{others}",
+                    shown(first)
+                )
             }
             [] => {
                 let member = if archive {
@@ -557,7 +569,7 @@ pub(crate) fn unite(
             }
         };
         losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!("{assumed} (DR-4509).")));
-        if let Some(first) = same.first() {
+        if let Some((first, _)) = same.first() {
             united.insert(definition.id.clone(), (*first).clone());
         }
     }

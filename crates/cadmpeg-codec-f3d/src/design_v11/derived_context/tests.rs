@@ -731,6 +731,31 @@ fn a_loss_names_the_definitions_that_state_one_source_version() {
     }
 }
 
+/// The folders of a stored path can name a person.
+#[test]
+fn a_loss_names_a_document_by_the_file_name_of_its_path() {
+    let paths = [
+        "folder-a/Source.f3d",
+        "folder-b/Source.f3d",
+        "folder-c/Other.f3d",
+    ];
+    let rows = paths.map(|path| {
+        let mut row = held(path, Some(VERSION), false);
+        let Storage::External(document) = &mut row.storage else {
+            panic!("an external document: {row:?}");
+        };
+        document.path = NonBlankString::new(path);
+        row
+    });
+    let (_, losses) = united(rows.to_vec(), false);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert!(!loss.message.contains("folder"), "{}", loss.message);
+    assert_eq!(loss.message.matches("Source.f3d (").count(), 2);
+    assert!(loss.message.contains(", Other.f3d (DR-4509)."));
+}
+
 #[test]
 fn the_lineage_that_the_version_gives_is_annotated_as_derived() {
     let mut contexts = [40, 50].map(|record| context(record, &[]));
