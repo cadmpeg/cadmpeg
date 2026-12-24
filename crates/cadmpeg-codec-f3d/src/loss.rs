@@ -710,6 +710,8 @@ pub(crate) enum F3dLossCode {
     SheetMetalRuleControlsNative,
     /// The bend radius and K factor of a version-0 sheet-metal rule, or the thickness of a rule of a version above 1, are read from the version-1 places.
     SheetMetalRuleValuesAssumed,
+    /// The gap of an inline rule tail, the bend-relief shape, the two-bend relief placement and shape, and the three-bend relief radius of a sheet-metal rule are read from assumed places.
+    SheetMetalRuleReliefAssumed,
     /// A version-3 sheet-metal settings record closes only with its mask before its optional references.
     SheetMetalSettingsMaskOrderAssumed,
     /// The optional slots, their record types and the mask of a sheet-metal settings record do not agree with the known slot roles.
@@ -2245,6 +2247,7 @@ impl F3dLossCode {
             Self::SheetThicknessUnruled => "feature.sheet-thickness-unruled",
             Self::SheetMetalRuleControlsNative => "feature.sheet-metal-rule-controls-native",
             Self::SheetMetalRuleValuesAssumed => "feature.sheet-metal-rule-values-assumed",
+            Self::SheetMetalRuleReliefAssumed => "feature.sheet-metal-rule-relief-assumed",
             Self::SheetMetalSettingsMaskOrderAssumed => {
                 "feature.sheet-metal-settings-mask-order-assumed"
             }
@@ -3014,6 +3017,7 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalRuleReliefAssumed
             | Self::SheetMetalSettingsMaskOrderAssumed
             | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
@@ -3833,6 +3837,7 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalRuleReliefAssumed
             | Self::SheetMetalSettingsMaskOrderAssumed
             | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
@@ -4998,6 +5003,7 @@ mod tests {
                 "feature.sheet-thickness-unruled",
                 "feature.sheet-metal-rule-controls-native",
                 "feature.sheet-metal-rule-values-assumed",
+                "feature.sheet-metal-rule-relief-assumed",
                 "feature.sheet-metal-settings-mask-order-assumed",
                 "feature.sheet-metal-settings-slot-role-assumed",
                 "feature.sheet-metal-scope-scalar-not-thickness",
