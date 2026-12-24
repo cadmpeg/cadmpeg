@@ -903,6 +903,92 @@ fn a_set_with_a_face_group_only_sizes_that_group() {
 }
 
 #[test]
+fn a_face_group_that_the_only_set_does_not_name_stays() {
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    let faces = DesignOperandRole::ROLE_0X10;
+    for (edge_group, sized) in [(Some(100), 3), (None, 1)] {
+        let mut set = bevel(200, 100, &equal);
+        if edge_group.is_none() {
+            set.as_object_mut().unwrap().remove("group_record_index");
+        }
+        set["face_group_record_index"] = 110.into();
+        let mut groups = vec![group(1, 110, &[111], faces), group(2, 120, &[121], faces)];
+        if let Some(edge_group) = edge_group {
+            groups.insert(0, group(0, edge_group, &[101], EDGES));
+        }
+        let count = groups.len();
+        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+            .groups(groups)
+            .owners([(20, 0.1)])
+            .stated();
+        let sets = &chamfer(&stated).sets;
+        assert_eq!(sets.len(), count, "edge group {edge_group:?}");
+        assert_eq!(
+            sets.iter().filter(|set| set.size.is_some()).count(),
+            sized,
+            "edge group {edge_group:?}"
+        );
+    }
+}
+
+#[test]
+fn a_set_list_does_not_hide_the_fixed_distance_of_its_scope() {
+    let fixed = |list: Option<u32>| {
+        let mut scope = list.map_or_else(
+            || scope(DesignFeatureKind::Chamfer),
+            |owner| {
+                chamfer_scope(&cadmpeg_core::json!([bevel(
+                    200,
+                    100,
+                    &cadmpeg_core::json!({
+                        "kind": "equal_distance", "distance_owner_record_index": owner
+                    })
+                )]))
+            },
+        );
+        let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
+            panic!("chamfer scope")
+        };
+        slot.fixed = Some(DesignFixedChamferParameters::EqualDistance {
+            distance: DesignFixedChamferDistance {
+                value: PositiveReal::new(0.2).unwrap(),
+                record_index: 20,
+                value_offset: 0,
+            },
+        });
+        scope
+    };
+    let faces = DesignOperandRole::ROLE_0X10;
+    for (list, assumed) in [(None, false), (Some(20), false), (Some(21), true)] {
+        let stated = Document::new([fixed(list)])
+            .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], faces)])
+            .stated();
+        let sets = &chamfer(&stated).sets;
+        assert_eq!(sets.len(), 2, "{list:?}");
+        for set in sets {
+            assert_eq!(
+                set.size,
+                Some(ChamferSize::Distance(Dimension::Literal(
+                    PositiveLength::new(2.0).unwrap()
+                ))),
+                "{list:?}"
+            );
+        }
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed),
+            assumed,
+            "{list:?}"
+        );
+        assert!(
+            stated.noted(F3dLossCode::ChamferFixedFaceGroupAssumed),
+            "{list:?}"
+        );
+    }
+}
+
+#[test]
 fn a_chamfer_group_that_no_set_names_is_a_set_of_unread_size() {
     let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
         200,

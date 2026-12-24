@@ -6,14 +6,16 @@ use std::collections::HashSet;
 
 /// Every chamfer set names reference-table members of its scope as its edge
 /// and face groups, the scope itself, and owners of its scope whose parameters belong to
-/// the namespace of its specification. A set with both groups names a
-/// role-`0x08` edge group and a role-`0x10` face group.
+/// the namespace of its specification, or the fixed scalars of its scope. A set
+/// with both groups names a role-`0x08` edge group and a role-`0x10` face group;
+/// a set with two distances or an angle names them in either order.
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     use crate::design::decode::scopes::chamfer_set::{
-        two_distance_kinds_pair, ANGLE_KINDS, DISTANCE_KINDS, FIRST_DISTANCE_KINDS,
+        spec_owners, two_distance_kinds_pair, ANGLE_KINDS, DISTANCE_KINDS, FIRST_DISTANCE_KINDS,
         SECOND_DISTANCE_KINDS,
     };
     use crate::records::feature::chamfer_set::DesignChamferSetSpec;
+    use crate::records::feature::fixed_parameters::DesignFixedChamferParameters;
     use crate::records::topology::extrude_selection::DesignOperandRole;
     for scope in &ctx.native.design_parameter_scopes {
         let Some(list) = scope.chamfer_sets() else {
@@ -47,39 +49,58 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                 .get(&(native_stream, group))
                 .is_some_and(|group| group.role() == role)
         };
+        let lanes = match scope.fixed_chamfer_parameters() {
+            Some(DesignFixedChamferParameters::EqualDistance { distance }) => {
+                [Some(distance.record_index), None]
+            }
+            Some(DesignFixedChamferParameters::TwoDistances { first, second }) => {
+                [Some(first.record_index), Some(second.record_index)]
+            }
+            None => [None; 2],
+        };
         let mut groups = HashSet::new();
         let valid = list.sets.iter().all(|set| {
-            let spec = match set.spec {
-                DesignChamferSetSpec::EqualDistance {
-                    distance_owner_record_index,
-                } => owned_kind(distance_owner_record_index, DISTANCE_KINDS),
-                DesignChamferSetSpec::TwoDistances {
-                    first_owner_record_index,
-                    second_owner_record_index,
-                } => {
-                    owned_kind(first_owner_record_index, FIRST_DISTANCE_KINDS)
-                        && owned_kind(second_owner_record_index, SECOND_DISTANCE_KINDS)
-                        && matches!(
-                            (
-                                parameter_kind(first_owner_record_index),
-                                parameter_kind(second_owner_record_index)
-                            ),
-                            (Some(first), Some(second))
-                                if two_distance_kinds_pair(first, second)
-                        )
-                }
-                DesignChamferSetSpec::DistanceAngle {
-                    distance_owner_record_index,
-                    angle_owner_record_index,
-                } => {
-                    owned_kind(distance_owner_record_index, DISTANCE_KINDS)
-                        && owned_kind(angle_owner_record_index, ANGLE_KINDS)
-                }
-            };
+            let named_lanes = spec_owners(set.spec)
+                .into_iter()
+                .flatten()
+                .all(|record| lanes.contains(&Some(record)));
+            let spec = named_lanes
+                || match set.spec {
+                    DesignChamferSetSpec::EqualDistance {
+                        distance_owner_record_index,
+                    } => owned_kind(distance_owner_record_index, DISTANCE_KINDS),
+                    DesignChamferSetSpec::TwoDistances {
+                        first_owner_record_index,
+                        second_owner_record_index,
+                    } => {
+                        owned_kind(first_owner_record_index, FIRST_DISTANCE_KINDS)
+                            && owned_kind(second_owner_record_index, SECOND_DISTANCE_KINDS)
+                            && matches!(
+                                (
+                                    parameter_kind(first_owner_record_index),
+                                    parameter_kind(second_owner_record_index)
+                                ),
+                                (Some(first), Some(second))
+                                    if two_distance_kinds_pair(first, second)
+                            )
+                    }
+                    DesignChamferSetSpec::DistanceAngle {
+                        distance_owner_record_index,
+                        angle_owner_record_index,
+                    } => {
+                        owned_kind(distance_owner_record_index, DISTANCE_KINDS)
+                            && owned_kind(angle_owner_record_index, ANGLE_KINDS)
+                    }
+                };
             let roles = match (set.group_record_index, set.face_group_record_index) {
                 (Some(group), Some(face_group)) => {
-                    has_role(group, DesignOperandRole::BODIES_B)
-                        && has_role(face_group, DesignOperandRole::ROLE_0X10)
+                    let ordered = |edges, faces| {
+                        has_role(edges, DesignOperandRole::BODIES_B)
+                            && has_role(faces, DesignOperandRole::ROLE_0X10)
+                    };
+                    ordered(group, face_group)
+                        || !matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. })
+                            && ordered(face_group, group)
                 }
                 _ => true,
             };

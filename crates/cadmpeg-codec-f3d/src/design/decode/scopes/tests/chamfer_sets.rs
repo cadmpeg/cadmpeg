@@ -842,6 +842,28 @@ impl Stored {
 }
 
 #[test]
+fn the_type_rows_give_the_versions_of_the_scope_the_set_and_the_item_base() {
+    use crate::design::test_support::fusion_segment_type;
+    let (_, scope) = Stored::BASE.stream();
+    let scope_row = fusion_segment_type("11111111-2222-3333-4444-555555555555", 3);
+    let set_row = |version| fusion_segment_type("0D383DB2-A6E5-48C7-82D5-ED3DD0C275C5", version);
+    let item_row = |version| fusion_segment_type("A0A15D26-1F3B-4120-A3F1-9CDDA189AB74", version);
+    let code = scope.class_tag.code();
+    let (set, other_set, item) = (set_row(2), set_row(0), item_row(2));
+    let read = |rows: &[(u32, &crate::records::entity_header::SegmentType)]| {
+        let versions = ChamferVersions::from_rows(&scope, &rows.iter().copied().collect());
+        (versions.scope, versions.set, versions.item)
+    };
+    let rows = [(code, &scope_row), (code + 1, &set), (code + 2, &item)];
+    assert_eq!(read(&rows), (Some(3), Some(2), Some(2)));
+    let same = [rows[0], rows[1], rows[2], (code + 3, &set)];
+    assert_eq!(read(&same), (Some(3), Some(2), Some(2)));
+    let different = [rows[0], rows[1], rows[2], (code + 3, &other_set)];
+    assert_eq!(read(&different), (Some(3), None, Some(2)));
+    assert_eq!(read(&[]), (None, None, None));
+}
+
+#[test]
 fn the_type_table_versions_select_the_prefix_and_the_set_frame() {
     for (versions, length) in [
         ((2, 0, 1), 81),

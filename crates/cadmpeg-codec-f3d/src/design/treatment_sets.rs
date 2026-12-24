@@ -362,6 +362,29 @@ pub(crate) enum Bevel<'a> {
     Unread,
 }
 
+impl<'a> Bevel<'a> {
+    /// The form with the fixed scalars of `lanes` that its records name, where
+    /// it names one for each of its scalars.
+    fn in_lanes(self, lanes: &[Scalar<'a>]) -> Option<Self> {
+        let lane = |scalar| {
+            let Scalar::Owner(owner) = scalar else {
+                return Some(scalar);
+            };
+            lanes
+                .iter()
+                .copied()
+                .find(|lane| matches!(lane, Scalar::Lane { record, .. } if *record == owner))
+        };
+        let pair = |[first, second]: [Scalar<'a>; 2]| Some([lane(first)?, lane(second)?]);
+        match self {
+            Self::Distance(distance) => lane(distance).map(Self::Distance),
+            Self::Distances(distances) => pair(distances).map(Self::Distances),
+            Self::DistanceAngle(scalars) => pair(scalars).map(Self::DistanceAngle),
+            Self::Unread => None,
+        }
+    }
+}
+
 /// One set of a chamfer, as its records store it.
 #[derive(Clone, Copy)]
 pub(crate) struct BevelSet<'a> {
@@ -373,6 +396,9 @@ pub(crate) struct BevelSet<'a> {
     pub(crate) shared: bool,
     /// The number of edges that the prefix of the scope lists for the set.
     pub(crate) entry_count: Option<u32>,
+    /// Whether the size is the fixed size of the scope, which the records of
+    /// the set do not name.
+    pub(crate) unnamed_lane: bool,
 }
 
 impl<'a> BevelSet<'a> {
@@ -384,6 +410,7 @@ impl<'a> BevelSet<'a> {
             reversed: None,
             shared: false,
             entry_count: None,
+            unnamed_lane: false,
         }
     }
 }
@@ -400,24 +427,55 @@ pub(crate) fn bevels<'a>(
         .filter(|group| group.extrude_role().is_none())
         .collect::<Vec<_>>();
     match (&stored.sets, &stored.fixed) {
-        (Some(list), _) => listed(&list.sets, &groups),
-        (None, Some(fixed)) => {
-            let lane = |distance: &DesignFixedChamferDistance| Scalar::Lane {
-                record: distance.record_index,
-                value: distance.value.get(),
-            };
-            let bevel = match fixed {
-                DesignFixedChamferParameters::EqualDistance { distance } => {
-                    Bevel::Distance(lane(distance))
-                }
-                DesignFixedChamferParameters::TwoDistances { first, second } => {
-                    Bevel::Distances([lane(first), lane(second)])
-                }
-            };
-            paired(&[bevel], &groups)
-        }
+        (Some(list), None) => listed(&list.sets, &groups),
+        (Some(list), Some(fixed)) => in_fixed_lanes(listed(&list.sets, &groups), fixed, &groups),
+        (None, Some(fixed)) => paired(&[fixed_bevel(fixed)], &groups),
         (None, None) => paired(&by_order(records), &groups),
     }
+}
+
+/// The size that the scalar lanes of a scope give.
+fn fixed_bevel<'a>(fixed: &DesignFixedChamferParameters) -> Bevel<'a> {
+    let lane = |distance: &DesignFixedChamferDistance| Scalar::Lane {
+        record: distance.record_index,
+        value: distance.value.get(),
+    };
+    match fixed {
+        DesignFixedChamferParameters::EqualDistance { distance } => Bevel::Distance(lane(distance)),
+        DesignFixedChamferParameters::TwoDistances { first, second } => {
+            Bevel::Distances([lane(first), lane(second)])
+        }
+    }
+}
+
+/// The named `sets` of a scope with scalar lanes: a set takes the lanes that
+/// its records name, else the size that its group has without the list.
+fn in_fixed_lanes<'a>(
+    mut sets: Vec<BevelSet<'a>>,
+    fixed: &DesignFixedChamferParameters,
+    groups: &[&'a Group],
+) -> Vec<BevelSet<'a>> {
+    let size = fixed_bevel(fixed);
+    let lanes: &[Scalar<'a>] = match &size {
+        Bevel::Distance(distance) => std::slice::from_ref(distance),
+        Bevel::Distances(distances) | Bevel::DistanceAngle(distances) => distances,
+        Bevel::Unread => &[],
+    };
+    let unlisted = paired(&[size], groups);
+    let record = |set: &BevelSet<'_>| set.group.map(|group| group.record_index);
+    for set in &mut sets {
+        if let Some(bevel) = set.bevel.in_lanes(lanes) {
+            set.bevel = bevel;
+        } else if let Some(other) = unlisted
+            .iter()
+            .find(|other| record(other) == record(set) && !matches!(other.bevel, Bevel::Unread))
+        {
+            set.bevel = other.bevel;
+            set.shared |= other.shared;
+            set.unnamed_lane = true;
+        }
+    }
+    sets
 }
 
 /// The sets that the scope names. The face groups beside the edge group of one
@@ -453,17 +511,14 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             reversed: set.distance_reversed,
             shared: false,
             entry_count: (set.entry_count != 0).then_some(set.entry_count),
+            unnamed_lane: false,
         };
-        let faces = groups
-            .iter()
-            .filter(|group| match set.face_group_record_index {
-                Some(face) => set.group_record_index.is_some() && group.record_index == face,
-                None => {
-                    stored.len() == 1
-                        && group.role() == DesignOperandRole::ROLE_0X10
-                        && Some(group.record_index) != set.group()
-                }
-            });
+        let faces = groups.iter().filter(|group| {
+            set.group_record_index
+                .is_some_and(|edges| edges != group.record_index)
+                && (set.face_group_record_index == Some(group.record_index)
+                    || stored.len() == 1 && group.role() == DesignOperandRole::ROLE_0X10)
+        });
         let first = sets.len();
         sets.push(named);
         sets.extend(faces.map(|group| BevelSet {
@@ -474,13 +529,14 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             sets[first..].iter_mut().for_each(|set| set.shared = true);
         }
     }
-    for group in groups.iter().filter(|group| {
-        !stored.iter().any(|set| {
-            set.group_record_index == Some(group.record_index)
-                || set.face_group_record_index == Some(group.record_index)
-        }) && (stored.len() != 1 || group.role() != DesignOperandRole::ROLE_0X10)
-    }) {
-        sets.push(BevelSet::new(Some(group), Bevel::Unread));
+    for group in groups {
+        let held = |set: &BevelSet<'_>| {
+            set.group
+                .is_some_and(|held| held.record_index == group.record_index)
+        };
+        if !sets.iter().any(held) {
+            sets.push(BevelSet::new(Some(group), Bevel::Unread));
+        }
     }
     sets
 }

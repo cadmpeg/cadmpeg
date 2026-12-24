@@ -457,14 +457,31 @@ pub(super) fn chamfer(stored: &DesignChamferScope, source: &mut Source<'_>) -> F
 
 /// What the sets of a chamfer state and its records do not settle.
 fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mut Source<'_>) {
-    let mut shared = sets.iter().filter(|set| set.shared).peekable();
-    if shared.peek().is_some() && stored.sets.is_none() && stored.fixed.is_some() {
+    let mut shared = sets
+        .iter()
+        .filter(|set| set.shared)
+        .filter_map(|set| set.group);
+    let unlisted_face = |group: &DesignConstructionOperandGroup| {
+        group.role() == DesignOperandRole::ROLE_0X10
+            && !stored
+                .sets
+                .iter()
+                .flat_map(|list| &list.sets)
+                .any(|set| set.face_group_record_index == Some(group.record_index))
+    };
+    if stored.fixed.is_some() && shared.clone().any(unlisted_face) {
         source.assume(
             F3dLossCode::ChamferFixedFaceGroupAssumed,
             "the fixed size applies to each face group beside the edge group (DR-891)",
         );
     }
-    if shared.filter_map(|set| set.group).any(|group| {
+    if sets.iter().any(|set| set.unnamed_lane) {
+        source.assume(
+            F3dLossCode::FeatureChamferSetLayoutAssumed,
+            "the fixed size of the scope is the size of a set whose references name no fixed scalar (DR-460)",
+        );
+    }
+    if shared.any(|group| {
         !matches!(
             group.role(),
             DesignOperandRole::ROLE_0X10 | DesignOperandRole::BODIES_B
@@ -519,6 +536,7 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         reversed,
         shared,
         entry_count,
+        unnamed_lane: _,
     } = set;
     let edges = edges(group, chain, source);
     let size = match bevel {
