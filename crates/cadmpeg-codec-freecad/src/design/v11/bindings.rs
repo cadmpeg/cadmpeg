@@ -237,3 +237,6 @@ fn value<'a>(parameter: &'a StoredParameter, key: &str) -> Option<&'a str> {
         .find(|(name, _)| name.as_str() == key)
         .map(|(_, value)| value.as_str())
 }
+
+#[cfg(test)]
+mod tests;
