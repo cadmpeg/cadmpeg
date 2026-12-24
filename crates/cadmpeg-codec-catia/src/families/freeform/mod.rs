@@ -2963,7 +2963,7 @@ struct ConsolidatedStandardFaceBinding {
     inferred_partner: Option<(usize, usize)>,
 }
 
-impl<'a> ConsolidatedCarrierChart<'a> {
+impl ConsolidatedCarrierChart<'_> {
     pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Identity => [u, v],

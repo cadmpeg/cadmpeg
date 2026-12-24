@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::{Curve, ProceduralCurve, ProceduralSurface, Surface};
+use super::{
+    Curve, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+};
 use crate::appearance::AppearanceTarget;
 use crate::document::{CadIr, Topology};
 use crate::ids::Identity;
@@ -101,15 +103,33 @@ impl<'a> Carrier<'a> {
         }
     }
 
-    /// Visits each identity that the geometry or the definition names.
+    /// Visits each identity that the geometry or the definition names. A
+    /// placement names none, so the depth of the walk does not grow with the
+    /// placements of a carrier.
     pub(crate) fn visit_references(
         self,
         ctx: &DecodeContext<'_>,
         visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
         match self {
-            Self::Surface(row) => row.geometry.visit_identity_references(ctx, visit),
-            Self::Curve(row) => row.geometry.visit_identity_references(ctx, visit),
+            Self::Surface(row) => {
+                if let Some(construction) = row.geometry.procedural_construction() {
+                    visit(construction.as_str())?;
+                }
+                (row.geometry.solved().map(SolvedSurfaceGeometry::unplaced))
+                    .map_or(Ok(()), |solved| {
+                        solved.visit_identity_references(ctx, visit)
+                    })
+            }
+            Self::Curve(row) => {
+                if let Some(construction) = row.geometry.procedural_construction() {
+                    visit(construction.as_str())?;
+                }
+                (row.geometry.solved().map(SolvedCurveGeometry::unplaced))
+                    .map_or(Ok(()), |solved| {
+                        solved.visit_identity_references(ctx, visit)
+                    })
+            }
             Self::ProceduralSurface(row) => row.definition().visit_identity_references(ctx, visit),
             Self::ProceduralCurve(row) => row.definition().visit_identity_references(ctx, visit),
         }

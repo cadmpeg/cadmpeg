@@ -69,7 +69,7 @@ fn variable_blend_side_integer_extension_decodes_at_both_integer_widths() {
                             "variable-blend support side {name} width {int_width} extension {expected:?}"
                         )
                     });
-                assert_eq!(cur.pos(), tokens.len() - 1);
+                assert_eq!(cur.pos(), tokens.len());
                 assert_eq!(side.support_kind, kind);
                 assert_eq!(
                     side.extension.as_ref().map(|extension| extension.value),
