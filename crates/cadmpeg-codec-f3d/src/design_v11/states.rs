@@ -1965,7 +1965,8 @@ fn unstated_starts(
 /// What the states of the timeline items before the first item of a history
 /// hold of that history.
 struct EarlierStates<'a> {
-    /// Every feature before that item with an evaluation of the state after it.
+    /// The features before that item whose evaluation, of the state after the
+    /// feature, holds one of `bodies`.
     features: BTreeSet<&'a str>,
     /// The bodies of the history that these states hold.
     bodies: BTreeSet<&'a str>,
@@ -2013,6 +2014,7 @@ fn earlier_states<'a>(
         features: BTreeSet::new(),
         bodies: BTreeSet::new(),
     };
+    let mut stated = false;
     for evaluation in evaluations {
         if let Some(content) = &evaluation.content {
             for removed in &content.delta.removed {
@@ -2027,14 +2029,14 @@ fn earlier_states<'a>(
             continue;
         };
         if earlier.contains(feature) {
-            states.features.insert(feature.as_str());
-            states.bodies.extend(held.iter().map(|body| body.as_str()));
+            stated |= feature == nearest.feature;
+            if !held.is_empty() {
+                states.features.insert(feature.as_str());
+                states.bodies.extend(held.iter().map(|body| body.as_str()));
+            }
         }
     }
-    states
-        .features
-        .contains(nearest.feature.as_str())
-        .then_some(states)
+    stated.then_some(states)
 }
 
 /// The loss of the bodies that `states`, the states before the item of

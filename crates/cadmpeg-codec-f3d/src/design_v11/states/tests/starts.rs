@@ -95,20 +95,25 @@ fn replaced(
     Some(loss.into_iter().collect())
 }
 
-/// The one loss of `losses` names the bodies `bodies` and every feature with
-/// an evaluation before `x`.
+/// The one loss of `losses` names the bodies `bodies` and the features
+/// `features`, in the order of their ids.
 #[track_caller]
-fn assert_inferred(losses: Option<Vec<LossNote>>, bodies: &str) {
+fn assert_inferred(losses: Option<Vec<LossNote>>, features: &[&str], bodies: &str) {
     let [loss] = losses
         .expect("a replaced charge")
         .try_into()
         .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateInferred.kind());
-    let [a, first, group, x] = ["a", "first", "group", "x"].map(feature_id);
+    let x = feature_id("x");
+    let features = features
+        .iter()
+        .map(|name| feature_id(name).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
     assert_eq!(
         loss.message,
         format!(
-            "scope test:design:definition#root: the states after features {a}, {first}, {group} are inferred: they hold the bodies {bodies} of {BODY_STREAM} after state 4, the state before feature {x}, and no timeline item is known to make them."
+            "scope test:design:definition#root: the states after features {features} are inferred: they hold the bodies {bodies} of {BODY_STREAM} after state 4, the state before feature {x}, and no timeline item is known to make them."
         )
     );
 }
@@ -120,10 +125,12 @@ fn a_state_before_the_first_item_that_the_evaluations_state_without_a_body_charg
 
 #[test]
 fn the_bodies_that_the_earlier_states_hold_are_inferred_in_each_of_them() {
-    assert_inferred(replaced(&["old"], &[], |_| ()), "f3d:brep:entity#old");
-    assert_inferred(replaced(&["1"], &[], |_| ()), "f3d:brep:entity#1");
+    let all = ["a", "first", "group"];
+    assert_inferred(replaced(&["old"], &[], |_| ()), &all, "f3d:brep:entity#old");
+    assert_inferred(replaced(&["1"], &[], |_| ()), &all, "f3d:brep:entity#1");
     assert_inferred(
         replaced(&["old", "1"], &[], |_| ()),
+        &all,
         "f3d:brep:entity#1, f3d:brep:entity#old",
     );
 }
@@ -135,7 +142,31 @@ fn a_body_that_only_a_state_before_the_nearest_one_holds_is_inferred() {
         let content = first.content.as_mut().expect("a content");
         content.delta.records.bodies.push(body("old", None));
     });
-    assert_inferred(losses, "f3d:brep:entity#old");
+    assert_inferred(losses, &["first"], "f3d:brep:entity#old");
+}
+
+/// The state after `first` holds neither body, and the states from `a` on
+/// each hold one of the two.
+#[test]
+fn the_inferred_states_are_those_that_hold_one_of_the_bodies() {
+    let removed = |id: &str| RecordRef::Body(body(id, None).id);
+    let losses = replaced(&["old"], &[], |evaluations| {
+        for (item, out, new) in [("a", "old", Some("older")), ("first", "older", None)] {
+            let evaluation = evaluations
+                .iter_mut()
+                .find(|evaluation| evaluation.of == after(item))
+                .expect("an evaluation");
+            let content = evaluation.content.as_mut().expect("a content");
+            content.delta.removed.push(removed(out));
+            let new = new.map(|id| body(id, None));
+            content.delta.records.bodies.extend(new);
+        }
+    });
+    assert_inferred(
+        losses,
+        &["a", "group"],
+        "f3d:brep:entity#old, f3d:brep:entity#older",
+    );
 }
 
 /// The model holds two bodies, and the state 2 of its history, before the one
