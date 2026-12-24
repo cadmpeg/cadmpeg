@@ -158,28 +158,25 @@ pub(crate) fn project<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (Some(map_entry), Some(types_entry)) = (
-        snapshot.stream(psm::SPACE_MAP_STREAM),
-        snapshot.stream(psm::TYPE_TABLE_STREAM),
-    ) else {
+    let Some(types_entry) = snapshot.stream(psm::TYPE_TABLE_STREAM) else {
         return Ok(());
     };
-    let (map_view, types_view) = match (
-        snapshot.open(ctx, map_entry),
-        snapshot.open(ctx, types_entry),
-    ) {
-        (Ok(map), Ok(types)) => (map, types),
-        (Err(error @ CodecError::ResourceLimit(_)), _)
-        | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        _ => return Ok(()),
-    };
-    let (Some(map), Some(types)) = (
-        psm::SpaceMap::parse(map_view.window()),
-        psm::TypeTable::parse(types_view.window()),
-    ) else {
+    let Ok(maps) = psm::open_cluster_maps(
+        |path| snapshot.stream(path),
+        |entry| snapshot.open(ctx, entry),
+    )?
+    else {
         return Ok(());
     };
-    let Some(cluster) = Cluster::parse(cluster_view.window(), &map) else {
+    let types_view = match snapshot.open(ctx, types_entry) {
+        Ok(types) => types,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(()),
+    };
+    let Some(types) = psm::TypeTable::parse(types_view.window()) else {
+        return Ok(());
+    };
+    let Some(cluster) = Cluster::parse_many(cluster_view.window(), &maps) else {
         return Ok(());
     };
     project_from_cluster(ctx, &cluster, &types, definition, ir, losses)

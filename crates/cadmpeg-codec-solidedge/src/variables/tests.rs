@@ -205,9 +205,9 @@ fn run_cluster_project(
     objects: &[(u16, u32, Vec<u8>)],
 ) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let (cluster_bytes, map_bytes, tt_bytes) = build_psm_streams(classes, objects);
-    let map = SpaceMap::parse(&map_bytes).expect("valid map");
+    let maps = [(0, SpaceMap::parse(&map_bytes).expect("valid map"))];
     let types = TypeTable::parse(&tt_bytes).expect("valid type table");
-    let cluster = Cluster::parse(&cluster_bytes, &map).expect("valid cluster");
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).expect("valid cluster");
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&cluster_bytes, &arena, &policy).unwrap();
@@ -501,9 +501,9 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
             (3, 20, vec![0_u8; 8]),
         ],
     );
-    let map = SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
     let types = TypeTable::parse(&tt_bytes).unwrap();
-    let cluster = Cluster::parse(&cluster_bytes, &map).unwrap();
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&cluster_bytes, &arena, &policy).unwrap();
@@ -677,9 +677,9 @@ fn symmetric_extrude_links_total_depth_and_ignores_stray_later_slot() {
             (3, 20, vec![0_u8; 8]),
         ],
     );
-    let map = SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
     let types = TypeTable::parse(&tt_bytes).unwrap();
-    let cluster = Cluster::parse(&cluster_bytes, &map).unwrap();
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&cluster_bytes, &arena, &policy).unwrap();
