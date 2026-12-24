@@ -4715,6 +4715,18 @@ sha256 = "394c5103dafa76980d7130332a3af6a32088cc96a59efa7b2f5a3a33e1e78445"
 notes = "CC0 Fusion save. Cylinder placed in the UI: side face x = 40 mm of a 40 x 30 x 10 mm block, diameter 6 mm, height 8 mm, join; base centre (40, 14, 5) mm, axis +x, 12226.1947 mm3."
 
 [[file]]
+filename = "f3d/emboss_raised.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2707.1.38"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "8a9a87529ca2cc050be6012388cda8ba3188998362f00c243313a00c916133a8"
+notes = "CC0 Fusion save. Emboss built through the Fusion API: a circle of diameter 8 mm at (20, 15) mm on the top face of a 40 x 30 x 10 mm box, depth +1 mm; one body, 8 faces, 12050.2655 mm3, 3825.1327 mm2."
+
+[[file]]
 filename = "f3d/extrude_cut_to_bottom_face.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

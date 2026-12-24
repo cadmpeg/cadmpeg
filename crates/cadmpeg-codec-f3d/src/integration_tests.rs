@@ -54,6 +54,7 @@ mod fusion_datum_picks;
 mod fusion_double_tags;
 mod fusion_drafts;
 mod fusion_edge_recipe_nodes;
+mod fusion_emboss;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_extents;
 mod fusion_extrude_face_side;
