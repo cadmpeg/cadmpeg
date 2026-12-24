@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: CC0-1.0
 """Author the CC0 fixtures that show which line an axis selection names.
 
-The cases are in four documents: `sketch_axis_lines` (patterns along the lines
-of a sketch), `sketch_axis_stages` (a second direction and a MultiTransform
-stage), `sketch_axis_turns` (a revolution, a groove, and a helix), and
-`edge_axes` (edges of solids).
+The files `sketch_axis_*` select a line of a sketch, `edge_axis_*` a straight
+edge of a solid, and `circle_axis_*` a circle edge of a solid. Each pattern is in
+a file of its own, because the cost of some decoder tests grows with the square
+of the size of a file.
 
 Each axis sketch stores, in this order: a drawn line, construction line A, a
 construction circle, a construction arc, a construction point, a second drawn
@@ -248,12 +248,15 @@ NAMED_LINES = [
 ]
 
 
-document = begin("SketchAxisLines", "Pattern axes on the lines of a sketch")
-
 # Each kind of feature selects one of the three construction lines, so that the
 # numbers 0, 1, and 2 all occur.
-for kind, number in (("PolarPattern", 1), ("LinearPattern", 2), ("Mirrored", 0)):
+for kind, number, file in (
+    ("PolarPattern", 1, "sketch_axis_polar"),
+    ("LinearPattern", 2, "sketch_axis_linear"),
+    ("Mirrored", 0, "sketch_axis_mirrored"),
+):
     name = f"{kind}{number}"
+    document = begin(name, "Pattern axis on a construction line of a sketch")
     body = document.addObject("PartDesign::Body", f"{name}Body")
     sketch = axis_sketch(body, f"{name}Sketch")
     seed = block(body, f"{name}Seed")
@@ -266,12 +269,14 @@ for kind, number in (("PolarPattern", 1), ("LinearPattern", 2), ("Mirrored", 0))
         lambda origin, axis: pattern_holds(result, kind, origin, axis),
     )
     require_reading(name, list(readings), f"construction {number} forward")
+    finish(document, f"{file}.FCStd")
 
 # An edge of a sketch is the drawn line that it lies on. The first drawn line is
 # the first edge of the sketch shape. A mirrored feature is not authored:
 # FreeCAD 1.1 fails to recompute one whose plane is a sketch edge.
 kind = "LinearPattern"
 name = f"{kind}SketchEdge"
+document = begin(name, "Pattern axis on a drawn line of a sketch")
 body = document.addObject("PartDesign::Body", f"{name}Body")
 sketch = axis_sketch(body, f"{name}Sketch")
 seed = block(body, f"{name}Seed")
@@ -285,11 +290,10 @@ readings = line_readings(
 )
 require_reading(name, list(readings), "drawn 0 forward")
 
-finish(document, "sketch_axis_lines.FCStd")
-
-document = begin("SketchAxisStages", "Second pattern direction and pattern stage on sketch lines")
+finish(document, "sketch_axis_edge.FCStd")
 
 # The second direction of a linear pattern.
+document = begin("LinearGrid", "Second pattern direction on a sketch line")
 body = document.addObject("PartDesign::Body", "LinearGridBody")
 sketch = axis_sketch(body, "LinearGridSketch")
 seed = block(body, "LinearGridSeed")
@@ -305,7 +309,10 @@ readings = line_readings(
 )
 require_reading("LinearGrid", list(readings), "construction 2 forward")
 
+finish(document, "sketch_axis_grid.FCStd")
+
 # A stage of a MultiTransform.
+document = begin("Multi", "Pattern stage on a sketch line")
 body = document.addObject("PartDesign::Body", "MultiBody")
 sketch = axis_sketch(body, "MultiSketch")
 seed = block(body, "MultiSeed")
@@ -326,7 +333,7 @@ readings = line_readings(
 )
 require_reading("Multi", list(readings), "construction 1 forward")
 
-finish(document, "sketch_axis_stages.FCStd")
+finish(document, "sketch_axis_stage.FCStd")
 
 document = begin("SketchAxisTurns", "Revolution, groove, and helix about sketch lines")
 
@@ -377,12 +384,14 @@ require_reading("Helix", list(readings), "construction 1 forward")
 
 finish(document, "sketch_axis_turns.FCStd")
 
-document = begin("EdgeAxes", "Pattern axes on straight edges and circle edges")
-
 # One edge of each orientation that the block has, so that the sense of the
 # stored line shows apart from the sense of the edge.
-for kind, orientation in (("LinearPattern", "Forward"), ("PolarPattern", "Reversed")):
+for kind, orientation, file in (
+    ("LinearPattern", "Forward", "edge_axis_linear"),
+    ("PolarPattern", "Reversed", "edge_axis_polar"),
+):
     name = f"{kind}{orientation}Edge"
+    document = begin(name, "Pattern axis on a straight edge")
     body = document.addObject("PartDesign::Body", f"{name}Body")
     seed = block(body, f"{name}Seed")
     document.recompute()
@@ -407,11 +416,13 @@ for kind, orientation in (("LinearPattern", "Forward"), ("PolarPattern", "Revers
         ],
         "stored line forward",
     )
+    finish(document, f"{file}.FCStd")
 
 # A circle edge of an earlier feature. The disk is tilted and off the origin, so
 # that no frame axis lies on the axis of its circles.
 for orientation in ("Forward", "Reversed"):
     name = f"Polar{orientation}Circle"
+    document = begin(name, "Pattern axis on a circle edge")
     body = document.addObject("PartDesign::Body", f"{name}Body")
     disk = body.newObject("PartDesign::AdditiveCylinder", f"{name}Disk")
     disk.Radius, disk.Height = 12, 6
@@ -449,5 +460,4 @@ for orientation in ("Forward", "Reversed"):
         shown = [p for p in added if outside_block(p) and outside_disk(p)]
         readings.append((label, holds(result, shown)))
     require_reading(name, readings, "circle axis forward")
-
-finish(document, "edge_axes.FCStd")
+    finish(document, f"circle_axis_{orientation.lower()}.FCStd")

@@ -551,15 +551,17 @@ fn assert_axis(
 
 #[test]
 fn the_fixtures_count_construction_lines_from_zero_in_stored_order() {
-    let lines = fixture!("sketch_axis_lines.FCStd");
+    let polar = fixture!("sketch_axis_polar.FCStd");
+    let linear = fixture!("sketch_axis_linear.FCStd");
+    let mirrored = fixture!("sketch_axis_mirrored.FCStd");
     let turns = fixture!("sketch_axis_turns.FCStd");
     let origin = |number: usize| {
         let [x, y] = AUTHORED[number].0;
         Some([x, y, 0.0])
     };
     for (result, name, sub, number, records) in [
-        (&lines, "PolarPattern1", "Axis1", 1, RECORDS),
-        (&lines, "LinearPattern2", "Axis2", 2, RECORDS),
+        (&polar, "PolarPattern1", "Axis1", 1, RECORDS),
+        (&linear, "LinearPattern2", "Axis2", 2, RECORDS),
         (&turns, "Revolution1", "Axis1", 1, PROFILE_RECORDS),
         (&turns, "Groove2", "Axis2", 2, PROFILE_RECORDS),
     ] {
@@ -569,15 +571,15 @@ fn the_fixtures_count_construction_lines_from_zero_in_stored_order() {
     // The plane holds the line and the sketch normal.
     let [u, v, _] = along(0);
     let pick = ("Axis0", Some(RECORDS[0]));
-    assert_axis(&lines, "Mirrored0", pick, origin(0), [-v, u, 0.0]);
-    for result in [&lines, &turns] {
+    assert_axis(&mirrored, "Mirrored0", pick, origin(0), [-v, u, 0.0]);
+    for result in [&polar, &linear, &mirrored, &turns] {
         assert!(messages(result, ASSUMED).is_empty());
     }
 }
 
 #[test]
 fn the_fixtures_read_a_second_direction_a_stage_and_a_helix() {
-    let result = fixture!("sketch_axis_stages.FCStd");
+    let result = fixture!("sketch_axis_grid.FCStd");
     let FeatureOperation::Pattern(grid) = operation(&result, "LinearGrid") else {
         panic!("a pattern")
     };
@@ -588,6 +590,7 @@ fn the_fixtures_read_a_second_direction_a_stage_and_a_helix() {
     assert_eq!(picked_record(&second.inputs[0], "Axis2"), Some(RECORDS[2]));
     assert_vector(*second.resolved.expect("a direction").as_raw(), along(2));
 
+    let result = fixture!("sketch_axis_stage.FCStd");
     let FeatureOperation::Pattern(multi) = operation(&result, "Multi") else {
         panic!("a pattern")
     };
@@ -613,42 +616,45 @@ fn the_fixtures_read_a_second_direction_a_stage_and_a_helix() {
 
 #[test]
 fn the_fixtures_read_an_edge_along_its_stored_curve() {
-    let result = fixture!("edge_axes.FCStd");
-    for (name, sub, y) in [
-        ("LinearPatternForwardEdge", "Edge1", -7.0),
-        ("PolarPatternReversedEdge", "Edge3", 8.0),
+    let linear = fixture!("edge_axis_linear.FCStd");
+    let polar = fixture!("edge_axis_polar.FCStd");
+    for (result, name, sub, y) in [
+        (&linear, "LinearPatternForwardEdge", "Edge1", -7.0),
+        (&polar, "PolarPatternReversedEdge", "Edge3", 8.0),
     ] {
         let origin = Some([-10.0, y, -12.0]);
-        assert_axis(&result, name, (sub, None), origin, [0.0, 0.0, 1.0]);
+        assert_axis(result, name, (sub, None), origin, [0.0, 0.0, 1.0]);
     }
     let [u, v] = [5.0_f64, 2.0];
     let length = u.hypot(v);
     let direction = [u / length, v / length, 0.0];
     let pick = ("Edge1", Some(1));
-    let result = fixture!("sketch_axis_lines.FCStd");
+    let result = fixture!("sketch_axis_edge.FCStd");
     assert_axis(&result, "LinearPatternSketchEdge", pick, None, direction);
 }
 
 #[test]
 fn the_fixtures_turn_about_the_axis_of_a_circle_edge() {
-    let result = fixture!("edge_axes.FCStd");
+    let forward = fixture!("circle_axis_forward.FCStd");
+    let reversed = fixture!("circle_axis_reversed.FCStd");
+    let polar = fixture!("edge_axis_polar.FCStd");
     let (sine, cosine) = 10.0_f64.to_radians().sin_cos();
-    for (name, sub, height) in [
-        ("PolarForwardCircle", "Edge2", 0.0),
-        ("PolarReversedCircle", "Edge3", 6.0),
+    for (result, name, sub, height) in [
+        (&forward, "PolarForwardCircle", "Edge2", 0.0),
+        (&reversed, "PolarReversedCircle", "Edge3", 6.0),
     ] {
         // The disk turns by 10 degrees about X at (3, 2, 0).
         let center = [3.0, 2.0 - height * sine, height * cosine];
         assert_axis(
-            &result,
+            result,
             name,
             (sub, None),
             Some(center),
             [0.0, -sine, cosine],
         );
-        let (input, _) = axis(&result, name);
+        let (input, _) = axis(result, name);
         assert_eq!(relation(&input), Some(Relation::AxisOf), "{name}");
     }
-    let (input, _) = axis(&result, "PolarPatternReversedEdge");
+    let (input, _) = axis(&polar, "PolarPatternReversedEdge");
     assert_eq!(relation(&input), Some(Relation::Coincident));
 }
