@@ -236,6 +236,12 @@ pub(crate) enum FreecadLossCode {
     /// A sketch relation states a curve for a point whose position the curve
     /// does not store.
     DesignSketchLocusUnplaced,
+    /// A text that a step takes as its profile is a sketch of the curves of
+    /// its stored outline. The text and its font are not editable.
+    DesignTextOutlineAsCurves,
+    /// The stored outline of a text that a step takes as its profile does not
+    /// make a sketch; the text keeps its native kind.
+    DesignTextOutlineUnstated,
     /// A manufacturing operand is stored and no process field states it.
     ProcessOperandNotTransferred,
 }
@@ -350,6 +356,8 @@ impl FreecadLossCode {
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
+            Self::DesignTextOutlineAsCurves => "design.text-outline-as-curves",
+            Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
@@ -446,6 +454,8 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced
+            | Self::DesignTextOutlineAsCurves
+            | Self::DesignTextOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
@@ -536,7 +546,9 @@ impl FreecadLossCode {
             | Self::DesignSketchOffsetUnbound
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
-            | Self::DesignSketchLocusUnplaced => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignSketchLocusUnplaced
+            | Self::DesignTextOutlineAsCurves
+            | Self::DesignTextOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -676,6 +688,8 @@ mod tests {
                 "design.sketch-entity-native",
                 "design.sketch-relation-native",
                 "design.sketch-locus-unplaced",
+                "design.text-outline-as-curves",
+                "design.text-outline-unstated",
                 "process.operand-not-transferred",
             ]
         );
