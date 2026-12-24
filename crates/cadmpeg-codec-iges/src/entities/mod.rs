@@ -883,6 +883,7 @@ pub(crate) mod copious;
 mod csg;
 pub(crate) mod curve_conversion;
 pub(crate) mod drawing;
+mod free_edge;
 pub(crate) mod geometry;
 pub(crate) mod nurbs_controls;
 mod offsets;

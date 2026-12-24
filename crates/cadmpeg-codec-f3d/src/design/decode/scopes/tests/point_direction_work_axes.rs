@@ -65,6 +65,8 @@ impl Carrier {
         bytes.extend_from_slice(&self.reference_type.to_le_bytes());
         if self.version == 4 {
             bytes.push(0);
+        }
+        if self.version != 1 {
             for value in [-1.0_f64; 3] {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
@@ -471,6 +473,34 @@ fn point_direction_carrier_reads_version_four_and_typed_inputs() {
 }
 
 #[test]
+fn point_direction_carrier_reads_the_unprefixed_tangent_of_version_two() {
+    let mut bytes = Vec::new();
+    Carrier {
+        version: 2,
+        ..Carrier::new(unassigned_rule_values(), 6)
+    }
+    .write(&mut bytes);
+    let read = read(&bytes, &carrier_types(2));
+    assert!(read.axis().is_some());
+    let candidate = &read.evidence.candidates[0];
+    assert!(candidate.complete);
+    let Some(DesignWorkAxisSource::PointDirection {
+        tangent_prefix,
+        tangent,
+        inputs,
+        ..
+    }) = &candidate.source
+    else {
+        panic!("the carrier has a source");
+    };
+    assert_eq!(*tangent_prefix, ReadField::Absent);
+    assert!(tangent
+        .iter()
+        .all(|value| value.value().is_some_and(|value| value.get() == -1.0)));
+    assert_eq!(inputs.references.len(), 2);
+}
+
+#[test]
 fn nonzero_parameter_version_four_retains_every_source_value_and_projects_the_stored_line() {
     let mut bytes = Vec::new();
     Carrier {
@@ -624,7 +654,7 @@ fn point_direction_work_axis_requires_the_registered_carrier_type() {
     for types in [
         HashMap::new(),
         HashMap::from([(u64::from(CARRIER), (POINT_DATA_TYPE_GUID, 1))]),
-        carrier_types(2),
+        carrier_types(3),
     ] {
         let read = read(&bytes, &types);
         assert!(read.axis().is_none());

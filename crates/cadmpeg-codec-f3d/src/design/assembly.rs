@@ -358,6 +358,7 @@ impl RigidGroupLocatorLayout {
         use crate::layout::assembly_ordinary_rigid_group_identity_locator as ordinary_identity;
         use crate::layout::assembly_typed_rigid_group_identity_locator as typed_identity;
         use crate::layout::assembly_typed_rigid_group_matrix_locator as typed_matrix;
+        use crate::layout::assembly_wide_null_identity_87 as wide_null_identity;
         use crate::layout::assembly_wide_null_matrix_locator as wide_null;
         use crate::layout::assembly_wide_operand_path_identity_locator as wide_identity;
         use crate::layout::assembly_wide_operand_path_locator as wide;
@@ -465,6 +466,16 @@ impl RigidGroupLocatorLayout {
                 wide_null::WRAPPER_REFERENCE,
                 wide_null::DISCRIMINATOR,
                 wide_null::ZERO_TAIL,
+            ),
+            (5, wide_null_identity::LEN) if assemble => (
+                false,
+                None,
+                wide_null_identity::IDENTITY_FLAG,
+                None,
+                wide_null_identity::SCOPE_BACKLINK,
+                wide_null_identity::WRAPPER_REFERENCE,
+                wide_null_identity::DISCRIMINATOR,
+                wide_null_identity::ZERO_TAIL,
             ),
             (5, wide_identity::LEN) => (
                 false,
@@ -633,7 +644,7 @@ pub(crate) fn compact_placement_as_built_prefix_shift(
     .then_some(count_offset - layout::REFERENCE_COUNT)
 }
 
-const OPERAND_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
+pub(crate) const OPERAND_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
 pub(crate) const AS_BUILT_SCOPE_TYPE_GUID: &str = "AA8B3D40-B67D-4AF1-B3CF-E1E00279B5F0";
 
@@ -1746,11 +1757,13 @@ fn project_assembly_joint(
                 operand: first_operand,
                 frame: first_frame,
                 member_root: None,
+                origin: None,
             },
             Connector {
                 operand: second_operand,
                 frame: second_frame,
                 member_root: None,
+                origin: None,
             },
         ],
         sense: None,
@@ -1834,11 +1847,13 @@ fn rigid_group_member_joints(
                     operand: first_operand,
                     frame: first_frame,
                     member_root: None,
+                    origin: None,
                 },
                 Connector {
                     operand: member_operand,
                     frame: member_frame,
                     member_root: None,
+                    origin: None,
                 },
             ],
             sense: projected_frame_sense(scope),
@@ -2015,14 +2030,16 @@ fn project_joint_origin_operand(
         scope_record_index,
         &crate::records::feature::scope::DesignFeatureKind::JointOrigin,
     )?;
-    crate::design::datum::Frame::from(target_scope.joint_origin_transform()?)
-        .coordinate_system()?;
-    Some(Operand::root(
-        crate::record_ids::neutral_feature_id(target_scope)
-            .as_str()
-            .to_owned(),
-        Vec::new(),
-    ))
+    let frame = crate::design::datum::Frame::from(target_scope.joint_origin_transform()?);
+    frame.origin()?;
+    frame.is_right_handed().then(|| {
+        Operand::root(
+            crate::record_ids::neutral_feature_id(target_scope)
+                .as_str()
+                .to_owned(),
+            Vec::new(),
+        )
+    })
 }
 
 fn unique_scope<'a>(
@@ -2086,6 +2103,13 @@ mod tests {
         assert_eq!(layout.transform, Some(58));
         assert!(layout.null_construction);
         assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 214).is_none());
+        assert!(super::RigidGroupLocatorLayout::admit(registered, 87).is_none());
+        let identity = super::RigidGroupLocatorLayout::admit_assemble(registered, 87).unwrap();
+        assert_eq!(identity.offsets(), (87, 59, 70, 81, 85));
+        assert_eq!((identity.identity_flag, identity.transform), (57, None));
+        assert!(identity.null_construction);
+        assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 77).is_none());
+        assert!(super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 87).is_none());
         assert_eq!(
             super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215)
                 .unwrap()

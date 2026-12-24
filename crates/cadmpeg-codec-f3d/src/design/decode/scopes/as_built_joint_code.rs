@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The kind code in the joint record of an `As-built` scope.
+//! The kind code and the ordinal in a joint record.
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
@@ -11,23 +11,97 @@ use crate::records::identity::Located;
 
 /// The bytes of a connector frame whose identity flag is clear.
 const FRAME_MATRIX_LEN: usize = 128;
+/// The freedom slots of a joint record.
+const SLOTS: usize = 6;
+/// The bytes of a filled slot after its self reference: the flags, the rest
+/// flag, the limits, the rest value, and the freedom code.
+const LANE_AFTER_SELF_REFERENCE_LEN: usize = 40;
 
-/// The kind code of the joint record before `scope`. Versions 5 and 6 store it
-/// after the six freedom slots, versions 3 and 4 after the connectors. `None`
-/// where a slot is filled, in a joint record of another version, and in one
-/// that does not follow the grammar.
+/// The kind of a joint record and its place among the relations of its
+/// component.
+pub(super) struct JointMembers {
+    /// Whether a freedom slot is filled.
+    moves: bool,
+    pub(super) ordinal: Option<Located<u32>>,
+    pub(super) code: Located<u32>,
+}
+
+/// The kind code of the joint record before `scope`. `None` where a slot is
+/// filled and where [`members`] reads none.
 pub(super) fn read(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: u32,
     types: &StreamTypes<'_>,
 ) -> Option<Located<u32>> {
-    let joint = scope.checked_sub(1)?;
+    let joint = members(bytes, records, scope.checked_sub(1)?, types)?;
+    (!joint.moves).then_some(joint.code)
+}
+
+/// The members of the joint record `joint`. Versions 5 and 6 store the kind
+/// code and the ordinal after the six freedom slots, versions 3 and 4 the
+/// ordinal before the slots and the kind code after the connectors. `None` in
+/// a joint record of another version, and in one that does not follow the
+/// grammar.
+pub(super) fn members(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    joint: u32,
+    types: &StreamTypes<'_>,
+) -> Option<JointMembers> {
     let (guid, version) = types.get(&u64::from(joint))?;
     if !guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) || !matches!(version, 3..=6) {
         return None;
     }
-    let start = *records.offsets(joint).first()?;
+    let (record, mut view) = after_properties(bytes, records, joint)?;
+    let mut ordinal = None;
+    if *version < 5 {
+        ordinal = Some(word(&mut view)?);
+        // Version 4 stores one byte after the ordinal.
+        view.skip(usize::from(*version == 4))?;
+    }
+    let mut moves = false;
+    for _ in 0..SLOTS {
+        match view.u32_le()? {
+            0 => {}
+            1 => {
+                moves = true;
+                skip_reference(record, &mut view)?;
+                view.skip(LANE_AFTER_SELF_REFERENCE_LEN)?;
+            }
+            _ => return None,
+        }
+    }
+    if *version > 4 {
+        let code = word(&mut view)?;
+        // Version 6 stores one zero byte before the ordinal.
+        let separated = *version == 5 || flag(&mut view) == Some(false);
+        let ordinal = word(&mut view).filter(|_| separated && flag(&mut view) == Some(false));
+        return Some(JointMembers {
+            moves,
+            ordinal,
+            code,
+        });
+    }
+    for _ in 0..view.u32_le()? {
+        connector(record, &mut view)?;
+    }
+    let code = word(&mut view)?;
+    ends(record, &mut view)?.then_some(JointMembers {
+        moves,
+        ordinal,
+        code,
+    })
+}
+
+/// The bytes up to the end of the record `index`, and the cursor after its
+/// parent run and property block.
+pub(super) fn after_properties<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    index: u32,
+) -> Option<(&'a [u8], View<'a>)> {
+    let start = *records.offsets(index).first()?;
     let record = bytes.get(..records.next_offset(start + 1).unwrap_or(bytes.len()))?;
     let mut view = View::over_retained(record);
     view.seek(start)?;
@@ -42,31 +116,11 @@ pub(super) fn read(
         }
     }
     skip_properties(record, &mut view)?;
-    // The joint ordinal, and in version 4 one byte.
-    match version {
-        3 => view.skip(4)?,
-        4 => view.skip(5)?,
-        _ => {}
-    }
-    if view
-        .take(6 * size_of::<u32>())?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
-        return None;
-    }
-    if *version > 4 {
-        return code(&mut view);
-    }
-    for _ in 0..view.u32_le()? {
-        connector(record, &mut view)?;
-    }
-    let code = code(&mut view)?;
-    ends(record, &mut view)?.then_some(code)
+    Some((record, view))
 }
 
-/// The kind code at the cursor.
-fn code(view: &mut View<'_>) -> Option<Located<u32>> {
+/// The u32 at the cursor.
+pub(super) fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     Some(Located {
         offset: u64_from_index(view.position()),
         value: view.u32_le()?,

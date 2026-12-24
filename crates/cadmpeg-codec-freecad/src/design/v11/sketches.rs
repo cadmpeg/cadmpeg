@@ -1626,7 +1626,7 @@ fn support_links(scope: &Scope<'_>, object: &str) -> Vec<(String, Vec<String>)> 
 impl Targets {
     /// Whether `target` is a plane: of an origin, of the frame of a sketch, or
     /// a datum plane.
-    fn is_plane(&self, target: &PickTarget) -> bool {
+    pub(super) fn is_plane(&self, target: &PickTarget) -> bool {
         match target {
             PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
                 matches!(
