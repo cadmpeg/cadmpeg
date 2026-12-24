@@ -895,7 +895,7 @@ impl<'a> DimensionRecord<'a, '_> {
             .filter(|entity| entity.native_ref.as_deref().is_some_and(is_direct))
             .filter_map(|entity| Some(((entity.id(), None), measure::position(entity, None)?)))
             .collect::<Vec<_>>();
-        points.sort_unstable_by(|(first, _), (second, _)| first.cmp(second));
+        points.sort_unstable_by_key(|(place, _)| *place);
         merge_coincident(&mut points);
         points
     }

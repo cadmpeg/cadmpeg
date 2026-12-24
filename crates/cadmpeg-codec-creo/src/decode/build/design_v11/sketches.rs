@@ -349,7 +349,11 @@ pub(super) fn project(
                 stated.id.clone(),
                 &section.id,
                 NativeOptions::new(),
-                section.native_ref.clone().and_then(native_record_id),
+                section
+                    .native_ref
+                    .clone()
+                    .and_then(native_record_id)
+                    .as_ref(),
             );
             for constraint in &mut constraints {
                 constraint.active = stated.active.map(Dimension::Literal);
@@ -556,6 +560,13 @@ fn agree(a: FinitePoint2, b: FinitePoint2) -> bool {
     (a.get().u - b.get().u).portable_hypot(a.get().v - b.get().v) <= END_AGREEMENT
 }
 
+/// A point that a curve has.
+enum Standing {
+    At(FinitePoint2),
+    /// The decoder does not evaluate the curve there.
+    Unread,
+}
+
 /// The point entities of one sketch: its point records, the curve ends
 /// joined to them, and the centres its constraints name. A point of a curve
 /// whose geometry the decoder does not read has no position.
@@ -685,13 +696,9 @@ impl Points {
         self.standing.insert((curve.clone(), point), entity);
     }
 
-    /// The position of `point` of `curve`, `None` inside where the decoder
-    /// does not evaluate it, and `None` where the curve has no such point.
-    fn position_on(
-        &self,
-        curve: &SketchEntityId,
-        point: CurvePoint,
-    ) -> Option<Option<FinitePoint2>> {
+    /// The position of `point` of `curve`, `None` where the curve has no such
+    /// point.
+    fn position_on(&self, curve: &SketchEntityId, point: CurvePoint) -> Option<Standing> {
         let geometry = self.curves.get(curve)?.as_ref();
         let unread = self.unread.get(curve).map(String::as_str);
         let index = match point {
@@ -703,16 +710,20 @@ impl Points {
                         PlanarCurve::Circle { center, .. }
                         | PlanarCurve::Arc { center, .. }
                         | PlanarCurve::Ellipse { center, .. },
-                    ) => Some(Some(*center)),
-                    None if matches!(unread, Some("circle" | "arc")) => Some(None),
+                    ) => Some(Standing::At(*center)),
+                    None if matches!(unread, Some("circle" | "arc")) => Some(Standing::Unread),
                     _ => None,
                 }
             }
         };
         match geometry {
-            Some(PlanarCurve::Nurbs(_) | PlanarCurve::Ellipse { range: Some(_), .. }) => Some(None),
-            Some(geometry) => ends(geometry).map(|ends| Some(ends[index])),
-            None => (!matches!(unread, None | Some("circle" | "point"))).then_some(None),
+            Some(PlanarCurve::Nurbs(_) | PlanarCurve::Ellipse { range: Some(_), .. }) => {
+                Some(Standing::Unread)
+            }
+            Some(geometry) => ends(geometry).map(|ends| Standing::At(ends[index])),
+            None => {
+                (!matches!(unread, None | Some("circle" | "point"))).then_some(Standing::Unread)
+            }
         }
     }
 
@@ -722,7 +733,10 @@ impl Points {
         if let Some(entity) = self.standing.get(&(curve.clone(), point)) {
             return Some(entity.clone());
         }
-        let position = self.position_on(curve, point)?;
+        let position = match self.position_on(curve, point)? {
+            Standing::At(position) => Some(position),
+            Standing::Unread => None,
+        };
         let key = curve.as_str().split_once('#')?.1;
         let id = match point {
             CurvePoint::Center => {

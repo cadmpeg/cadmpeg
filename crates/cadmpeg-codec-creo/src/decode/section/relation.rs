@@ -37,18 +37,6 @@ impl SameCoordinate {
             axis,
         })
     }
-
-    pub(in crate::decode) const fn first(&self) -> &SketchLocus {
-        &self.first
-    }
-
-    pub(in crate::decode) const fn second(&self) -> &SketchLocus {
-        &self.second
-    }
-
-    pub(in crate::decode) const fn axis(&self) -> SectionAxis {
-        self.axis
-    }
 }
 
 /// Two loci whose separation a relation compares.
@@ -241,10 +229,10 @@ impl SectionRelationKind {
         ) -> [Place<'a, SketchEntityId>; 2] {
             [(first, None), (second, None)]
         }
-        fn distance<'a>(
-            between: [Place<'a, SketchEntityId>; 2],
+        fn distance(
+            between: [Place<'_, SketchEntityId>; 2],
             along: DistanceAxis<Planar>,
-        ) -> StatedRelation<'a, Planar> {
+        ) -> StatedRelation<'_, Planar> {
             StatedRelation::Distance {
                 between,
                 along,

@@ -41,7 +41,7 @@ impl<'a> SketchRelationEntities<'a> {
     }
 
     /// `place` with its position, where it is a point.
-    pub(super) fn point<'p>(self, place: Place<'p, SketchEntityId>) -> Option<PointAt<'p>> {
+    pub(super) fn point(self, place: Place<'_, SketchEntityId>) -> Option<PointAt<'_>> {
         let entity = find_profile_entity(self.sketch_entities, place.0)?;
         Some((place, measure::position(entity, place.1)?))
     }

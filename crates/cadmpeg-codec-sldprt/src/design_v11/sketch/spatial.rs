@@ -194,12 +194,18 @@ pub(super) fn restate(
                 let native = stated.native(native_name(name), stored, &mut places, values);
                 Statement::Relations(native, Vec::new())
             });
-        restated.constraints.extend(statement.constraints(
-            id,
-            &read.id,
-            native_options,
-            constraint.native_ref.clone().and_then(native_record_id),
-        ));
+        restated.constraints.extend(
+            statement.constraints(
+                id,
+                &read.id,
+                native_options,
+                constraint
+                    .native_ref
+                    .clone()
+                    .and_then(native_record_id)
+                    .as_ref(),
+            ),
+        );
     }
     out.spatial.push(restated);
 }
