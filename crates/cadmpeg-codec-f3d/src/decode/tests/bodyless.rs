@@ -234,7 +234,7 @@ fn mesh_only_carriers() -> crate::decode::DesignCarriers {
         unjoined_mesh_containers: 0,
         paramesh_entries: 1,
         brep_entries: 0,
-        brep_streams: 0,
+        current_brep_streams: 0,
         selected_brep_streams: 0,
         model_body_maps_explicitly_empty: false,
         text_brep_streams: 0,
@@ -359,7 +359,7 @@ fn a_mesh_container_beside_a_brep_stream_keeps_the_brep_classification() {
     let report = classify(
         &crate::decode::DesignCarriers {
             brep_entries: 1,
-            brep_streams: 1,
+            current_brep_streams: 1,
             selected_brep_streams: 1,
             sketch_entities: 25,
             ..mesh_only_carriers()
@@ -431,7 +431,7 @@ fn empty_design_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
         paramesh_entries: 0,
         brep_entries: 1,
-        brep_streams: 1,
+        current_brep_streams: 1,
         model_body_maps_explicitly_empty: true,
         ..mesh_only_carriers()
     }
@@ -494,7 +494,7 @@ fn empty_model_maps_beside_an_undecoded_mesh_container_keep_the_geometry_losses(
     let report = classify(
         &crate::decode::DesignCarriers {
             brep_entries: 1,
-            brep_streams: 1,
+            current_brep_streams: 1,
             model_body_maps_explicitly_empty: true,
             ..mesh_only_carriers()
         },
@@ -742,6 +742,48 @@ fn an_unselected_brep_entry_leaves_the_mesh_only_rule_for_the_records_rule() {
     assert!(!has_code(&report, F3dLossCode::MeshOnlyDesignUntransferred));
     assert!(!has_code(&report, F3dLossCode::EmptyDesign));
     assert!(has_code(&report, F3dLossCode::DesignRecordsUntransferred));
+}
+
+/// The bodies of a design are settled where history-only pairs name every
+/// `BodiesRoot` member, so its components can be placed.
+#[test]
+fn a_member_that_only_a_history_only_pair_names_is_no_current_body() {
+    let pair = |entity: u64, history_only: bool| {
+        let offset = 100 * entity;
+        let mut wire = cadmpeg_core::json!({
+            "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
+            "stream": "Design/BulkStream.dat",
+            "pair_count": 1,
+            "pair_ordinal": 0,
+            "asm_body_key": entity,
+            "asm_body_key_offset": offset,
+            "entity_suffix": entity,
+            "entity_suffix_offset": offset + 8,
+            "blob_name": "BREP.x",
+            "blob_name_offset": offset + 32,
+        });
+        if history_only {
+            wire["history_only"] = cadmpeg_core::json!(true);
+        }
+        json::from_value::<crate::records::bodies::DesignBodyBinding>(wire)
+            .expect("a wire-valid pair")
+    };
+    let member = |entity: u64| {
+        crate::records::bodies::DesignBodyMember::try_from(
+            crate::records::bodies::DesignBodyMemberWire {
+                id: format!("f3d:Design/BulkStream.dat:design-body-member#{entity}"),
+                byte_offset: entity,
+                entity_suffix: entity,
+                flags: 0,
+            },
+        )
+        .expect("a BodiesRoot member")
+    };
+    let current = crate::decode::declares_current_body;
+    assert!(!current(&[], &[]));
+    assert!(!current(&[pair(7, true)], &[member(7)]));
+    assert!(current(&[pair(7, true)], &[member(7), member(8)]));
+    assert!(current(&[pair(7, true), pair(8, false)], &[member(7)]));
 }
 
 fn bodyless_message(carriers: &crate::decode::DesignCarriers) -> String {

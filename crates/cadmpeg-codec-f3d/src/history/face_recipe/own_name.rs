@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Select the face that the first prefix operand of a bounded-face recipe
-//! names, for a recipe whose nodes bind no complete boundary.
+//! names, for a recipe whose nodes bind no complete boundary, or that of a face
+//! that the names of the recipe or its operation contradict.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 

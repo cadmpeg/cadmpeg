@@ -121,8 +121,9 @@ fn rule(
         thickness: values.thickness,
         bend_radius: values.bend_radius,
         k_factor: values.k_factor,
-        values_assumed: values.assumed
-            && (values.bend_radius.is_some() || values.k_factor.is_some()),
+        reliefs: values.reliefs,
+        values_assumed: values.assumed && values.any_from_version_one(),
+        name: values.name,
     })
 }
 
