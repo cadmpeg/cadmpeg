@@ -189,6 +189,9 @@ fn partial_copy_paste_prefix(
     }
 }
 
+/// The prologue of a copy prefix that stores byte `1` after nine zero bytes.
+const MARKED_COPY_PROLOGUE: [u8; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+
 fn copy_paste_prefix_with_shift(
     bytes: &[u8],
     start: usize,
@@ -203,22 +206,26 @@ fn copy_paste_prefix_with_shift(
     if view.seek(preamble_at).is_none() {
         return prefix;
     }
-    let Some(prefix_zeroes) = zero_field(
-        &mut view,
-        copy_identity_prefix::COMPANION_REFERENCE - indexed_header::LEN + shift,
-    ) else {
+    let Some(prologue) =
+        view.take(copy_identity_prefix::COMPANION_REFERENCE - indexed_header::LEN + shift)
+    else {
         return prefix;
     };
-    if !prefix_zeroes {
+    if prologue.iter().any(|byte| *byte != 0) && *prologue != MARKED_COPY_PROLOGUE {
         return prefix;
     }
     prefix.progress = 1;
+    let reference_extra = if crate::bytes::typed_local_reference(bytes, view.position()).is_some() {
+        crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11
+    } else {
+        0
+    };
     let Some((_, companion_valid)) = reference_field(&mut view) else {
         return prefix;
     };
     let mut all_valid = companion_valid;
     let Some(source_flag_at) =
-        start.checked_add(copy_identity_prefix::SOURCE_IDENTITY_FLAG + shift)
+        start.checked_add(copy_identity_prefix::SOURCE_IDENTITY_FLAG + shift + reference_extra)
     else {
         return prefix;
     };
@@ -234,7 +241,8 @@ fn copy_paste_prefix_with_shift(
         1 => Some(SketchPlacementMatrix::IDENTITY),
         0 => {
             let source_at = view.position();
-            let Some(expected_source_at) = start.checked_add(copy_prefix::SOURCE_TRANSFORM + shift)
+            let Some(expected_source_at) =
+                start.checked_add(copy_prefix::SOURCE_TRANSFORM + shift + reference_extra)
             else {
                 return prefix;
             };
@@ -264,7 +272,9 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::SECOND_COMPANION_REFERENCE
     };
-    let Some(second_companion_at) = start.checked_add(second_companion_offset + shift) else {
+    let Some(second_companion_at) =
+        start.checked_add(second_companion_offset + shift + reference_extra)
+    else {
         return prefix;
     };
     if view.position() != second_companion_at {
@@ -280,7 +290,8 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::ZERO_RUN_4
     };
-    let Some(zero_run_4_at) = start.checked_add(zero_run_4_offset + shift) else {
+    let Some(zero_run_4_at) = start.checked_add(zero_run_4_offset + shift + 2 * reference_extra)
+    else {
         return prefix;
     };
     if view.position() != zero_run_4_at {
@@ -296,7 +307,7 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::RELATION_REFERENCE
     };
-    let Some(relation_at) = start.checked_add(relation_offset + shift) else {
+    let Some(relation_at) = start.checked_add(relation_offset + shift + 2 * reference_extra) else {
         return prefix;
     };
     if view.position() != relation_at {
@@ -313,7 +324,9 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::PLACEMENT_FLAG
     };
-    let Some(placement_flag_at) = start.checked_add(placement_flag_offset + shift) else {
+    let Some(placement_flag_at) =
+        start.checked_add(placement_flag_offset + shift + 3 * reference_extra)
+    else {
         return prefix;
     };
     if view.position() != placement_flag_at {
@@ -329,7 +342,9 @@ fn copy_paste_prefix_with_shift(
     } else {
         copy_prefix::IDENTITY_FLAG
     };
-    let Some(identity_flag_at) = start.checked_add(identity_flag_offset + shift) else {
+    let Some(identity_flag_at) =
+        start.checked_add(identity_flag_offset + shift + 3 * reference_extra)
+    else {
         return prefix;
     };
     if view.position() != identity_flag_at {

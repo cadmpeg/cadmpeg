@@ -269,17 +269,60 @@ fn occurrence_transfer_intent_keeps_copy_placement_when_owner_join_fails() {
 }
 
 #[test]
-fn a_copy_whose_prefix_does_not_read_names_its_copied_occurrence() {
+fn a_shifted_copy_prefix_can_store_byte_one_in_its_prologue() {
     let (mut bytes, scope) = fixture(false, false, 4);
     bytes[usize::try_from(scope.byte_offset()).unwrap() + 20] = 1;
     let records = IndexedRecordOffsets::build(&bytes);
     let scope = parse(&bytes, scope.byte_offset(), false).unwrap();
-    assert!(exact_occurrence_transfer(&bytes, &records, &scope, &types()).is_none());
+    assert!(exact_occurrence_transfer(&bytes, &records, &scope, &types()).is_some());
     let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types()).unwrap();
-    assert_eq!(intent.mode, DesignOccurrenceTransferMode::Copy);
-    assert_eq!(intent.relation_record_index, Some(14));
     assert_eq!(intent.occurrence_record_index, Some(10));
-    assert_eq!(intent.component_record_index, Some(11));
+    assert_eq!(intent.source_transform.unwrap()[0][3], 2.0);
+    assert_eq!(intent.target_transform.unwrap()[0][3], 3.0);
+}
+
+#[test]
+fn a_copy_prefix_reads_with_typed_references() {
+    let typed = |out: &mut Vec<u8>, index: u32| {
+        out.push(1);
+        out.extend_from_slice(&u64::from(index).to_le_bytes());
+        out.extend_from_slice(&36u32.to_le_bytes());
+        out.extend_from_slice(COMPONENT_TYPE.as_bytes());
+        out.extend_from_slice(&[0; 2]);
+    };
+    for (prologue, identity) in [
+        (&[0; 11][..], false),
+        (&[0; 11][..], true),
+        (&MARKED_COPY_PROLOGUE[..], false),
+    ] {
+        let mut bytes = Vec::new();
+        header(&mut bytes, 21);
+        bytes.extend_from_slice(prologue);
+        typed(&mut bytes, 22);
+        bytes.push(u8::from(identity));
+        if !identity {
+            matrix(&mut bytes, 2.0);
+        }
+        typed(&mut bytes, 23);
+        bytes.extend_from_slice(&[0; 4]);
+        typed(&mut bytes, 14);
+        bytes.extend_from_slice(&[1, 0]);
+        matrix(&mut bytes, 3.0);
+        lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+        bytes.extend_from_slice(&[0; 3]);
+        let table_at = bytes.len();
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        typed(&mut bytes, 14);
+
+        let prefix = copy_paste_prefix(&bytes, 0).unwrap();
+        assert_eq!(prefix.relation_record_index, Some(14));
+        assert_eq!(prefix.table_at, Some(table_at));
+        assert_eq!(
+            prefix.source_transform.unwrap()[0][3],
+            if identity { 0.0 } else { 2.0 }
+        );
+        assert_eq!(prefix.target_transform.unwrap()[0][3], 3.0);
+    }
 }
 
 #[test]

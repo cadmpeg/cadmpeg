@@ -18,7 +18,8 @@ use crate::records::feature::patterns::{
     DesignRectangularPatternConstruction, DesignRectangularPatternInstances,
 };
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::xref::XrefReference;
+use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::records::xref::{XrefPlacementTransform, XrefReference};
 
 /// The records and projected occurrences that the joins read.
 pub(crate) struct Sources<'a> {
@@ -55,7 +56,7 @@ pub(crate) fn read(
             DesignScopePayload::CopyPaste(Some(operation)) => {
                 copied(scope, operation, sources, &mut losses)
             }
-            DesignScopePayload::CopyPaste(None) => pasted(scope, sources),
+            DesignScopePayload::CopyPaste(None) => pasted(scope, sources, &mut losses),
             DesignScopePayload::RPattern(Some(stored))
             | DesignScopePayload::RectangularPattern(Some(stored)) => {
                 patterned(scope, stored, sources)
@@ -180,22 +181,35 @@ fn copied(
 }
 
 /// The copy that the relation of a paste names: a local occurrence, or the
-/// placement of another document.
-fn pasted(scope: &DesignParameterScope, sources: &Sources<'_>) -> Option<DesignPlacedOccurrences> {
+/// placement of another document. A loss names a paste whose placement is not
+/// known to be the one that the occurrence stores.
+fn pasted(
+    scope: &DesignParameterScope,
+    sources: &Sources<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<DesignPlacedOccurrences> {
     let intent = scope.occurrence_transfer_intent.as_ref()?;
     let stream = crate::ids::native_stream(&scope.id)?;
     let record = intent.occurrence_record_index?;
-    let local = sources
-        .carriers
-        .iter()
+    let mut carriers = sources.carriers.iter().filter(|carrier| {
+        crate::ids::native_stream(&carrier.id) == Some(stream) && carrier.record_index == record
+    });
+    let local = carriers.next();
+    if carriers.next().is_some() {
+        return None;
+    }
+    let local = local
         .filter(|carrier| {
-            crate::ids::native_stream(&carrier.id) == Some(stream)
-                && carrier.record_index == record
-                && intent
-                    .component_record_index
-                    .is_none_or(|component| component == carrier.component_record_index)
+            intent
+                .component_record_index
+                .is_none_or(|component| component == carrier.component_record_index)
         })
-        .map(|carrier| carrier.id.as_str());
+        .map(|carrier| {
+            let stored = carrier
+                .transform()
+                .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value);
+            (carrier.id.as_str(), stored.rows())
+        });
     let external = sources
         .references
         .iter()
@@ -204,19 +218,42 @@ fn pasted(scope: &DesignParameterScope, sources: &Sources<'_>) -> Option<DesignP
                 source.stream == stream && source.carrier_record_index == u64::from(record)
             })
         })
-        .map(|reference| reference.id.as_str());
-    let mut joined = local.chain(external).flat_map(|native| {
-        sources.occurrences.iter().filter(move |occurrence| {
-            occurrence
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-                == Some(native)
-        })
-    });
-    let (Some(occurrence), None) = (joined.next(), joined.next()) else {
+        .map(|reference| {
+            let stored = reference
+                .transform
+                .map_or(crate::xref::IDENTITY_ROWS, XrefPlacementTransform::rows);
+            (reference.id.as_str(), stored)
+        });
+    let mut joined = local
+        .into_iter()
+        .chain(external)
+        .flat_map(|(native, stored)| {
+            sources
+                .occurrences
+                .iter()
+                .filter(move |occurrence| {
+                    occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some(native)
+                })
+                .map(move |occurrence| (occurrence, stored))
+        });
+    let (Some((occurrence, stored)), None) = (joined.next(), joined.next()) else {
         return None;
     };
+    let reason = match intent.target_transform {
+        None => Some("which does not read"),
+        Some(target) => (Some(target.rows()) != Some(stored))
+            .then_some("which is not the placement that its occurrence stores"),
+    };
+    if let Some(reason) = reason {
+        losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+            "feature {}: the design operation does not state the pasted placement, {reason}.",
+            crate::record_ids::neutral_feature_id(scope)
+        )));
+    }
     Some(DesignPlacedOccurrences::joined(occurrence.id.clone()))
 }
 
