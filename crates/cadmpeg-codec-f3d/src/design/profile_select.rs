@@ -1699,8 +1699,13 @@ fn bind_one_extrude_profile_selection_indexed(
             )? {
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
+                let contradiction = if transition_refused {
+                    " The regions of its stored transition contradict its stored rings or cannot be compared with them."
+                } else {
+                    ""
+                };
                 losses.push(crate::loss::F3dLossCode::FeatureProfileLengthenedLineAssumed.note(
-                    format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).")
+                    format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).{contradiction}")
                 ));
             }
         }

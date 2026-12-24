@@ -268,26 +268,31 @@ fn resolve(
     resolution: ScopedExtrudeProfileResolution<'_>,
     coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
+    let restated;
+    let stored = if matches!(coincident, Coincident::AssumedWithLengthenedLines) {
+        let mut lengthened = false;
+        let mut current = Vec::with_capacity(stored.len());
+        for rings in stored {
+            let changed = with_lengthened_lines(rings, resolution)?;
+            lengthened |= changed.is_some();
+            current.push(changed.unwrap_or_else(|| rings.clone()));
+        }
+        if !lengthened {
+            return Ok(None);
+        }
+        restated = current;
+        restated.as_slice()
+    } else {
+        stored
+    };
     let mut regions = Vec::new();
-    let takes_lengthened = matches!(coincident, Coincident::AssumedWithLengthenedLines);
-    let mut lengthened = false;
     for rings in stored {
-        let current = if takes_lengthened {
-            with_lengthened_lines(rings, resolution)?
-        } else {
-            None
-        };
-        lengthened |= current.is_some();
-        let rings = current.as_deref().unwrap_or(rings);
         let Some(region) = region(rings, sketch, resolution, coincident)? else {
             return Ok(None);
         };
         if !regions.contains(&region) {
             regions.push(region);
         }
-    }
-    if takes_lengthened && !lengthened {
-        return Ok(None);
     }
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
 }

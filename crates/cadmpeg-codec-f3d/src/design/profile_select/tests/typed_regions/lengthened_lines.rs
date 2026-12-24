@@ -127,9 +127,9 @@ fn a_cap_of_the_state_after_it_comes_before_a_lengthened_line() {
     ));
 }
 
-/// Bind `ring` in a Sketch of two pairs of coincident circles and two lines from
-/// their centre, which end past the outer pair.
-fn sector(ring: &[Member]) -> Bound {
+/// Bind `ring` in a Sketch of two pairs of coincident circles and the lines 205
+/// and 206 from their centre to `ends`, which are past the outer pair.
+fn sector(ends: [(f64, f64); 2], ring: &[Member]) -> Bound {
     let circle = |radius: f64| {
         SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap()
     };
@@ -138,11 +138,14 @@ fn sector(ring: &[Member]) -> Bound {
         (202, circle(10.0)),
         (203, circle(5.0)),
         (204, circle(5.0)),
-        (205, line((0.0, 0.0), (16.0, -12.0))),
-        (206, line((0.0, 0.0), (16.0, 12.0))),
+        (205, line((0.0, 0.0), ends[0])),
+        (206, line((0.0, 0.0), ends[1])),
     ];
     bind(&shapes, &[201], ring, false)
 }
+
+/// The ends of two lines around angle zero.
+const AROUND_ZERO: [(f64, f64); 2] = [(16.0, -12.0), (16.0, 12.0)];
 
 /// The ring of the part between the circles that holds angle zero. Each circle
 /// counts one piece more than its two nodes give, and its piece 1 holds angle
@@ -156,11 +159,10 @@ const SECTOR: [Member; 6] = [
     (204, 1, [1, 3]),
 ];
 
-#[test]
-fn lengthened_lines_bound_a_part_between_two_pairs_of_coincident_circles() {
-    let bound = sector(&SECTOR);
-    let boundary = region(&bound).unwrap_or_else(|| panic!("{:?}", bound.losses));
-    let half = 0.6_f64.asin();
+/// The region of `bound` has an arc of each pair of circles, which reaches
+/// `half` to both sides of the angle `middle`.
+fn assert_sector(bound: &Bound, middle: f64, half: f64) {
+    let boundary = region(bound).unwrap_or_else(|| panic!("{:?}", bound.losses));
     let circles = boundary
         .iter()
         .filter(|(_, [from, to])| (to - from).abs() > 0.5)
@@ -168,20 +170,45 @@ fn lengthened_lines_bound_a_part_between_two_pairs_of_coincident_circles() {
         .collect::<Vec<_>>();
     assert_eq!(circles.len(), 2, "{boundary:?}");
     for (from, to) in circles {
-        let middle = f64::midpoint(from, to);
+        let turn = f64::midpoint(from, to) - middle;
         assert!((to - from - 2.0 * half).abs() < 1.0e-9, "{boundary:?}");
-        assert!((middle.cos() - 1.0).abs() < 1.0e-9, "{boundary:?}");
+        assert!((turn.cos() - 1.0).abs() < 1.0e-9, "{boundary:?}");
     }
     assert!(holds(
         &bound.losses,
         F3dLossCode::FeatureProfileLengthenedLineAssumed
     ));
-    for code in [
-        F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed,
-        F3dLossCode::FeatureProfileCoincidentDirectionAssumed,
-    ] {
-        assert!(holds(&bound.assumptions, code), "{:?}", bound.assumptions);
+    assert!(holds(
+        &bound.assumptions,
+        F3dLossCode::FeatureProfileCoincidentDirectionAssumed
+    ));
+}
+
+#[test]
+fn lengthened_lines_bound_a_part_between_two_pairs_of_coincident_circles() {
+    let bound = sector(AROUND_ZERO, &SECTOR);
+    assert_sector(&bound, 0.0, 0.6_f64.asin());
+    assert!(holds(
+        &bound.assumptions,
+        F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed
+    ));
+}
+
+/// Piece 2 of 3 between two nodes above the centre has the same ends with a
+/// further node at angle zero and with one at angle pi, so the reading does not
+/// need the node at angle pi.
+#[test]
+fn a_circle_piece_that_a_node_at_angle_zero_explains_assumes_no_node_at_pi() {
+    let mut ring = SECTOR;
+    for index in [0, 1, 4, 5] {
+        ring[index].2 = [2, 3];
     }
+    let bound = sector([(16.0, 12.0), (-16.0, 12.0)], &ring);
+    assert_sector(&bound, std::f64::consts::FRAC_PI_2, 0.8_f64.asin());
+    assert!(!holds(
+        &bound.assumptions,
+        F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed
+    ));
 }
 
 /// The lines run in the other direction, or the circles name a piece that ends
@@ -196,7 +223,7 @@ fn a_ring_of_lengthened_lines_that_does_not_close_keeps_the_native_pick() {
         other_piece[index].2 = [2, 3];
     }
     for members in [turned, other_piece] {
-        let bound = sector(&members);
+        let bound = sector(AROUND_ZERO, &members);
         assert_eq!(region(&bound), None);
         assert!(!holds(
             &bound.losses,
