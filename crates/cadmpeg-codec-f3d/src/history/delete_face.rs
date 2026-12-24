@@ -5,11 +5,8 @@
 use super::face_boundaries::{face_turnover_across_state_chain, FaceTurnover};
 use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use super::fallback_face::Withdrawals;
-use crate::history_records::states::{
-    bound_history_state_pair, bound_scope_history, effective_scope_previous_history_state_id,
-    unique_history_state_pair,
-};
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory, FamilySlots};
+use crate::history_records::states::{histories_of_scope, scope_state_pair};
+use crate::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -224,7 +221,10 @@ fn remaining_faces(
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Option<BTreeSet<i64>> {
-    let (history, state, previous) = state_pair(scope, histories, scope_histories)?;
+    let (history, state, previous) = scope_state_pair(
+        scope,
+        histories_of_scope(&scope.id, scope_histories, histories),
+    )?;
     let turnover = face_turnover_across_state_chain(history, state, previous.state_id)?;
     if turnover.deleted.len() != members.len() {
         return None;
@@ -270,24 +270,6 @@ fn replaces_a_face(
     !turnover.deleted.is_disjoint(&turnover.inserted)
         || !surfaces(preceding, &turnover.deleted)
             .is_disjoint(&surfaces(result, &turnover.inserted))
-}
-
-/// The history of `scope`, the state that it makes and the state before it.
-fn state_pair<'a>(
-    scope: &DesignParameterScope,
-    histories: &'a [AsmHistory],
-    scope_histories: &HashMap<String, String>,
-) -> Option<(&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState)> {
-    let state_id = scope.history_state_id()?;
-    if scope_histories.contains_key(&scope.id) {
-        let bound = bound_scope_history(&scope.id, scope_histories, histories)?;
-        let previous =
-            effective_scope_previous_history_state_id(scope, std::slice::from_ref(bound))?;
-        bound_history_state_pair(&scope.id, state_id, previous, scope_histories, histories)
-    } else {
-        let previous = effective_scope_previous_history_state_id(scope, histories)?;
-        unique_history_state_pair(histories, state_id, previous)
-    }
 }
 
 #[cfg(test)]

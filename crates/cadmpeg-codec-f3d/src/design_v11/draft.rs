@@ -181,7 +181,7 @@ fn plane_of(group: &DesignConstructionOperandGroup, source: &Source<'_>) -> Opti
 }
 
 /// The plane that the one member of `group` selects.
-fn plane(
+pub(super) fn plane(
     group: Option<&DesignConstructionOperandGroup>,
     operand: &'static str,
     source: &mut Source<'_>,

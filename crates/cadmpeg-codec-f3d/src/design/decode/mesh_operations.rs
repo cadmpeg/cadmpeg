@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::mesh;
-use super::meta::{dynamic_type, record_header_class_tag};
+use super::meta::CachedDesignPrimaryFrame;
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::paramesh_operation_member_prefix as member;
-use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
+use crate::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings, PLANE_CUT_KIND,
+};
 use crate::records::feature::mesh_sources::DesignMeshSource;
 use crate::records::feature::mesh_tessellation::{
     DesignMeshTessellation, DesignMeshTessellationOperand,
@@ -70,8 +72,9 @@ pub(crate) fn read(
             "MeshTessellate"
                 | "Convert Mesh"
                 | "MeshSeparate"
-                | "MeshPlaneCut"
+                | PLANE_CUT_KIND
                 | combine::SOURCE_KIND
+                | FACE_GROUPS_KIND
         ) && MeshOperationKind::from_name(kind).is_none()
         {
             continue;
@@ -90,16 +93,60 @@ pub(crate) fn read(
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(_) => None,
                 };
-                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta)))
+                // A stream whose record index does not read has no record that
+                // an operation can name.
+                let frames = match super::meta::scan_cached_primary_frames(scan, entry.key()) {
+                    Ok(frames) => frames.unwrap_or_default(),
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(_) => std::sync::Arc::default(),
+                };
+                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta, frames)))
             }
         };
         let Some(records) = indexed.as_ref() else {
             continue;
         };
+        let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
+            let Some(group) = group else {
+                return Ok(DesignMeshSource {
+                    wrapper,
+                    ..Default::default()
+                });
+            };
+            let held = records.group_body_references(ctx, group)?;
+            Ok(DesignMeshSource {
+                wrapper,
+                group: Some(group),
+                declared_count: held.declared_count,
+                members: held.member_references,
+                bodies: held.references,
+                selections: held.selections,
+                complete: held.framing.is_none(),
+            })
+        };
+        if kind == FACE_GROUPS_KIND {
+            for member in scope.reference_members().values() {
+                let held = source(None, Some(*member))?;
+                if held.declared_count.is_some() {
+                    out.sources.push((scope.id.clone(), vec![held]));
+                    break;
+                }
+            }
+            continue;
+        }
         if kind == combine::SOURCE_KIND {
             let Ok(parsed) = records.combine_scope(ctx, scope.record_index)? else {
                 continue;
             };
+            if let Some((groups, operation)) = parsed.operation() {
+                let sources = groups
+                    .into_iter()
+                    .map(|group| source(None, group))
+                    .collect::<Result<Vec<_>, _>>()?;
+                out.sources.push((scope.id.clone(), sources));
+                out.operations.push((scope.id.clone(), operation));
+                continue;
+            }
             let mut omitted = Vec::new();
             if parsed.flag.is_some() {
                 omitted.push("the combine scope flag");
@@ -156,10 +203,16 @@ pub(crate) fn read(
             out.omitted(scope, &omitted);
             continue;
         }
-        if kind == "MeshPlaneCut" {
+        if kind == PLANE_CUT_KIND {
             let Ok(parsed) = records.plane_cut_scope(scope.record_index) else {
                 continue;
             };
+            if let Some((group, operation)) = parsed.operation() {
+                out.sources
+                    .push((scope.id.clone(), vec![source(None, Some(group))?]));
+                out.operations.push((scope.id.clone(), operation));
+                continue;
+            }
             let mut omitted = Vec::new();
             if !parsed.prefix.is_empty() {
                 omitted.push("the plane-cut prefix bytes");
@@ -223,6 +276,19 @@ pub(crate) fn read(
             let Ok(parsed) = records.separate_scope(ctx, scope.record_index)? else {
                 continue;
             };
+            if let Some((group, operation)) = parsed.operation() {
+                out.sources
+                    .push((scope.id.clone(), vec![source(None, Some(group))?]));
+                out.operations.push((scope.id.clone(), operation));
+                out.omitted(
+                    scope,
+                    &[
+                        "the separated body references",
+                        "the separation source auxiliary fields",
+                    ],
+                );
+                continue;
+            }
             let mut omitted = Vec::new();
             if !parsed.frame.window().is_empty() {
                 omitted.push("the separation scope bytes");
@@ -287,24 +353,6 @@ pub(crate) fn read(
             ));
             continue;
         }
-        let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
-            let Some(group) = group else {
-                return Ok(DesignMeshSource {
-                    wrapper,
-                    ..Default::default()
-                });
-            };
-            let held = records.group_body_references(ctx, group)?;
-            Ok(DesignMeshSource {
-                wrapper,
-                group: Some(group),
-                declared_count: held.declared_count,
-                members: held.member_references,
-                bodies: held.references,
-                selections: held.selections,
-                complete: held.framing.is_none(),
-            })
-        };
         if let Some(operation) = MeshOperationKind::from_name(kind) {
             let Ok(frame) = records.validate_scope(operation, scope.record_index) else {
                 continue;
@@ -357,15 +405,9 @@ pub(crate) fn read(
                 MeshOperationFields::Section { .. } => {
                     omitted.push("the section group and sketch reference slots");
                 }
-                MeshOperationFields::Repair { .. } => {
-                    omitted.push("the repair method and rebuild selectors");
-                }
-                MeshOperationFields::Remesh { .. } => {
-                    omitted.push(
-                        "the remesh distribution and target selectors and the sharp-edges and boundary flags",
-                    );
-                }
                 MeshOperationFields::Reduce { .. }
+                | MeshOperationFields::Repair { .. }
+                | MeshOperationFields::Remesh { .. }
                 | MeshOperationFields::Smooth { .. }
                 | MeshOperationFields::Shell { .. }
                 | MeshOperationFields::ReverseNormals
@@ -379,17 +421,34 @@ pub(crate) fn read(
                 continue;
             };
             let mut omitted = Vec::new();
-            if parsed.control.is_some() {
-                omitted.push("the conversion method selector");
-            }
-            if parsed.prefix_word.is_some() {
-                omitted.push("the scope prefix word");
+            if let Some(method) = parsed.control.filter(|_| parsed.tail_error.is_none()) {
+                out.operations.push((
+                    scope.id.clone(),
+                    DesignMeshOperation {
+                        prefix_word: parsed.prefix_word,
+                        input_geometry: None,
+                        output_geometry: None,
+                        settings: DesignMeshSettings::Convert { method },
+                        deviations: parsed
+                            .deviations
+                            .iter()
+                            .map(|(field, value)| ((*field).to_owned(), *value))
+                            .collect(),
+                    },
+                ));
+            } else {
+                if parsed.control.is_some() {
+                    omitted.push("the conversion method selector");
+                }
+                if parsed.prefix_word.is_some() {
+                    omitted.push("the scope prefix word");
+                }
+                if !parsed.deviations.is_empty() {
+                    omitted.push("the nonstandard scope fields");
+                }
             }
             if parsed.tail_control.is_some() {
                 omitted.push("the output envelope word");
-            }
-            if !parsed.deviations.is_empty() {
-                omitted.push("the nonstandard scope fields");
             }
             if parsed.output_wrappers.iter().any(|wrapper| *wrapper != 0) {
                 omitted.push("the output wrapper references");
@@ -432,6 +491,8 @@ pub(crate) fn read(
     Ok(out)
 }
 
+const FACE_GROUPS_KIND: &str = "GenerateFaceGroups";
+
 /// One record reference slot of a mesh operation scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeshReference<'a> {
@@ -439,6 +500,16 @@ pub(crate) enum MeshReference<'a> {
     Local(u32),
     TypedLocal { target: u32, inline_type: &'a str },
     Other(&'a [u8]),
+}
+
+impl MeshReference<'_> {
+    /// The record of the stream that the reference names.
+    fn local(self) -> Option<u32> {
+        match self {
+            Self::Local(target) | Self::TypedLocal { target, .. } => Some(target),
+            Self::Null | Self::Other(_) => None,
+        }
+    }
 }
 
 /// Read the reference slot at the position of `view` and advance past it.
@@ -565,10 +636,38 @@ fn stated_settings(fields: MeshOperationFields) -> Option<DesignMeshSettings> {
         },
         MeshOperationFields::ReverseNormals => DesignMeshSettings::ReverseNormals,
         MeshOperationFields::Remove => DesignMeshSettings::Remove,
-        MeshOperationFields::Section { .. }
-        | MeshOperationFields::Repair { .. }
-        | MeshOperationFields::Remesh { .. }
-        | MeshOperationFields::Shell { .. } => return None,
+        MeshOperationFields::Repair {
+            density_owner,
+            offset_owner,
+            rebuild_mode,
+            method,
+        } => DesignMeshSettings::Repair {
+            density_owner: owner(density_owner),
+            offset_owner: owner(offset_owner),
+            rebuild_mode,
+            method,
+        },
+        MeshOperationFields::Remesh {
+            density_owner,
+            preserve_sharp_edges,
+            distribution,
+            shape_preservation_owner,
+            preserve_boundaries,
+            edge_length_owner,
+            target,
+        } => DesignMeshSettings::Remesh {
+            density_owner,
+            preserve_sharp_edges,
+            distribution,
+            shape_preservation_owner,
+            preserve_boundaries,
+            edge_length_owner,
+            target,
+        },
+        MeshOperationFields::Shell { thickness_owner } => DesignMeshSettings::Shell {
+            thickness_owner: owner(thickness_owner),
+        },
+        MeshOperationFields::Section { .. } => return None,
     })
 }
 
@@ -824,48 +923,44 @@ pub(crate) fn read_scope(
     })
 }
 
+/// The records of one Design stream that a mesh operation can name.
 pub(crate) struct MeshOperationRecords<'a> {
     bytes: View<'a>,
     meta: std::sync::Arc<crate::metastream::MetaStream>,
-    primary: std::collections::HashMap<u64, Option<usize>>,
-    secondary: std::collections::HashMap<u64, Option<usize>>,
-    registrations: std::collections::HashMap<u64, Option<usize>>,
+    frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
+    /// The place in `frames` of the frame of each entity.
+    frame_of_entity: HashMap<u64, usize>,
+    /// The row that registers each entity, or `None` where two do.
+    registrations: HashMap<u64, Option<usize>>,
 }
 
 impl<'a> MeshOperationRecords<'a> {
+    /// `frames` are the primary frames of the stream, each with a header that
+    /// selects a row that registers its entity.
     pub(crate) fn index(
         bytes: View<'a>,
         meta: std::sync::Arc<crate::metastream::MetaStream>,
+        frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
     ) -> Self {
-        fn insert(
-            index: &mut std::collections::HashMap<u64, Option<usize>>,
-            entity: u64,
-            ordinal: usize,
-        ) {
-            index
-                .entry(entity)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(ordinal));
-        }
-        let mut primary = std::collections::HashMap::new();
-        let mut secondary = std::collections::HashMap::new();
-        let mut registrations = std::collections::HashMap::new();
-        for (ordinal, record) in meta.records.iter().enumerate() {
-            insert(&mut primary, record.entity_id, ordinal);
-        }
-        for (ordinal, record) in meta.secondary_records.iter().enumerate() {
-            insert(&mut secondary, record.entity_id, ordinal);
-        }
+        let frame_of_entity = frames
+            .iter()
+            .enumerate()
+            .map(|(place, frame)| (frame.entity_id, place))
+            .collect();
+        let mut registrations = HashMap::new();
         for (ordinal, row) in meta.types.iter().enumerate() {
             for &entity in row.entities.values() {
-                insert(&mut registrations, entity, ordinal);
+                registrations
+                    .entry(entity)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(ordinal));
             }
         }
         Self {
             bytes,
             meta,
-            primary,
-            secondary,
+            frames,
+            frame_of_entity,
             registrations,
         }
     }
@@ -914,36 +1009,9 @@ impl<'a> MeshOperationRecords<'a> {
             return Err(error);
         }
         let entity = u64::from(record_index);
-        let ordinal = self.primary.get(&entity).copied().flatten().ok_or(error)?;
-        let indexed = &self.meta.records[ordinal];
-        let start = usize::try_from(indexed.bulk_offset).map_err(|_| error)?;
-        let end = match self.meta.records.get(ordinal + 1) {
-            Some(next) => usize::try_from(next.bulk_offset).map_err(|_| error)?,
-            None => self.bytes.window().len(),
-        };
-        if start >= end
-            || end > self.bytes.window().len()
-            || ordinal.checked_sub(1).is_some_and(|previous| {
-                self.meta.records[previous].bulk_offset >= indexed.bulk_offset
-            })
-        {
-            return Err(error);
-        }
-        let member_end = if let Some(nested_index) = self.secondary.get(&entity) {
-            let nested = &self.meta.secondary_records[nested_index.ok_or(error)?];
-            let at = usize::try_from(nested.bulk_offset).map_err(|_| error)?;
-            if at <= start || at >= end {
-                return Err(error);
-            }
-            let tag = record_header_class_tag(self.bytes.window(), at, end, entity).ok_or(error)?;
-            dynamic_type(&self.meta, &tag).ok_or(error)?;
-            at
-        } else {
-            end
-        };
-        let tag =
-            record_header_class_tag(self.bytes.window(), start, member_end, entity).ok_or(error)?;
-        let (ordinal, kind) = dynamic_type(&self.meta, &tag).ok_or(error)?;
+        let place = *self.frame_of_entity.get(&entity).ok_or(error)?;
+        let frame = self.frames.get(place).ok_or(error)?;
+        let kind = self.meta.types.get(frame.type_ordinal).ok_or(error)?;
         if !kind.type_guid.as_str().eq_ignore_ascii_case(guid)
             || !kind
                 .base_type_guid
@@ -951,14 +1019,17 @@ impl<'a> MeshOperationRecords<'a> {
                 .is_some_and(|value| value.as_str().eq_ignore_ascii_case(base))
             || version.is_some_and(|version| kind.version != version)
             || kind.module != module
-            || self.registrations.get(&entity).copied().flatten() != Some(ordinal)
+            || self.registrations.get(&entity).copied().flatten() != Some(frame.type_ordinal)
         {
             return Err(error);
         }
-        let start = self.bytes.start().checked_add(start).ok_or(error)?;
-        let end = self.bytes.start().checked_add(member_end).ok_or(error)?;
-        let record = self.bytes.child(start, end).ok_or(error)?;
-        Ok(record)
+        let start = self.bytes.start().checked_add(frame.start).ok_or(error)?;
+        let end = self
+            .bytes
+            .start()
+            .checked_add(frame.member_end)
+            .ok_or(error)?;
+        self.bytes.child(start, end).ok_or(error)
     }
 
     fn source_record(

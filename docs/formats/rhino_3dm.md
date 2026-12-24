@@ -6125,6 +6125,15 @@ and a `presentation.record-dropped` loss. A missing or nil serialized group ID
 is not a source identity; CADIR keys that record by its archive index and leaves
 `source_uuid` unset.
 
+CADIR decision: where several records of one presentation table give the same
+identity key, no record owns that key. Each of these records gets the suffix
+`-source-offset-<offset>-record-<position>`, with the offset in 16 hexadecimal
+digits and the position in the table in 6 decimal digits, and keeps the stored
+key in `source_uuid` and `archive_index`. CADIR records one
+`container.duplicate-record-resolved` diagnostic for the table. The rule applies
+to groups, materials, lights, linetypes, hatch patterns, dimension styles,
+embedded images, texture mappings, and text styles.
+
 The light class UUID is
 `85A08513-F383-11D3-BFE7-0010830122F0`. A light table record is:
 
