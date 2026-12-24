@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::PostStep;
 use cadmpeg_ir::design::ops::swept::{
     HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixTaper, SpiralLaw,
 };
@@ -108,11 +107,7 @@ pub(super) fn state(
                 reversed: None,
             })
             .collect(),
-        after: if read.reversed {
-            vec![PostStep::Flip(stating.flag("Reversed", true))]
-        } else {
-            Vec::new()
-        },
+        after: stating.flips("Reversed", read.reversed),
         solution: None,
         mode: None,
         resolved,

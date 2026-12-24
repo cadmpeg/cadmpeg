@@ -48,7 +48,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 use crate::design::sketch_curve::ReadEntity;
-use crate::design::stored::StoredParameter;
+use crate::design::stored::{StoredParameter, StoredValue};
 
 use super::text_outlines::{Outline, TextOutlines};
 use super::Source;
@@ -187,8 +187,8 @@ pub(super) struct Projected {
 /// What the statement of one document's sketches reads.
 pub(super) struct Scope<'a> {
     pub(super) ctx: &'a DecodeContext<'a>,
-    /// The parameters read from the document, for an attachment offset's
-    /// bindings.
+    /// The parameters read from the document, for the bindings of an
+    /// attachment.
     pub(super) parameters: HashMap<(&'a FeatureId, &'a str), &'a StoredParameter>,
     pub(super) by_object: HashMap<&'a str, &'a ObjectRecord>,
     pub(super) stored: &'a StoredSketches,
@@ -1828,19 +1828,18 @@ pub(super) fn attachment(
         return construction;
     }
     construction.inputs = support(scope, targets, attached, &links, mode, losses);
-    let reversed = property("MapReversed").and_then(stored_bool);
+    let reversed = property("MapReversed")
+        .and_then(stored_bool)
+        .map(|value| map_reversed(scope, attached.feature, value));
     let mut source_settings = NativeOptions::new();
     match (mode, reversed) {
         ("MidPoint", Some(reversed)) => option(
             &mut source_settings,
             "MapReversed",
-            NativeOption::Bool(Dimension::Literal(reversed)),
+            NativeOption::Bool(reversed),
         ),
-        ("MidPoint" | "Translate", _) => {}
-        (_, Some(true)) => construction
-            .after
-            .push(PostStep::Flip(Dimension::Literal(true))),
-        _ => {}
+        ("MidPoint" | "Translate", _) | (_, None | Some(Dimension::Literal(false))) => {}
+        (_, Some(reversed)) => construction.after.push(PostStep::Flip(reversed)),
     }
     let offset = property("AttachmentOffset");
     match offset.map(crate::placement::placement_matrix_unreported) {
@@ -1871,6 +1870,18 @@ pub(super) fn attachment(
         source_settings,
     });
     construction
+}
+
+/// The `MapReversed` property of `feature`, which stores `value`.
+fn map_reversed(scope: &Scope<'_>, feature: &FeatureId, value: bool) -> Dimension<bool> {
+    match scope.parameters.get(&(feature, "MapReversed")) {
+        Some(StoredParameter {
+            id,
+            value: Some(StoredValue::Boolean(held)),
+            ..
+        }) if *held == value => Dimension::Parameter(id.clone()),
+        _ => Dimension::Literal(value),
+    }
 }
 
 /// States a leading translation along Z as an `Offset` from the one plane

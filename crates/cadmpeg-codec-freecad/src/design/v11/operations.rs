@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
-    PlaneValue, Relation, Subject,
+    PlaneValue, PostStep, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -422,6 +422,25 @@ impl Stating<'_> {
 
     fn flag(&self, name: &str, value: bool) -> Dimension<bool> {
         flag(self.feature, self.context.parameters, name, value)
+    }
+
+    /// The Boolean `stated`, which is the property `name` or its complement.
+    fn sense(&self, name: &str, stated: bool) -> Dimension<bool> {
+        match self.flag(name, stated) {
+            Dimension::Literal(_) => match self.flag(name, !stated) {
+                Dimension::Parameter(complement) => Dimension::Negated(complement),
+                _ => Dimension::Literal(stated),
+            },
+            bound => bound,
+        }
+    }
+
+    /// The `Flip` step of [`Stating::sense`]. A literal false has no step.
+    fn flips(&self, name: &str, stated: bool) -> Vec<PostStep> {
+        match self.sense(name, stated) {
+            Dimension::Literal(false) => Vec::new(),
+            sense => vec![PostStep::Flip(sense)],
+        }
     }
 
     /// The hand of a helix whose `LeftHanded` property stores `left`.

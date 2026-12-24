@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::{
-    AnyConstruction, InputRole, Relation, ScalarDimension, Subject,
+    AnyConstruction, InputRole, PostStep, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
@@ -270,6 +270,8 @@ impl Layout<'_> {
         );
         if read.reversed {
             direction = direction.flipped(self.reversal(suffix));
+        } else {
+            direction.after = self.unreversed(suffix);
         }
         let spacing = self.spacing(
             read.spacing.as_ref(),
@@ -295,6 +297,8 @@ impl Layout<'_> {
         );
         if read.reversed {
             axis = axis.flipped(self.reversal(""));
+        } else {
+            axis.after = self.unreversed("");
         }
         Some(CircularLayout {
             axis,
@@ -373,6 +377,16 @@ impl Layout<'_> {
             self.stating.dimension(name, value, number)
         } else {
             Dimension::Literal(value)
+        }
+    }
+
+    /// The flips of a run that its flag does not reverse: one where the flag of
+    /// the properties that end with `suffix` has a parameter.
+    fn unreversed(&self, suffix: &str) -> Vec<PostStep> {
+        if self.bind {
+            self.stating.flips(&format!("Reversed{suffix}"), false)
+        } else {
+            Vec::new()
         }
     }
 

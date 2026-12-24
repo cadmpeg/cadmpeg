@@ -266,7 +266,6 @@ pub(crate) fn project(
         &ir.tolerances,
         losses,
     );
-    bindings::append_hands(&mut parameters);
     component_pattern::project(
         ir,
         &assembly.nodes.patterns,
@@ -349,6 +348,7 @@ pub(crate) fn project(
             unheld,
         });
     }
+    bindings::append_hands(&mut parameters, &history.features);
     let scope = sketches::Scope {
         ctx,
         parameters: document
@@ -446,6 +446,14 @@ pub(crate) fn project(
         &parameters,
         &document.read.parameters,
         &source,
+        losses,
+    );
+    bindings::bind_suppression(&mut features, &parameters);
+    bindings::charge_unread_flags(
+        &document.read.parameters,
+        &parameters,
+        &features,
+        &sketches.sketches,
         losses,
     );
     ir.design.sketches = sketches.sketches;
