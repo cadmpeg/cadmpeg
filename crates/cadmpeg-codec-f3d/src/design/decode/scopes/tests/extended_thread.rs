@@ -6,7 +6,7 @@ use crate::design::decode::scopes::thread::{
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::thread::{
-    DesignThreadConstruction, DesignThreadExtended, DesignThreadForm,
+    DesignThreadConstruction, DesignThreadEnd, DesignThreadExtended, DesignThreadForm,
 };
 use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::u64_from_index;
@@ -257,6 +257,25 @@ fn the_extended_standard_trailer_reads_both_hands_and_rejects_other_flags() {
 }
 
 #[test]
+fn the_second_marker_byte_of_an_extended_thread_states_its_end() {
+    use crate::layout::thread_extended_standard_trailer as standard_trailer;
+    use crate::layout::thread_standard_construction_tail as scalar;
+
+    let mut fixture = Fixture::cosmetic();
+    fixture.full_length = 0;
+    let mut bytes = fixture.bytes();
+    let marker = bytes.len() - (standard_trailer::RIGHT_HANDED + 1) - scalar::STANDARD_TRAILER;
+    for (byte, expected) in [(1, DesignThreadEnd::High), (2, DesignThreadEnd::Low)] {
+        bytes[marker + 1] = byte;
+        let decoded = fixture.decode_bytes(&bytes).expect("extended thread");
+        assert_eq!(decoded.full_length, Some(false));
+        assert_eq!(decoded.end(), Some(expected));
+    }
+    bytes[marker + 1] = 3;
+    assert!(fixture.decode_bytes(&bytes).is_none());
+}
+
+#[test]
 fn the_extended_prefix_reads_its_class_designation_copy_and_sense() {
     let construction = Fixture::cosmetic().decode().expect("cosmetic thread");
     assert_eq!(construction.form, DesignThreadForm::StandardExtended);
@@ -273,6 +292,7 @@ fn the_extended_prefix_reads_its_class_designation_copy_and_sense() {
         &DesignThreadExtended {
             external: true,
             right_handed: Some(true),
+            end: Some(DesignThreadEnd::High),
         }
     );
     assert_eq!(construction.full_length, Some(true));
@@ -565,6 +585,7 @@ fn owner_marked_extended_thread_retains_sense_modeled_state_and_face_pairs() {
             &DesignThreadExtended {
                 external: false,
                 right_handed: Some(true),
+                end: Some(DesignThreadEnd::High),
             }
         );
         assert_eq!(construction.full_length, Some(true));

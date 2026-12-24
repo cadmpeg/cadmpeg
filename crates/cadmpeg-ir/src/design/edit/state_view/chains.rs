@@ -13,6 +13,7 @@ use crate::index::FastBuildHasher;
 use crate::CadIr;
 
 /// The most body sets that a [`StateBodies`] holds.
+// resource-cap: MAX_HELD_STATES = N
 const MAX_HELD_STATES: usize = 64;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;

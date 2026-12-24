@@ -697,6 +697,10 @@ pub(super) fn parse_thread_payload(
         if entries_absent && trailer_kind != ThreadTrailerKind::ExtendedStandard {
             return None;
         }
+        let end = bytes
+            .get(after_profile + 1)
+            .copied()
+            .and_then(thread::DesignThreadEnd::of_marker);
         let nominal_size = thread::DesignThreadNominalSize::try_from(nominal_size_text).ok()?;
         let major_diameter = View::f64_le_at(bytes, after_profile + thread_tail::MAJOR_DIAMETER)?;
         let minor_diameter = View::f64_le_at(bytes, after_profile + thread_tail::MINOR_DIAMETER)?;
@@ -850,6 +854,7 @@ pub(super) fn parse_thread_payload(
             extended: extended.map(|prefix| thread::DesignThreadExtended {
                 external: prefix.external,
                 right_handed,
+                end,
             }),
         })
     })()

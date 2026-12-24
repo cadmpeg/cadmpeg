@@ -174,6 +174,8 @@ fn node_ordinals(operand: &DesignFaceOperand, operand_count: usize) -> Option<Ha
 pub(super) struct Withdrawals {
     pub(super) losses: Vec<LossNote>,
     pub(super) faces: HashMap<String, Vec<i64>>,
+    /// The faces that the recipes of operands name, not charged yet.
+    pub(super) own_names: Vec<super::face_operand_history::OwnNameFace>,
 }
 
 impl Withdrawals {

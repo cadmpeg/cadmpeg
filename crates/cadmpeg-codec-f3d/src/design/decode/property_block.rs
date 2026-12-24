@@ -10,6 +10,7 @@ use crate::bytes::{
 use cadmpeg_core::decode::{bounded_count, View};
 
 /// The longest key and type name that a property can have.
+// resource-cap: MAX_NAME_LEN = 2
 const MAX_NAME_LEN: usize = 256;
 
 /// The type that a property names.

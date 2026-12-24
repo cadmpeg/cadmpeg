@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact hole constructions and hole face selections.
 
-use super::point_data::{exact_point_data_construction, POINT_DATA_TYPE_GUID};
+use super::point_data::{exact_point_data, POINT_DATA_TYPE_GUID};
 use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, PointDirectionBoundary,
 };
+use crate::bytes::finite_reals_at;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_utf16_bounded;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
@@ -12,6 +13,7 @@ use crate::design::decode::property_block::{Property, PropertyBlock, PropertyVal
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::hole;
 use crate::records::feature::hole::DesignHoleConstruction;
+use crate::records::feature::hole::DesignHoleEdge;
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::hole::DesignHoleLocation;
 use crate::records::feature::hole::DesignHolePlane;
@@ -19,6 +21,7 @@ use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::DesignWorkPointRuleForm;
 use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+use crate::records::identity::Located;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -202,12 +205,26 @@ fn hole_locations(
                 .is_some_and(|(type_guid, _)| *type_guid == POINT_DATA_TYPE_GUID)
         })
         .map(|record_index| {
-            let point =
-                exact_point_data_construction(bytes, records, [record_index], stream_types)?;
+            let (point, parameters_at) =
+                exact_point_data(bytes, records, [record_index], stream_types)?;
             let plane = match point.rule.inputs() {
                 [input] if point.rule.reference_type() == POINT_DATA_HOST_POINT => {
                     reconstructed_plane(bytes, records, stream_types, input.record_index())
                 }
+                _ => None,
+            };
+            let edge = match (point.rule.reference_type(), point.rule.inputs()) {
+                (hole::POINT_DATA_EDGE_CENTER, [input]) => Some(DesignHoleEdge {
+                    record_index: input.record_index(),
+                    fraction: None,
+                }),
+                (hole::POINT_DATA_EDGE_POINT, [input]) => Some(DesignHoleEdge {
+                    record_index: input.record_index(),
+                    fraction: finite_reals_at::<1>(bytes, parameters_at).map(|[value]| Located {
+                        value,
+                        offset: cadmpeg_core::decode::u64_from_index(parameters_at),
+                    }),
+                }),
                 _ => None,
             };
             Some(DesignHoleLocation {
@@ -220,6 +237,7 @@ fn hole_locations(
                     _ => None,
                 },
                 plane,
+                edge,
             })
         })
         .collect::<Option<Vec<_>>>()
