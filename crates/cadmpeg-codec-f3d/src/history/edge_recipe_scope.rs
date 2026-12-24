@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::face_resolution::{entity_in_brep_source, historical_brep_source};
-use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
 use crate::records::{
     feature::scope::DesignParameterScope, recipes::ConstructionRecipe,
     sketch_links::PersistentSubentityTag, topology::edge_identity::DesignEdgeOperand,
 };
 use cadmpeg_ir::{attributes::AttributeTarget, ids::FaceId};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Sources<'a> {
@@ -23,7 +24,7 @@ pub(super) struct Index<'a> {
     operands: FastMap<(Option<&'a str>, u32), Vec<&'a DesignEdgeOperand>>,
     recipes: FastMap<&'a str, Option<i64>>,
     tags: FastMap<(Option<&'a str>, i64), Vec<TaggedFace<'a>>>,
-    discriminated: FastSet<&'a str>,
+    discriminated: HashSet<&'a str>,
 }
 
 impl<'a> Index<'a> {

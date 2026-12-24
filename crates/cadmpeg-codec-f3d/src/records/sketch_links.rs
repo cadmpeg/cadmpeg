@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::attributes::AttributeTarget;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashSet;
 
 cadmpeg_core::named_optional_field!(deserialize_sense, SketchLinkSense, "sense");
 /// The `sketch_attrib_def` sense value that constrains nothing, written as the
@@ -250,9 +251,7 @@ impl PersistentSubentityTag {
 
 /// The attributes of `tags` that hold a group with a nonzero discriminator. A
 /// join by a Design reference alone leaves out all groups of them.
-pub(crate) fn discriminated_attributes(
-    tags: &[PersistentSubentityTag],
-) -> crate::history_records::fast_map::FastSet<&str> {
+pub(crate) fn discriminated_attributes(tags: &[PersistentSubentityTag]) -> HashSet<&str> {
     tags.iter()
         .filter(|tag| tag.discriminator != 0)
         .map(PersistentSubentityTag::attribute_id)
