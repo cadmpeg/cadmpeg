@@ -2829,8 +2829,7 @@ mod tests {
 
     /// The records left of `links` in a stream whose component definition
     /// records 10, 20, 30 and so on have the root entities 11, 21, 31 and so
-    /// on. The root component is 10, and record 25 is another definition record
-    /// of the entity 21.
+    /// on. The root component is 10.
     fn left_of(links: &[super::DesignComponentOccurrence], known: bool) -> Vec<u32> {
         let mut components = super::StreamComponents {
             root_component: Some(10),
@@ -2890,6 +2889,13 @@ mod tests {
                 [1, 2, 3]
             );
         }
+        // One definition record under two component GUIDs.
+        let mut renamed = plain(2, 60, 11);
+        renamed.component_guid = "00000000-0000-4000-8000-000000000070"
+            .to_owned()
+            .try_into()
+            .unwrap();
+        assert_eq!(left_of(&[sourced(1, 60, 11), renamed], true), [2]);
         // One component GUID under two records without a definition.
         let mut named = sourced(1, 60, 11);
         named.component_guid = "ABCDEF00-0000-4000-8000-000000000070"
