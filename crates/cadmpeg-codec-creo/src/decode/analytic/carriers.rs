@@ -11,6 +11,8 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
+use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::UnitVector3;
@@ -559,8 +561,7 @@ fn uv_agrees(first: [f64; 2], second: [f64; 2]) -> bool {
         .max(first[1].abs())
         .max(second[1].abs())
         .max(1.0);
-    let mut delta = first[0] - second[0];
-    delta -= (delta / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+    let delta = nearest_turn(first[0] - second[0], 0.0, std::f64::consts::TAU);
     delta.abs() <= 1.0e-5 * scale && (first[1] - second[1]).abs() <= 1.0e-5 * scale
 }
 
@@ -619,9 +620,7 @@ fn topology_bound_cylinder_reversed(
             };
             for mut point in points {
                 if let Some(previous) = polygon.last() {
-                    let mut delta = point[0] - previous[0];
-                    delta -= (delta / std::f64::consts::TAU).round() * std::f64::consts::TAU;
-                    point[0] = previous[0] + delta;
+                    point[0] = nearest_turn(point[0], previous[0], std::f64::consts::TAU);
                 }
                 polygon.push(point);
             }
@@ -1102,11 +1101,10 @@ fn projected_loop_polygon(
 
 pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
     use cadmpeg_ir::math::{
-        planar::{orientation, point_segment_distance},
+        planar::{point_segment_distance, ray_crosses},
         Point2,
     };
     use cadmpeg_ir::units::FinitePoint2;
-    use std::cmp::Ordering;
     if polygon.len() < 3 {
         return false;
     }
@@ -1133,16 +1131,7 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
         if on_edge {
             return false;
         }
-        if (first.v > point.v) != (second.v > point.v) {
-            let side = if second.v > first.v {
-                Ordering::Greater
-            } else {
-                Ordering::Less
-            };
-            if orientation(first, second, point) == Some(side) {
-                inside = !inside;
-            }
-        }
+        inside ^= ray_crosses(point, first, second);
     }
     inside
 }
@@ -1165,10 +1154,14 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
+    // The parity of one corner settles most pairs without a distance.
     inner
-        .iter()
-        .copied()
-        .all(|point| polygon_strictly_contains(outer, point))
+        .first()
+        .is_none_or(|corner| encloses(outer.iter().copied(), *corner))
+        && inner
+            .iter()
+            .copied()
+            .all(|point| polygon_strictly_contains(outer, point))
         && (0..inner.len()).all(|index| {
             let inner_edge = [inner[index], inner[(index + 1) % inner.len()]];
             (0..outer.len()).all(|outer_index| {
@@ -1203,6 +1196,18 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
+/// The one of `count` loops that holds every other. A loop inside a hole bounds
+/// an island of the face.
+pub(in crate::decode) fn enclosing_loop(
+    count: usize,
+    contains: impl Fn(usize, usize) -> bool,
+) -> Option<usize> {
+    exactly_one(
+        (0..count)
+            .filter(|outer| (0..count).all(|inner| inner == *outer || contains(*outer, inner))),
+    )
+}
+
 fn ordered_contained_face_loops<'a>(
     mut loops: Vec<&'a crate::topology::Loop>,
     polygons: &[Vec<[f64; 2]>],
@@ -1215,22 +1220,9 @@ fn ordered_contained_face_loops<'a>(
             return None;
         }
     }
-    let mut outer = None;
-    for index in polygons
-        .iter()
-        .enumerate()
-        .filter(|(candidate, polygon)| {
-            polygons.iter().enumerate().all(|(index, inner)| {
-                index == *candidate || polygon_strictly_contains_polygon(polygon, inner)
-            })
-        })
-        .map(|(index, _)| index)
-    {
-        if outer.replace(index).is_some() {
-            return None;
-        }
-    }
-    let outer = outer?;
+    let outer = enclosing_loop(polygons.len(), |outer, inner| {
+        polygon_strictly_contains_polygon(&polygons[outer], &polygons[inner])
+    })?;
     let selected = loops.remove(outer);
     loops.insert(0, selected);
     Some(loops)

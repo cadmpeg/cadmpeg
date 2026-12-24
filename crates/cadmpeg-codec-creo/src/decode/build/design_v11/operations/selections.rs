@@ -175,7 +175,13 @@ pub(super) fn faces<O: MemberOrder>(
             holder,
             stated,
         ),
-        Operand::Partial { native, .. } => unread_record(native.as_str()),
+        Operand::Partial { ids, native } => by_ids(
+            ids.iter().map(|id| Some(*id)),
+            NameKind::Face,
+            native.as_str(),
+            holder,
+            stated,
+        ),
         Operand::Native(native) => by_ids(
             std::iter::once(crate::identity::numbered_identity(native, names::SURFACE)),
             NameKind::Face,

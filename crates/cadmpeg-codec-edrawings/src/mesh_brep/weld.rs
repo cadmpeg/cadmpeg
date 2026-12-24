@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Deterministic spatial-grid vertex welding.
+//! Deterministic vertex welding.
 
 use super::geom::{cell_of, sub, to_u32, to_usize, Slot, SpatialGrid, NONE, V3};
 use super::MeshBrepError;
@@ -13,9 +13,7 @@ pub(super) struct Welded {
 }
 
 /// Weld every point referenced by `triangles` to the lowest-numbered
-/// representative within `tolerance` (Euclidean). Points are visited in input
-/// order and the 27 grid cells around each point are searched, so two points
-/// closer than the tolerance weld even when they straddle a cell boundary.
+/// representative within `tolerance` (Euclidean), in input order.
 pub(super) fn weld(
     positions: &[V3],
     triangles: &[[u32; 3]],

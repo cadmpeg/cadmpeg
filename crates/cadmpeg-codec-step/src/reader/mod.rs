@@ -45,12 +45,14 @@ mod groups;
 mod header;
 mod index;
 mod ownership;
+mod placement2;
 mod plant_dimensions;
 pub(crate) mod pmi;
 pub(crate) mod presentation;
 pub(crate) mod product;
 mod reference;
 mod representation;
+mod source_entities;
 pub(crate) mod tessellation;
 pub(crate) mod topology;
 mod torus_sheet;
@@ -218,7 +220,8 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             body.losses.push(loss);
         }
 
-        let typed_records = header::add_protocol_attributes(exchange, &mut attributes);
+        let typed_records =
+            header::add_protocol_attributes(exchange, &mut attributes, &mut body.losses);
         Self {
             ir,
             matched: primary,
@@ -807,10 +810,13 @@ fn decode_exchange_mode(
             opaque,
             session.ctx,
         )?;
-        for part in given_up.into_iter().chain(instances) {
-            // discarded-value: each part's loss is reported when it is given up.
-            let _ = part.commit(session.ctx, &mut session.ir, &mut source_fidelity)?;
-        }
+        // discarded-value: each part's loss is reported when it is given up.
+        let _ = GivenUpPart::commit_all(
+            given_up.into_iter().chain(instances),
+            session.ctx,
+            &mut session.ir,
+            &mut source_fidelity,
+        )?;
         for id in untyped_ids {
             source_fidelity.mark_untyped(id.as_str(), [ArenaClass::Model])?;
         }
@@ -1739,10 +1745,10 @@ fn byte_accounting(
             format_args!("file signature at byte {}", signature.start),
         )?;
     }
-    let mut lexer = crate::lex::Lexer::new(input, ctx);
+    let mut lexer = crate::parse::exchange_lexer(input, ctx);
     // The exchange already owns typed admission. This pass accounts the exact
     // spans of bounded source literals, including unreadable metadata.
-    lexer.set_literal_admission(crate::lex::LiteralAdmission::Metadata);
+    lexer.set_literal_admission(cadmpeg_ir::part21::lex::LiteralAdmission::Metadata);
     let draft = lexer.is_draft();
     let mut omitted = exchange
         .retained_statement_spans()
@@ -1872,7 +1878,7 @@ fn claim_trivia(
             )?;
             at += 1;
         } else if let Some(after_print_control) = (byte == b'\\')
-            .then(|| crate::lex::print_control_end(input, at))
+            .then(|| cadmpeg_ir::part21::lex::print_control_end(input, at))
             .flatten()
         {
             if after_print_control > end {

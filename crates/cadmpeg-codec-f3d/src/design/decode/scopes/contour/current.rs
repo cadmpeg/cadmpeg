@@ -2,8 +2,9 @@
 //! The operation frame of a version-7 `ContourFlange` scope.
 
 use super::{
-    distance_owner, linked_rule, local, unit_vector, Types, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
+    distance_owner, linked_rule, local, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
 };
+use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::scopes::parameter_scope::ParameterScopeSources;
 use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::sheet_metal_contour_v7_prefix as prefix;
@@ -52,7 +53,7 @@ pub(super) fn operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
 ) -> Option<DesignContourFlangeOperation> {
     let member = |reference: &Located<u32>| {

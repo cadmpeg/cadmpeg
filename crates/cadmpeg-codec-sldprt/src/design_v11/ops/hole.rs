@@ -16,6 +16,7 @@ use cadmpeg_ir::design::options::{NativeOptions, Targets};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picks};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -27,7 +28,7 @@ use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
-use crate::design_v11::sketch::{model_point, off_plane, surface_distance};
+use crate::design_v11::sketch::{model_point, off_plane};
 use crate::history::literals::{
     parse_length_mm, parse_point3_mm, parse_vector3, strip_diameter_modifier, valid_direction,
 };
@@ -554,11 +555,8 @@ fn on_placement(
                 .position_points(&sketch)
                 .map(|(_, at)| model_point(frame, at))
                 .collect::<Vec<_>>();
-            surface_distance(geometry, *points.first()?)?;
-            Some(points.iter().all(|at| {
-                surface_distance(geometry, *at)
-                    .is_some_and(|distance| distance <= LINEAR_RESOLUTION_MM)
-            }))
+            geometry.signed_distance(Point3::from(*points.first()?))?;
+            Some(points.iter().all(|at| holds(geometry, *at)))
         }
         None => None,
     }
@@ -575,8 +573,14 @@ fn on_sketch_plane(surface: &cadmpeg_ir::geometry::Surface, frame: Frame) -> boo
     surface
         .geometry
         .solved()
-        .and_then(|geometry| surface_distance(geometry, at))
-        .is_some_and(|distance| distance <= LINEAR_RESOLUTION_MM)
+        .is_some_and(|geometry| holds(geometry, at))
+}
+
+/// Whether the surface of `geometry` holds the point `at`.
+fn holds(geometry: &SolvedSurfaceGeometry, at: [f64; 3]) -> bool {
+    geometry
+        .signed_distance(Point3::from(at))
+        .is_some_and(|distance| distance.abs() <= LINEAR_RESOLUTION_MM)
 }
 
 /// The stored `FACE_ID_2001` list of `face`, which names it as a pick.
@@ -699,12 +703,7 @@ fn point_start(
             .find(|surface| surface.id == face.surface)
             .and_then(|surface| surface.geometry.solved())
             .filter(|geometry| matches!(geometry, SolvedSurfaceGeometry::Plane(_)))
-            .is_some_and(|geometry| {
-                points.iter().all(|at| {
-                    surface_distance(geometry, *at)
-                        .is_some_and(|distance| distance <= LINEAR_RESOLUTION_MM)
-                })
-            })
+            .is_some_and(|geometry| points.iter().all(|at| holds(geometry, *at)))
     });
     let face = holding.next()?;
     if holding.next().is_some() {

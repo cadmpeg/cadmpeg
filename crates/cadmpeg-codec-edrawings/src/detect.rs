@@ -11,29 +11,17 @@
 //! attachment archive, so the codec stays out of the tie among generic ZIPs.
 //! The file extension never takes part.
 
-use cadmpeg_container::{ArchiveSnapshot, LeadingMember};
-use cadmpeg_core::bytes::contains;
+use cadmpeg_container::PackageEvidence;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
 use crate::layout::archive_prefix;
-use crate::package::{is_model_name, MODEL_MEMBER};
+use crate::package::is_model_name;
 use crate::stream::{self, COMMENT_PREFIX};
 
 /// Length of the optional archive prefix that precedes a ZIP package.
 pub(crate) const ARCHIVE_PREFIX_LEN: usize = archive_prefix::LEN;
-/// ZIP local file header signature.
-const LOCAL_HEADER_MAGIC: &[u8; 4] = b"PK\x03\x04";
-/// ZIP compression method of a stored member.
-const METHOD_STORED: u16 = 0;
-/// ZIP compression method of a raw-DEFLATE member.
-const METHOD_DEFLATE: u16 = 8;
-/// Compressed bytes of a DEFLATE member that the probe expands. The comment
-/// line sits at the front of the expanded bytes, so a short head decides.
-const DETECTION_COMPRESSED_BYTES: usize = 1024;
-/// Expanded bytes the probe accepts from that head.
-const DETECTION_EXPANDED_BYTES: usize = 64 * 1024;
 
 /// Whether `bytes` begins with the fixed header and sentinel of the 92-byte
 /// eDrawings archive prefix.
@@ -58,64 +46,21 @@ pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confi
     if stream::has_comment(prefix) {
         return Ok(Confidence::High);
     }
-    if starts_with_prefix_head(prefix) {
+    let candidate = if starts_with_prefix_head(prefix) {
         if !has_archive_prefix(prefix) {
             return Ok(Confidence::No);
         }
-        let archive = prefix.get(ARCHIVE_PREFIX_LEN..).unwrap_or_default();
-        return zip_confidence(ctx, archive);
-    }
-    zip_confidence(ctx, prefix)
-}
-
-fn zip_confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
-    if !prefix.starts_with(LOCAL_HEADER_MAGIC) {
-        if ArchiveSnapshot::footer_lists(ctx, prefix, is_model_name)? {
-            return Ok(Confidence::Medium);
-        }
-        return Ok(Confidence::No);
-    }
-    match leading_member(ctx, prefix)? {
-        Leading::SignedModel => Ok(Confidence::High),
-        Leading::Model => Ok(Confidence::Medium),
-        Leading::Other if contains(prefix, MODEL_MEMBER.as_bytes()) => Ok(Confidence::Medium),
-        Leading::Other => Ok(Confidence::No),
-    }
-}
-
-/// What the first local member of a package is.
-enum Leading {
-    /// The `eModel` member, and it opens with the HSF comment.
-    SignedModel,
-    /// The `eModel` member, and its opening bytes are unconfirmed.
-    Model,
-    /// Another member, or no readable local header.
-    Other,
-}
-
-fn leading_member(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Leading, CodecError> {
-    let Some(member) = LeadingMember::read(prefix) else {
-        return Ok(Leading::Other);
-    };
-    if !is_model_name(member.name) {
-        return Ok(Leading::Other);
-    }
-    let Some(payload) = member.payload else {
-        return Ok(Leading::Model);
-    };
-    let signed = match member.method {
-        METHOD_STORED => payload.starts_with(COMMENT_PREFIX),
-        METHOD_DEFLATE => {
-            let head = payload.get(..DETECTION_COMPRESSED_BYTES).unwrap_or(payload);
-            ctx.inflate_probe(View::over_retained(head), DETECTION_EXPANDED_BYTES, false)?
-                .is_some_and(|expanded| expanded.starts_with(COMMENT_PREFIX))
-        }
-        _ => false,
-    };
-    Ok(if signed {
-        Leading::SignedModel
+        prefix.get(ARCHIVE_PREFIX_LEN..).unwrap_or_default()
     } else {
-        Leading::Model
+        prefix
+    };
+    let evidence = PackageEvidence::read(ctx, candidate, is_model_name, |head| {
+        head.starts_with(COMMENT_PREFIX)
+    })?;
+    Ok(match evidence {
+        PackageEvidence::Signed => Confidence::High,
+        PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
+        PackageEvidence::Zip | PackageEvidence::None => Confidence::No,
     })
 }
 

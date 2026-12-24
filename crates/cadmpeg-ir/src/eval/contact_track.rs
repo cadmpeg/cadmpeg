@@ -2,13 +2,13 @@
 //! The contact tracks of variable-blend sides on their supports.
 
 use super::{
-    admission, admit_derivative, model_surface_first_order_by_id,
-    model_surface_second_partials_by_id, pcurve_point_and_tangent, refusal_of,
-    unit_cross_direction, unit_direction, unit_vector_with_derivative, vector_sum,
-    EvaluationFailure, SurfaceFirstOrder,
+    admission, admit_derivative, model_surface_jet, model_surface_with_base,
+    pcurve_point_and_tangent, refusal_of, unit_cross_direction, unit_direction,
+    unit_vector_with_derivative, vector_sum, EvaluationFailure, SurfaceFirstOrder, SurfaceJet,
+    SurfaceOrder,
 };
 use crate::geometry::pcurve::PcurveGeometry;
-use crate::math::{Point3, Vector3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::FiniteReal;
 use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 
@@ -103,31 +103,24 @@ pub(super) fn variable_blend_contact_track(
             return Err(EvaluationFailure::ResourceLimit(limit))
         }
     };
-    let support = model_surface_first_order_by_id(admission, index, surface, uv.u, uv.v)
-        .map_err(|failure| failure.map(|_| ()))?;
+    let (support, base) = match order {
+        TrackOrder::Point | TrackOrder::Tangent => {
+            let order = SurfaceOrder::First;
+            model_surface_jet(admission, index, surface, uv.u, uv.v, order, None)
+                .map(|support| (support.first_order(), None))
+        }
+        TrackOrder::NormalDerivative => {
+            model_surface_with_base(admission, index, surface, [uv.u, uv.v])
+                .map(|support| (support.surface, Some(support.base)))
+        }
+    }
+    .map_err(|failure| failure.map(|_| ()))?;
     if let Some(refusal) = refusal_of(&uv_tangent) {
         return Err(refusal.into());
     }
     let normal_derivative = uv_tangent.and_then(|uv_tangent| {
-        if !matches!(order, TrackOrder::NormalDerivative) {
-            return Err(no_value);
-        }
-        let support = model_surface_second_partials_by_id(admission, index, surface, uv.u, uv.v)
-            .map_err(|failure| failure.map(|_| ()))?;
-        let [du, dv, duu, duv, dvv] = FiniteVector3::raw_array([
-            support.du,
-            support.dv,
-            support.duu,
-            support.duv,
-            support.dvv,
-        ]);
-        let du_along = vector_sum(&[(uv_tangent.u, duu), (uv_tangent.v, duv)]);
-        let dv_along = vector_sum(&[(uv_tangent.u, duv), (uv_tangent.v, dvv)]);
-        let normal = admit_derivative(du.cross(dv))?;
-        let normal_derivative = admit_derivative(du_along.cross(dv) + du.cross(dv_along));
-        let (_, derivative) = unit_vector_with_derivative(normal, normal_derivative)
-            .ok_or(EvaluationFailure::NoValue)?;
-        derivative
+        let base = base.ok_or(no_value)?;
+        unit_normal_derivative(support, base, *uv_tangent.as_raw())
     });
     if let Some(refusal) = refusal_of(&normal_derivative) {
         return Err(refusal.into());
@@ -137,4 +130,29 @@ pub(super) fn variable_blend_contact_track(
         uv_tangent,
         normal_derivative,
     })
+}
+
+/// The derivative of the unit normal of `support` along `direction` of its
+/// parameters. `base` is the surface that `support` is an offset of, whose
+/// normal turns with that of `support`. Past the center of its curvature an
+/// offset has the opposite normal.
+fn unit_normal_derivative(
+    support: SurfaceFirstOrder,
+    base: SurfaceJet,
+    direction: Point2,
+) -> Result<Vector3, EvaluationFailure<()>> {
+    let [support_du, support_dv] = FiniteVector3::raw_array(support.first?);
+    let [du, dv] = FiniteVector3::raw_array(base.first?);
+    let [duu, duv, dvv] = FiniteVector3::raw_array(base.second?);
+    let du_along = vector_sum(&[(direction.u, duu), (direction.v, duv)]);
+    let dv_along = vector_sum(&[(direction.u, duv), (direction.v, dvv)]);
+    let normal = admit_derivative(du.cross(dv))?;
+    let normal_derivative = admit_derivative(du_along.cross(dv) + du.cross(dv_along));
+    let (_, derivative) =
+        unit_vector_with_derivative(normal, normal_derivative).ok_or(EvaluationFailure::NoValue)?;
+    if support_du.cross(support_dv).dot(normal.get()) < 0.0 {
+        derivative.map(|derivative| derivative.scale(-1.0))
+    } else {
+        derivative
+    }
 }

@@ -141,7 +141,7 @@ fn decode_synthetic(bytes: &[u8]) -> (CadIr, Vec<LossNote>, bool) {
     let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     let classification = crate::dialect::classify(None);
     let mut ir = CadIr::decoded(SourceMeta::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(classification.matched),
         BTreeMap::new(),
     ));
     let mut claimed = super::super::tree::ClaimedSide::default();
@@ -883,12 +883,12 @@ fn caps_zero_axis_poly_polyline_batch_via_decode_context() {
     let grammar = Grammar::new(19, 10);
     let arena = DecodeArena::new();
     let (ctx, view) = DecodeContext::from_root_bytes(&s, &arena, &policy).unwrap();
-    let tree = SegmentTree::collect(view, grammar);
+    let tree = SegmentTree::collect(&ctx, view, grammar).unwrap();
     assert!(tree.stop.is_none(), "valid synthetic HSF: {:?}", tree.stop);
-    let structure = Structure::from_tree(&tree);
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     let classification = crate::dialect::classify(None);
     let mut ir = CadIr::decoded(SourceMeta::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(classification.matched),
         BTreeMap::new(),
     ));
     let mut claimed = super::super::tree::ClaimedSide::default();

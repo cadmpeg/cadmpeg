@@ -26,9 +26,10 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -2087,17 +2088,17 @@ fn arc_geometry(
     let (from_angle, to_angle, middle_angle) = (angle(from_ir), angle(to_ir), angle(middle));
     let counterclockwise =
         (middle_angle - from_angle).rem_euclid(TAU) < (to_angle - from_angle).rem_euclid(TAU);
-    let (start_angle, end_angle) = if counterclockwise {
-        (from_angle, to_angle)
+    let (from, to) = if counterclockwise {
+        (from_ir, to_ir)
     } else {
-        (to_angle, from_angle)
+        (to_ir, from_ir)
     };
-    let end_angle = start_angle + (end_angle - start_angle).rem_euclid(TAU);
+    let [start_angle, end_angle] = ccw_range(center_ir, from, to)?;
     SketchGeometry::try_from(SketchGeometryDefinition::Arc {
         center: center_ir,
         radius,
-        start_angle: Angle::new(start_angle)?,
-        end_angle: Angle::new(end_angle)?,
+        start_angle,
+        end_angle,
     })
     .ok()
 }

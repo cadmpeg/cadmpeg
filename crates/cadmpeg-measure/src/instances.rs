@@ -18,9 +18,10 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
-use cadmpeg_ir::products::{NestedOverride, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{
+    instance_bodies, InstanceState, Occurrence, ProductDefinition, Storage,
+};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -153,11 +154,12 @@ pub(crate) fn enumerate_instances<'ir>(
                     message: "the occurrence chain cycles",
                 });
             }
-            if suppressed(&path) {
+            let state = InstanceState::of(&path);
+            if state.suppressed == Some(true) {
                 continue;
             }
             let placement = above
-                .compose(transform(&path))
+                .compose(state.transform.unwrap_or_default())
                 .map_err(|_| EnumerationFailure {
                     reason: UnavailableReason::PlacementNonFinite,
                     entity: Some(last.id.as_str().to_owned()),
@@ -170,7 +172,8 @@ pub(crate) fn enumerate_instances<'ir>(
                 continue;
             }
             let chain: Vec<&OccurrenceId> = path.iter().map(|entry| &entry.id).collect();
-            let shown = shown_bodies(root, &path, &definitions).unwrap_or(&prototype.bodies);
+            let shown = instance_bodies(root, &path, |id| definitions.get(id.as_str()).copied())
+                .unwrap_or(&prototype.bodies);
             for body in shown {
                 place(
                     body.as_str(),
@@ -199,64 +202,6 @@ fn owned<'ir>(
         .iter()
         .filter_map(|id| occurrences.get(id.as_str()).copied())
         .collect()
-}
-
-/// Whether `path` names the occurrences `members`, in order.
-fn names(path: &OccurrencePath, members: &[&Occurrence]) -> bool {
-    path.0.len() == members.len()
-        && path.0.iter().zip(members).all(|(step, member)| {
-            matches!(&step.occurrence, StepRef::Occurrence(id) if id == &member.id)
-        })
-}
-
-/// What the outermost override above the last occurrence of `path` that
-/// names it states in `stated`.
-fn overridden<T>(path: &[&Occurrence], stated: impl Fn(&NestedOverride) -> Option<T>) -> Option<T> {
-    let last = path.len() - 1;
-    (0..last).find_map(|above| {
-        path[above]
-            .overrides
-            .iter()
-            .find(|entry| names(&entry.path, &path[above + 1..]))
-            .and_then(&stated)
-    })
-}
-
-/// The transform of the last occurrence of `path`, resolved through the
-/// nested overrides of the occurrences above it.
-fn transform(path: &[&Occurrence]) -> Transform {
-    overridden(path, |entry| entry.transform)
-        .or(path[path.len() - 1].transform)
-        .unwrap_or_default()
-}
-
-/// Whether the last occurrence of `path` is suppressed, resolved through
-/// the nested overrides of the occurrences above it.
-fn suppressed(path: &[&Occurrence]) -> bool {
-    overridden(path, |entry| entry.suppressed)
-        .or(path[path.len() - 1].suppressed)
-        .unwrap_or(false)
-}
-
-/// The bodies that `root` or a prototype above the last occurrence of
-/// `path` lists for that instance, the outermost first.
-fn shown_bodies<'ir>(
-    root: &'ir ProductDefinition,
-    path: &[&'ir Occurrence],
-    definitions: &FastMap<&str, &'ir ProductDefinition>,
-) -> Option<&'ir Vec<cadmpeg_ir::ids::BodyId>> {
-    let owners = std::iter::once(Some(root)).chain(
-        path[..path.len() - 1]
-            .iter()
-            .map(|occurrence| definitions.get(occurrence.prototype.as_str()).copied()),
-    );
-    owners.enumerate().find_map(|(depth, owner)| {
-        owner?
-            .instance_bodies
-            .iter()
-            .find(|instance| names(&instance.occurrence, &path[depth..]))
-            .map(|instance| &instance.bodies)
-    })
 }
 
 #[cfg(test)]

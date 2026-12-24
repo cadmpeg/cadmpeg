@@ -4,14 +4,14 @@
 //!
 //! The discriminant is the stream version that the `eModel` comment line
 //! declares (docs/formats/edrawings.md section 2). [`classify`] pins one
-//! registry row per known version. A version outside the table, and an
-//! `eModel` member whose comment line does not read, is `edrawings:unknown`,
-//! admitted on the residual path and charged
-//! [`EdrawingsLossCode::SourceDialectUnverified`]. The record walker reads
-//! every stream from its `(major, minor)` version pair; an unreadable version
-//! defaults to `19.10`.
+//! registry row per known version. A version outside the table is
+//! `edrawings:unknown`, and its stream is walked with the rules of
+//! `edrawings:hsf-19-10` using its parsed `(major, minor)` version pair (open
+//! item EDR-04). An `eModel` member whose comment line does not read is
+//! `edrawings:unknown` without a declared stream grammar and defaults to
+//! `19.10`. Both are charged [`EdrawingsLossCode::SourceDialectUnverified`].
 
-use cadmpeg_core::dialect::DialectMatch;
+use cadmpeg_core::dialect::{self, DialectMatch};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::EdrawingsLossCode;
@@ -67,95 +67,59 @@ impl Grammar {
     }
 }
 
-/// A completed classification whose recovery state cannot drift from its match.
-pub(crate) struct DialectClassification(State, Grammar);
-
-enum State {
-    /// A known stream version and the admitted identity it produced.
-    Admitted(DialectMatch),
-    /// No known stream version: the residual identity.
-    Residual(DialectMatch),
+/// The registry row of a package and the record rules of its stream.
+pub(crate) struct Classification {
+    /// The row, and how the package was admitted.
+    pub(crate) matched: DialectMatch,
+    /// The record rules of the stream.
+    pub(crate) grammar: Grammar,
+    /// The loss of a package whose version no row declares.
+    pub(crate) loss: Option<LossNote>,
 }
 
 /// Classifies a package from the stream version of its `eModel` member, when
 /// the comment line read. The single construction path for a
 /// [`DialectMatch`] in this codec.
-pub(crate) fn classify(version: Option<&StreamVersion>) -> DialectClassification {
+pub(crate) fn classify(version: Option<&StreamVersion>) -> Classification {
     let grammar = Grammar::from_version(version);
-    match version {
-        Some(version) if version.text() == VERSION_19_10 => DialectClassification(
-            State::Admitted(
-                DialectMatch::admitted(EDRAWINGS_HSF_19_10).with_declared_entry(
-                    cadmpeg_core::nonblank_const!(DECLARED_HSF_VERSION),
-                    version.text(),
-                ),
-            ),
+    let Some(version) = version else {
+        return Classification {
+            matched: DialectMatch::residual(EDRAWINGS_UNKNOWN),
             grammar,
-        ),
-        Some(version) if version.text() == VERSION_18_00 => DialectClassification(
-            State::Admitted(
-                DialectMatch::admitted(EDRAWINGS_HSF_18_00).with_declared_entry(
-                    cadmpeg_core::nonblank_const!(DECLARED_HSF_VERSION),
-                    version.text(),
-                ),
-            ),
-            grammar,
-        ),
-        Some(version) if version.text() == VERSION_19_00 => DialectClassification(
-            State::Admitted(
-                DialectMatch::admitted(EDRAWINGS_HSF_19_00).with_declared_entry(
-                    cadmpeg_core::nonblank_const!(DECLARED_HSF_VERSION),
-                    version.text(),
-                ),
-            ),
-            grammar,
-        ),
-        Some(version) if version.text() == VERSION_20_90 => DialectClassification(
-            State::Admitted(
-                DialectMatch::admitted(EDRAWINGS_HSF_20_90).with_declared_entry(
-                    cadmpeg_core::nonblank_const!(DECLARED_HSF_VERSION),
-                    version.text(),
-                ),
-            ),
-            grammar,
-        ),
-        Some(version) => DialectClassification(
-            State::Residual(
-                DialectMatch::residual(EDRAWINGS_UNKNOWN).with_declared_entry(
-                    cadmpeg_core::nonblank_const!(DECLARED_HSF_VERSION),
-                    version.text(),
-                ),
-            ),
-            grammar,
-        ),
-        None => DialectClassification(
-            State::Residual(DialectMatch::residual(EDRAWINGS_UNKNOWN)),
-            grammar,
-        ),
-    }
-}
-
-impl DialectClassification {
-    /// The record rules of the stream.
-    pub(crate) const fn grammar(&self) -> Grammar {
-        self.1
-    }
-
-    pub(crate) fn into_matched(self) -> DialectMatch {
-        match self.0 {
-            State::Admitted(matched) | State::Residual(matched) => matched,
-        }
-    }
-
-    /// The loss charged exactly for the residual state.
-    pub(crate) fn loss(&self) -> Option<LossNote> {
-        match self.0 {
-            State::Admitted(_) => None,
-            State::Residual(_) => Some(EdrawingsLossCode::SourceDialectUnverified.note(
-                "the eModel member declares no known stream version; the package was read \
+            loss: Some(EdrawingsLossCode::SourceDialectUnverified.note(
+                "the eModel member declares no readable stream version; the package was read \
                  without a declared stream grammar",
             )),
-        }
+        };
+    };
+    let known = match version.text() {
+        VERSION_19_10 => Some(EDRAWINGS_HSF_19_10),
+        VERSION_18_00 => Some(EDRAWINGS_HSF_18_00),
+        VERSION_19_00 => Some(EDRAWINGS_HSF_19_00),
+        VERSION_20_90 => Some(EDRAWINGS_HSF_20_90),
+        _ => None,
+    };
+    let (matched, loss) = match known {
+        Some(row) => (DialectMatch::admitted(row), None),
+        None => (
+            DialectMatch::unverified(
+                EDRAWINGS_UNKNOWN,
+                dialect::Grammar::of(&EDRAWINGS_HSF_19_10),
+            ),
+            Some(EdrawingsLossCode::SourceDialectUnverified.note(format!(
+                "the eModel member declares the unknown stream version {}; its stream is read \
+                 with the rules of version {VERSION_19_10}",
+                version.text()
+            ))),
+        ),
+    };
+    Classification {
+        matched: matched.with_declared_entry(
+            cadmpeg_core::nonblank_const!(DECLARED_HSF_VERSION),
+            version.text(),
+        ),
+        grammar,
+        loss,
     }
 }
 
@@ -184,13 +148,12 @@ mod tests {
     fn admitted(text: &str, dialect: &DialectId) -> Grammar {
         let version = version(text);
         let classification = classify(Some(&version));
-        assert!(classification.loss().is_none(), "version {text}");
-        let grammar = classification.grammar();
-        let matched = classification.into_matched();
+        assert!(classification.loss.is_none(), "version {text}");
+        let matched = classification.matched;
         assert_eq!(matched.dialect(), dialect);
         assert_eq!(matched.admission(), &Admission::Admitted);
         assert_eq!(matched.declared().values().collect::<Vec<_>>(), [text]);
-        grammar
+        classification.grammar
     }
 
     #[test]
@@ -217,20 +180,32 @@ mod tests {
     }
 
     #[test]
-    fn another_version_or_no_version_is_residual_and_charged() {
+    fn another_version_or_no_version_is_unknown_and_charged() {
         let other = version("21.00");
-        let unknown = classify(Some(&other));
-        assert_eq!(unknown.grammar(), Grammar::new(21, 0));
-        let missing = classify(None);
-        assert_eq!(missing.grammar(), Grammar::new(19, 10));
-        for classification in [unknown, missing] {
-            assert_eq!(
-                classification.loss().map(|loss| loss.code),
-                Some(EdrawingsLossCode::SourceDialectUnverified.kind())
-            );
-            let matched = classification.into_matched();
-            assert_eq!(matched.dialect(), &EDRAWINGS_UNKNOWN);
-            assert_eq!(matched.admission(), &Admission::Residual);
+        let borrowed = Admission::Unverified {
+            using: cadmpeg_core::dialect::Grammar::of(&EDRAWINGS_HSF_19_10),
+        };
+        for (version, expected_grammar, admission, text) in [
+            (
+                Some(&other),
+                Grammar::new(21, 0),
+                borrowed,
+                "with the rules of version 19.10",
+            ),
+            (
+                None,
+                Grammar::new(19, 10),
+                Admission::Residual,
+                "without a declared stream grammar",
+            ),
+        ] {
+            let classification = classify(version);
+            assert_eq!(classification.grammar, expected_grammar);
+            let loss = classification.loss.expect("an unknown version is charged");
+            assert_eq!(loss.code, EdrawingsLossCode::SourceDialectUnverified.kind());
+            assert!(loss.message.ends_with(text), "{}", loss.message);
+            assert_eq!(classification.matched.dialect(), &EDRAWINGS_UNKNOWN);
+            assert_eq!(classification.matched.admission(), &admission);
         }
     }
 }

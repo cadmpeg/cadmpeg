@@ -50,7 +50,7 @@ pub(crate) fn inspect<'a>(
         .recovery_loss()
         .into_iter()
         .chain(package.duplicate_loss())
-        .chain(classification.loss())
+        .chain(classification.loss)
         .collect();
     let mut notes = vec![format!("{} members", package.member_count())];
     if package.prefix_bytes() > 0 {
@@ -60,7 +60,7 @@ pub(crate) fn inspect<'a>(
         notes.push(describe(wrapper));
     }
     Ok(ContainerSummary::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(classification.matched),
         package.container_kind(),
         entries,
         losses,

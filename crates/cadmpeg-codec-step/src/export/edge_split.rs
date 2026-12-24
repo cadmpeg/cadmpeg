@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::edge_range::forward_range;
+use cadmpeg_ir::eval::edge_range::{forward_range, seam_allowance};
 use cadmpeg_ir::eval::{
     curve_endpoints_coincident, finite_or_refusal,
     model_curve_parameter_near_point_in_index_with_tolerance, model_curve_point_by_id,
@@ -92,7 +92,9 @@ pub(super) fn midpoint(
             };
             let range = [first.get(), last.get()];
             let range = match domain {
-                Some(ParameterDomain::Periodic(period)) => forward_range(range, period, 0.0),
+                Some(ParameterDomain::Periodic(period)) => {
+                    forward_range(range, period, seam_allowance(period))
+                }
                 _ => Some(range).filter(|[first, last]| first < last),
             };
             let Some(range) = range else {

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::dimensions::{counted_role_relation, counted_role_relation_at_tolerance};
 use crate::design::sketches::{
-    SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchLocus,
+    SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
 use crate::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
