@@ -900,3 +900,16 @@ fn a_separable_sum_rounds_a_cancelling_derivative_blend() {
         );
     }
 }
+
+#[test]
+fn a_separable_sum_replays_where_the_error_of_a_partial_sum_overflows() {
+    // The sum of the right side is finite, but the step that recovers its
+    // rounding error passes the largest finite value.
+    let left = [1.197_557_621_403_716_4e-7];
+    let right = [f64::MAX, -4.756_206_341_884_759e307];
+    assert!((right[0] + right[1]).is_finite());
+    assert!(matches!(
+        super::separable_product_sum(&left, &right, 1.0),
+        LaneSum::Replay
+    ));
+}

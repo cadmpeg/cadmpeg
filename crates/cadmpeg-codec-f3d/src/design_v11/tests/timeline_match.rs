@@ -127,6 +127,7 @@ fn placed_suppression(
             record_index: 500,
             flags: tail,
             parameter_owner_record_indices: Vec::new(),
+            unlinked_derive: false,
         }])
         .expect("the tail names the item");
     let mut got = crate::test_support::with_decode_context(|ctx| {

@@ -833,6 +833,17 @@ mod idless_history_binding_tests {
     }
 
     #[test]
+    fn a_surface_extrusion_takes_the_profile_before_it() {
+        let (mut history, lane) = extrusion_profile_pair(true, 200);
+        let extrusion = history.features.last_mut().unwrap();
+        extrusion.xml_tag = "Feature".into();
+        extrusion.input_class = Some("moExtruRefSurface_c".into());
+        let histories = [history];
+        let profiles = adjacent_extrusion_profiles(&histories, &[lane]);
+        assert_eq!(profiles.get("extrusion-native"), Some(&"profile-native"));
+    }
+
+    #[test]
     fn tied_object_names_pair_the_profile_with_the_later_history_extrusion() {
         let (history, lane) = extrusion_profile_pair(false, 100);
         let histories = [history];
@@ -881,6 +892,9 @@ mod idless_history_binding_tests {
         let mut cut = feature(1, "localized cut");
         cut.xml_tag = "Feature".into();
         cut.input_class = Some("moCut_c".into());
+        assert!(is_extrusion_end_spec_owner(&cut));
+
+        cut.input_class = Some("moExtruRefSurface_c".into());
         assert!(is_extrusion_end_spec_owner(&cut));
 
         cut.input_class = Some("moRefPlane_c".into());

@@ -54,6 +54,7 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod agreement;
 mod attached_geometry;
 mod bindings;
 mod build_order;
@@ -239,13 +240,19 @@ pub(crate) fn project(
         &source,
         losses,
     )?);
-    let parameters = parameters::project(
+    let mut parameters = parameters::project(
         [&document.read.parameters, &minted],
         &definition,
         &body_containers,
         &features,
         objects,
         properties,
+        losses,
+    );
+    agreement::check(
+        &mut parameters,
+        [&document.read.parameters, &minted],
+        &ir.tolerances,
         losses,
     );
     component_pattern::project(
@@ -326,6 +333,7 @@ pub(crate) fn project(
             unheld,
         });
     }
+    bindings::append_hands(&mut parameters, &history.features);
     let scope = sketches::Scope {
         ctx,
         parameters: document
@@ -438,6 +446,14 @@ pub(crate) fn project(
         &parameters,
         &document.read.parameters,
         &source,
+        losses,
+    );
+    bindings::bind_suppression(&mut features, &parameters);
+    bindings::charge_unread_flags(
+        &document.read.parameters,
+        &parameters,
+        &features,
+        &sketches.sketches,
         losses,
     );
     unfolds::insert(

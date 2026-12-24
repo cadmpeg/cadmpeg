@@ -1406,19 +1406,7 @@ fn decode_container<'a>(
     }
     if !ctx.container_only() {
         if delivered >= DecodeDepth::Geometry {
-            state_spindle_sheets(
-                ctx,
-                &mut ir,
-                &mut losses,
-                |ordinal| {
-                    ProceduralSurfaceId::compose(
-                        &cadmpeg_ir::identity_namespace!("inventor", "brep", "torus-sheet"),
-                        ordinal,
-                    )
-                },
-                |message| InventorLossCode::SurfaceTorusSheetUnresolved.note(message),
-                |message| InventorLossCode::SurfaceTorusSheetAssumed.note(message),
-            )?;
+            state_sheets(ctx, &mut ir, &mut decoded_states, &mut losses)?;
         }
         if let (ActiveCarrierState::Selected(carrier), false) =
             (&container.rse.active_carrier, carrier_given_up)
@@ -1641,8 +1629,9 @@ fn decode_container<'a>(
         ));
         losses.extend(composite_losses);
         losses.extend(crate::feature::unrecognized_class_losses(read));
+        losses.extend(crate::feature::boundary_patch::native_losses(read));
         if document_kind == DocumentKind::Part {
-            losses.extend(crate::feature::face_draft::assumed_family_losses(read));
+            losses.extend(crate::feature::face_draft::native_losses(read));
         }
         losses.extend(crate::feature::stitch::losses(
             projected_operations
@@ -3022,6 +3011,51 @@ fn carrier_unknown_id(carrier: &crate::kernel::ActiveCarrier<'_>) -> UnknownId {
     UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "kernel", "carrier"),
         carrier.segment_token.clone().dash(carrier.record_ordinal),
+    )
+}
+
+/// State the sheet of each spindle torus of the current geometry and of the
+/// decoded history states. A construction takes the key of its surface, so a
+/// torus that two states share has one construction in both. A loss that the
+/// current geometry or an earlier state already reports is not repeated.
+pub(crate) fn state_sheets(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    states: &mut BTreeMap<u32, crate::feature::history_bodies::StateRecords>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let mut stated = Vec::new();
+    sheets_of_current(ctx, ir, &mut stated)?;
+    for state in states.values_mut() {
+        std::mem::swap(&mut ir.geometry, &mut state.geometry);
+        let mut found = Vec::new();
+        let outcome = sheets_of_current(ctx, ir, &mut found);
+        std::mem::swap(&mut ir.geometry, &mut state.geometry);
+        outcome?;
+        found.retain(|loss| !stated.contains(loss));
+        stated.append(&mut found);
+    }
+    losses.append(&mut stated);
+    Ok(())
+}
+
+fn sheets_of_current(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    state_spindle_sheets(
+        ctx,
+        ir,
+        losses,
+        |surface, _| {
+            ProceduralSurfaceId::compose(
+                &cadmpeg_ir::identity_namespace!("inventor", "brep", "torus-sheet"),
+                surface.key(),
+            )
+        },
+        |message| InventorLossCode::SurfaceTorusSheetUnresolved.note(message),
+        |message| InventorLossCode::SurfaceTorusSheetAssumed.note(message),
     )
 }
 

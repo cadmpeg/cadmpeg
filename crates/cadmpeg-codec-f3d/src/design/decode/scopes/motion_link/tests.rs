@@ -128,7 +128,7 @@ fn two_ordered_rotations(length: usize, shift: usize, joint_version: u32) {
     bytes[direction] = 2;
     assert!(parse(&bytes, &types).is_none());
     bytes[direction] = 1;
-    types.remove(&u64::from(SECOND));
+    types.remove(u64::from(SECOND));
     assert!(parse(&bytes, &types).is_none());
 
     let DesignScopePayloadMut::MotionLink(slot) = scope.payload_mut() else {

@@ -114,7 +114,8 @@ fn positional_owner(payload: &[u8], start: usize, boundary: usize) -> Option<Sur
 ///
 /// A record states `quilt_id`, `data_type`, `first_geom_ptr`, and
 /// `next_quilt_ptr` by name. Only records whose `data_type` is the quilt type
-/// contribute a root.
+/// contribute a root. A quilt whose `used_by_feat_id` names a feature has been
+/// used up by it: the feature's body owns its rows, so it contributes none.
 pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
     const LABEL: &[u8] = b"qlt_array\0";
     const NEXT_LABELS: [&[u8]; 4] = [LABEL, b"srf_array\0", b"crv_array\0", b"lo_array\0"];
@@ -138,7 +139,8 @@ pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
             let record = &region[start..next];
             let data_type = named_compact_value(record, b"data_type\0");
             let root = named_identifier_value(record, b"first_geom_ptr\0");
-            if data_type == Some(u32::from(LIST_TYPE_QUILT)) {
+            let used = named_identifier_value(record, b"used_by_feat_id\0").is_some();
+            if data_type == Some(u32::from(LIST_TYPE_QUILT)) && !used {
                 if let Some(root) = root.filter(|root| *root != 0) {
                     roots.push(root);
                 }
@@ -295,6 +297,21 @@ mod tests {
             quilt_geometry_ids(&[123, 200], &rows, &[]),
             std::collections::BTreeSet::from([109, 111, 123])
         );
+    }
+
+    #[test]
+    fn a_quilt_used_by_a_feature_names_no_quilt_rows() {
+        let payload = |used_by: u8| {
+            let mut bytes = b"\xe0\x00qlt_array\0\xf3\xf8\x01\xe3\
+\xe0\x01quilt_id\0\x76\xe0\x01data_type\0\x39\xe0\x01first_geom_ptr\0\x7b\
+\xe0\x01used_by_feat_id\0"
+                .to_vec();
+            bytes.push(used_by);
+            bytes.extend_from_slice(b"\xe0\x01next_quilt_ptr\0\x00");
+            bytes
+        };
+        assert_eq!(quilt_geometry_roots(&payload(0xf6)), vec![123]);
+        assert!(quilt_geometry_roots(&payload(0x29)).is_empty());
     }
 
     #[test]

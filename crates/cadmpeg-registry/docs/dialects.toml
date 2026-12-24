@@ -1318,16 +1318,16 @@ discriminants = { pvs_signature = "any other leading ten bytes", pvs_xml_version
 witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:49"
 
 # --------------------------------------------------------------------------
-# eDrawings .eprt and .easm packages
+# eDrawings .eprt, .easm, and .edrw packages
 # --------------------------------------------------------------------------
-# An eDrawings part (`.eprt`) or assembly (`.easm`) is a ZIP package. Its
-# `eModel` member opens with the ASCII comment line `;; HSF V<major>.<minor> `
-# and holds a HOOPS Stream Format model (docs/formats/edrawings.md section 2).
-# The discriminant is the stream version the comment line declares
-# (`stream::parse`, crates/cadmpeg-codec-edrawings/src/stream.rs). Only the
-# versions 19.10 (streams re-saved by the eDrawings viewer), 18.00, and 19.00
-# (streams written directly by SolidWorks) were observed; the writer and the declared
-# version are confounded. `dialect::classify`
+# An eDrawings part (`.eprt`), assembly (`.easm`), or drawing (`.edrw`) is a
+# ZIP package (optionally preceded by a 92-byte archive prefix), or a bare HSF
+# model stream. Its `eModel` member opens with the ASCII comment line
+# `;; HSF V<major>.<minor> ` and holds a HOOPS Stream Format model
+# (docs/formats/edrawings.md section 2). The discriminant is the stream version
+# the comment line declares (`stream::parse`,
+# crates/cadmpeg-codec-edrawings/src/stream.rs). Only the versions 18.00,
+# 19.00, 19.10, and 20.90 are admitted; `dialect::classify`
 # (crates/cadmpeg-codec-edrawings/src/dialect.rs) is the codec's single
 # construction path for a `DialectMatch`.
 #
@@ -1351,6 +1351,12 @@ witness = "spec:docs/formats/edrawings.md section 2"
 id = "edrawings:hsf-19-00"
 title = "eDrawings package, HSF V19.00 model stream written directly by SolidWorks"
 discriminants = { hsf_version = "19.00" }
+witness = "spec:docs/formats/edrawings.md section 2"
+
+[[dialect]]
+id = "edrawings:hsf-20-90"
+title = "eDrawings package, HSF V20.90 model stream"
+discriminants = { hsf_version = "20.90" }
 witness = "spec:docs/formats/edrawings.md section 2"
 
 [[dialect]]

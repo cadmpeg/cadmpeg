@@ -576,10 +576,11 @@ impl<'a> Parameters<'a> {
                 }
             }
         }
-        let kind = node.kind(&mut Lookup {
+        let mut lookup = Lookup {
             parameters: self,
             object,
-        });
+        };
+        let kind = node.kind(&mut lookup);
         let options = self
             .graph
             .names
@@ -590,7 +591,7 @@ impl<'a> Parameters<'a> {
             unit: stored.unit.clone(),
             options: &options,
         };
-        match operands.neutral(&node, kind, Some(&assigned)) {
+        match operands.neutral(&node, &mut lookup, kind, Some(&assigned)) {
             Some(tree) => Translated {
                 lone: match &tree {
                     Node::Reference(reference) => Some(reference.clone()),

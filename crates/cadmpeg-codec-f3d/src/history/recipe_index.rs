@@ -112,7 +112,9 @@ pub(super) enum ReferenceJoin<'r> {
 /// nonzero discriminator. The groups of one attribute follow each other, and
 /// the first has the ordinal zero.
 fn discriminated_groups(
-    tags: &[crate::history_records::AsmHistoricalPersistentSubentityTag],
+    tags: &crate::history_records::SharedVec<
+        crate::history_records::AsmHistoricalPersistentSubentityTag,
+    >,
 ) -> FastSet<usize> {
     let mut groups = FastSet::default();
     let mut start = 0;
@@ -125,7 +127,7 @@ fn discriminated_groups(
         if continues {
             continue;
         }
-        if tags[start..end].iter().any(|tag| tag.discriminator != 0) {
+        if (start..end).any(|idx| tags[idx].discriminator != 0) {
             groups.extend(start..end);
         }
         start = end;
@@ -295,7 +297,7 @@ mod tests {
         let mut reference = recipe_operand_reference(0, "7", 300, &[]);
         reference.selector = 2;
         let base = AsmHistoricalTopology {
-            faces: vec![10, 20],
+            faces: vec![10, 20].into(),
             persistent_subentity_tags: vec![
                 tag(10, 1, 0, 300),
                 tag(20, 2, 0, 300),
@@ -361,7 +363,7 @@ mod tests {
             None
         );
         let mut absent = base.clone();
-        absent.faces = vec![20];
+        absent.faces = vec![20].into();
         assert_eq!(
             cache
                 .get(&absent)
@@ -481,7 +483,7 @@ mod tests {
     #[test]
     fn recipe_queries_reuse_indexes_and_keep_snapshots_separate() {
         let topology = |entity_ref| AsmHistoricalTopology {
-            faces: vec![entity_ref],
+            faces: vec![entity_ref].into(),
             persistent_subentity_tags: vec![AsmHistoricalPersistentSubentityTag {
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref,
@@ -540,7 +542,7 @@ mod tests {
             ordinal: 0,
         };
         let topology = AsmHistoricalTopology {
-            faces: vec![10, 20, 30],
+            faces: vec![10, 20, 30].into(),
             persistent_subentity_tags: vec![tag(10, 0), tag(20, 4012), tag(30, 4012)].into(),
             ..Default::default()
         };
@@ -565,7 +567,7 @@ mod tests {
             ordinal: 0,
         };
         let topology = AsmHistoricalTopology {
-            faces: vec![10, 20],
+            faces: vec![10, 20].into(),
             persistent_subentity_tags: vec![tag(10, 0), tag(20, 67_109_376)].into(),
             ..Default::default()
         };
@@ -594,7 +596,7 @@ mod tests {
         // Face 20 carries one attribute with a zero and a nonzero group, and
         // face 30 a nonzero attribute beside a zero one.
         let topology = AsmHistoricalTopology {
-            faces: vec![10, 20, 30],
+            faces: vec![10, 20, 30].into(),
             persistent_subentity_tags: vec![
                 tag(10, 0, 0),
                 tag(20, 0, 0),
@@ -626,7 +628,7 @@ mod tests {
     #[test]
     fn token_only_recipe_queries_match_tags_without_a_face_index() {
         let topology = AsmHistoricalTopology {
-            faces: vec![10],
+            faces: vec![10].into(),
             persistent_subentity_tags: vec![AsmHistoricalPersistentSubentityTag {
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: 10,

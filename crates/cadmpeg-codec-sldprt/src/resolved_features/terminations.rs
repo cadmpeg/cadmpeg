@@ -604,21 +604,19 @@ fn end_specs(
             let (Some(near), Some(Range { start, end })) = (near, past_profiles) else {
                 continue;
             };
-            if let Some(condition) = super::extrusion_start::object_condition(
+            let mut starts = super::extrusion_start::object_starts(
                 &lane.native_payload,
                 start..end,
                 &start_tokens,
-            ) {
+            );
+            walked.add_starts(&lane.id, &(start..end), &mut starts);
+            if let Some(condition) = super::extrusion_start::object_condition(&starts) {
                 start_conditions
                     .entry(feature_id.clone())
                     .or_default()
                     .push(condition);
             }
-            for (body, kind) in super::extrusion_start::object_starts(
-                &lane.native_payload,
-                start..end,
-                &start_tokens,
-            ) {
+            for (body, kind) in starts {
                 start_faces
                     .entry(feature_id.clone())
                     .or_default()
@@ -1294,9 +1292,10 @@ fn compact_termination_face_vote(
 }
 
 pub(super) fn is_extrusion_end_spec_owner(feature: &crate::records::Feature) -> bool {
-    native_object_class(feature.input_class.as_deref().unwrap_or_default())
-        == NativeClassKind::Extrusion
-        || matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
+    matches!(
+        native_object_class(feature.input_class.as_deref().unwrap_or_default()),
+        NativeClassKind::Extrusion | NativeClassKind::SurfaceExtrusion
+    ) || matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
 }
 
 /// The operands a compact combine object stores.
@@ -2034,7 +2033,8 @@ fn walked_end(
 }
 
 /// The face vote `vote` with the face that the archive walk read as `list`, where no surface
-/// selection states it.
+/// selection states it. The surface selection of a face of another document names no face of this
+/// part, so that face is always the walked one.
 fn walked_face(
     mut vote: Termination,
     list: Option<&Vec<u32>>,
@@ -2042,7 +2042,7 @@ fn walked_face(
 ) -> Termination {
     if let (
         Termination::Face {
-            selection: None,
+            selection,
             walked,
             identity,
             ..
@@ -2050,6 +2050,9 @@ fn walked_face(
         Some(list),
     ) = (&mut vote, list)
     {
+        if selection.is_some() && foreign.is_none() {
+            return vote;
+        }
         // Each lane writes the reference at an offset of its own; the list is the face's.
         *identity = format!("{foreign:?}:{list:?}");
         *walked = Some(WalkedFace {
