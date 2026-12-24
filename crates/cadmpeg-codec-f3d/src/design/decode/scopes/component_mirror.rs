@@ -5,11 +5,10 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::assembly_operand_paths::{
-    StreamTypes, POSITION_PATH_WRAPPER_TYPE_GUID, WIDE_PATH_LOCATOR_TYPE_GUID,
-};
+use super::assembly_operand_paths::{POSITION_PATH_WRAPPER_TYPE_GUID, WIDE_PATH_LOCATOR_TYPE_GUID};
 use super::shared_frames::rigid_transform_at;
 use crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     assembly_operand_path_wrapper as wrapper, component_mirror_item_prefix as item,
     derived_instance_reference as plain_reference, indexed_design_record_header as header,
