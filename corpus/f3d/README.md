@@ -17,13 +17,15 @@ Authored in Fusion `2706.1.17` (CAD Fixture Recipes). `Owner B` is nested inside
 
 ### Occurrence placements
 
-Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Every occurrence is a child of the root component. The API read back each occurrence's `transform2`, name, and component, along with each body's world bounding box.
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Every occurrence is a child of the root component, except `B:1` in the files that move it into `Outer`. The API read back each occurrence's `transform2`, name, and component, along with each body's world bounding box.
 
 | File | Description |
 | --- | --- |
 | `occurrence_moved_uncaptured.f3d` | Component `A` (`20 × 10 × 5 mm` box at identity, `A:1`) and component `B` (`10 mm` cube); `transform2` moves `B:1` after creation to origin `(30, 15, 5) mm`, X axis `(0, 1, 0)`, Y axis `(−1, 0, 0)`; position is pending and not captured |
 | `occurrence_moved_captured.f3d` | Same move as `occurrence_moved_uncaptured.f3d`, followed by Capture Position adding timeline item `Position1` |
 | `occurrence_moved_second_instance.f3d` | Same pending uncaptured move of `B:1`, plus a second occurrence `B:2` added while `B:1` is pending and set to origin `(−20, 0, 0) mm` with identity rotation (not captured) |
+| `occurrence_moved_into_component.f3d` | `A:1` (`20 × 10 × 5 mm` box) and `B:1` (`10 mm` cube) at identity and empty `Outer:1` at `(0, 80, 0) mm`; `B:1` moved to `(30, 15, 5) mm` and captured, moved to `(30, 15, 12) mm` without a capture, then moved into `Outer`, which discards the pending move; `Outer:1` then moved to `(0, 80, 40) mm` and captured. World origin of `B:1`: `(30, 15, 45) mm` |
+| `occurrence_moved_into_component_group.f3d` | Same components; `B:1` moved to `(30, 15, 5) mm` without a capture, then moved into `Outer`, which discards the pending move; rigid group of `A:1` and `B:1`; `Outer:1` then moved to `(0, 80, 40) mm` and captured. World origin of `B:1`: `(0, 0, 0) mm` |
 | `occurrence_creation_placements.f3d` | `PCB:1` (`30 × 20 × 1.6 mm` board at identity) plus `R1:1`, `C1:1`, and `U1:1` placed at `(5, 5, 1.6)`, `(12, 5, 1.6)`, and `(20, 10, 1.6) mm` with identity rotation set at creation (no move, capture, or joint) |
 | `occurrence_component_renamed.f3d` | Same assembly as `occurrence_creation_placements.f3d` with component `R1` renamed to `renamed_part`; the browser displays its occurrence as `renamed_part:1` |
 
@@ -86,7 +88,7 @@ Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_remov
 
 ### Profile regions
 
-Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d` and `region_three_of_four_cells.f3d` in `2706.1.17`. Each file extrudes a nested sketch profile-region selection.
+Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d`, `region_overlapping_lines.f3d`, `region_three_of_four_cells.f3d`, and `region_two_holes_joined_by_line.f3d` in `2706.1.17`. Each file extrudes a nested sketch profile-region selection.
 
 | File | Description | API measurements |
 | --- | --- | --- |
@@ -95,7 +97,9 @@ Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d
 | `region_C.f3d` | One selected region with a hole | `543.4513 mm³` |
 | `region_D.f3d` | Two separate selected regions | `40.0 mm³` |
 | `region_loop_added_later.f3d` | `5 mm` Extrude of a `20 × 10 mm` rectangle without a circle of radius `2 mm`; the Sketch then gained a concentric circle of radius `3 mm`. Fusion lists the regions outside and inside the later circle (`171.7257` and `15.708 mm²`) as the profiles | `937.1681 mm³`, `7 faces` |
+| `region_overlapping_lines.f3d` | `5 mm` Extrude of both parts (`80` and `120 mm²`) of a `20 × 10 mm` rectangle that a line at `x = 8 mm` divides. Two more lines run along its bottom side, from `x = 0` to `12 mm` and from `x = 20` to `8 mm` | `1000.0 mm³`, `6 faces` |
 | `region_three_of_four_cells.f3d` | `5 mm` Extrude of three of the four `10 × 10 mm` cells of one Sketch | `1500.0 mm³`, `8 faces` |
+| `region_two_holes_joined_by_line.f3d` | `5 mm` Extrude of a `40 × 20 mm` rectangle without two `15 × 14 mm` rectangles (`380 mm²`); a line joins the two inner rectangles | `1900.0 mm³`, `14 faces` |
 | `strip_cut.f3d` | Cut whose single Sketch-profile operand selects 3 of 5 profiles (`3.0`, `14.61354`, and `2.0 mm²`), followed by a rectangular pattern of the cut | `Extrude1`: `990 mm³`, `6 faces`; cut: `975.38646 mm³`, `10 faces`; pattern: `898.882541 mm³`, `30 faces` |
 
 ### Timeline state

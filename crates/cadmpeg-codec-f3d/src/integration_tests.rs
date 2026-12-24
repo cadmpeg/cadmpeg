@@ -59,6 +59,7 @@ mod fusion_extrude_extents;
 mod fusion_extrude_face_side;
 mod fusion_extrude_start_offset;
 mod fusion_extrude_to_object;
+mod fusion_feature_owners;
 mod fusion_folds;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;

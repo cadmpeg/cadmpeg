@@ -115,9 +115,19 @@ pub(crate) enum F3dLossCode {
     /// The pose of a table of an unsettled form that names containing occurrences is read in the root component frame, and the stored placement does not confirm it.
     /// Also charged where the containing occurrence stands at a component-path record that no usable direct table of its own confirms.
     OperationPoseFrameAssumed,
-    /// A scope namespace has no unique neutral product definition.
+    /// A scope namespace has no unique neutral product definition. The group of
+    /// fallback-owned bodies that holds every output body of the scope is assumed
+    /// to own its feature where the scope names a component without a definition.
     ScopeOwnerUnresolved,
-    /// A history output body belongs to another product definition.
+    /// Scopes whose owner collection names no single component: their features
+    /// take the last component stored before them, that of the scope that creates
+    /// the body of their history, or the one that owns the bodies that they change.
+    ScopeOwnerPositionAssumed,
+    /// Feature kinds whose component is read from the owner collection by the
+    /// rule that other kinds settle.
+    ScopeOwnerKindAssumed,
+    /// A history output body belongs to another product definition, and no record
+    /// of the scope names it.
     ScopeOutputOwnerMismatch,
     /// Unadmitted or assumed output membership prevents a unique history product owner.
     ScopeOutputOwnerUnresolved,
@@ -284,7 +294,9 @@ pub(crate) enum F3dLossCode {
     /// definition states.
     ComponentPropertiesUnplaced,
     /// Registered component entities with no context-UUID binding in this
-    /// document; their naming spaces are dropped.
+    /// document; their naming spaces are dropped, and the root definition is
+    /// assumed to stand for the one bound component of a stream whose root
+    /// instance names no other component.
     ComponentNamingSpaceUnbound,
     ComponentReferenceContextAssumed,
     /// An empty-path root frame has no decoded component-definition reference.
@@ -776,6 +788,8 @@ pub(crate) enum F3dLossCode {
     FeatureFilletSetConflict,
     /// A Chamfer set list pairs groups and specifications against owner order.
     FeatureChamferSetConflict,
+    /// A Chamfer set list is read with an assumption on its layout: class versions that select no known layout that fits it, or another assumed part of DR-460 or DR-1125.
+    FeatureChamferSetLayoutAssumed,
     /// Emboss controls, native pairs, and selected contours have no neutral mapping.
     EmbossControlsNative,
     FeatureShellAuxiliaryReferencesNative,
@@ -978,6 +992,9 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionInferred,
     /// A sweep path uses the unique wire edge named by its persistent references.
     HistoricalSweepWireReferenceAssumed,
+    /// The recipe of a Loft or Sweep edge names several edges and proves none
+    /// of them, or only a negative Design reference marks the edge.
+    HistoricalEdgeFirstNameAssumed,
     /// The edge that the two values of a one-side edge recipe select as
     /// zero-based prefix-reference ordinals does not match the face fan that
     /// its clause stores.
@@ -1564,9 +1581,13 @@ pub(crate) enum F3dLossCode {
     /// poses; the stored placement stays in place.
     LocalOccurrencePathPoseDisagrees,
     /// Component-path carriers store an occurrence chain that the component
-    /// structure does not contain. The poses are assumed to be older than the
-    /// present container and stay native.
+    /// structure does not contain. The poses are older than the present
+    /// container and stay native; the message says where that age is assumed.
     LocalOccurrencePathPoseSuperseded,
+    /// Component-path carriers close with references or occurrence numbers that
+    /// give no chain of local occurrences to their target. Their elements
+    /// select the occurrence, and the chain is assumed not to be superseded.
+    LocalOccurrencePathChainUnresolved,
     /// Component-path carriers that each name several expanded local
     /// occurrences take the one assignment to distinct occurrences under which
     /// every definition-local pose agrees. The assignment is an inference;
@@ -1870,6 +1891,8 @@ impl F3dLossCode {
             Self::SceneOverrideUnbound => "scene.override-unbound",
             Self::SceneOverrideDocumentUnread => "scene.override-document-unread",
             Self::ScopeOwnerUnresolved => "scope.owner-unresolved",
+            Self::ScopeOwnerPositionAssumed => "scope.owner-position-assumed",
+            Self::ScopeOwnerKindAssumed => "scope.owner-kind-assumed",
             Self::ScopeOutputOwnerMismatch => "scope.output-owner-mismatch",
             Self::ScopeOutputOwnerUnresolved => "scope.output-owner-unresolved",
             Self::ScopeSketchOwnerMismatch => "scope.sketch-owner-mismatch",
@@ -2247,6 +2270,7 @@ impl F3dLossCode {
             Self::FeatureScopePayloadUninterpreted => "feature.scope-payload-uninterpreted",
             Self::FeatureFilletSetConflict => "feature.fillet-set-conflict",
             Self::FeatureChamferSetConflict => "feature.chamfer-set-conflict",
+            Self::FeatureChamferSetLayoutAssumed => "feature.chamfer-set-layout-assumed",
             Self::FeatureScopeEnvelopeSuperseded => "feature.scope-envelope-superseded",
             Self::FeaturePointDirectionInputsUnrepresented => {
                 "feature.point-direction-inputs-unrepresented"
@@ -2359,6 +2383,7 @@ impl F3dLossCode {
             Self::HistoricalFilletEdgeInferred => "history.fillet-edge-inferred",
             Self::HistoricalEdgeSelectionInferred => "history.edge-selection-inferred",
             Self::HistoricalSweepWireReferenceAssumed => "history.sweep-wire-reference-assumed",
+            Self::HistoricalEdgeFirstNameAssumed => "history.edge-first-name-assumed",
             Self::HistoricalEdgeOneSideBaseAssumed => {
                 "feature.edge-recipe-one-side-zero-based-assumed"
             }
@@ -2821,6 +2846,9 @@ impl F3dLossCode {
             Self::LocalOccurrencePathPoseSuperseded => {
                 "assembly.local-occurrence-path-pose-superseded"
             }
+            Self::LocalOccurrencePathChainUnresolved => {
+                "assembly.local-occurrence-path-chain-unresolved"
+            }
             Self::LocalOccurrencePathPoseInferred => "assembly.local-occurrence-path-pose-inferred",
             Self::LocalOccurrenceMarkedPreludeAssumed => {
                 "assembly.local-occurrence-marked-prelude-assumed"
@@ -3035,6 +3063,8 @@ impl F3dLossCode {
             Self::WriterDesignRecordOmitted => Severity::Warning,
             Self::WriterAppearanceGuidAllocated => Severity::Warning,
             Self::ScopeOwnerUnresolved
+            | Self::ScopeOwnerPositionAssumed
+            | Self::ScopeOwnerKindAssumed
             | Self::ScopeOutputOwnerUnresolved
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
@@ -3334,6 +3364,7 @@ impl F3dLossCode {
             | Self::FeatureScopePayloadUninterpreted
             | Self::FeatureFilletSetConflict
             | Self::FeatureChamferSetConflict
+            | Self::FeatureChamferSetLayoutAssumed
             | Self::FeatureScopeEnvelopeSuperseded
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnparsed
@@ -3399,6 +3430,7 @@ impl F3dLossCode {
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalSweepWireReferenceAssumed
+            | Self::HistoricalEdgeFirstNameAssumed
             | Self::HistoricalEdgeSelectionInferred
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
@@ -3676,6 +3708,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseUnresolved
             | Self::LocalOccurrencePathPoseDisagrees
             | Self::LocalOccurrencePathPoseSuperseded
+            | Self::LocalOccurrencePathChainUnresolved
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
@@ -3843,6 +3876,8 @@ impl F3dLossCode {
             | Self::KernelCarrierUnparseable
             | Self::TsplineRecordUntyped => LossTaxonomy::RecordNotTyped,
             Self::ScopeOwnerUnresolved
+            | Self::ScopeOwnerPositionAssumed
+            | Self::ScopeOwnerKindAssumed
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
@@ -3885,6 +3920,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseUnresolved
             | Self::LocalOccurrencePathPoseDisagrees
             | Self::LocalOccurrencePathPoseSuperseded
+            | Self::LocalOccurrencePathChainUnresolved
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
@@ -4072,6 +4108,7 @@ impl F3dLossCode {
             | Self::FeatureScopePayloadUninterpreted
             | Self::FeatureFilletSetConflict
             | Self::FeatureChamferSetConflict
+            | Self::FeatureChamferSetLayoutAssumed
             | Self::FeatureScopeEnvelopeSuperseded
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnrecognized
@@ -4122,6 +4159,7 @@ impl F3dLossCode {
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalSweepWireReferenceAssumed
+            | Self::HistoricalEdgeFirstNameAssumed
             | Self::HistoricalEdgeSelectionInferred
             | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
@@ -4686,6 +4724,8 @@ mod tests {
                 "assembly.operation-table-version-assumed",
                 "assembly.operation-table-frame-assumed",
                 "scope.owner-unresolved",
+                "scope.owner-position-assumed",
+                "scope.owner-kind-assumed",
                 "scope.output-owner-mismatch",
                 "scope.output-owner-unresolved",
                 "scope.sketch-owner-mismatch",
@@ -4974,6 +5014,7 @@ mod tests {
                 "feature.scope-payload-uninterpreted",
                 "feature.fillet-set-conflict",
                 "feature.chamfer-set-conflict",
+                "feature.chamfer-set-layout-assumed",
                 "feature.emboss-controls-native",
                 "feature.shell-auxiliary-references-native",
                 "feature.emboss-prefix-unparsed",
@@ -5054,6 +5095,7 @@ mod tests {
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",
                 "history.sweep-wire-reference-assumed",
+                "history.edge-first-name-assumed",
                 "feature.edge-recipe-one-side-zero-based-assumed",
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
@@ -5345,6 +5387,7 @@ mod tests {
                 "assembly.local-occurrence-path-pose-unresolved",
                 "assembly.local-occurrence-path-pose-disagrees",
                 "assembly.local-occurrence-path-pose-superseded",
+                "assembly.local-occurrence-path-chain-unresolved",
                 "assembly.local-occurrence-path-pose-inferred",
                 "assembly.local-occurrence-marked-prelude-assumed",
                 "assembly.local-occurrence-object-prelude-assumed",

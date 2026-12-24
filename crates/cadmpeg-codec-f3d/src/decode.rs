@@ -1005,6 +1005,30 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
     }
 }
 
+/// The stream and record of each paste object whose owned `Base Feature`
+/// scope states the source and the copy of every pasted body.
+fn stated_paste_objects(
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+) -> std::collections::HashSet<(Option<&str>, u32)> {
+    scopes
+        .iter()
+        .filter_map(|scope| {
+            let construction = scope.base_feature_construction()?;
+            let object = construction.timeline_owner()?;
+            (construction.copy_source_suffixes().len() != 0)
+                .then(|| (crate::ids::native_stream(&scope.id), object))
+        })
+        .collect()
+}
+
+/// Whether `scope` is one of the paste objects `stated`.
+fn is_stated_paste(
+    stated: &std::collections::HashSet<(Option<&str>, u32)>,
+    scope: &crate::records::feature::scope::DesignParameterScope,
+) -> bool {
+    stated.contains(&(crate::ids::native_stream(&scope.id), scope.record_index))
+}
+
 fn report_design_projection_gaps(
     report: &mut DecodeBody,
     native: &F3dNative,
@@ -1151,8 +1175,10 @@ fn report_design_projection_gaps(
         Ok(())
     };
     let mut uninterpreted_scopes = 0;
+    let stated_pastes = stated_paste_objects(&native.design_parameter_scopes);
     for scope in &native.design_parameter_scopes {
-        if scope.occurrence_transfer.is_none()
+        if !is_stated_paste(&stated_pastes, scope)
+            && scope.occurrence_transfer.is_none()
             && scope.occurrence_transfer_intent.is_none()
             && scope.captured_positions.is_none()
             && scope.payload().is_uninterpreted()
@@ -2110,11 +2136,11 @@ impl<'a> F3dDecodeSession<'a> {
     /// Note design content held in typed native envelopes whose payload the
     /// decoder did not interpret.
     fn note_uninterpreted_design(&mut self) {
-        if self
-            .native
-            .design_parameter_scopes
-            .iter()
-            .any(|scope| scope.payload().is_uninterpreted())
+        let stated_pastes = stated_paste_objects(&self.native.design_parameter_scopes);
+        let uninterpreted_scope = self.native.design_parameter_scopes.iter().any(|scope| {
+            scope.payload().is_uninterpreted() && !is_stated_paste(&stated_pastes, scope)
+        });
+        if uninterpreted_scope
             || self
                 .native
                 .sketch_curve_identities
