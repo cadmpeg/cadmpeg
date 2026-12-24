@@ -142,6 +142,23 @@ fn control_one_requires_a_property() {
 }
 
 #[test]
+fn an_attributed_placement_admits_either_value_of_each_gate() {
+    use crate::layout::legacy_attributed_external_placement_attributes as attributes;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    for local in [None, Some(crate::xref::IDENTITY_ROWS)] {
+        for (parent, own) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let mut frame =
+                crate::test_support::legacy_attributed_external_placement(role, true, local);
+            frame[prefix::LEN + attributes::PARENT_VALUE] = parent;
+            frame[prefix::LEN + attributes::SELF_VALUE] = own;
+            assert_exact_placement(frame, local, role);
+        }
+    }
+}
+
+#[test]
 fn an_attributed_placement_reads_any_property_block() {
     use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
     use crate::layout::legacy_attributed_external_placement_members as members;

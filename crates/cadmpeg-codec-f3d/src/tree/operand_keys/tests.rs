@@ -81,7 +81,7 @@ fn one_child_with_the_same_key_twice_is_not_ambiguous() {
     let children = keys.children(&occurrences, &parents);
     assert_eq!(
         children.step(&occurrences[0].id, "Key"),
-        Some(Some(&occurrences[1].id))
+        Some(Named::Child(&occurrences[1].id))
     );
     assert!(!children.has_children(&occurrences[1].id));
 }
