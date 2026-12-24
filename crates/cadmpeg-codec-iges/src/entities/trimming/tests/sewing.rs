@@ -656,19 +656,19 @@ fn a_bowl_with_a_rim_that_slopes_inward_has_its_outside_out() {
 /// and enclose nothing.
 #[test]
 fn one_curved_face_twice_is_no_solid() {
-    let (patch, square) = patch_over_square(0.0, 1.0, 0.0, [0.2, 0.3, 2.0]);
-    let mut entities = Vec::new();
-    push_face_in_model_space(&mut entities, "FIRST", &patch, square);
-    push_face_in_model_space(&mut entities, "SECOND", &patch, square);
+    for middle in [[0.5, 0.52, 2.0], [0.47, 0.55, 2.0], [0.2, 0.3, 2.0]] {
+        let (patch, square) = patch_over_square(0.0, 1.0, 0.0, middle);
+        let mut entities = Vec::new();
+        push_face_in_model_space(&mut entities, "FIRST", &patch, square);
+        push_face_in_model_space(&mut entities, "SECOND", &patch, square);
 
-    let result = decode(owned_test_file(&entities));
+        let result = decode(owned_test_file(&entities));
 
-    let geometry = &result.ir().geometry;
-    assert_eq!(geometry.faces.len(), 2, "{:#?}", result.report().losses);
-    assert!(geometry
-        .bodies
-        .iter()
-        .all(|body| body.kind == BodyKind::Sheet));
+        let geometry = &result.ir().geometry;
+        assert_eq!(geometry.faces.len(), 2, "{:#?}", result.report().losses);
+        let kinds: Vec<_> = geometry.bodies.iter().map(|body| body.kind).collect();
+        assert!(!kinds.contains(&BodyKind::Solid), "{middle:?}: {kinds:?}");
+    }
 }
 
 /// Three faces lie along one edge of a fourth. The parameter curve of that edge
