@@ -79,7 +79,12 @@ width:
 | 1 | `u32` |
 | 2 | `u32` |
 | 4 | IEEE 754 binary64 |
-| 6 | `u32`, `0` or `1` |
+| 5 | `u32` byte count `m`, then `m` bytes of UTF-16LE text filled with NUL code units |
+| 6 | `u32` flag (`0`, `1`, or `2`) |
+
+For type `5`, `m` is even; the text ends before the first NUL code unit, and
+every code unit from there to the end of the field is NUL. An `m` of `0`
+encodes an empty text.
 
 The next record starts immediately after the value. The set ends after its
 `N`th record. The stream contains other object data between and after the
