@@ -214,7 +214,8 @@ pub(super) fn plan<'a>(
 /// Row 7: along or against the profile normal from the profile plane, with
 /// no draft, fit, outside region or sheet-metal cut. A fixed direction is the
 /// normal of the sketch's origin plane, which no edit turns, where the two are
-/// parallel. Returns whether it runs against the normal.
+/// parallel: a length along the one is then a length along the other. Returns
+/// whether it runs against the normal.
 fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'static str> {
     let reversed = match &extrude.direction {
         None => Some(false),
@@ -223,7 +224,14 @@ fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'st
             Some(Dimension::Literal(reversed)) => Some(*reversed),
             Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
         },
-        Some(ExtrudeDirection::Along { direction, .. }) => built_from_value(direction)
+        Some(ExtrudeDirection::Along {
+            lengths_along_normal: Some(Dimension::Parameter(_) | Dimension::Negated(_)),
+            ..
+        }) => None,
+        Some(ExtrudeDirection::Along {
+            direction,
+            lengths_along_normal: None | Some(Dimension::Literal(_)),
+        }) => built_from_value(direction)
             .zip(sketch.origin_plane())
             .map(|(value, plane)| dot(vector(value.as_raw()), plane.axes()[2]))
             .filter(|cosine| (cosine.abs() - 1.0).abs() <= NORMAL_TOLERANCE)

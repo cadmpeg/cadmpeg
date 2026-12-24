@@ -4,13 +4,14 @@
 use crate::design::feature_project::reverse_normal;
 use crate::design::feature_project::thread_companions;
 
+use crate::design::decode::scopes::position::has_no_references;
 use crate::design::design_feature_family;
 use crate::ids;
 use crate::ids::native_stream;
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::CodecError;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Default)]
 pub(crate) struct ScopeOrder<'a> {
@@ -49,12 +50,48 @@ pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     Ok(out)
 }
 
+/// The number of Position scopes without ordered references in each stream
+/// scope without a timeline, where they have no place (f3d-open-items.md
+/// DR-4471).
+pub(crate) fn unplaced_positions(
+    scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+) -> BTreeMap<String, usize> {
+    let with_timeline: HashSet<_> = timelines
+        .iter()
+        .filter_map(|timeline| native_stream(timeline.id()))
+        .collect();
+    let mut counts = BTreeMap::new();
+    for stream in scopes
+        .iter()
+        .filter(|scope| has_no_references(scope))
+        .filter_map(|scope| native_stream(&scope.id))
+        .filter(|stream| !with_timeline.contains(stream))
+    {
+        *counts.entry(stream.to_owned()).or_default() += 1;
+    }
+    counts
+}
+
+/// The scopes that state an order in a stream without a timeline. A Position
+/// without ordered references does not disturb the order of the other scopes.
+fn without_unlisted_positions<'a>(
+    scopes: &[&'a DesignParameterScope],
+) -> Vec<&'a DesignParameterScope> {
+    scopes
+        .iter()
+        .copied()
+        .filter(|scope| !has_no_references(scope))
+        .collect()
+}
+
 pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     scopes: &[&'a DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
 ) -> Result<ScopeOrder<'a>, CodecError> {
     let mut out = HashMap::new();
     let mut datum_envelopes = HashMap::new();
+    let ordered_without_timeline = without_unlisted_positions(scopes);
     let Some(first_scope) = scopes.first().copied() else {
         return Ok(ScopeOrder::default());
     };
@@ -101,6 +138,10 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     }
     stream_timelines.sort_by_key(|left| left.source_ordinal);
     if stream_timelines.is_empty() {
+        let scopes = ordered_without_timeline.as_slice();
+        let Some(first_scope) = scopes.first().copied() else {
+            return Ok(ScopeOrder::default());
+        };
         let first_family = design_feature_family(&first_scope.kind());
         let homogeneous = scopes.iter().all(|scope| {
             first_family.map_or_else(

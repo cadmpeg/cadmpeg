@@ -2,7 +2,7 @@
 //! Compare the regions that a stored transition shows with the rings of the
 //! stored profile.
 
-use super::own_rings::{self, Ring};
+use super::own_rings::{self, Coincident, Ring};
 use super::{
     native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
     ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
@@ -319,7 +319,7 @@ fn of_operand(
                 resolution.entities,
             );
             let region = match rings {
-                Some(rings) => own_rings::region(&rings, sketch, resolution)?,
+                Some(rings) => own_rings::region(&rings, sketch, resolution, Coincident::Refused)?,
                 None => None,
             };
             match region {
@@ -341,7 +341,8 @@ fn of_group(
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<Stored>, CodecError> {
-    let Some(own) = own_rings::of_extrude(scope, selection, resolution)? else {
+    let Some(own) = own_rings::of_extrude(scope, selection, resolution, Coincident::Refused)?
+    else {
         return of_open_group(scope, sketch, selection, resolution);
     };
     let PlanarProfileRef::SketchRegions {
@@ -509,7 +510,9 @@ fn of_open_group(
                     continue;
                 }
                 exterior.append(&mut holes);
-                if let Some(region) = own_rings::region(&exterior, sketch, resolution)? {
+                if let Some(region) =
+                    own_rings::region(&exterior, sketch, resolution, Coincident::Refused)?
+                {
                     if !stored.closed.contains(&region) {
                         stored.closed.push(region);
                     }
@@ -697,7 +700,8 @@ fn shown_regions(
         }
         position += 1;
     }
-    own_regions(regions, stored, sketch, resolution).map(Some)
+    let bounded: &[SketchProfileRegion] = if by_index { &[] } else { &given };
+    own_regions(regions, bounded, stored, sketch, resolution).map(Some)
 }
 
 /// The holes of `region` that are whole loops of the Sketch and selected
@@ -767,36 +771,53 @@ fn with_stored_holes(
 }
 
 /// `regions` without each one that is a hole of the region around it, or that
-/// this region covers and no stored exterior ring names.
+/// this region covers and no stored exterior ring names. `bounded` holds the
+/// first of `regions` as they are shown, when they state their own boundaries. A
+/// lost hole ring does not stand for a region that the nearest `bounded` region
+/// that stays around it leaves out, unless a stored part that closes covers that
+/// region and not the one around it.
 fn own_regions(
     regions: Vec<SketchProfileRegion>,
+    bounded: &[SketchProfileRegion],
     stored: &Stored,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Vec<SketchProfileRegion>, CodecError> {
-    let mut rings = Vec::new();
-    for region in &regions {
-        rings.push(polygons(region, sketch, resolution)?.unwrap_or_default());
-    }
+    let measure = |regions: &[SketchProfileRegion]| {
+        regions
+            .iter()
+            .map(|region| Ok(polygons(region, sketch, resolution)?.unwrap_or_default()))
+            .collect::<Result<Vec<_>, CodecError>>()
+    };
+    let rings = measure(&regions)?;
+    let bounded = measure(bounded)?;
+    let closed = if bounded.is_empty() {
+        Vec::new()
+    } else {
+        measure(&stored.closed)?
+    };
     let size = |rings: &[Vec<Point2>]| {
         rings
             .first()
             .and_then(|ring| polygon_area_twice(ring))
             .map_or(0.0, |area| area.get().abs())
     };
-    let is_own = |index: usize| {
+    let is_own = |index: usize, own: &[bool]| {
         let Some(point) = inner_point(&rings[index]) else {
             return true;
         };
-        let around = (0..regions.len())
-            .filter(|other| {
-                size(&rings[*other]) > size(&rings[index])
-                    && rings[*other]
-                        .first()
-                        .is_some_and(|ring| point_in_polygon(point, ring))
-            })
-            .min_by(|a, b| size(&rings[*a]).total_cmp(&size(&rings[*b])));
-        let Some(around) = around else {
+        let nearest_around = |stays: &dyn Fn(usize) -> bool| {
+            (0..regions.len())
+                .filter(|other| {
+                    stays(*other)
+                        && size(&rings[*other]) > size(&rings[index])
+                        && rings[*other]
+                            .first()
+                            .is_some_and(|ring| point_in_polygon(point, ring))
+                })
+                .min_by(|a, b| size(&rings[*a]).total_cmp(&size(&rings[*b])))
+        };
+        let Some(around) = nearest_around(&|_| true) else {
             return true;
         };
         let (Some(curves), Some(exterior)) = (
@@ -806,12 +827,31 @@ fn own_regions(
             return true;
         };
         match inner_of(&curves, &exterior, true, stored) {
-            Inner::Hole => false,
             Inner::HoleAndRegion | Inner::Region => true,
             Inner::Part => !in_rings(point, &rings[around]),
+            Inner::Hole => {
+                let Some(around) = nearest_around(&|other| own[other]) else {
+                    return true;
+                };
+                let beside = inner_point(&rings[around]);
+                let in_other_part = closed.iter().any(|part| {
+                    in_rings(point, part) && beside.is_none_or(|beside| !in_rings(beside, part))
+                });
+                bounded
+                    .get(around)
+                    .is_some_and(|rings| !in_rings(point, rings))
+                    && !curves.iter().any(|curve| stored.holes.contains(*curve))
+                    && !in_other_part
+            }
         }
     };
-    let own = (0..regions.len()).map(is_own).collect::<Vec<_>>();
+    // The regions around a region are larger, so they are decided before it.
+    let mut largest_first = (0..regions.len()).collect::<Vec<_>>();
+    largest_first.sort_by(|a, b| size(&rings[*b]).total_cmp(&size(&rings[*a])));
+    let mut own = vec![false; regions.len()];
+    for index in largest_first {
+        own[index] = is_own(index, &own);
+    }
     Ok(regions
         .into_iter()
         .zip(own)
