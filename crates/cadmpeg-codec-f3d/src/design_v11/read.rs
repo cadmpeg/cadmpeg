@@ -1800,16 +1800,14 @@ impl<'a> Read<'a> {
         .or_else(|| self.within(stream, sketch))
     }
 
-    /// The axis of a planar sketch circle or arc: the line through its centre
-    /// along the normal of its sketch.
+    /// The axis that a planar sketch curve gives: a line from its start to its
+    /// end, a circle or an arc through its centre along the normal of its sketch.
     fn curve_axis(&self, target: &PickTarget) -> Option<AxisValue> {
         let PickTarget::SketchEntity(id) = target else {
             return None;
         };
         let curves = self.planar_curves(&[id])?;
-        let [PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. }] =
-            curves.as_slice()
-        else {
+        let [curve] = curves.as_slice() else {
             return None;
         };
         let entity = self
@@ -1817,20 +1815,35 @@ impl<'a> Read<'a> {
             .iter()
             .find(|entity| entity.id == *id)?;
         let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
-        let (origin, center) = (frame.origin.get(), center.get());
+        let origin = frame.origin.get();
         let (x, y) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
-        Some(AxisValue {
-            origin: FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                origin.x + center.u * x.x + center.v * y.x,
-                origin.y + center.u * x.y + center.v * y.y,
-                origin.z + center.u * x.z + center.v * y.z,
-            ))?,
-            direction: frame.z_axis,
-        })
+        let place = |point: cadmpeg_ir::math::Point2| {
+            FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                origin.x + point.u * x.x + point.v * y.x,
+                origin.y + point.u * x.y + point.v * y.y,
+                origin.z + point.u * x.z + point.v * y.z,
+            ))
+        };
+        match curve {
+            PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. } => {
+                Some(AxisValue {
+                    origin: place(center.get())?,
+                    direction: frame.z_axis,
+                })
+            }
+            PlanarCurve::Line { start, end } => {
+                let (start, end) = (place(start.get())?, place(end.get())?);
+                Some(AxisValue {
+                    origin: start,
+                    direction: UnitVector3::normalized(end.get().vector_from(start.get()))?,
+                })
+            }
+            _ => None,
+        }
     }
 
     /// The origin axis, the work axis or the sketch curve that gives a circular
-    /// pattern its axis, and the own line of a work axis, a circle or an arc
+    /// pattern its axis, and the own line of a work axis or a sketch curve
     /// where it reads. The scope of a work axis is the record after its
     /// identity.
     pub(super) fn axis_entity(
