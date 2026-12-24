@@ -1158,6 +1158,26 @@ Parsed by:
 | 25 | 1 | `prologue_flag` | `u8` | little | spec | An optional prologue flag byte stores `0` or `1` |
 | 26 | 4 | `result_operation` | `u32` | little | spec | stores `1` for join, `2` for cut, `3` for intersect, or `4` for a new body |
 
+## `mirror_settings_prefix`
+
+Spec §Assembly operands · layout: byte offsets · size: 44 B
+
+Offsets are relative to the record's indexed header. Further fields follow the prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | it stores ten zero bytes at offset 11 |
+| 21 | 1 | `combine` | `u8` | little | spec | the Combine flag at offset 21 |
+| 22 | 11 | `stitch_tolerance_reference` | `bytes[11]` | little | spec | a marked reference to the stitch-tolerance owner at offset 22 |
+| 33 | 11 | `plane_group_reference` | `bytes[11]` | little | spec | a marked reference to the mirror-plane group at offset 33 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+
 ## `design_mirror_scope_class441_count_owner`
 
 Spec §3.1 · layout: byte offsets · size: 99 B
