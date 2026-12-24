@@ -989,7 +989,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
     FeatureExtrudeFaceControlAssumed,
-    /// A nonzero target word is read as the selected target alone (DR-329).
+    /// The place that a nonzero target word selects on a target other than one
+    /// plane face is unstated (DR-329).
     FeatureExtrudeTargetWordAssumed,
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
