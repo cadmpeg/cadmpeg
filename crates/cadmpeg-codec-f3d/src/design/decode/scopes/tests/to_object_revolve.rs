@@ -71,6 +71,7 @@ struct Fixture {
     swapped_targets: bool,
     extra_padding: usize,
     extra_references: bool,
+    result_nodes: u32,
 }
 
 impl Fixture {
@@ -93,6 +94,7 @@ impl Fixture {
             swapped_targets: false,
             extra_padding: 0,
             extra_references: false,
+            result_nodes: 0,
         }
     }
 
@@ -174,6 +176,15 @@ impl Fixture {
         }
         push_marked_reference(&mut bytes, self.final_reference);
         push_marked_reference(&mut bytes, side_one);
+        let after_targets = bytes.len();
+        if self.result_nodes > 0 {
+            // The profile-group count, its reference, and a zero u32.
+            bytes.resize(after_targets + 19, 0);
+            bytes.extend_from_slice(&self.result_nodes.to_le_bytes());
+            for node in 0..self.result_nodes {
+                push_marked_reference(&mut bytes, 200 + node);
+            }
+        }
         let table = self.table();
         let padding =
             self.form.payload() + self.extra_padding - bytes.len() - 90 - 11 * table.len();
@@ -286,6 +297,18 @@ fn a_two_sided_scope_reads_its_side_two_target_before_its_side_one_target() {
             side_two: Some(located(FIRST_TARGET, 58)),
         }
     );
+}
+
+#[test]
+fn a_new_body_scope_can_name_several_result_bodies() {
+    for base in [Fixture::one_sided(), Fixture::two_sided()] {
+        let expected = base.decode().expect("one result body");
+        let mut two = base.clone();
+        two.result_nodes = 2;
+        assert_eq!(two.decode(), None);
+        two.extra_padding = 11;
+        assert_eq!(two.decode(), Some(expected));
+    }
 }
 
 #[test]

@@ -2494,7 +2494,7 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Conflict.** None.
 
-**Note.** A complete neutral-loop match requires distinct identities. Revolve profiles resolve through stored loops or directed member rings. An ambiguous match or a match that requires an interpretation assumption retains the native selection with `feature.design-operand-native`.
+**Note.** A complete neutral-loop match requires distinct identities. Revolve profiles resolve through stored loops or directed member rings. An ambiguous match or a match that requires an interpretation assumption retains the native selection with `feature.design-operand-native`. A partial Revolve with an unresolved region states its axis line and an assumed axis direction, and reports `feature.revolve-axis-sense-assumed`.
 
 ### DR-125. Counted face-target recipe without a unique historical face
 
@@ -2950,7 +2950,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** The decoder keeps both target groups in the native construction and projects a two-sided extent whose two terminations are unresolved.
+**Note.** The decoder states both targets as native options and projects a two-sided extent whose two terminations are unread.
 
 ### DR-172. Paired-locus dimension owner binding
 
@@ -3341,13 +3341,23 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** None.
 
+### DR-4613. Two Sides Revolve angles without a positive sum
+
+**Question.** Which span does a Two Sides `Revolve` scope store when the travel of side one is negative, or when the sum of the two travels is zero or negative?
+
+**Known.** `f3d.md` §3.1 "A marked Symmetric or Two Sides fixed-angle `Revolve` scope" gives the two angle owners and a negative opposite travel. The decoder reads a scope whose side-one travel and sum are positive, and records `feature.revolve-frame-unmatched` for the other scopes.
+
+**Need.** A Two Sides `Revolve` with a negative side-one angle, and one whose negative side-two angle is larger in magnitude than the side-one angle, each with the resulting body geometry.
+
+**Note.** None.
+
 ### DR-657. Referenced-angle Revolve direction kind 1 and second tail reference
 
-**Question.** What does direction kind `1` at offset 33 of a referenced-angle `Revolve` scope select? What does the second marked reference of the 88-byte tail of a 361-, 379-, or 383-byte referenced-angle frame name?
+**Question.** What does direction kind `1` at offset 33 of a referenced-angle `Revolve` scope select? What does the second marked reference of the 88-byte tail of a 361-, 379-, or 383-byte referenced-angle frame name? Which frame does an unmarked Symmetric `Revolve` scope have when its fixed tail stores a null byte in place of the second reference, and which frame does an unmarked Two Sides scope have?
 
-**Known.** `f3d.md` §3.1 gives the referenced-angle form direction kind `0` or `1`, and the 361-, 379-, and 383-byte frames the 88-byte fixed tail. Direction kind `1` occurs with a full turn, where the swept solid is the same for each direction. The decoder reads direction kind `1` only for a full turn and leaves a partial-turn scope with direction kind `1` unresolved. The second tail reference names a record index of the same Design stream that is not an ordered scope reference. The decoder reads the 361-byte frame with the 351-byte fields, the 379-byte frame with the unmarked-revolve 369-byte fields (not the referenced-angle layout, although the loss message names referenced-angle), the 383-byte frame with the 373-byte fields, and shorter 350- and 372-byte referenced-angle frames, recording `feature.revolve-layout-assumed` with the target.
+**Known.** `f3d.md` §3.1 gives the referenced-angle form direction kind `0` or `1`, and the 361-, 379-, and 383-byte frames the 88-byte fixed tail. Direction kind `1` occurs with a full turn, where the swept solid is the same for each direction. The decoder reads direction kind `1` only for a full turn and leaves a partial-turn scope with direction kind `1` unresolved. The second tail reference names a record index of the same Design stream that is not an ordered scope reference. The decoder reads the 361-byte frame with the 351-byte fields, the 379-byte frame with the unmarked-revolve 369-byte fields (not the referenced-angle layout, although the loss message names referenced-angle), the 383-byte frame with the 373-byte fields, and shorter 350- and 372-byte referenced-angle frames, recording `feature.revolve-layout-assumed` with the target. `f3d.md` §3.1 gives the 400-byte frame of an unmarked Symmetric scope. The null byte is ten bytes shorter than the reference, and the decoder reads a 390-byte frame with nine ordered references at the offsets of the 400-byte frame and records `feature.revolve-layout-assumed`. An unmarked scope with the Two Sides flag stays undecoded with `feature.revolve-frame-unmatched`.
 
-**Need.** One referenced-angle `Revolve` saved with a partial turn in each direction, once with direction kind `0` and once with direction kind `1`, and 361-, 379-, and 383-byte referenced-angle scopes with the records that their second tail references name.
+**Need.** One referenced-angle `Revolve` saved with a partial turn in each direction, once with direction kind `0` and once with direction kind `1`, and 361-, 379-, and 383-byte referenced-angle scopes with the records that their second tail references name. One Symmetric and one Two Sides `Revolve` that cut a body, each with its profile and its axis in the component of the `Revolve`.
 
 **Conflict.** None.
 

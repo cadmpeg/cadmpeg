@@ -163,7 +163,14 @@ fn a_profile_and_an_axis_of_different_components_state_no_placement() {
             .placement = place(&[], 2.0).placement;
     };
     let no_component = |document: &mut Document| document.component = None;
-    let cases: [(fn(&mut Document), f64, bool); 7] = [
+    let own_sketch = |document: &mut Document| {
+        let sketch = document.sketches.records[0].id.clone();
+        document.sketch_components.insert(sketch, component("n"));
+        document.records.design_parameter_scopes[0]
+            .operand_places
+            .remove(0);
+    };
+    let cases: [(fn(&mut Document), f64, bool); 9] = [
         (profile_alone, 10.0, false),
         (profile_alone, 30.0, true),
         (axis_alone, 30.0, true),
@@ -171,6 +178,8 @@ fn a_profile_and_an_axis_of_different_components_state_no_placement() {
         (other_placement, 10.0, true),
         (no_component, 10.0, false),
         (no_component, 30.0, true),
+        (own_sketch, 10.0, false),
+        (own_sketch, 30.0, true),
     ];
     for (change, z, charged) in cases {
         let mut document = of_root_sketch(z);

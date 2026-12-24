@@ -1646,12 +1646,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     crate::design::revolutions::orient(
         &mut revolutions,
-        &sketches.planar,
-        &sketches.entities,
-        (
-            geometry.tolerances.linear.get(),
-            geometry.tolerances.angular.get(),
-        ),
+        &design.design_construction_operand_groups,
+        &sketch_resolution,
     );
     let mesh_records = crate::design::decode::mesh_operations::read(
         ctx,

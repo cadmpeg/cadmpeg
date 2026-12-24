@@ -5321,6 +5321,18 @@ pub(crate) mod sketch_extrude_boolean_scope_frame {
     pub(crate) const OPERATION_FIELDS: usize = 28;
 }
 
+/// Byte offsets for the `sketch_revolve_scope_frame` record.
+///
+/// Spec §Records of a sketch-driven Revolve. Record length 287 B.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The feature item tail starts at offset 287.
+/// ```
+pub(crate) mod sketch_revolve_scope_frame {
+    /// Offset of `result_body_node_count` (`u32`, little-endian). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const RESULT_BODY_NODE_COUNT: usize = 93;
+}
+
 /// Byte offsets for the `early_distance_extrude_absent_prefix` record.
 ///
 /// Spec §3.1. Record length 34 B.
@@ -8290,6 +8302,38 @@ pub(crate) mod two_sided_revolve_prologue {
     pub(crate) const OPPOSITE_ANGLE_REFERENCE_MARKER: usize = 38;
     /// Offset of `angle_reference_marker` (`u8`). Spec §3.1.
     pub(crate) const ANGLE_REFERENCE_MARKER: usize = 49;
+}
+
+/// Byte offsets for the `unmarked_symmetric_revolve_prologue` record.
+///
+/// Spec §3.1. Record length 56 B.
+///
+/// ```text
+/// Offsets are relative to the Revolve primary indexed header.
+/// ```
+pub(crate) mod unmarked_symmetric_revolve_prologue {
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 21;
+    /// Offset of `extent_kind` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const EXTENT_KIND: usize = 25;
+    /// Offset of `direction_kind` (`u8`). Spec §3.1.
+    pub(crate) const DIRECTION_KIND: usize = 29;
+    /// Offset of `project_axis` (`u8`). Spec §3.1.
+    pub(crate) const PROJECT_AXIS: usize = 30;
+    /// Offset of `solid` (`u8`). Spec §3.1.
+    pub(crate) const SOLID: usize = 31;
+    /// Offset of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC: usize = 32;
+    /// Stated value of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC_VALUE: u8 = 1;
+    /// Offset of `two_sides` (`u8`). Spec §3.1.
+    pub(crate) const TWO_SIDES: usize = 33;
+    /// Offset of `opposite_angle_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const OPPOSITE_ANGLE_REFERENCE: usize = 34;
+    /// Offset of `angle_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const ANGLE_REFERENCE: usize = 45;
 }
 
 /// Byte offsets for the `typed_reference_parameter_scope_tail` record.

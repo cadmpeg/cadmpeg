@@ -5,7 +5,7 @@ use super::extrude::DesignExtrudeOperation;
 use super::work_geometry::DesignWorkPointConstruction;
 use crate::records::identity::Located;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
+use cadmpeg_ir::scalar::{FiniteReal, NonZeroAngle, PositiveAngle};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(
@@ -95,6 +95,16 @@ impl DesignRevolveConstruction {
             && matches!(self.travel, DesignRevolveTravel::Angle(angle)
                 if angle == PositiveAngle::FULL_TURN)
     }
+
+    /// The side of the profile plane that the turn, or side one of a turn to
+    /// both sides, starts toward: whether it is the side of the negative
+    /// normal. The records state none for a turn between two targets.
+    pub(crate) const fn starts_against(&self) -> Option<bool> {
+        match self.travel {
+            DesignRevolveTravel::ToTargets(targets) if targets.side_two.is_some() => None,
+            _ => Some(self.reversed),
+        }
+    }
 }
 
 /// Travel of a `Revolve` scope.
@@ -128,8 +138,9 @@ pub(crate) struct DesignRevolveSecondSide {
     /// Whether the scope mirrors the first side (Symmetric) rather than
     /// storing an independent second angle (Two Sides).
     pub(crate) symmetric: bool,
-    /// Positive angular travel opposite the revolution direction, in radians.
-    pub(crate) angle: PositiveAngle,
+    /// Angular travel opposite the revolution direction, in radians. A negative
+    /// travel starts the revolution on the side of the first travel.
+    pub(crate) angle: NonZeroAngle,
     /// Referenced opposite-side angle owner record.
     pub(crate) angle_record_index: u32,
     /// Byte offset of the opposite-side angular travel.
@@ -271,10 +282,14 @@ impl TryFrom<DesignRevolveConstructionWire> for DesignRevolveConstruction {
             second_side: value
                 .second_side
                 .map(|side| {
+                    let angle = NonZeroAngle::new(side.angle)
+                        .ok_or("second-side angle must be nonzero and finite")?;
+                    if side.symmetric && angle.get() < 0.0 {
+                        return Err("a symmetric second-side angle must be positive".to_owned());
+                    }
                     Ok::<_, String>(DesignRevolveSecondSide {
                         symmetric: side.symmetric,
-                        angle: PositiveAngle::new(side.angle)
-                            .ok_or("second-side angle must be positive and finite")?,
+                        angle,
                         angle_record_index: side.angle_record_index,
                         angle_offset: side.angle_offset,
                     })

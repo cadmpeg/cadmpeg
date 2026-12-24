@@ -1214,6 +1214,30 @@ sha256 = "a6055fb7afc89197a294f63bfec8c2c8bad80fe0f3340b107edf313b04591680"
 notes = "CC0 Fusion API save. Join Combine of one target box and three tool boxes, each its own Extrude; each tool partly overlaps the target."
 
 [[file]]
+filename = "f3d/revolve_root_sketch_moved.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "9d9cec8e4e430dc8deb70faef9fc2d24c9521a26103a5833f2f4616943d46d16"
+notes = "CC0 Fusion API save. A Revolve in component B, a 10 mm box at (50, 0, 0) mm, cuts a 4 x 4 mm rectangle of a root Sketch in a full turn about its side y = 2 mm, 919.123 mm³ left. A captured position then moves B to (60, 0, 0) mm."
+
+[[file]]
+filename = "f3d/revolve_two_sides_negative.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "a2d26f6fc26c3e63a791f4febed79354433ecc4ea60fe500093bde72b7e0ee67"
+notes = "CC0 Fusion API save. Revolve of a closed rectangle on the XZ plane about the Z origin axis, Two Sides, 90 deg and -30 deg."
+
+[[file]]
 filename = "f3d/symmetric_surface_revolve.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -3956,18 +3980,6 @@ acquisition_date = "2026-12-23"
 license = "CC0-1.0"
 sha256 = "d2ca72ebd6ac958d60c4bd6ac02f7e4906d15d4a693e171a7d65a1132cd79190"
 notes = "CC0 Fusion API save. An Extrude in component B, a 10 mm box at (50, 0, 0) mm, cuts a 4 x 4 mm rectangle of a root Sketch 5 mm deep, 920 mm³ left. B is then cut and pasted into component A, and a captured position turns A 90 degrees about Z and moves it to (10, 20, 0) mm."
-
-[[file]]
-filename = "f3d/revolve_root_sketch_moved.f3d"
-format = "f3d"
-dialect = "f3d:manifest-3-2-0-0"
-author = "ZorbaTHut"
-authoring_app = "Autodesk Fusion"
-authoring_app_version = "2706.1.17"
-acquisition_date = "2026-12-23"
-license = "CC0-1.0"
-sha256 = "9d9cec8e4e430dc8deb70faef9fc2d24c9521a26103a5833f2f4616943d46d16"
-notes = "CC0 Fusion API save. A Revolve in component B, a 10 mm box at (50, 0, 0) mm, cuts a 4 x 4 mm rectangle of a root Sketch in a full turn about its side y = 2 mm, 919.123 mm³ left. A captured position then moves B to (60, 0, 0) mm."
 
 [[file]]
 filename = "f3d/extrude_sketch_redefined.f3d"
