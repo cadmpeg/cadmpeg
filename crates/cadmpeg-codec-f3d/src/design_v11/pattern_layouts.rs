@@ -2,7 +2,9 @@
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
 use cadmpeg_ir::design::construction::Construction;
-use cadmpeg_ir::design::construction::{AxisValue, ConstructionInput, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{
+    AxisValue, ConstructionInput, PlaneValue, PostStep, Relation, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::InstanceIndex;
@@ -28,8 +30,8 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
-    AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE, AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE,
-    AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
+    DesignPlane, AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE, AXIS_ENTITY,
+    AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
@@ -682,7 +684,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     ..Witness::default()
                 });
             }
-            (Some(pick), None)
+            (Some(pick), stored.plane.and_then(solved_plane))
         }
     };
     let selection = source.selection(pick.into_iter().collect(), MIRROR_PLANE);
@@ -710,6 +712,27 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         ),
         stitch_tolerance,
     }
+}
+
+/// The plane that history solved for a pick. A mirror does not use an x axis,
+/// so it is the model axis that follows the largest component of the normal,
+/// projected into the plane. An origin plane then gets its stored u axis.
+fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
+    let normal = plane.normal();
+    let n = Vector3::from(normal);
+    let [x, y, z] = [n.x.abs(), n.y.abs(), n.z.abs()];
+    let along = if x >= y && x >= z {
+        Vector3::new(0.0, 1.0, 0.0)
+    } else if y >= z {
+        Vector3::new(0.0, 0.0, 1.0)
+    } else {
+        Vector3::new(1.0, 0.0, 0.0)
+    };
+    Some(PlaneValue {
+        origin: plane.origin(),
+        normal,
+        x_axis: UnitVector3::normalized(along - n.scale(along.dot(n)))?,
+    })
 }
 
 /// A path pattern stores its path in its group of role 0x5 and its seeds in

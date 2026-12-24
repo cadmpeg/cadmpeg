@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The source bodies of a body paste.
 
-use cadmpeg_ir::design::selection::Picked;
+use cadmpeg_ir::design::feature::{Link, StoredOrigin};
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::selection::{PickTarget, Picked, SetSelection};
 
 use super::*;
 use crate::design_v11::body::tests::Document;
-use crate::records::feature::scope::DesignScopePayload;
+use crate::design_v11::{read, selections};
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 const CREATOR: u32 = 5;
 
@@ -34,6 +37,17 @@ struct Resolved {
 }
 
 impl Resolved {
+    fn new(source: &SetSelection, marks: Vec<Mark>, losses: Vec<LossNote>) -> Self {
+        let Picks::Named(picks) = &source.picks else {
+            panic!("named sources")
+        };
+        Self {
+            picks: picks.as_slice().to_vec(),
+            marks,
+            losses,
+        }
+    }
+
     fn bodies(&self) -> Vec<Option<Vec<EntityRef>>> {
         self.picks
             .iter()
@@ -57,6 +71,22 @@ fn paste(input: Option<Topology>) -> Resolved {
     .unwrap();
     let scope = scope_at(DesignScopePayload::CopyPasteBodies(Some(copies)), SCOPE);
     let operation = Document::new([scope.clone()]).stated().operation;
+    let (operation, marks, losses) = settled(creator, scope, operation, input);
+    let FeatureOperation::Extract(extract) = &operation else {
+        panic!("extract")
+    };
+    Resolved::new(&extract.source, marks, losses)
+}
+
+/// `operation` of `scope` after its picks resolve in the state `input` that
+/// `creator` leaves, where the body map binds the suffixes 41 and 42 to the
+/// slots 600 and 601.
+fn settled(
+    creator: DesignParameterScope,
+    scope: DesignParameterScope,
+    operation: FeatureOperation,
+    input: Option<Topology>,
+) -> (FeatureOperation, Vec<Mark>, Vec<LossNote>) {
     let creator_id = crate::record_ids::neutral_feature_id(&creator);
     let paste_id = crate::record_ids::neutral_feature_id(&scope);
     let features = vec![
@@ -96,17 +126,8 @@ fn paste(input: Option<Topology>) -> Resolved {
     )
     .unwrap();
     assert!(unstored::pick_errors(&ir).is_empty());
-    let FeatureOperation::Extract(extract) = &ir.design.features[1].definition.operation else {
-        panic!("extract")
-    };
-    let Picks::Named(picks) = &extract.source.picks else {
-        panic!("named sources")
-    };
-    Resolved {
-        picks: picks.as_slice().to_vec(),
-        marks,
-        losses,
-    }
+    let operation = ir.design.features.remove(1).definition.operation;
+    (operation, marks, losses)
 }
 
 #[test]
@@ -149,4 +170,67 @@ fn a_paste_source_outside_the_input_state_keeps_its_native_operand() {
         assert!(!resolved.charges(F3dLossCode::FeatureBodyDesignLinkAssumed));
         assert!(resolved.charges(F3dLossCode::FeatureDesignOperandNative));
     }
+}
+
+/// The source of a moved body, which the link of its result names.
+#[test]
+fn the_source_of_a_moved_body_resolves_in_the_input_state() {
+    use crate::records::feature::base_feature::{
+        DesignBaseFeatureConstruction, DesignBaseFeatureEntry, DesignMovedBody,
+    };
+    let creator = scope_at(DesignFeatureKind::Extrude, CREATOR);
+    let result = DesignBaseFeatureEntry {
+        value: 51,
+        offset: 0,
+        field: [0; 6],
+    };
+    let scope = scope_at(
+        DesignScopePayload::BaseFeature(Some(DesignBaseFeatureConstruction::TimelineOwnedBodies {
+            parameter_bodies: vec![result],
+            bodies: vec![result],
+            owner_record: 40,
+            owner_reference_offset: 0,
+            copy_sources: Vec::new(),
+            owner_timeline_name: None,
+            moved_bodies: vec![DesignMovedBody {
+                source: crate::records::identity::Located {
+                    value: 41,
+                    offset: 0,
+                },
+                transform: None,
+            }],
+        })),
+        SCOPE,
+    );
+    let picks = vec![read::named(PickTarget::Native { within: None }, 41)];
+    let operation = FeatureOperation::Stored {
+        bodies: None,
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Linked(Box::new(Link {
+            source: Some(selections::selection(picks).unwrap()),
+            document: None,
+            transform: None,
+            scale: None,
+            associative: None,
+            state: None,
+            native_ref: None,
+        })),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    };
+    let (operation, marks, losses) = settled(creator, scope, operation, Some(held(&[9, 600])));
+    let FeatureOperation::Stored {
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &operation
+    else {
+        panic!("linked bodies")
+    };
+    let resolved = Resolved::new(link.source.as_ref().unwrap(), marks, losses);
+    assert_eq!(resolved.bodies(), [Some(vec![EntityRef::Body(body(600))])]);
+    assert_eq!(
+        resolved.marks[0].field,
+        "value.origin.source.picks.value.0.resolved"
+    );
+    assert!(resolved.charges(F3dLossCode::FeatureBodyDesignLinkAssumed));
 }

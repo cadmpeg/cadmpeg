@@ -40,7 +40,7 @@ pub(super) fn resolve(
             match &found.definition.operation {
                 FeatureOperation::Stored {
                     bodies: Some(bodies),
-                    origin: StoredOrigin::Base {},
+                    origin: StoredOrigin::Base {} | StoredOrigin::Linked(_),
                     ..
                 } => Some(bodies.clone()),
                 _ => None,
