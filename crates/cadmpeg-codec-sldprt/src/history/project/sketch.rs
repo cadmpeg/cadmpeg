@@ -5,7 +5,7 @@
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveReal};
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::classification::{classify, FeatureClass};
@@ -41,6 +41,9 @@ pub(crate) struct BlockPlane {
 /// A block placement in the plane of the copies.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BlockInPlane {
+    /// The map from the coordinates of the definition into the coordinates of
+    /// the plane.
+    pub(crate) transform: Transform2,
     /// The image of the origin of the definition.
     pub(crate) insertion: FinitePoint2,
     /// The angle from the `u` axis of the sketch to the image of the `u` axis
@@ -129,9 +132,12 @@ impl BlockPlane {
         if leaves(u.get()) || leaves(v.get()) {
             return None;
         }
+        let along = |axis: Vector3| [u.dot(axis), v.dot(axis)];
+        let ([uu, vu], [uv, vv]) = (along(self.u_axis), along(self.v_axis));
         Some(BlockInPlane {
+            transform: Transform2::affine([[uu, vu, insertion.u], [uv, vv, insertion.v]])?,
             insertion,
-            angle: Angle::new(u.dot(self.v_axis).atan2(u.dot(self.u_axis)))?,
+            angle: Angle::new(uv.atan2(uu))?,
             scale,
             mirrored: u.cross(v.get()).dot(self.normal) < 0.0,
         })
@@ -250,6 +256,10 @@ mod tests {
         assert_eq!(turned.insertion.get(), Point2::new(0.0, 20.0));
         assert_eq!(turned.angle.get(), std::f64::consts::FRAC_PI_2);
         assert_eq!(turned.scale.get(), 2.0);
+        assert_eq!(
+            turned.transform.affine_rows(),
+            [[0.0, -2.0, 0.0], [2.0, 0.0, 20.0]]
+        );
         assert!(!turned.mirrored);
         // A mirrored instance is a half turn about an axis of the plane.
         let mirrored = place([
@@ -259,6 +269,10 @@ mod tests {
         ])
         .unwrap();
         assert!(mirrored.mirrored);
+        assert_eq!(
+            mirrored.transform.affine_rows(),
+            [[-1.0, 0.0, 3.0], [0.0, 1.0, 0.0]]
+        );
         let sheared = [
             [1.0, 1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0, 0.0],

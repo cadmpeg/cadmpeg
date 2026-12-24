@@ -301,12 +301,7 @@ fn text(ctx: &DecodeContext<'_>, bytes: &[u8], codepage: u16) -> Result<String, 
                 .checked_mul(3)
                 .ok_or_else(|| unsupported("saved-property UTF16 allocation length"))?;
             ctx.retain_bytes(u64_from_index(maximum), "admit saved property UTF16 text")?;
-            ctx.utf16le_text(
-                body,
-                body.len() / 2,
-                false,
-                "decode saved saved-property UTF16",
-            )
+            ctx.utf16le_text(body, body.len() / 2, false, "decode saved-property UTF16")
         }
         _ => Err(form("saved-property text codepage")),
     }

@@ -371,6 +371,10 @@ impl Reader<'_> {
             || operands.directions.len() == 2;
         let first = self.linear_run(operands, 0, count, pitch);
         let second = second.then(|| self.linear_run(operands, 1, "D2", "D4"));
+        let unsided = |run: &LinearRun| run.direction.resolved.is_some() && run.run.sides.is_none();
+        if unsided(&first) || second.as_ref().is_some_and(unsided) {
+            self.unread("the sense of a direction of a linear pattern");
+        }
         PatternLayout::Linear(LinearLayout {
             first,
             second,

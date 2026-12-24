@@ -70,7 +70,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::scalar::{Angle, FiniteReal};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::parameters::Entries;
@@ -97,7 +97,7 @@ use relations::{native_name, native_options, Minted, Relations};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
-use crate::history::project::sketch::BlockPlane;
+use crate::history::project::sketch::{BlockInPlane, BlockPlane};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
@@ -185,7 +185,7 @@ pub(super) struct Sketches {
 
 impl Sketches {
     /// The loss of the block instance `node`: the instance remains native, or its sketch entity
-    /// states no rotation and scale.
+    /// states no placement.
     pub(super) fn instance_loss(&self, node: &Node) -> Option<LossNote> {
         let Role::Instance {
             block, placement, ..
@@ -199,8 +199,7 @@ impl Sketches {
                 &entity.id == id
                     && matches!(&entity.definition, EntityDefinition::Defined { form, .. }
                     if matches!(form.as_ref(), EntityForm::BlockInstance(BlockInstance {
-                        angle: Some(_),
-                        scale: Some(_),
+                        placement: Some(_),
                         ..
                     })))
             })
@@ -211,18 +210,13 @@ impl Sketches {
             "the definition is unresolved"
         } else if placement.is_none() {
             "the placement is unresolved"
-        } else if placement
-            .and_then(|placement| BlockPlane::HOST.place(placement))
-            .is_some_and(|placed| placed.mirrored)
-        {
-            "the mirrored placement has no block-instance representation"
         } else if stated.is_some() {
-            "the placement is not a rotation and scale in the plane of the host sketch"
+            "the placement is no similarity in the plane of the host sketch"
         } else {
             "the host sketch entity binding is unresolved"
         };
         let state = if stated.is_some() {
-            "the sketch states the block instance without its rotation and scale"
+            "the sketch states the block instance without its placement"
         } else {
             "the block instance remains native"
         };
@@ -472,8 +466,8 @@ struct PlacedBlock<'a> {
     block: &'a SketchId,
     id: SketchEntityId,
     insertion: Option<(SketchEntityId, FinitePoint2)>,
-    /// The rotation and the scale of the instance.
-    turn: Option<(Angle, FiniteReal)>,
+    /// The placement of the instance in the plane of the host.
+    placed: Option<BlockInPlane>,
     /// Each entity of the design that is a copy for the instance, by its position, with the
     /// definition entity it copies and its solved curve.
     copies: Vec<(usize, SketchEntityId, PlanarCurve)>,
@@ -549,15 +543,16 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             source_settings: NativeOptions::new(),
             native_ref: native_record_id(block.node.native_ref.clone()),
         };
-        let (angle, scale) = block.turn.unzip();
+        // A mirrored instance is no rotation and scale; its placement alone states it.
+        let turn = block.placed.filter(|placed| !placed.mirrored);
         out.entities.push(entity(
             block.id.clone(),
             EntityDefinition::Defined {
                 form: Box::new(EntityForm::BlockInstance(BlockInstance {
                     block: block.block.clone(),
-                    angle: angle.map(Dimension::Literal),
-                    scale: scale.map(Dimension::Literal),
-                    placement: None,
+                    angle: turn.map(|placed| Dimension::Literal(placed.angle)),
+                    scale: turn.map(|placed| Dimension::Literal(placed.scale.into())),
+                    placement: block.placed.map(|placed| placed.transform),
                 })),
                 solved: None,
             },
@@ -663,10 +658,10 @@ fn placed_block<'a>(
         .planar(host)
         .and_then(|sketch| sketch.record)
         .and_then(BlockPlane::of);
-    let turned = plane
+    let placed = plane
         .zip(*placement)
         .and_then(|(plane, placement)| plane.place(placement));
-    let insertion = turned.map(|placed| placed.insertion).or_else(|| {
+    let insertion = placed.map(|placed| placed.insertion).or_else(|| {
         let plane = plane?;
         plane.point(origin.as_ref()?.get())
     });
@@ -679,9 +674,7 @@ fn placed_block<'a>(
             let id = format!("sldprt:model:sketch-entity#block-insertion:{key}");
             Some((SketchEntityId::mint(id).ok()?, at))
         }),
-        turn: turned
-            .filter(|placed| !placed.mirrored)
-            .and_then(|placed| Some((placed.angle, FiniteReal::new(placed.scale.get())?))),
+        placed,
         copies,
     })
 }
@@ -2196,6 +2189,61 @@ mod tests {
                 if matches!(&**form, EntityForm::BlockInstance(BlockInstance { angle: None, scale: None, .. }))),
             "a mirrored instance states no rotation and scale"
         );
+        // The stated placement of each instance maps the definition onto the copies.
+        for (key, orientation) in [("a", 1.0), ("b", 1.0), ("mirror", -1.0)] {
+            let id = out
+                .block_instances
+                .iter()
+                .find(|(id, _)| id.as_str().ends_with(&format!("#{key}")))
+                .unwrap()
+                .1;
+            let form = |entity: &cadmpeg_ir::design::ops::sketch::SketchEntity<_>| match &entity
+                .definition
+            {
+                EntityDefinition::Defined { form, .. } => Some(EntityForm::clone(form)),
+                EntityDefinition::Free(_) => None,
+            };
+            let line = |entity: &SketchEntityId| {
+                let entity = out.entities.iter().find(|at| at.id == *entity).unwrap();
+                let (EntityDefinition::Free(curve)
+                | EntityDefinition::Defined {
+                    solved: Some(curve),
+                    ..
+                }) = &entity.definition
+                else {
+                    panic!("a curve")
+                };
+                let PlanarCurve::Line { start, end } = curve else {
+                    panic!("a line")
+                };
+                [start.get(), end.get()]
+            };
+            let placement = out
+                .entities
+                .iter()
+                .find(|entity| entity.id == *id)
+                .and_then(|entity| match form(entity)? {
+                    EntityForm::BlockInstance(block) => block.placement,
+                    _ => None,
+                })
+                .expect("a placement");
+            assert_eq!(placement.orientation(), Some(orientation), "{key}");
+            let mut copies = 0;
+            for entity in &out.entities {
+                let Some(EntityForm::Instanced { instance, of }) = form(entity) else {
+                    continue;
+                };
+                if instance == *id {
+                    copies += 1;
+                    assert_eq!(
+                        line(&of).map(|point| placement.apply_point(point)),
+                        line(&entity.id),
+                        "{key}"
+                    );
+                }
+            }
+            assert_eq!(copies, 4, "{key}");
+        }
         for (key, start, end) in [
             ("a", Point2::new(10.0, 0.0), Point2::new(14.0, 0.0)),
             ("b", Point2::new(0.0, 20.0), Point2::new(0.0, 28.0)),
@@ -2390,7 +2438,7 @@ mod tests {
         );
         assert!(reason(&out, &read.nodes[2])
             .is_some_and(|text| text.ends_with("the placement is unresolved.")));
-        // A mirrored placement and one that leaves the host plane state no rotation and scale.
+        // A placement that leaves the host plane is not stated.
         let mut placed_read = read.clone();
         placed_read.sketch_entities.clear();
         for (rows, expected) in [
@@ -2400,7 +2448,7 @@ mod tests {
                     [0.0, 1.0, 0.0, 5.0],
                     [0.0, 0.0, 1.0, 0.0],
                 ],
-                Some("the mirrored placement has no block-instance representation."),
+                None,
             ),
             (
                 [
@@ -2408,7 +2456,7 @@ mod tests {
                     [0.0, 0.0, -1.0, 5.0],
                     [0.0, 1.0, 0.0, 0.0],
                 ],
-                Some("the placement is not a rotation and scale in the plane of the host sketch."),
+                Some("the placement is no similarity in the plane of the host sketch."),
             ),
             (
                 [

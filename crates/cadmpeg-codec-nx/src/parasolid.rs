@@ -181,8 +181,8 @@ fn sequence_kind(stream: &Stream) -> DescriptionKind {
     }
 }
 
-/// Move each `MESH FILE` stream onto the transmit stream that receives its meshes. A mesh file
-/// that no transmit stream receives stays in the list as a retained stream.
+/// Move each `MESH FILE` stream onto the partition or plain stream that receives its meshes. A mesh
+/// file with no such stream stays in the list as a retained stream.
 fn attach_mesh_files(streams: &mut Vec<Stream>) {
     let kinds = streams.iter().map(sequence_kind).collect::<Vec<_>>();
     if !kinds.contains(&DescriptionKind::Mesh) {
@@ -190,7 +190,7 @@ fn attach_mesh_files(streams: &mut Vec<Stream>) {
     }
     let mut received = HashSet::new();
     for (at, kind) in kinds.iter().enumerate() {
-        if matches!(kind, DescriptionKind::Mesh | DescriptionKind::Unresolved) {
+        if !matches!(kind, DescriptionKind::Partition | DescriptionKind::Plain) {
             continue;
         }
         let following = at + 1;
