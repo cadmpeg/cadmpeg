@@ -1925,16 +1925,22 @@ fn decode_container<'a>(
                         presentation_projection.unresolved_defaults
                     )));
                 }
-                if !material_catalog.duplicate_guids.is_empty() {
+                if !material_catalog.ambiguous_textures.is_empty() {
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
-                        "The Protein catalog contains {} duplicate asset GUID(s); ambiguous texture joins were refused.",
-                        material_catalog.duplicate_guids.len()
+                        "The Protein catalog contains {} GUID(s) that name different textures; their texture joins were refused.",
+                        material_catalog.ambiguous_textures.len()
                     )));
                 }
-                if material_catalog.untyped_distance_properties != 0 {
+                if !material_catalog.invalid_transparencies.is_empty() {
+                    losses.push(InventorLossCode::MaterialTransparencyInvalid.note(format!(
+                        "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",
+                        material_catalog.invalid_transparencies.len()
+                    )));
+                }
+                if material_catalog.untyped_distances != 0 {
                     losses.push(InventorLossCode::MaterialDistanceUnitUntyped.note(format!(
                         "{} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted.",
-                        material_catalog.untyped_distance_properties
+                        material_catalog.untyped_distances
                     )));
                 }
             }

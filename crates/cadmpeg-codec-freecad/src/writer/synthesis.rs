@@ -187,7 +187,8 @@ pub(super) fn plan_without_history(
 }
 
 fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
-    let ir = input.ir;
+    let displayed = cadmpeg_ir::display::with_own_display(input.ir);
+    let ir = displayed.as_ref().unwrap_or(input.ir);
     let mut first_refused = None;
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut losses = Vec::new();

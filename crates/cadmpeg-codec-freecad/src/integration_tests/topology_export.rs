@@ -2,12 +2,14 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{Codec, DecodeOptions};
+use cadmpeg_test_support::appearance::bind_color;
 
 use crate::FcstdCodec;
 
@@ -272,4 +274,27 @@ fn topology_export_reports_unwritten_arenas_and_geometry() {
             .any(|loss| loss.code.local_code() == "writer.record-omitted"
                 && loss.message.contains(face.id.as_str())));
     }
+}
+
+/// The view provider of a body states the colour and the visibility that a
+/// binding alone states of the body.
+#[test]
+fn topology_export_states_the_display_of_a_bound_appearance() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.geometry.bodies[0].color = None;
+    ir.geometry.bodies[0].visible = None;
+    let body = AppearanceTarget::Body(ir.geometry.bodies[0].id.clone());
+    let red = Color::new(1.0, 0.0, 0.0, 1.0);
+    bind_color(&mut ir, body, "red", red).visible = Some(false);
+    let mut bytes = Vec::new();
+    FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies[0].color, red);
+    assert_eq!(decoded.ir().geometry.bodies[0].visible, Some(false));
 }

@@ -33,13 +33,13 @@ use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationTarget;
-use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
 use cadmpeg_ir::design::edit::ExtentIndex;
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
+use cadmpeg_ir::display::with_own_display;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -49,7 +49,7 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::tessellation::Meshed;
-use cadmpeg_ir::topology::{BodyKind, Color};
+use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::Annotations;
 use cadmpeg_parasolid::precision;
 
@@ -1512,12 +1512,15 @@ fn linear_tolerance_unstated(
 }
 
 /// The partitions the writer generates from the document's bodies, each
-/// BODY storing `linear_resolution` (metres).
+/// BODY storing `linear_resolution` (metres). A FACE stores the colour that is
+/// stated on the face, by its own field or by a binding.
 fn generated_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
     (length_scale, linear_resolution): (f64, f64),
 ) -> Result<Generated, CodecError> {
+    let displayed = with_own_display(ir);
+    let ir = displayed.as_ref().unwrap_or(ir);
     if ir.geometry.faces.is_empty() {
         return faceless_partitions(ir, configurations, (length_scale, linear_resolution));
     }
@@ -3650,49 +3653,6 @@ fn descriptor(
     out.extend_from_slice(&count.to_le_bytes());
     out.extend_from_slice(data);
     Ok(())
-}
-
-/// The colour of each face that states one: its own colour, else that of its
-/// first face appearance binding with a base colour.
-pub(crate) fn face_colors(ir: &CadIr) -> HashMap<cadmpeg_ir::ids::FaceId, Color> {
-    face_colors_and_unwritten_bindings(ir).0
-}
-
-/// The face colours, and the face appearance bindings the colours do not
-/// hold: one whose appearance is missing or states no base colour, or whose
-/// colour differs from one the face already states.
-pub(super) fn face_colors_and_unwritten_bindings(
-    ir: &CadIr,
-) -> (HashMap<cadmpeg_ir::ids::FaceId, Color>, Vec<String>) {
-    let appearances = ir
-        .model
-        .appearances
-        .iter()
-        .map(|appearance| (&appearance.id, appearance))
-        .collect::<HashMap<_, _>>();
-    let mut colors = ir
-        .geometry
-        .faces
-        .iter()
-        .filter_map(|face| face.color.map(|color| (face.id.clone(), color)))
-        .collect::<HashMap<_, _>>();
-    let mut unwritten = Vec::new();
-    for binding in &ir.model.appearance_bindings {
-        let AppearanceTarget::Face(face) = &binding.target.entity else {
-            continue;
-        };
-        let Some(color) = appearances
-            .get(&binding.appearance)
-            .and_then(|appearance| appearance.base_color)
-        else {
-            unwritten.push(binding.id.as_str().to_owned());
-            continue;
-        };
-        if *colors.entry(face.clone()).or_insert(color) != color {
-            unwritten.push(binding.id.as_str().to_owned());
-        }
-    }
-    (colors, unwritten)
 }
 
 pub(crate) fn block(payload: &[u8], section: &str, type_id: u32) -> Result<Vec<u8>, CodecError> {

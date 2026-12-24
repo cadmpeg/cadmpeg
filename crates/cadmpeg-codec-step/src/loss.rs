@@ -257,8 +257,10 @@ pub(crate) enum StepLossCode {
     AppearanceBindingMissingAsset,
     /// Appearance bindings reference appearances without a base color.
     AppearanceBindingNoBaseColor,
-    /// Appearance bindings target one body or face with conflicting styles.
+    /// Appearance bindings state another style than their target shows.
     AppearanceBindingTargetConflict,
+    /// Appearance bindings hold in one placed instance or one state only.
+    AppearanceBindingInstanceOmitted,
     /// Coedge pcurve references have no geometry.
     CoedgePcurveNoGeometry,
     /// Emitted coedge pcurves carry native-only metadata.
@@ -636,6 +638,7 @@ impl StepLossCode {
             Self::AppearanceBindingMissingAsset => "appearance.binding-missing-asset",
             Self::AppearanceBindingNoBaseColor => "appearance.binding-no-base-color",
             Self::AppearanceBindingTargetConflict => "appearance.binding-target-conflict",
+            Self::AppearanceBindingInstanceOmitted => "appearance.binding-instance-omitted",
             Self::CoedgePcurveNoGeometry => "pcurve.coedge-no-geometry",
             Self::CoedgePcurveNativeMetadata => "pcurve.coedge-native-metadata",
             Self::PcurveUseNativeMetadata => "pcurve.use-native-metadata",
@@ -993,6 +996,7 @@ impl StepLossCode {
             Self::AppearanceBindingMissingAsset
             | Self::AppearanceBindingNoBaseColor
             | Self::AppearanceBindingTargetConflict
+            | Self::AppearanceBindingInstanceOmitted
             | Self::WireBodyTransparencyOmitted => LossTaxonomy::MaterialNotTransferred,
             Self::SubdOmitted => LossTaxonomy::SubdOmitted,
             Self::ParametricDesignRecordsOmitted => LossTaxonomy::ParametricRecordOmitted,
@@ -1193,6 +1197,7 @@ mod tests {
                 "appearance.binding-missing-asset",
                 "appearance.binding-no-base-color",
                 "appearance.binding-target-conflict",
+                "appearance.binding-instance-omitted",
                 "pcurve.coedge-no-geometry",
                 "pcurve.coedge-native-metadata",
                 "pcurve.use-native-metadata",

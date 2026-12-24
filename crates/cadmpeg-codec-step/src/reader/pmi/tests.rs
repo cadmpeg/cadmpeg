@@ -392,6 +392,37 @@ fn dimensional_characteristic_selects_the_named_nominal_measure() {
 }
 
 #[test]
+fn a_tolerance_value_of_equal_bounds_states_no_tolerance_and_stays_native() {
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let result = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#6=SHAPE_ASPECT('feature','',#5,.T.);
+#10=DIMENSIONAL_SIZE(#6,'width');
+#11=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.),#1);
+#13=TOLERANCE_VALUE(#11,#11);
+#14=PLUS_MINUS_TOLERANCE(#13,#10);
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let [annotation] = result.ir().model.pmi.as_slice() else {
+        panic!("one dimension")
+    };
+    assert!(matches!(
+        &annotation.definition,
+        cadmpeg_ir::pmi::PmiDefinition::Dimension(dimension) if dimension.tolerance.is_none()
+    ));
+    for name in ["step:lower_deviation", "step:upper_deviation"] {
+        assert!(matches!(
+            annotation.native_options.get(name),
+            Some(NativeOption::Length(cadmpeg_ir::design::dimension::Dimension::Literal(value)))
+                if value.get() == 0.0
+        ));
+    }
+    assert!(!reports_loss(result.report(), "PLUS_MINUS_TOLERANCE"));
+}
+
+#[test]
 fn step_dimension_rejects_incompatible_tolerance_quantities_as_malformed() {
     let bytes = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #2=(PLANE_ANGLE_UNIT() NAMED_UNIT(*) SI_UNIT($,.RADIAN.));
@@ -1565,6 +1596,27 @@ fn dimensional_limit_measures_decode_as_limits() {
         loss.code == StepLossCode::DimensionalLimitsOmitted.kind()
             || loss.message.contains("nominal is ambiguous")
     }));
+}
+
+#[test]
+fn equal_limits_state_no_tolerance_and_stay_native() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let input = LIMIT_DIMENSION
+        .replace("LENGTH_MEASURE(35.2)", "LENGTH_MEASURE(35.)")
+        .replace("LENGTH_MEASURE(34.8)", "LENGTH_MEASURE(35.)");
+    let result = decode_inline(&input);
+    let [annotation] = result.ir().model.pmi.as_slice() else {
+        panic!("one dimension")
+    };
+    assert!(matches!(
+        &annotation.definition,
+        PmiDefinition::Dimension(dimension)
+            if dimension.tolerance.is_none() && dimension.literal_nominal().is_some()
+    ));
+    for name in ["step:lower_limit", "step:upper_limit"] {
+        assert!(annotation.native_options.contains_key(name));
+    }
 }
 
 #[test]

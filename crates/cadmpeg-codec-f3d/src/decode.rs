@@ -2342,7 +2342,6 @@ impl<'a> F3dDecodeSession<'a> {
                 self.ir.model.mass_properties = materials.mass_properties;
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
-                apply_appearance_base_colors(&mut self.ir);
                 let name_losses = apply_body_presentation_names_map(
                     &mut self.ir,
                     &materials.body_presentation_names,
@@ -7288,22 +7287,9 @@ pub(crate) fn unread_face_appearance_loss(
     })
 }
 
-/// Fill absent explicit topology colors from uniquely bound appearance assets.
-/// Native RGB/truecolor attributes remain authoritative on the same target.
-fn insert_appearance_color<'a, K: Eq + std::hash::Hash>(
-    colors: &mut std::collections::HashMap<&'a K, Option<cadmpeg_ir::topology::Color>>,
-    id: &'a K,
-    color: cadmpeg_ir::topology::Color,
-) {
-    if let Some(existing) = colors.get_mut(id) {
-        *existing = None;
-    } else {
-        colors.insert(id, Some(color));
-    }
-}
-
-/// Multiply the opacity of each body into its display colour and the display
-/// colours of its faces. Returns the loss of the bodies without a colour,
+/// State the opacity of each translucent body in its display colour and in
+/// the display colours of its faces, whether the record or a binding states
+/// the colour that it fades. Returns the loss of the bodies without a colour,
 /// whose opacity has no home, and that of the assumed display members.
 fn apply_body_opacities(
     ir: &mut CadIr,
@@ -7328,52 +7314,52 @@ fn apply_body_opacities(
         .iter()
         .filter_map(|visibility| Some((&visibility.body, visibility.display?.opacity)))
         .filter(|(_, opacity)| *opacity < 1.0)
-        .map(|(body, opacity)| (body, f64::from(opacity)))
-        .collect::<std::collections::HashMap<_, _>>();
+        .map(|(body, opacity)| (body.as_ref(), f64::from(opacity)))
+        .collect::<std::collections::HashMap<&cadmpeg_ir::ids::Identity, _>>();
     if opacities.is_empty() {
         return losses;
     }
+    let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let mut transparent = 0_usize;
-    let mut fade = |color: &mut Option<cadmpeg_ir::topology::Color>, opacity: f64| {
-        transparent += usize::from(color.is_some_and(|color| color.a() < 1.0));
-        let faded = color.and_then(|color| {
-            cadmpeg_ir::topology::Color::new(color.r(), color.g(), color.b(), color.a() * opacity)
-        });
-        if faded.is_some() {
-            *color = faded;
-        }
-        faded.is_some()
+    let mut faded = |id: &cadmpeg_ir::ids::Identity, opacity: f64| {
+        let color = display.stated(id)?.color?;
+        transparent += usize::from(color.a() < 1.0);
+        color.with_alpha(color.a() * opacity)
     };
-    let regions = ir
+    let faces = ir
         .geometry
-        .regions
+        .faces
         .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect::<std::collections::HashMap<_, _>>();
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            let opacity = opacities.get(*regions.get(&shell.region)?)?;
-            Some((&shell.id, *opacity))
+        .enumerate()
+        .filter_map(|(at, face)| {
+            let opacity = opacities.get(display.body(&face.id)?)?;
+            Some((at, faded(face.id.as_ref(), *opacity)?))
         })
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut painted = 0_usize;
-    for face in &mut ir.geometry.faces {
-        if let Some(opacity) = shells.get(&face.shell) {
-            painted += usize::from(fade(&mut face.color, *opacity));
-        }
-    }
-    if painted != 0 {
+        .collect::<Vec<_>>();
+    let bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .enumerate()
+        .filter_map(|(at, body)| {
+            let opacity = opacities.get(body.id.as_ref())?;
+            Some((at, faded(body.id.as_ref(), *opacity)))
+        })
+        .collect::<Vec<_>>();
+    if !faces.is_empty() {
         losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
-            "The opacity of a body is assumed to apply to the colours of its {painted} painted face(s) (DR-4238)."
+            "The opacity of a body is assumed to apply to the colours of its {} painted face(s) (DR-4238).",
+            faces.len()
         )));
     }
+    for (at, color) in faces {
+        ir.geometry.faces[at].color = Some(color);
+    }
     let mut colorless = 0_usize;
-    for body in &mut ir.geometry.bodies {
-        if let Some(opacity) = opacities.get(&body.id) {
-            colorless += usize::from(!fade(&mut body.color, *opacity));
+    for (at, color) in bodies {
+        match color {
+            Some(color) => ir.geometry.bodies[at].color = Some(color),
+            None => colorless += 1,
         }
     }
     if transparent != 0 {
@@ -7387,39 +7373,6 @@ fn apply_body_opacities(
         )));
     }
     losses
-}
-
-fn apply_appearance_base_colors(ir: &mut CadIr) {
-    use cadmpeg_ir::appearance::AppearanceTarget;
-
-    let colors = ir
-        .model
-        .appearances
-        .iter()
-        .filter_map(|appearance| Some((&appearance.id, appearance.base_color?)))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut body_colors = std::collections::HashMap::new();
-    let mut face_colors = std::collections::HashMap::new();
-    for binding in &ir.model.appearance_bindings {
-        let Some(color) = colors.get(&binding.appearance).copied() else {
-            continue;
-        };
-        match &binding.target.entity {
-            AppearanceTarget::Body(id) => insert_appearance_color(&mut body_colors, id, color),
-            AppearanceTarget::Face(id) => insert_appearance_color(&mut face_colors, id, color),
-            _ => {}
-        }
-    }
-    for body in &mut ir.geometry.bodies {
-        if body.color.is_none() {
-            body.color = body_colors.get(&body.id).copied().flatten();
-        }
-    }
-    for face in &mut ir.geometry.faces {
-        if face.color.is_none() {
-            face.color = face_colors.get(&face.id).copied().flatten();
-        }
-    }
 }
 
 #[cfg(test)]

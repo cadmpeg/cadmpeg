@@ -7437,7 +7437,10 @@ lower bound is the nominal minus the lower value and the upper bound is the
 nominal plus the upper value.
 `+- Symmetric` stores a deviation magnitude in `PTC_DIM_TOL_VALUE`.
 `Plus-Minus` stores deviation magnitudes in `PTC_DIM_LOWER_TOL_VALUE` and
-`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. Length values use
+`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. CADIR decision: a
+pair of equal values states no tolerance and stays native, and the deviation of
+a limit is the shortest decimal that gives the limit when it is added to the
+nominal. Length values use
 the model length unit. Angular numeric values use radians; the
 `PTC_DIM_ANGULARDIM_UNIT` field selects the display unit.
 

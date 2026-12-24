@@ -17,7 +17,7 @@ use crate::objects::ObjectRecord;
 use crate::settings::MillimeterScale;
 use crate::test_support::test_dump::{
     minimal_document, object_record, object_record_with_payload, point_payload, scan_with_objects,
-    set_test_units, table, MESH_CLASS, POINT_CLASS, REV_SURFACE_CLASS,
+    set_identity, set_test_units, table, MESH_CLASS, POINT_CLASS, REV_SURFACE_CLASS,
 };
 use crate::RhinoCodec;
 use cadmpeg_ir::codec::Codec as _;
@@ -39,6 +39,26 @@ mod carrier_copy;
 mod given_up;
 mod local_limits;
 mod polycurve_continuity;
+
+/// A hidden layer is a gate of its own, so it leaves the flag of its object.
+#[test]
+fn the_flag_of_an_object_is_stated_without_its_layer() {
+    let record = object_record_with_payload(ArchiveVersion::V5, 1, POINT_CLASS, &[]);
+    let mut scan = scan_with_objects(&[record]);
+    set_identity(&mut scan, 0, [0x31; 16], "layered", None, true);
+    let ObjectRecord::Framed(object) = &mut scan.objects[0] else {
+        panic!("test object is framed");
+    };
+    object.identity.effective_visible = false;
+    let shown = |parent| super::object_display(&object.identity, None, parent).visible;
+    assert_eq!(shown(None), Some(true));
+    assert_eq!(shown(Some(false)), Some(false));
+    object.identity.own_visible = Some(false);
+    assert_eq!(
+        super::object_display(&object.identity, None, None).visible,
+        Some(false)
+    );
+}
 
 fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
     NurbsCurve::from_lanes(

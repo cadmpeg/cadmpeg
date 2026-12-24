@@ -3328,7 +3328,7 @@ impl<'a> DecodeContext<'a> {
             MeshBody {
                 name: cadmpeg_core::text::NonBlankString::new(identity.name.clone()),
                 color: identity.own_color.map(color),
-                visible: identity.own_visible,
+                visible: self.object_display(identity).visible,
             },
         );
         self.session
@@ -5946,7 +5946,9 @@ fn source_association(
 }
 
 /// The display name, colour, and visibility that the bodies and faces made
-/// from one Rhino object state.
+/// from one Rhino object state. The visibility is the flag of the object and
+/// the display of the instance references it is decoded through. The layer of
+/// the object is a gate of its own: the presentation layer that lists it.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct ObjectDisplay {
     name: Option<String>,
@@ -5962,7 +5964,7 @@ fn object_display(
     ObjectDisplay {
         name: (!identity.name.is_empty()).then(|| identity.name.clone()),
         color: identity.effective_color.map(color).or(parent_color),
-        visible: Some(parent_visible.unwrap_or(true) && identity.effective_visible),
+        visible: Some(parent_visible.unwrap_or(true) && identity.own_visible.unwrap_or(true)),
     }
 }
 

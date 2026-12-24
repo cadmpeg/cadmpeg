@@ -15,13 +15,13 @@ use crate::entities::surfaces::surface_boundary_is_closed;
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::edge_ranges::open_edge_ranges;
 use cadmpeg_ir::codec::write::required_edge_ends;
 use cadmpeg_ir::codec::write::{
     output_empty, record_invalid, ArenaCoverage, ArenaDisposition, ArenaDispositions, ExportBody,
     NativeDispositions, WritePath,
 };
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
@@ -35,7 +35,9 @@ use cadmpeg_ir::geometry::sampled::{GeometryLayoutError, PolylineCurve};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, FaceId, PointId, ShellId, SurfaceId, VertexId};
+use cadmpeg_ir::ids::{
+    BodyId, CoedgeId, CurveId, FaceId, Identity, PointId, ShellId, SurfaceId, VertexId,
+};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{
@@ -334,16 +336,12 @@ enum DirectoryColor {
 fn body_presentation(
     token: NativeToken,
     ir: &CadIr,
+    display: &DisplayIndex<'_>,
     body: &cadmpeg_ir::topology::Body,
 ) -> Presentation {
     let name = body.name.as_deref().filter(|name| writable_name(name));
     let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
-    let (color, color_definition) = directory_color(
-        token,
-        ir,
-        &AppearanceTarget::Body(body.id.clone()),
-        body.color,
-    );
+    let (color, color_definition) = directory_color(token, ir, display, &body.id, body.color);
     Presentation {
         label: label.map(str::to_owned),
         name: name.map(str::to_owned),
@@ -360,14 +358,10 @@ fn body_presentation(
 fn face_presentation(
     token: NativeToken,
     ir: &CadIr,
+    display: &DisplayIndex<'_>,
     face: &cadmpeg_ir::topology::Face,
 ) -> Presentation {
-    let (color, color_definition) = directory_color(
-        token,
-        ir,
-        &AppearanceTarget::Face(face.id.clone()),
-        face.color,
-    );
+    let (color, color_definition) = directory_color(token, ir, display, &face.id, face.color);
     let name = face.name.as_deref().filter(|name| writable_name(name));
     let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
     Presentation {
@@ -388,17 +382,13 @@ fn face_presentation(
 fn trimmed_face_presentation(
     token: NativeToken,
     ir: &CadIr,
+    display: &DisplayIndex<'_>,
     body: &cadmpeg_ir::topology::Body,
     face: &cadmpeg_ir::topology::Face,
 ) -> Presentation {
-    let mut presentation = body_presentation(token, ir, body);
+    let mut presentation = body_presentation(token, ir, display, body);
     if face.color.is_some() {
-        let (color, color_definition) = directory_color(
-            token,
-            ir,
-            &AppearanceTarget::Face(face.id.clone()),
-            face.color,
-        );
+        let (color, color_definition) = directory_color(token, ir, display, &face.id, face.color);
         presentation.color = color;
         presentation.color_definition = color_definition;
     }
@@ -412,7 +402,8 @@ fn trimmed_face_presentation(
 fn directory_color(
     token: NativeToken,
     ir: &CadIr,
-    target: &AppearanceTarget,
+    display: &DisplayIndex<'_>,
+    target: &impl AsRef<Identity>,
     color: Option<Color>,
 ) -> (DirectoryColor, Option<ColorDefinition>) {
     let Some(color) = color else {
@@ -429,7 +420,7 @@ fn directory_color(
         (1.0, 1.0, 1.0) => 8,
         _ => 0,
     };
-    let definition = bound_color_definition(token, ir, target, color);
+    let definition = bound_color_definition(token, ir, display, target, color);
     if number == 0 || definition.is_some() {
         (DirectoryColor::Custom(color), definition)
     } else {
@@ -444,20 +435,14 @@ fn directory_color(
 fn bound_color_definition(
     token: NativeToken,
     ir: &CadIr,
-    target: &AppearanceTarget,
+    display: &DisplayIndex<'_>,
+    target: &impl AsRef<Identity>,
     color: Color,
 ) -> Option<ColorDefinition> {
-    let appearance = ir
-        .model
-        .appearance_bindings
+    let appearance = display
+        .bindings(target)
         .iter()
-        .filter(|binding| binding.target.path.is_none() && binding.target.entity == *target)
-        .filter_map(|binding| {
-            ir.model
-                .appearances
-                .iter()
-                .find(|appearance| appearance.id == binding.appearance)
-        })
+        .filter_map(|binding| display.appearance(binding))
         .find(|appearance| {
             appearance.base_color == Some(color)
                 && (dispositions::color_definition_sequence(appearance.id.as_str()).is_some()
@@ -2258,6 +2243,7 @@ fn brep_entities(
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
+    let display = DisplayIndex::of(ir);
     let ownership = ownership::SourceOwnership::build(token, ir);
     let version = topology.version;
     let mut topology_point_ids = std::collections::BTreeSet::new();
@@ -2809,7 +2795,7 @@ fn brep_entities(
                     restates: vec![face_id.as_str().to_owned()],
                     spline_claims: None,
                 });
-                presentations.insert(index, face_presentation(token, ir, face));
+                presentations.insert(index, face_presentation(token, ir, &display, face));
                 face_indices.insert(face_id.as_str().to_owned(), index);
             }
 
@@ -2872,7 +2858,7 @@ fn brep_entities(
                         spline_claims: None,
                     });
                     if body.kind == BodyKind::Sheet {
-                        presentations.insert(index, body_presentation(token, ir, body));
+                        presentations.insert(index, body_presentation(token, ir, &display, body));
                     }
                     shell_indices.insert(shell.id.as_str(), index);
                 }
@@ -2917,7 +2903,7 @@ fn brep_entities(
                     restates: vec![body.id.as_str().to_owned()],
                     spline_claims: None,
                 });
-                presentations.insert(index, body_presentation(token, ir, body));
+                presentations.insert(index, body_presentation(token, ir, &display, body));
             }
             Ok(())
         })?;
@@ -3335,6 +3321,7 @@ fn topology_entities(
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
+    let display = DisplayIndex::of(ir);
     let ownership = ownership::SourceOwnership::build(token, ir);
     let version = topology.version;
     let topology_edge_ids = topology
@@ -3672,7 +3659,10 @@ fn topology_entities(
                 restates: vec![face.id.as_str().to_owned()],
                 spline_claims: None,
             });
-            presentations.insert(index, trimmed_face_presentation(token, ir, body, face));
+            presentations.insert(
+                index,
+                trimmed_face_presentation(token, ir, &display, body, face),
+            );
             Ok(())
         })?;
     }

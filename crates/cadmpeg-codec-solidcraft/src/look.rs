@@ -46,7 +46,7 @@ fn malformed(error: impl std::fmt::Display) -> CodecError {
 
 /// The colour of `look`: `color` as eight-bit red, green, and blue, and its
 /// opacity, which is 1 where the look states none that is in `[0, 1]`.
-pub(crate) fn color(look: &Value) -> Option<Color> {
+fn color(look: &Value) -> Option<Color> {
     let channels = look.get("color")?.as_array()?;
     let [r, g, b] = channels.as_slice() else {
         return None;
@@ -151,11 +151,6 @@ impl<'a> Looks<'a> {
         }
     }
 
-    /// The face looks that name the body `body`, in document order.
-    pub(crate) fn of_faces<'s>(&'s self, body: Option<&'s str>) -> &'s [&'a Value] {
-        self.faces.get(&body).map_or(&[], Vec::as_slice)
-    }
-
     /// The wire record of the appearance of `look`, noting an opacity that is
     /// not read.
     fn appearance(&mut self, look: &Value) -> Option<(String, Value)> {
@@ -248,10 +243,9 @@ impl<'a> Looks<'a> {
                 &channels,
             );
         }
-        let looks = self.of_faces(Some(&name)).to_vec();
-        if looks.is_empty() {
+        let Some(looks) = self.faces.get(&Some(name.as_str())).cloned() else {
             return;
-        }
+        };
         let indices: BTreeMap<_, _> = face_names
             .iter()
             .enumerate()
