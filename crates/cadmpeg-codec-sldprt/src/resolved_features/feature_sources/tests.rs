@@ -153,6 +153,6 @@ fn a_layer_index_names_no_feature() {
         FeatureIndex::for_lane(&features, &lane(&[])),
     ] {
         let named = index.unique_by_source(42).unwrap();
-        assert!(std::ptr::eq(named.feature, &features[0]));
+        assert!(std::ptr::eq(named.feature, &raw const features[0]));
     }
 }

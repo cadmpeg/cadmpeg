@@ -55,7 +55,7 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
     mut targets: impl FnMut(usize) -> T,
 ) -> Cycles<usize> {
     // Order numbers start at 1; 0 marks a node that the walk did not reach.
-    let mut order = vec![0_usize; count];
+    let mut order: Vec<usize> = std::iter::repeat_n(0, count).collect();
     let mut to_cycle = Vec::new();
     let mut reached = 0;
     let mut incomplete = Vec::new();

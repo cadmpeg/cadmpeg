@@ -21,7 +21,7 @@
 //! restrictions. This replaces the separate zero check used before checked
 //! constructor composition; callers must not depend on the old error precedence.
 
-use crate::math::{Point3, Vector3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use crate::units::FinitePoint3;
 use crate::units::{OrthonormalFrame3, UnitVector3};
@@ -104,6 +104,31 @@ impl PlaneSurface {
     #[must_use]
     pub const fn frame(&self) -> &OrthonormalFrame3 {
         &self.frame
+    }
+
+    /// The point at the parameters `uv`.
+    #[must_use]
+    pub fn point(&self, uv: Point2) -> Point3 {
+        let x = *self.frame.reference().as_raw();
+        let y = self.frame.axis().as_raw().cross(x);
+        self.origin.get().translated(x, uv.u).translated(y, uv.v)
+    }
+
+    /// The parameters of the foot of the perpendicular from `point`, and the
+    /// signed height of `point` over the plane.
+    #[must_use]
+    pub fn project(&self, point: Point3) -> (Point2, f64) {
+        let relative = point.vector_from(self.origin.get());
+        let height = relative.dot(*self.frame.axis().as_raw());
+        (self.project_direction(relative), height)
+    }
+
+    /// The components of `direction` along the parameter axes.
+    #[must_use]
+    pub fn project_direction(&self, direction: Vector3) -> Point2 {
+        let x = *self.frame.reference().as_raw();
+        let y = self.frame.axis().as_raw().cross(x);
+        Point2::new(direction.dot(x), direction.dot(y))
     }
 }
 

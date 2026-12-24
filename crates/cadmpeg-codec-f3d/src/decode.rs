@@ -50,6 +50,7 @@ use crate::container::{self, BrepFacts, ContainerScan};
 use crate::loss::F3dLossCode;
 use crate::materials;
 use crate::records::feature::scope_joint::ScopeJoint;
+use crate::xref_compose::insertion_frame::InsertionFrames;
 use cadmpeg_asm::{asm_header, sab};
 
 fn index_selected_body_key(
@@ -1686,6 +1687,8 @@ struct F3dDecodeSession<'a> {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The compact legacy placements whose instances the pose passes can place.
+    insertion_frames: InsertionFrames,
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
@@ -1831,6 +1834,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                insertion_frames: InsertionFrames::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -1905,6 +1909,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                insertion_frames: InsertionFrames::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -2367,7 +2372,6 @@ impl<'a> F3dDecodeSession<'a> {
                 self.ir.model.mass_properties = materials.mass_properties;
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
-                apply_appearance_base_colors(&mut self.ir);
                 let name_losses = apply_body_presentation_names_map(
                     &mut self.ir,
                     &materials.body_presentation_names,
@@ -2509,6 +2513,9 @@ impl<'a> F3dDecodeSession<'a> {
                 &local.occurrences,
             );
         }
+        if let (Some(table), Some(external)) = (prereqs.xref_table(), &external) {
+            self.insertion_frames = InsertionFrames::collect(table, &external.at_current_pose);
+        }
         let external_losses = crate::tree::assemble(
             &mut self.ir.model,
             crate::tree::Projected {
@@ -2532,15 +2539,6 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.model.product_definitions,
         );
         self.report.losses.extend(external_losses);
-        if let Some(table) = prereqs.xref_table() {
-            for failure in crate::xref_compose::own_path::unreached_placements(
-                &self.ir.model,
-                table,
-                &prereqs.design_component_occurrences,
-            )? {
-                report_unstated_pose(&mut self.report, table, failure);
-            }
-        }
         let has_assembly = self.ir.model.product_definitions.len() > 1
             || self.ir.model.occurrences.len() > 1
             || !prereqs.design_component_occurrences.is_empty()
@@ -2668,9 +2666,11 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.model.occurrences,
             &prereqs.design_parameter_scopes,
         );
-        crate::design::assembly::separate_joint::withhold_unprojected(
-            &mut prereqs.design_parameter_scopes,
-            &occurrence_paths,
+        self.report.losses.extend(
+            crate::design::assembly::separate_joint::withhold_unprojected(
+                &mut prereqs.design_parameter_scopes,
+                &occurrence_paths,
+            ),
         );
         let mut joints = crate::design::assembly::project_assembly_joints_with_paths(
             &prereqs.design_parameter_scopes,
@@ -2979,6 +2979,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: self.scope_histories,
                 parameters: self.parameters,
                 history_owners: self.history_owners,
+                insertion_frames: self.insertion_frames,
                 sketches: self.sketches,
                 tail_nodes: self.tail_nodes,
                 joints: self.joints,
@@ -3127,6 +3128,7 @@ fn standalone(
         &mut decoded.body.losses,
     )?;
     decoded.records.component_paths = Vec::new();
+    let frame_transforms = decoded.insertion_frames.transforms(&decoded.ir.model);
     let operations = crate::xref_compose::operation_pose::project_protected(
         ctx,
         token,
@@ -3135,7 +3137,7 @@ fn standalone(
         &std::collections::BTreeSet::new(),
         &mut decoded.body.losses,
     )?;
-    crate::xref_compose::own_path::place_with_rigid_groups(
+    let posed = crate::xref_compose::own_path::place_with_rigid_groups(
         ctx,
         token,
         &mut decoded.ir,
@@ -3143,6 +3145,12 @@ fn standalone(
         operations,
         &mut decoded.body.losses,
     )?;
+    decoded.insertion_frames.charge(
+        &decoded.ir.model,
+        &frame_transforms,
+        &posed,
+        &mut decoded.body.losses,
+    );
     let has_scene =
         crate::scene::collect(ctx, token, scan, &mut decoded.ir, &mut decoded.body.losses)?;
     if has_scene {
@@ -3393,6 +3401,7 @@ fn decode_scanned_document<'a>(
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                insertion_frames: InsertionFrames::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -3633,7 +3642,7 @@ fn collect_mesh_outcome(
     use crate::design::decode::mesh::MeshContainerOutcome;
     match outcome {
         MeshContainerOutcome::Joined(body) => {
-            bodies.push(body);
+            bodies.push(*body);
         }
         MeshContainerOutcome::Unjoined { entry_name } => push_loss_vec(
             &mut report.losses,
@@ -3944,70 +3953,35 @@ fn project_mesh_bodies(
         let cause = Cause::Unreadable.of(&error);
         given_up.extend(scan.give_up_entry(ctx, &entry_name, cause, error)?);
     }
-    let mut unresolved = std::collections::BTreeMap::new();
+    let mut unresolved = std::collections::BTreeMap::<_, usize>::new();
     // A container that no body names can hold the mesh of a listed body whose
     // records do not join, so it then counts as untransferred.
     let projection = MeshProjection {
         count: bodies.len() + inline,
         unjoined: if decoded.joined { unjoined } else { 0 },
     };
-    for mut body in bodies {
-        let texture_table = texture_tables.remove(&body.id).ok_or_else(|| {
-            CodecError::Malformed("F3D joined mesh body has no owning texture table".into())
-        })?;
+    for body in bodies {
+        let texture_table = texture_tables
+            .remove(body.tessellation.id.as_str())
+            .ok_or_else(|| {
+                CodecError::Malformed("F3D joined mesh body has no owning texture table".into())
+            })?;
         let texture_assignments = mesh_texture_assignments(
             ctx,
             body.texture_ids.as_deref(),
             &texture_table,
-            body.triangles.len(),
+            body.tessellation.triangle_count(),
         )?;
-        let mut triangle_groups = Vec::new();
-        for group in std::mem::take(&mut body.triangle_groups) {
-            triangle_groups.push(cadmpeg_ir::tessellation::TessellationTriangleGroup::new(
-                Some(group.source_id),
-                group.triangles,
-            ));
+        for (domain, count) in body.unresolved_attributes {
+            *unresolved.entry(domain).or_default() += count;
         }
-        let channels = mesh_attribute_channels(
-            &body.attributes,
-            body.vertices.len(),
-            &body.triangles,
-            &mut unresolved,
-        )?;
-        // The paramesh registry states an unshaded mesh by carrying no
-        // corner-normal channel, so the lane arrives absent, never empty.
-        let corner_normals = match body.corner_normals.take() {
-            Some(normals) => {
-                let mut converted = Vec::new();
-                for normal in normals {
-                    converted.push(cadmpeg_ir::units::FiniteVector3::from(normal));
-                }
-                Some(converted)
-            }
-            None => None,
-        };
-        let mesh = cadmpeg_ir::tessellation::TessellationMesh::from_corner_lanes(
-            body.vertices,
-            body.triangles,
-            corner_normals,
-        )
-        .map_err(|error| {
-            CodecError::malformed(format_args!("paramesh body record {}: {error}", body.id))
-        })?;
-        let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
-            cadmpeg_ir::tessellation::TessellationId::mint(body.id)
-                .map_err(|error| CodecError::Malformed(error.to_string()))?,
-            mesh,
-            channels,
-        )
-        .map_err(|err| CodecError::Malformed(err.to_string()))?
-        .with_feature_edges(body.feature_edges)
-        .and_then(|mesh| mesh.with_triangle_groups(triangle_groups))
-        .and_then(|mesh| mesh.with_texture_assignments(texture_assignments))
-        .map_err(|err| CodecError::Malformed(err.to_string()))?
-        .with_of(cadmpeg_ir::tessellation::Meshed::definition(
-            crate::tree::file_root_id(),
-        ));
+        let tessellation = body
+            .tessellation
+            .with_texture_assignments(texture_assignments)
+            .map_err(CodecError::malformed)?
+            .with_of(cadmpeg_ir::tessellation::Meshed::definition(
+                crate::tree::file_root_id(),
+            ));
         ir.model.tessellations.push(tessellation);
     }
     if !texture_tables.is_empty() {
@@ -4070,115 +4044,6 @@ fn mesh_texture_assignments(
         });
     }
     Ok(assignments)
-}
-
-/// The channel's codec-qualified kind: the registry role and element code.
-///
-/// The element code is the layout of the bytes, not a flag word, so it is
-/// part of the kind.
-fn mesh_attribute_kind(
-    attribute: &crate::paramesh::MeshAttribute,
-) -> Option<cadmpeg_ir::design::names::CodecName> {
-    cadmpeg_ir::design::names::CodecName::new(
-        &cadmpeg_ir::codec_id!("f3d"),
-        &format!(
-            "role-{}-element-{}",
-            attribute.role,
-            attribute.element_code()
-        ),
-    )
-}
-
-/// Project channels with a settled element layout and count unresolved channels
-/// by domain.
-///
-/// An indexed channel stores one default value per vertex followed by values
-/// selected at the explicit corner positions in its index stream. The IR keeps
-/// the value table and expands those selections into one selector per triangle
-/// corner.
-fn mesh_attribute_channels(
-    attributes: &[crate::paramesh::MeshAttribute],
-    vertices: usize,
-    triangles: &[[u32; 3]],
-    unresolved: &mut std::collections::BTreeMap<crate::paramesh::MeshAttributeDomain, usize>,
-) -> Result<Vec<cadmpeg_ir::tessellation::TessellationChannel>, CodecError> {
-    use crate::paramesh::MeshAttributeDomain;
-
-    let mut channels = Vec::new();
-    for attribute in attributes {
-        let Some(kind) = mesh_attribute_kind(attribute) else {
-            *unresolved.entry(attribute.addressing.domain()).or_default() += 1;
-            continue;
-        };
-        match (
-            attribute.addressing.domain(),
-            attribute.item_size(),
-            attribute.count(),
-        ) {
-            (MeshAttributeDomain::Vertex, Some(item_size), Some(_)) => {
-                match cadmpeg_ir::tessellation::TessellationChannel::new(
-                    cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
-                    item_size,
-                    kind.clone(),
-                    None,
-                    attribute.values().to_vec(),
-                ) {
-                    Ok(channel) => {
-                        channels.push(channel);
-                    }
-                    Err(_) => *unresolved.entry(MeshAttributeDomain::Vertex).or_default() += 1,
-                }
-            }
-            (MeshAttributeDomain::Corner, Some(item_size), Some(_)) => {
-                let Some(selectors) = attribute.corner_selectors(vertices, triangles) else {
-                    *unresolved.entry(MeshAttributeDomain::Corner).or_default() += 1;
-                    continue;
-                };
-                match cadmpeg_ir::tessellation::TessellationChannel::new(
-                    cadmpeg_ir::tessellation::ChannelAddressing::Corner { indices: selectors },
-                    item_size,
-                    kind.clone(),
-                    None,
-                    attribute.values().to_vec(),
-                ) {
-                    Ok(channel) => {
-                        channels.push(channel);
-                    }
-                    Err(_) => *unresolved.entry(MeshAttributeDomain::Corner).or_default() += 1,
-                }
-            }
-            (MeshAttributeDomain::Triangle, Some(item_size), Some(count))
-                if usize::try_from(count) == Ok(triangles.len()) && item_size == 4 =>
-            {
-                if u32::try_from(triangles.len()).is_err() {
-                    *unresolved.entry(MeshAttributeDomain::Triangle).or_default() += 1;
-                    continue;
-                }
-
-                let mut indices = Vec::new();
-
-                for index in 0..triangles.len() {
-                    indices.push(u32::try_from(index).map_err(|_| {
-                        CodecError::Malformed("F3D mesh triangle selector exceeds u32".into())
-                    })?);
-                }
-                match cadmpeg_ir::tessellation::TessellationChannel::new(
-                    cadmpeg_ir::tessellation::ChannelAddressing::Triangle { indices },
-                    item_size,
-                    kind.clone(),
-                    None,
-                    attribute.values().to_vec(),
-                ) {
-                    Ok(channel) => {
-                        channels.push(channel);
-                    }
-                    Err(_) => *unresolved.entry(MeshAttributeDomain::Triangle).or_default() += 1,
-                }
-            }
-            (domain, _, _) => *unresolved.entry(domain).or_default() += 1,
-        }
-    }
-    Ok(channels)
 }
 
 /// Report mesh attribute channels that the projector left unresolved, grouped by
@@ -4250,22 +4115,6 @@ fn failed_target<'t>(
         })
 }
 
-/// Report a compact legacy placement whose insertion frame is taken as its pose.
-fn report_unstated_pose(
-    report: &mut DecodeBody,
-    table: &crate::xref::XrefTable,
-    failure: &crate::xref::OccurrencePlacementFailure,
-) {
-    push_loss_vec(
-        &mut report.losses,
-        F3dLossCode::XrefPlacementPoseUnstated,
-        format_args!(
-            "external occurrence {} has compact legacy placement carrier {:?} for roles {:?}; it stores only the insertion frame, which is taken as its pose because neither a direct operation table nor a component-path carrier states another",
-            failed_target(table, failure), failure.carrier_record_index, failure.link_names
-        ),
-    );
-}
-
 /// Report typed occurrence placements whose role path was readable but whose
 /// generation-specific payload did not close.
 fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::XrefTable) {
@@ -4331,7 +4180,13 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
     }
     for failure in &table.placement_failures {
         if failure.pose_unstated {
-            report_unstated_pose(report, table, failure);
+            report
+                .losses
+                .push(crate::xref_compose::insertion_frame::unplaced_loss(
+                    &failed_target(table, failure),
+                    failure.carrier_record_index,
+                    &failure.link_names,
+                ));
             continue;
         }
         let target = failed_target(table, failure);
@@ -4623,6 +4478,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) scene_sources: crate::scene::Sources,
     pub(crate) operation_poses:
         std::collections::BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    pub(crate) insertion_frames: InsertionFrames,
     pub(crate) ir: CadIr,
     pub(crate) source: cadmpeg_ir::SourceMeta,
     pub(crate) body: DecodeBody,
@@ -4687,6 +4543,8 @@ struct RetainedArtifacts {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The compact legacy placements whose instances the pose passes can place.
+    insertion_frames: InsertionFrames,
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
@@ -4780,6 +4638,7 @@ fn decode_result(
         scope_histories: retained.scope_histories,
         parameters: retained.parameters,
         history_owners: retained.history_owners,
+        insertion_frames: retained.insertion_frames,
         sketches: retained.sketches,
         tail_nodes: retained.tail_nodes,
         records: retained.records,
@@ -7312,22 +7171,9 @@ pub(crate) fn unread_face_appearance_loss(
     })
 }
 
-/// Fill absent explicit topology colors from uniquely bound appearance assets.
-/// Native RGB/truecolor attributes remain authoritative on the same target.
-fn insert_appearance_color<'a, K: Eq + std::hash::Hash>(
-    colors: &mut std::collections::HashMap<&'a K, Option<cadmpeg_ir::topology::Color>>,
-    id: &'a K,
-    color: cadmpeg_ir::topology::Color,
-) {
-    if let Some(existing) = colors.get_mut(id) {
-        *existing = None;
-    } else {
-        colors.insert(id, Some(color));
-    }
-}
-
-/// Multiply the opacity of each body into its display colour and the display
-/// colours of its faces. Returns the loss of the bodies without a colour,
+/// State the opacity of each translucent body in its display colour and in
+/// the display colours of its faces, whether the record or a binding states
+/// the colour that it fades. Returns the loss of the bodies without a colour,
 /// whose opacity has no home, and that of the assumed display members.
 fn apply_body_opacities(
     ir: &mut CadIr,
@@ -7352,52 +7198,52 @@ fn apply_body_opacities(
         .iter()
         .filter_map(|visibility| Some((&visibility.body, visibility.display?.opacity)))
         .filter(|(_, opacity)| *opacity < 1.0)
-        .map(|(body, opacity)| (body, f64::from(opacity)))
-        .collect::<std::collections::HashMap<_, _>>();
+        .map(|(body, opacity)| (body.as_ref(), f64::from(opacity)))
+        .collect::<std::collections::HashMap<&cadmpeg_ir::ids::Identity, _>>();
     if opacities.is_empty() {
         return losses;
     }
+    let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let mut transparent = 0_usize;
-    let mut fade = |color: &mut Option<cadmpeg_ir::topology::Color>, opacity: f64| {
-        transparent += usize::from(color.is_some_and(|color| color.a() < 1.0));
-        let faded = color.and_then(|color| {
-            cadmpeg_ir::topology::Color::new(color.r(), color.g(), color.b(), color.a() * opacity)
-        });
-        if faded.is_some() {
-            *color = faded;
-        }
-        faded.is_some()
+    let mut faded = |id: &cadmpeg_ir::ids::Identity, opacity: f64| {
+        let color = display.stated(id)?.color?;
+        transparent += usize::from(color.a() < 1.0);
+        color.with_alpha(color.a() * opacity)
     };
-    let regions = ir
+    let faces = ir
         .geometry
-        .regions
+        .faces
         .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect::<std::collections::HashMap<_, _>>();
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            let opacity = opacities.get(*regions.get(&shell.region)?)?;
-            Some((&shell.id, *opacity))
+        .enumerate()
+        .filter_map(|(at, face)| {
+            let opacity = opacities.get(display.body(&face.id)?)?;
+            Some((at, faded(face.id.as_ref(), *opacity)?))
         })
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut painted = 0_usize;
-    for face in &mut ir.geometry.faces {
-        if let Some(opacity) = shells.get(&face.shell) {
-            painted += usize::from(fade(&mut face.color, *opacity));
-        }
-    }
-    if painted != 0 {
+        .collect::<Vec<_>>();
+    let bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .enumerate()
+        .filter_map(|(at, body)| {
+            let opacity = opacities.get(body.id.as_ref())?;
+            Some((at, faded(body.id.as_ref(), *opacity)))
+        })
+        .collect::<Vec<_>>();
+    if !faces.is_empty() {
         losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
-            "The opacity of a body is assumed to apply to the colours of its {painted} painted face(s) (DR-4238)."
+            "The opacity of a body is assumed to apply to the colours of its {} painted face(s) (DR-4238).",
+            faces.len()
         )));
     }
+    for (at, color) in faces {
+        ir.geometry.faces[at].color = Some(color);
+    }
     let mut colorless = 0_usize;
-    for body in &mut ir.geometry.bodies {
-        if let Some(opacity) = opacities.get(&body.id) {
-            colorless += usize::from(!fade(&mut body.color, *opacity));
+    for (at, color) in bodies {
+        match color {
+            Some(color) => ir.geometry.bodies[at].color = Some(color),
+            None => colorless += 1,
         }
     }
     if transparent != 0 {
@@ -7411,39 +7257,6 @@ fn apply_body_opacities(
         )));
     }
     losses
-}
-
-fn apply_appearance_base_colors(ir: &mut CadIr) {
-    use cadmpeg_ir::appearance::AppearanceTarget;
-
-    let colors = ir
-        .model
-        .appearances
-        .iter()
-        .filter_map(|appearance| Some((&appearance.id, appearance.base_color?)))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut body_colors = std::collections::HashMap::new();
-    let mut face_colors = std::collections::HashMap::new();
-    for binding in &ir.model.appearance_bindings {
-        let Some(color) = colors.get(&binding.appearance).copied() else {
-            continue;
-        };
-        match &binding.target.entity {
-            AppearanceTarget::Body(id) => insert_appearance_color(&mut body_colors, id, color),
-            AppearanceTarget::Face(id) => insert_appearance_color(&mut face_colors, id, color),
-            _ => {}
-        }
-    }
-    for body in &mut ir.geometry.bodies {
-        if body.color.is_none() {
-            body.color = body_colors.get(&body.id).copied().flatten();
-        }
-    }
-    for face in &mut ir.geometry.faces {
-        if face.color.is_none() {
-            face.color = face_colors.get(&face.id).copied().flatten();
-        }
-    }
 }
 
 #[cfg(test)]

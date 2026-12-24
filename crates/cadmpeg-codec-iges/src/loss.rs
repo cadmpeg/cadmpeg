@@ -229,6 +229,8 @@ cadmpeg_ir::loss_codes! {
     /// A face name is not written: its Type 143 or 144 states the sheet body
     /// name, or a Type 406 Form 15 cannot encode it.
     WriterFaceNameNotRepresented => "writer.face-name-not-represented",
+    /// A primitive, swept or Boolean solid stays a native record with no body.
+    CsgSolidUnsynthesized => "csg.solid-unsynthesized",
     }
 }
 
@@ -250,6 +252,7 @@ impl IgesLossCode {
             | Self::EntityOutsideEnvelope
             | Self::EntityNotProjected
             | Self::GeometryNotProjected
+            | Self::CsgSolidUnsynthesized
             | Self::ParameterLiteralUnusable
             | Self::SplineClaimRecovered
             | Self::BoundaryPcurveOutsideSupportDomain
@@ -396,6 +399,7 @@ impl IgesLossCode {
             Self::CompositeCarrierDegraded
             | Self::GlobalLengthUnitUnresolved
             | Self::GeometryNotProjected
+            | Self::CsgSolidUnsynthesized
             | Self::WriterSupportGeometryNotRepresented
             | Self::WriterFreeGeometryOmitted
             | Self::WriterDuplicateCarrierOmitted
@@ -574,6 +578,7 @@ mod tests {
                 "projection.invalid",
                 "presentation.face-name-ambiguous",
                 "writer.face-name-not-represented",
+                "csg.solid-unsynthesized",
             ]
         );
     }

@@ -20,6 +20,7 @@ use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::{
     FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3,
     COINCIDENCE_TOLERANCE,
@@ -1443,23 +1444,27 @@ fn parse_from_records_with_class21(
                         payload: record.payload.clone(),
                     }
                 };
-                let surface_changed = surfaces.get(&record.object_id) != Some(&carrier);
-                if !merge_surface_candidate(
+                let stored_carrier = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     offset.carrier_surface,
                     copy_surface(&carrier)?,
-                ) || !merge_surface_candidate(
+                );
+                if stored_carrier == SurfaceMerge::Conflict {
+                    continue;
+                }
+                let stored = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     record.object_id,
                     carrier,
-                ) {
+                );
+                if stored == SurfaceMerge::Conflict {
                     continue;
                 }
                 let metadata_changed = offset_surfaces.get(&record.object_id) != Some(&offset);
                 offset_surfaces.insert(record.object_id, offset);
-                changed |= surface_changed || metadata_changed;
+                changed |= stored == SurfaceMerge::Stored || metadata_changed;
             }
             for record in records {
                 let Some(construction) = parse_supported_surface(record) else {
@@ -1472,13 +1477,19 @@ fn parse_from_records_with_class21(
                     continue;
                 }
                 let carrier = copy_surface(carrier)?;
-                let surface_changed = surfaces.get(&record.object_id) != Some(&carrier);
-                if merge_surface_candidate(
+                let stored = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     record.object_id,
                     carrier,
-                ) && supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
+                );
+                if stored == SurfaceMerge::Conflict {
+                    continue;
+                }
+                // The surface serves other records even where the
+                // construction is refused.
+                changed |= stored == SurfaceMerge::Stored;
+                if supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
                     && construction
                         .support_surfaces
                         .iter()
@@ -1487,7 +1498,7 @@ fn parse_from_records_with_class21(
                     let metadata_changed =
                         supported_surfaces.get(&record.object_id) != Some(&construction);
                     supported_surfaces.insert(record.object_id, construction);
-                    changed |= surface_changed || metadata_changed;
+                    changed |= metadata_changed;
                 }
             }
             changed |=
@@ -1813,30 +1824,42 @@ fn merge_pcurve_candidate(
     }
 }
 
+/// What one more statement of a surface does to the surface of an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceMerge {
+    /// The object now has another surface.
+    Stored,
+    /// The statement adds nothing.
+    Kept,
+    /// Two statements differ; the object has no surface.
+    Conflict,
+}
+
 fn merge_surface_candidate(
     surfaces: &mut BTreeMap<u32, B5Surface>,
     conflicts: &mut HashSet<u32>,
     object_id: u32,
     candidate: B5Surface,
-) -> bool {
+) -> SurfaceMerge {
     if conflicts.contains(&object_id) {
-        return false;
+        return SurfaceMerge::Conflict;
     }
     match surfaces.get(&object_id) {
-        None => {
-            surfaces.insert(object_id, candidate);
+        Some(existing) if existing == &candidate => SurfaceMerge::Kept,
+        Some(existing) if !unresolved_surface_candidate(existing) => {
+            if unresolved_surface_candidate(&candidate) {
+                SurfaceMerge::Kept
+            } else {
+                surfaces.remove(&object_id);
+                conflicts.insert(object_id);
+                SurfaceMerge::Conflict
+            }
         }
-        Some(existing) if unresolved_surface_candidate(existing) => {
+        _ => {
             surfaces.insert(object_id, candidate);
-        }
-        Some(existing) if unresolved_surface_candidate(&candidate) || existing == &candidate => {}
-        Some(_) => {
-            surfaces.remove(&object_id);
-            conflicts.insert(object_id);
-            return false;
+            SurfaceMerge::Stored
         }
     }
-    true
 }
 
 fn unresolved_surface_candidate(surface: &B5Surface) -> bool {
@@ -1911,9 +1934,8 @@ fn resolve_surface_aliases(
             continue;
         }
         let candidate = copy_surface(surface)?;
-        if merge_surface_candidate(surfaces, conflicts, record.object_id, candidate) {
-            changed = true;
-        }
+        changed |= merge_surface_candidate(surfaces, conflicts, record.object_id, candidate)
+            == SurfaceMerge::Stored;
     }
     Ok(changed)
 }
@@ -2347,14 +2369,12 @@ impl TargetedSurfaceResolver<'_> {
         record: &B5Record,
         depth: usize,
     ) -> Result<Option<B5Surface>, CodecError> {
-        if record.payload.first() != Some(&0x82) {
-            return Ok(None);
-        }
-        let mut position = 1;
-        let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
-            return Ok(None);
-        };
-        let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
+        let Some(B5OffsetSurface {
+            carrier_surface: carrier_id,
+            source_surface: source_id,
+            ..
+        }) = parse_offset_surface_fields(record)
+        else {
             return Ok(None);
         };
         let Some(carrier) = self.resolve(carrier_id, depth + 1)? else {
@@ -4216,13 +4236,13 @@ fn parse_offset_surface_cached(
         )
         .then_some(B5OffsetCarrierKind::Torus)?,
         Some(B5Surface::RollingBall { .. }) => B5OffsetCarrierKind::RollingBall,
-        Some(B5Surface::Unknown {
+        // An offset that names the same cache stores it as unread.
+        None
+        | Some(B5Surface::Unknown {
             family: 0xb5,
-            class: 0x2c,
+            class: 0x31,
             ..
-        }) => return None,
-        Some(_) => return None,
-        None => {
+        }) => {
             if let (Some(source), Some(carrier)) = (
                 extrusion_surfaces.get(&source_surface),
                 records
@@ -4258,6 +4278,7 @@ fn parse_offset_surface_cached(
             }
             B5OffsetCarrierKind::Cache
         }
+        Some(_) => return None,
     };
     (carrier_kind == expected_kind).then_some(fields)
 }
@@ -5487,12 +5508,9 @@ fn lift_pcurve_endpoints(
                             )
                         }
                     };
-                    rotate_about_axis(
-                        point,
-                        coordinates(*axis_origin),
-                        components(axis_direction),
-                        v / angular_scale.get(),
-                    )
+                    Turn::new(*axis_direction, v / angular_scale.get())
+                        .point(axis_origin.get(), Point3::from(point))
+                        .into()
                 }))
             }
             B5Surface::Nurbs(_) => None,
@@ -5503,26 +5521,6 @@ fn lift_pcurve_endpoints(
             FinitePoint3::new(Point3::from(end))?,
         ])
     })())
-}
-
-fn rotate_about_axis(point: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
-    let relative = [
-        point[0] - origin[0],
-        point[1] - origin[1],
-        point[2] - origin[2],
-    ];
-    let cross_term = Vector3::from(axis).cross(Vector3::from(relative)).into();
-    let dot = axis[0] * relative[0] + axis[1] * relative[1] + axis[2] * relative[2];
-    add(
-        origin,
-        add(
-            scale(relative, angle.cos()),
-            add(
-                scale(cross_term, angle.sin()),
-                scale(axis, dot * (1.0 - angle.cos())),
-            ),
-        ),
-    )
 }
 
 /// A class-`19` circle or class-`1a` ellipse pcurve: the point at parameter `t`

@@ -2954,6 +2954,7 @@ fn extend_related_design_records(
                     &design.design_parameter_scopes,
                     &design.design_placement_constructions,
                 ),
+            linear_tolerance: geometry.tolerances.linear.get(),
         },
     )?;
     let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;

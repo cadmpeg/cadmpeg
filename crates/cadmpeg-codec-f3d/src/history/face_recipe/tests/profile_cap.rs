@@ -91,6 +91,7 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
                 selector: 1,
                 token: reference.token.clone(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![reference.design_reference],
                 ordinal: 0,
             });

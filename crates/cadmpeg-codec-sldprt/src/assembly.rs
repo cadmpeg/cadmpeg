@@ -70,6 +70,9 @@ const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
 const METRES_TO_MILLIMETRES: f64 = 1000.0;
 /// Largest admitted deviation of the matrix column that must be `(0, 0, 0, 1)`.
 const EPS_HOMOGENEOUS_COLUMN: f64 = 1e-9;
+/// Largest rounding of the axes of an `swTransform`, as
+/// [`Transform::similarity`] measures it.
+const EPS_PLACEMENT_SIMILARITY: f64 = 1e-6;
 
 /// Product definitions, occurrences, and losses projected from one assembly.
 #[derive(Debug)]
@@ -1144,7 +1147,6 @@ struct Tally {
     unnamed: Vec<String>,
     /// Instances whose identity an earlier instance holds.
     repeated: Vec<String>,
-    mirrored: Vec<String>,
     flexible: Vec<String>,
 }
 
@@ -1197,13 +1199,6 @@ impl Tally {
                  omitted: {}.",
                 self.repeated.len(),
                 named(&self.repeated)
-            )));
-        }
-        if !self.mirrored.is_empty() {
-            native.push_loss(SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
-                "{} component instance(s) have a mirrored placement and are omitted: {}.",
-                self.mirrored.len(),
-                named(&self.mirrored)
             )));
         }
         if !self.flexible.is_empty() {
@@ -1591,18 +1586,13 @@ impl<'a> Walk<'_, 'a> {
                 );
                 continue;
             };
-            let text = reference.attribute("swTransform");
-            let Some(transform) = text.and_then(placement) else {
-                if text.is_some_and(is_mirrored) {
-                    self.tally.mirrored.push(name);
-                } else {
-                    self.give_up(
-                        instance.1,
-                        name,
-                        Cause::Undecoded,
-                        "has no proper rigid placement".into(),
-                    );
-                }
+            let Some(transform) = reference.attribute("swTransform").and_then(placement) else {
+                self.give_up(
+                    instance.1,
+                    name,
+                    Cause::Undecoded,
+                    "has no readable placement".into(),
+                );
                 self.adopt(Some(child), path)?;
                 continue;
             };
@@ -1735,22 +1725,6 @@ fn instance_name(reference: roxmltree::Node<'_, '_>) -> String {
 /// `M` with a zero fourth column, and row 3 holds the translation and `1`. The
 /// neutral transform is the column-vector form, so the rotation is transposed.
 pub(crate) fn placement(text: &str) -> Option<Transform> {
-    Transform::affine(placement_rows(text)?).filter(Transform::is_proper_rigid)
-}
-
-/// Whether an `swTransform` value is a rigid motion with a reflection: one
-/// rotation row negated gives a proper rigid motion.
-fn is_mirrored(text: &str) -> bool {
-    placement_rows(text).is_some_and(|mut rows| {
-        for cell in rows[0].iter_mut().take(3) {
-            *cell = -*cell;
-        }
-        Transform::affine(rows).is_some_and(|transform| transform.is_proper_rigid())
-    })
-}
-
-/// The affine rows of an `swTransform` value, in millimetres.
-fn placement_rows(text: &str) -> Option<[[f64; 4]; 3]> {
     let mut values = [0.0_f64; 16];
     let mut count = 0;
     for token in text.split_ascii_whitespace() {
@@ -1777,7 +1751,7 @@ fn placement_rows(text: &str) -> Option<[[f64; 4]; 3]> {
         }
         row[3] = values[12 + i] * METRES_TO_MILLIMETRES;
     }
-    Some(rows)
+    Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
 }
 
 #[cfg(test)]

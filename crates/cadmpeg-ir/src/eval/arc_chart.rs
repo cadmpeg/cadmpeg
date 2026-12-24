@@ -9,7 +9,7 @@
 //! surface before it is put on the spline, or it leaves the edge that it bounds.
 
 use super::{admission::EvaluationAdmission, decode::pcurve_uv, finite_or_refusal};
-use crate::codec::write::approximation::follow_curve;
+use crate::codec::write::approximation::follow_spans;
 use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
@@ -424,7 +424,6 @@ impl ArcChart {
         lanes: &[Lane; 2],
         source: &mut dyn FnMut(f64) -> Result<Option<Point2>, ResourceLimit>,
     ) -> Result<Option<PcurveNurbs>, ResourceLimit> {
-        breaks.retain(|knot| domain[0] < *knot && *knot < domain[1]);
         breaks.sort_by(f64::total_cmp);
         breaks.dedup();
         let mut refusal = None;
@@ -433,7 +432,7 @@ impl ArcChart {
             let [low, high] = lanes[axis].ends;
             (low == high).then(|| self.arcs[axis].spline_parameter(low))
         });
-        let fit = follow_curve(
+        let fit = follow_spans(
             domain,
             &breaks,
             FIT,
@@ -451,17 +450,14 @@ impl ArcChart {
         if let Some(limit) = refusal {
             return Err(limit);
         }
-        Ok(fit.and_then(|(knots, points)| {
-            let points = points
-                .into_iter()
-                .map(|point| {
-                    Point2::new(
-                        level_u.unwrap_or(point.x * u),
-                        level_v.unwrap_or(point.y * v),
-                    )
-                })
-                .collect();
-            PcurveNurbs::new(3, knots, PcurveNurbsPoles::Polynomial { points }, false).ok()
+        Ok(fit.and_then(|(curve, _)| {
+            PcurveNurbs::project(&curve, |point| {
+                Point2::new(
+                    level_u.unwrap_or(point.x * u),
+                    level_v.unwrap_or(point.y * v),
+                )
+            })
+            .ok()
         }))
     }
 

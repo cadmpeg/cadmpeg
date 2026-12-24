@@ -415,6 +415,23 @@ fn a_suppressed_profile_sketch_still_precedes_its_extrude() {
     }
 }
 
+/// The construction picks the direction `picked`. An opposite direction is a
+/// `Flip` step, and `resolved` is the value after it.
+fn assert_turned(construction: &Value, resolved: &Value, picked: [f64; 3], reversed: bool) {
+    assert_eq!(construction["inputs"][0]["reversed"], Value::Null);
+    let (after, sign) = if reversed {
+        (
+            json!([{"kind": "flip", "value": {"kind": "literal", "value": true}}]),
+            -1.0,
+        )
+    } else {
+        (json!([]), 1.0)
+    };
+    assert_eq!(construction["after"], after);
+    let [x, y, z] = picked.map(|component| sign * component);
+    assert_eq!(*resolved, json!({"x": x, "y": y, "z": z}));
+}
+
 #[test]
 fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
     for kind in ["linearPattern", "circularPattern"] {
@@ -435,7 +452,8 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
             if kind == "linearPattern" {
                 for name in ["first", "second"] {
                     let run = &layout[name];
-                    assert_eq!(run["direction"]["inputs"][0]["reversed"], reversed);
+                    let direction = &run["direction"];
+                    assert_turned(direction, &direction["resolved"], [0.0, 0.0, 1.0], reversed);
                     assert_eq!(run["run"]["spacing"]["value"]["pitch"]["kind"], "parameter");
                     assert_eq!(run["run"]["spacing"]["value"]["count"]["kind"], "parameter");
                     assert_eq!(run["run"]["sides"]["kind"], "one");
@@ -467,7 +485,13 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
                     layout["second"]["run"]["spacing"]["value"]["pitch"]
                 );
             } else {
-                assert_eq!(layout["axis"]["inputs"][0]["reversed"], reversed);
+                let axis = &layout["axis"];
+                assert_turned(
+                    axis,
+                    &axis["resolved"]["direction"],
+                    [0.0, 0.0, 1.0],
+                    reversed,
+                );
                 assert_eq!(
                     layout["angular"]["spacing"]["value"]["pitch"]["kind"],
                     "parameter"
@@ -762,7 +786,7 @@ fn split_tool_consumption_reports_retained_bodies() {
 fn circular_feature_patterns_account_for_whole_feature_selection() {
     for whole in [None, Some(true), Some(false)] {
         for (equal, angle, spacing) in [
-            (true, "360 deg", "fit"),
+            (true, "360 deg", "span"),
             (true, "120 deg", "span"),
             (false, "30 deg", "pitch"),
         ] {
@@ -945,14 +969,8 @@ fn linear_feature_pattern_directions_and_refusals() {
             assert_eq!(op["kind"], "pattern", "{:?}", result.report().losses);
             assert_eq!(op["value"]["seeds"]["kind"], "features");
             let layout = &op["value"]["layout"]["value"];
-            assert_eq!(
-                layout["first"]["direction"]["inputs"][0]["reversed"],
-                reversed
-            );
-            assert_eq!(
-                layout["first"]["direction"]["resolved"],
-                json!({"x":0.0,"y":0.0,"z":1.0})
-            );
+            let direction = &layout["first"]["direction"];
+            assert_turned(direction, &direction["resolved"], [0.0, 0.0, 1.0], reversed);
             assert_eq!(!layout["second"].is_null(), second);
         }
         review::validate(result);
@@ -1060,9 +1078,9 @@ fn a_revolve_axis_on_a_cylindrical_face_keeps_its_dependency_and_no_fallback_los
 fn linear_patterns_use_default_plane_normals_for_each_seed_form() {
     for kind in ["PART", "FEATURE", "FACE"] {
         for (plane, expected) in [
-            ("Top", json!({"x":0.0,"y":0.0,"z":1.0})),
-            ("Front", json!({"x":0.0,"y":-1.0,"z":0.0})),
-            ("Right", json!({"x":1.0,"y":0.0,"z":0.0})),
+            ("Top", [0.0, 0.0, 1.0]),
+            ("Front", [0.0, -1.0, 0.0]),
+            ("Right", [1.0, 0.0, 0.0]),
         ] {
             let mut parameters = pattern();
             set(&mut parameters, "patternType", &json!(kind));
@@ -1094,8 +1112,7 @@ fn linear_patterns_use_default_plane_normals_for_each_seed_form() {
                 .any(|loss| loss.message.contains("fullFeaturePattern")));
             for run in ["first", "second"] {
                 let direction = &op["value"]["layout"]["value"][run]["direction"];
-                assert_eq!(direction["resolved"], expected);
-                assert_eq!(direction["inputs"][0]["reversed"], run == "second");
+                assert_turned(direction, &direction["resolved"], expected, run == "second");
             }
             review::validate(result);
         }
