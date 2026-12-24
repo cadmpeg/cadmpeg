@@ -492,11 +492,11 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 ### DR-26. Sketch-text fields
 
-**Question.** What do the residual `txt_tag` style bits and four-byte style payload, its second post-height Boolean, the eight-byte lane after its anchor, the f64 and the two Boolean bytes after the control points of a class-version-2 outline curve, and the `textex_tag` orientation and auxiliary flags select?
+**Question.** What do the residual `txt_tag` style bits and four-byte style payload, its second post-height Boolean, the eight-byte lane after its anchor, the f64 and the two Boolean bytes after the control points of a class-version-2 outline curve, and the second and third flag bytes after the horizontal alignment of a `textex_tag` record select?
 
-**Known.** `f3d.md` §3.1 "In a `txt_tag` record the twenty-nine bytes" defines the bold bit, horizontal-flip Boolean, anchor coordinates, and versioned pre-string lane. "The `txt_tag` leading block names four frame lines" defines the leading and post-string references. "A `textex_tag` record's class tail opens" defines the cached natural width and its independence from frame width. "The legacy text presentation suffix" defines the default presentation payload and separates it from glyph colour. The first of the three bytes after horizontal alignment and the byte after vertical alignment can both be set. That paired state does not distinguish an axis-specific flip from an echoed flag. Alignment enums vary independently. The second `txt_tag` Boolean can be set with the first clear; its glyph-axis meaning remains unresolved. The eight-byte lane after the anchor is zero or `00 00 00 00 00 00 30 39` at class versions 2, 3, and 4. An outline curve stores the f64 `1e-12` and the Boolean bytes `01 01`. The numeric font weight does not assign a meaning to an auxiliary flag.
+**Known.** `f3d.md` §3.1 "In a `txt_tag` record the twenty-nine bytes" defines the bold bit, horizontal-flip Boolean, anchor coordinates, and versioned pre-string lane. "The `txt_tag` leading block names four frame lines" defines the leading and post-string references. "A `textex_tag` record's class tail opens" defines the cached natural width and its independence from frame width. "The legacy text presentation suffix" defines the default presentation payload and separates it from glyph colour. "A `textex_tag` record writes two optional parameter-reference members" defines its horizontal and vertical flip bytes. Its second and third flag bytes are zero with each combination of the two flips. Alignment enums vary independently. The second `txt_tag` Boolean can be set with the first clear; its glyph-axis meaning remains unresolved. The eight-byte lane after the anchor is zero or `00 00 00 00 00 00 30 39` at class versions 2, 3, and 4. An outline curve stores the f64 `1e-12` and the Boolean bytes `01 01`. The numeric font weight does not assign a meaning to an auxiliary flag.
 
-**Need.** Independently authored horizontal-only and vertical-only flips must distinguish the legacy orientation flags. An authoring control that changes the serialized style payload must identify each residual style bit or field. API text-style enum values alone do not assign serialized italic or underline bits.
+**Need.** A `txt_tag` text with a vertical flip alone must show what its second Boolean selects. An authoring control that changes the serialized style payload must identify each residual style bit or field. API text-style enum values alone do not assign serialized italic or underline bits.
 
 ### DR-1241. Final byte of a sketch relation
 
@@ -4845,15 +4845,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder retains the uniquely registered point-direction carrier and its readable vector as the most likely interpretation, preserves the original qualifier, and records `feature.split-face-carrier-type-assumed`.
 
-### DR-780. Spatial Sketch frames without a nested region selection
+### DR-780. Sketch-profile frames without a nested region selection
 
-**Question.** Which profiles does an Extrude sketch-profile frame on a spatial Sketch select when the frame stores no nested region selection?
+**Question.** Which profiles does an Extrude sketch-profile frame on a spatial Sketch select when the frame stores no nested region selection? What does a selection record `N+3` that is neither a region selection nor a text selection select on a planar Sketch, and which profiles does a frame without a region selection select when its curve selections resolve to no region?
 
-**Known.** An Extrude frame on a spatial Sketch can store a nested region selection. Their selected regions include hole loops, loops of projected curves with nonzero secondary identities that bound no spatial profile and loops of two coincident full circles.
+**Known.** `f3d.md` §3.1 "A sketch-profile record `N` can carry a nested profile-region selection" gives the two known forms of the selection record. An Extrude frame on a spatial Sketch can store a nested region selection. Their selected regions include hole loops, loops of projected curves with nonzero secondary identities that bound no spatial profile and loops of two coincident full circles.
 
-**Need.** A frame on a spatial Sketch without a nested selection, and the stored body of its Extrude transition.
+**Need.** A frame on a spatial Sketch without a nested selection, and the stored body of its Extrude transition. A frame on a planar Sketch of several profiles whose selection record has another form, and the stored body of its feature.
 
-**Note.** On a Sketch with more than one profile, the decoder selects every distinct profile of such a frame only when the far caps of the Extrude transition certify their union; otherwise the frame stays a native spatial-Sketch selection with `feature.design-operand-native` and `feature.profile-region-unresolved`. On a Sketch with one profile, and for one profile that the selection groups or a nested region selection name, the decoder states the profile when the far caps do not certify it, with `feature.spatial-profile-transition-assumed`. A selection of several profiles stays a native pick with `feature.profile-region-unresolved`.
+**Note.** On a planar Sketch, the decoder takes the complete Sketch for both cases and reports `feature.profile-whole-sketch-assumed`. On a Sketch with more than one profile, the decoder selects every distinct profile of such a frame only when the far caps of the Extrude transition certify their union; otherwise the frame stays a native spatial-Sketch selection with `feature.design-operand-native` and `feature.profile-region-unresolved`. On a Sketch with one profile, and for one profile that the selection groups or a nested region selection name, the decoder states the profile when the far caps do not certify it, with `feature.spatial-profile-transition-assumed`. A selection of several profiles stays a native pick with `feature.profile-region-unresolved`.
 
 ### DR-4750. Start of an Extrude of a spatial Sketch
 

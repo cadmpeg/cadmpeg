@@ -399,6 +399,8 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 DesignSketchProfileOperand::try_new(
                     crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
                         sketch_absent: false,
+                        text_record_index: None,
+                        selection_unread: false,
                         scope_reference_ordinal: 1,
                         record_index: 300,
                         byte_offset: 3000,
