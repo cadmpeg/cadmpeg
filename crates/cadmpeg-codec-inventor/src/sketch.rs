@@ -4320,37 +4320,25 @@ fn placement_axes(
             sketch.direction.index().checked_sub(1)?,
         ))
         .and_then(Option::as_ref)?;
-    let matrix = transform.matrix.rows();
-    if matrix[3]
-        .iter()
-        .zip([0.0, 0.0, 0.0, 1.0])
-        .any(|(actual, expected)| (actual - expected).abs() > EPS_SKETCH_PROJECT_PLACEMENT_E10)
-    {
-        return None;
-    }
-    let u_axis = Vector3::new(matrix[0][0], matrix[1][0], matrix[2][0]).unit()?;
-    let v_axis = Vector3::new(matrix[0][1], matrix[1][1], matrix[2][1]).unit()?;
-    let normal = Vector3::new(matrix[0][2], matrix[1][2], matrix[2][2]).unit()?;
+    let (placement, _) = transform
+        .matrix
+        .placement()?
+        .scaled_rigid(EPS_SKETCH_PROJECT_PLACEMENT_E10)?;
+    let [u_axis, _, normal] = placement.linear_columns();
+    let u_axis = u_axis.get().unit()?;
+    let normal = normal.get().unit()?;
     let stored_direction = Vector3::new(
         direction.direction[0].get(),
         direction.direction[1].get(),
         direction.direction[2].get(),
     )
     .unit()?;
-    if u_axis.dot(v_axis).abs() > EPS_SKETCH_PROJECT_PLACEMENT_E10
-        || u_axis.dot(normal).abs() > EPS_SKETCH_PROJECT_PLACEMENT_E10
-        || v_axis.dot(normal).abs() > EPS_SKETCH_PROJECT_PLACEMENT_E10
-        || u_axis.cross(v_axis).dot(normal) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10
-        || normal.dot(stored_direction) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10
-    {
+    if normal.dot(stored_direction) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10 {
         return None;
     }
+    let origin = placement.translation().get();
     Some(PlacementAxes {
-        origin: Point3::new(
-            matrix[0][3] * 10.0,
-            matrix[1][3] * 10.0,
-            matrix[2][3] * 10.0,
-        ),
+        origin: Point3::new(origin.x, origin.y, origin.z),
         normal,
         u_axis,
     })

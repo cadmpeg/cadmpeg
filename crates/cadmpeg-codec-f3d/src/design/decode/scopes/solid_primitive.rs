@@ -24,7 +24,7 @@ use crate::records::{
         scope::DesignParameterScope,
     },
     parameters::{DesignParameter, DesignParameterOwner},
-    sketch_placement::valid_sketch_transform,
+    sketch_placement::SketchPlacementMatrix,
 };
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
@@ -413,17 +413,16 @@ fn exact_marked_reference_box_prologue(
     for (ordinal, value) in values.into_iter().enumerate() {
         transform[ordinal / 4][ordinal % 4] = value;
     }
-    if !valid_sketch_transform(&transform) || !right_handed(&transform) {
-        return None;
-    }
+    let transform = SketchPlacementMatrix::try_from(transform)
+        .ok()
+        .filter(SketchPlacementMatrix::is_right_handed)?;
     let operation_offset = prefix_at(marked_box::OPERATION)?;
     Some(ExactBoxPrologue {
         operation: extrude_operation_at(bytes, operation_offset)?,
         operation_offset,
         members_end,
         transform: crate::records::identity::Located {
-            value: crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
-                .ok()?,
+            value: transform,
             offset: u64_from_index(prefix_at(marked_box::MATRIX)?),
         },
     })
@@ -495,16 +494,15 @@ fn exact_typed_reference_box_prologue(
     for (ordinal, value) in values.into_iter().enumerate() {
         transform[ordinal / 4][ordinal % 4] = value;
     }
-    if !valid_sketch_transform(&transform) || !right_handed(&transform) {
-        return None;
-    }
+    let transform = SketchPlacementMatrix::try_from(transform)
+        .ok()
+        .filter(SketchPlacementMatrix::is_right_handed)?;
     Some(ExactBoxPrologue {
         operation,
         operation_offset,
         members_end: TABLE_LEN,
         transform: crate::records::identity::Located {
-            value: crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
-                .ok()?,
+            value: transform,
             offset: absolute(typed_box::MATRIX)?,
         },
     })
@@ -526,24 +524,6 @@ fn is_null_guid_utf16(bytes: &[u8], count_at: usize) -> bool {
         .encode_utf16()
         .zip(text.chunks_exact(2))
         .all(|(unit, stored)| stored == unit.to_le_bytes())
-}
-
-/// Whether the first three columns of a rigid frame form a right-handed basis.
-fn right_handed(transform: &[[f64; 4]; 4]) -> bool {
-    let column = |index: usize| {
-        [
-            transform[0][index],
-            transform[1][index],
-            transform[2][index],
-        ]
-    };
-    let (x, y, z) = (column(0), column(1), column(2));
-    let cross = [
-        x[1] * y[2] - x[2] * y[1],
-        x[2] * y[0] - x[0] * y[2],
-        x[0] * y[1] - x[1] * y[0],
-    ];
-    cross[0] * z[0] + cross[1] * z[1] + cross[2] * z[2] > 0.0
 }
 
 fn exact_shifted_cylinder_primitive_prologue(
@@ -739,15 +719,17 @@ fn exact_shifted_cylinder_primitive_prologue(
             }
             let guid_end =
                 fixed_guid_end(bytes, start + shifted_cylinder_502::GUID_CODE_UNIT_COUNT)?;
-            if guid_end != start + shifted_cylinder_502::ZERO_RUN_3_AFTER_GUID
-                || !valid_sketch_transform(&transform)
-                || !cylinder_transform_preserves_projected_geometry(&transform)
-            {
+            if guid_end != start + shifted_cylinder_502::ZERO_RUN_3_AFTER_GUID {
                 return None;
             }
+            let transform =
+                SketchPlacementMatrix::try_from(transform)
+                    .ok()
+                    .filter(|transform| {
+                        cylinder_transform_preserves_projected_geometry(transform.as_ref())
+                    })?;
             Some(crate::records::identity::Located {
-                value: crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
-                    .ok()?,
+                value: transform,
                 offset: u64::try_from(start + shifted_cylinder_502::MATRIX).ok()?,
             })
         }

@@ -11,7 +11,6 @@ use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{dropped_with, GivenUpRecord};
 
 use crate::compact_matrix::CompactMatrix;
@@ -29,7 +28,6 @@ use crate::rse::{
 };
 
 const SUPPRESSED_OCCURRENCE_FLAG: u32 = 0x0000_0100;
-const INVENTOR_LENGTH_TO_MILLIMETRES: f64 = 10.0;
 
 const OCCURRENCE_TYPE: [u8; 16] = [
     0x60, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
@@ -395,7 +393,7 @@ pub(crate) fn project_occurrences(
         let occurrence_id = source.occurrence_id;
         let transform = match placements.get(&source.occurrence_id) {
             Some(Some(placement)) => {
-                let Some(transform) = neutral_transform(placement) else {
+                let Some(transform) = placement.transform.placement() else {
                     count_unresolved(
                         &mut unresolved_placements,
                         UnresolvedCause::InvalidTransform,
@@ -480,23 +478,6 @@ pub(crate) fn project_occurrences(
     })
 }
 
-/// The neutral transform of a placement: the affine placement matrix with
-/// its translation converted from centimetres to millimetres. A matrix whose
-/// bottom row is not `0 0 0 1`, or whose converted translation is not
-/// finite, has no neutral transform.
-fn neutral_transform(placement: &AssemblyPlacementRecord) -> Option<Transform> {
-    let source = placement.transform.checked_rows();
-    if source[3].map(cadmpeg_ir::scalar::FiniteReal::get) != [0.0, 0.0, 0.0, 1.0] {
-        return None;
-    }
-    let mut rows = [source[0], source[1], source[2]];
-    for row in &mut rows {
-        row[3] =
-            cadmpeg_ir::scalar::FiniteReal::new(row[3].get() * INVENTOR_LENGTH_TO_MILLIMETRES)?;
-    }
-    Some(Transform::from_finite_rows(rows))
-}
-
 /// Projects the occurrences of a document that stores its external
 /// references in the `RSeDb` band extension and its occurrences as `AmRx`
 /// component instance records.
@@ -568,7 +549,7 @@ pub(crate) fn project_component_instances(
         }
         let transform = match placements.get(&source.occurrence_id) {
             Some(Some(placement)) => {
-                let Some(transform) = neutral_transform(placement) else {
+                let Some(transform) = placement.transform.placement() else {
                     count_unresolved(
                         &mut unresolved_placements,
                         UnresolvedCause::InvalidTransform,

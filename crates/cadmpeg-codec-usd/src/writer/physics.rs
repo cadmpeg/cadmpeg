@@ -127,56 +127,10 @@ fn schemas(names: &[&str]) -> String {
     )
 }
 
-/// The `(real, i, j, k)` rotation of a transform's linear part.
-fn quaternion(transform: &Transform) -> [f64; 4] {
-    let [r0, r1, r2] = transform.affine_rows();
-    let rotation = [
-        [r0[0], r0[1], r0[2]],
-        [r1[0], r1[1], r1[2]],
-        [r2[0], r2[1], r2[2]],
-    ];
-    let element = |row: usize, column: usize| rotation[row][column];
-    let trace = element(0, 0) + element(1, 1) + element(2, 2);
-    // Each branch divides by the largest of the four squared components.
-    let components = if trace > 0.0 {
-        let root = (trace + 1.0).sqrt() * 2.0;
-        [
-            0.25 * root,
-            (element(2, 1) - element(1, 2)) / root,
-            (element(0, 2) - element(2, 0)) / root,
-            (element(1, 0) - element(0, 1)) / root,
-        ]
-    } else if element(0, 0) > element(1, 1) && element(0, 0) > element(2, 2) {
-        let root = (1.0 + element(0, 0) - element(1, 1) - element(2, 2)).sqrt() * 2.0;
-        [
-            (element(2, 1) - element(1, 2)) / root,
-            0.25 * root,
-            (element(0, 1) + element(1, 0)) / root,
-            (element(0, 2) + element(2, 0)) / root,
-        ]
-    } else if element(1, 1) > element(2, 2) {
-        let root = (1.0 + element(1, 1) - element(0, 0) - element(2, 2)).sqrt() * 2.0;
-        [
-            (element(0, 2) - element(2, 0)) / root,
-            (element(0, 1) + element(1, 0)) / root,
-            0.25 * root,
-            (element(1, 2) + element(2, 1)) / root,
-        ]
-    } else {
-        let root = (1.0 + element(2, 2) - element(0, 0) - element(1, 1)).sqrt() * 2.0;
-        [
-            (element(1, 0) - element(0, 1)) / root,
-            (element(0, 2) + element(2, 0)) / root,
-            (element(1, 2) + element(2, 1)) / root,
-            0.25 * root,
-        ]
-    };
-    let norm = components
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
-    components.map(|value| value / norm)
+/// The `(real, i, j, k)` rotation nearest to a transform's linear part. A
+/// mirrored part has none.
+fn quaternion(transform: &Transform) -> Option<[f64; 4]> {
+    Some(transform.nearest_rigid(f64::INFINITY)?.quaternion())
 }
 
 fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
@@ -209,7 +163,8 @@ fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
         let axes = inertia
             .axes
             .as_ref()
-            .map_or([1.0, 0.0, 0.0, 0.0], quaternion);
+            .and_then(quaternion)
+            .unwrap_or([1.0, 0.0, 0.0, 0.0]);
         lines.push(format!("quatf physics:principalAxes = {}", floats(&axes)));
     }
     lines
@@ -796,9 +751,13 @@ impl Writer<'_, '_> {
                     .map(|value| super::canonical_zero(value / self.millimetres_per_unit))
             )
         ));
+        let Some(rotation) = quaternion(frame) else {
+            self.unwritten.joint_properties += 1;
+            return;
+        };
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&quaternion(frame).map(super::canonical_zero))
+            floats(&rotation.map(super::canonical_zero))
         ));
     }
 
