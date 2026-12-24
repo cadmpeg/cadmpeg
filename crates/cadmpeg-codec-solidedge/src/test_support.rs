@@ -648,31 +648,6 @@ pub(crate) enum Member2d {
     Spline(&'static [[f64; 2]], &'static [(u32, f64)]),
 }
 
-/// The body bytes of a `CLSID_JProfileSet` object (§5.1) listing `first` and
-/// `second`, with an optional `u32 0` before the trailing list marker.
-pub(crate) fn profile_set_body(first: &[u32], second: &[u32], with_zero: bool) -> Vec<u8> {
-    const TRAILER: [u8; 20] = [
-        0x01, 0x00, 0x00, 0x00, 0x40, 0x11, 0x7d, 0xba, 0x44, 0x76, 0x1b, 0x10, 0xac, 0x07, 0x08,
-        0x00, 0x36, 0x01, 0xb1, 0x4e,
-    ];
-    let mut body = Vec::new();
-    body.push(crate::layout::profile_set::MARKER_VALUE);
-    body.extend_from_slice(&crate::layout::profile_set::CLASS_VALUE);
-    body.extend_from_slice(&u32::try_from(first.len()).unwrap().to_le_bytes());
-    for id in first {
-        body.extend_from_slice(&id.to_le_bytes());
-    }
-    body.extend_from_slice(&u32::try_from(second.len()).unwrap().to_le_bytes());
-    for id in second {
-        body.extend_from_slice(&id.to_le_bytes());
-    }
-    if with_zero {
-        body.extend_from_slice(&0_u32.to_le_bytes());
-    }
-    body.extend_from_slice(&TRAILER);
-    body
-}
-
 /// The cluster objects of a profile group `set`, `set + 1`, `set + 2`, with the
 /// member objects `first_member`, `first_member + 1`, ... Forms are declaration
 /// indices of [`SKETCH_CLASSES`].
@@ -1710,7 +1685,8 @@ pub(crate) use navigator::{
 
 mod profiles;
 pub(crate) use profiles::{
-    part_body_with_profile, profile_2d_body, profile_body, second_member_table, ProfileFrame,
+    part_body_with_profile, profile_2d_body, profile_body, profile_set_body, second_member_table,
+    ProfileFrame,
 };
 use profiles::{put_reals, put_words};
 
