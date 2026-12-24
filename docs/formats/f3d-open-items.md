@@ -3308,13 +3308,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-313. Prologue flag byte of the Thicken scope frame
+### DR-313. Corner type of a Thicken without a corner byte
 
-**Question.** Which Thicken setting does the prologue flag byte of the optional-flag prologue of a `Thicken` scope select?
+**Question.** Are the corners of a `Thicken` whose scope has no corner byte sharp or rounded?
 
-**Known.** `f3d.md` §3.1 "A `Thicken` scope primary frame stores nine zero bytes" gives the byte position and the two settled flag bytes. Saves that change the thickness sign, the symmetric direction, and tangent-chain selection store prologue flag byte `0`. The decoder records `feature.thicken-flags-assumed` when the byte is `1` and projects its decoded result, symmetric flag, tangent-chain flag and thickness.
+**Known.** `f3d.md` §3.1 "A `Thicken` scope primary frame stores nine zero bytes" gives the corner byte and its two values. Scopes of type version `0` have no corner byte, and scopes of type version `1` have one. For a scope without the byte, the decoder leaves the corner law of the `Thicken` absent.
 
-**Need.** Saves of one `Thicken` that change one further setting at a time and store prologue flag byte `1`.
+**Need.** A `Thicken` without a corner byte whose selected faces meet at an edge that is convex on the thickened side, with its result body.
 
 **Conflict.** None.
 
@@ -4517,9 +4517,9 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Question.** Which records bind the source bodies and placement of a timeline-owned `Base Feature` when its stored body runs have a complete result binding?
 
-**Known.** A recipe-absent scope can have a timeline owner. The owner has paste type `BA3059E4-4B23-4D02-9D18-E7BB95C991F3` or body-to-component type `56225BC7-69B7-446A-9AEA-6AA25BC7806E`. A paste-owned scope can have a 324-byte frame whose owner frame carries a null removal GUID. Such a scope contains parameter-body and result-body runs followed by a counted passive-reference run, shared metadata, and a result-record run. The paste GUID-pair reader stops at the counted passive-reference run and reports `feature.paste-sources-unresolved`. A paste-owned scope can also have a 485-byte frame. Each of these paste-owned and body-to-component scopes retains a resolved stored-body definition.
+**Known.** A recipe-absent scope can have a timeline owner. The owner has paste type `BA3059E4-4B23-4D02-9D18-E7BB95C991F3` or body-to-component type `56225BC7-69B7-446A-9AEA-6AA25BC7806E`. A paste-owned scope can have a 324-byte frame whose owner frame carries a null removal GUID. Such a scope contains parameter-body and result-body runs followed by a counted passive-reference run, shared metadata, and a result-record run. The paste GUID-pair reader stops at the counted passive-reference run and reports `feature.paste-sources-unresolved`. A paste-owned scope can also have a 485-byte frame. Each of these paste-owned and body-to-component scopes retains a resolved stored-body definition. An object that moves its bodies stores their sources and the map between the component frames (`f3d.md` §3.1 "A paste object that moves its bodies").
 
-**Need.** A source-identity join for the passive-reference form, and a source and destination component join for the body-to-component form. Check the joins on two independent designs and compare the source and result topology, placement, and history transition. A consumed source requires its preceding-state identity.
+**Need.** A source-identity join for the passive-reference form, and a source and destination component join for the body-to-component form. A cut and paste of two bodies of different size in one operation, with the order of the entries, the source GUID pairs and the results. Check the joins on two independent designs and compare the source and result topology, placement, and history transition. A consumed source requires its preceding-state identity.
 
 **Conflict.** None.
 

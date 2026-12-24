@@ -1334,6 +1334,18 @@ sha256 = "6920486095a467cc29763829efccc8f75962e83f1f0dbb42c2c5b242d8799637"
 notes = "CC0 Fusion API save. One Copy/Paste Bodies of three boxes of one component into a new component."
 
 [[file]]
+filename = "f3d/cut_paste_body_into_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "eac5ba3cb11c25530b46c7edfbc22b39df1d834578a38f2e300c7b80f6e6c41a"
+notes = "CC0 Fusion API save. One Cut/Paste Bodies moves a 20 x 20 x 10 mm box of the root into a component whose occurrence is at y = +40 mm."
+
+[[file]]
 filename = "f3d/reverse_normal_revolve.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1874,6 +1886,18 @@ sha256 = "aba3c408e54115eec24411ad1dc1556204f1d73a072a96ffd4c0cee474eac94a"
 notes = "CC0 Fusion API save. One Mesh Tessellate of one 20 mm box, giving one mesh body."
 
 [[file]]
+filename = "f3d/tessellate_quads.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "ddf5e431418747c85de93ca4f2652faa73f2f04585497709542330ac6574d10e"
+notes = "CC0 Fusion API save. One Mesh Tessellate with quads of one cylinder of 20 mm diameter and 20 mm height, giving one mesh body of triangles and quads."
+
+[[file]]
 filename = "f3d/tessellate_reduce.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1896,6 +1920,18 @@ acquisition_date = "2026-11-21"
 license = "CC0-1.0"
 sha256 = "a6ebb991b7b624f321d0db705824533282199d3703a587a1a33186dbbdfdcc27"
 notes = "CC0 Fusion API save. One default Mesh Tessellate of one 20 mm box, then one Convert Mesh, giving one B-rep body."
+
+[[file]]
+filename = "f3d/thicken_corner_rounded.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "f2ff3ea9c69a1bb9331811f9378f1ad370c63e071bad63e8337adf05e43a6327"
+notes = "CC0 Fusion API save. The four side faces of an open 40 x 30 x 10 mm surface box thickened 2 mm outward with rounded corners."
 
 [[file]]
 filename = "f3d/combine_pattern_copies.f3d"
@@ -4484,6 +4520,18 @@ acquisition_date = "2026-12-06"
 license = "CC0-1.0"
 sha256 = "5874c995b700371272736f52049b5b9e65e5a85691ef3d3fd5e4b5d379cba524"
 notes = "CC0 Fusion API save. An open chain of three lines on XY, (0, 0) to (10, 0) to (10, 10) to (40, 10) mm, extruded New Body one side 5 mm as a 1 mm thin wall at Side1. 250 mm³, x 0..40, y -1..10 mm."
+
+[[file]]
+filename = "f3d/component_only_body_removed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "61d37c98cc306728f74609dda3be0b58f077379d93722a77a6fbab6ed55b1a0b"
+notes = "CC0 Fusion API save. Component C holds one extruded box, and a Remove deletes that body. C has one occurrence and no body."
 
 [[file]]
 filename = "f3d/component_insert_moved_by_joint.f3z"

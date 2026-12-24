@@ -1237,7 +1237,7 @@ pub(crate) mod fillet_set_asymmetric {
 /// Spec §3.1. Record length 21 B.
 ///
 /// ```text
-/// Offsets are relative to the primary indexed header. The prologue marker and the optional flag byte place the result operation at offset 21, 22, 25, or 26.
+/// Offsets are relative to the primary indexed header. The prologue marker and the optional corner byte place the result operation at offset 21, 22, 25, or 26.
 /// ```
 pub(crate) mod thicken_scope_prologue {
     /// Record length in bytes. Spec §3.1.
@@ -1638,7 +1638,7 @@ pub(crate) mod mesh_convert_output_prefix {
 /// Spec §3.1. Record length 69 B.
 ///
 /// ```text
-/// The counted operand references, byte 01, the refinement selector, and four zero bytes follow the count.
+/// The counted operand references, the quad flag, the refinement selector, and four zero bytes follow the count.
 /// ```
 pub(crate) mod mesh_tessellate_scope_prefix {
     /// Record length in bytes. Spec §3.1.

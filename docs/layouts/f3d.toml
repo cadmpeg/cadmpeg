@@ -3379,7 +3379,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A `Thicken` scope primary frame stores nine zero bytes at offsets 11 through 19"
 size = 21
-note = "Offsets are relative to the primary indexed header. The prologue marker and the optional flag byte place the result operation at offset 21, 22, 25, or 26."
+note = "Offsets are relative to the primary indexed header. The prologue marker and the optional corner byte place the result operation at offset 21, 22, 25, or 26."
 
 [[record.field]]
 name = "indexed_header"
@@ -3471,11 +3471,11 @@ source = "spec"
 anchor = "a prologue marker at offset 20"
 
 [[record.field]]
-name = "prologue_flag"
+name = "rounded_corners"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "An optional prologue flag byte stores `0` or `1`"
+anchor = "An optional corner byte can follow the prologue"
 
 [[record.field]]
 name = "result_operation"
@@ -3570,11 +3570,11 @@ source = "spec"
 anchor = "Marker `1` is followed by u32 zero"
 
 [[record.field]]
-name = "prologue_flag"
+name = "rounded_corners"
 offset = 25
 type = "u8"
 source = "spec"
-anchor = "An optional prologue flag byte stores `0` or `1`"
+anchor = "An optional corner byte can follow the prologue"
 
 [[record.field]]
 name = "result_operation"
@@ -5939,7 +5939,7 @@ section = "3.1"
 anchor = "A `MeshTessellate` scope has type GUID"
 size = 69
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/mesh_operations/tessellate.rs"
-note = "The counted operand references, byte 01, the refinement selector, and four zero bytes follow the count."
+note = "The counted operand references, the quad flag, the refinement selector, and four zero bytes follow the count."
 
 [[record.gap]]
 offset = 0
