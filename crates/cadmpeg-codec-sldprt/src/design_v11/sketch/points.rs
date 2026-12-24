@@ -9,7 +9,6 @@ use cadmpeg_ir::design::curve_points::{AmbiguousPoint, CurvePoints};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::stated_relation::{CurvePoint, Place};
 
-use super::curves::planar_curve;
 use crate::design_read::sketches::SketchEntity;
 
 /// Whether `candidate` is the record that `curve` names at `place`. Any
@@ -40,7 +39,7 @@ pub(super) fn curve_points<'a>(
     let mut points = CurvePoints::new(
         entities
             .iter()
-            .map(|entity| (entity.id(), planar_curve(&entity.geometry).map(Cow::Owned))),
+            .map(|entity| (entity.id(), entity.geometry.planar_curve().map(Cow::Owned))),
     );
     let ambiguous = points.stand(ctx, linear, |curve, place, point| {
         recorded(entities[curve], place, entities[point]).then_some(())
