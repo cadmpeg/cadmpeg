@@ -144,7 +144,7 @@ struct Relation {
     kind: JointKind,
     /// The current coordinates of the joint.
     coordinates: NativeOptions,
-    /// Whether a limit of the record is no range from a minimum to a maximum.
+    /// Whether a limit of the record is no range of two numbers.
     limits_unread: bool,
 }
 
@@ -158,6 +158,7 @@ fn relation(record: &Value) -> Option<Relation> {
             .and_then(|values| values.get(index))
             .and_then(Value::as_f64)
     };
+    let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
     let limits_unread = Cell::new(false);
     let limit = |index: usize| {
         record
@@ -166,7 +167,7 @@ fn relation(record: &Value) -> Option<Relation> {
             .filter(|range| !range.is_null())
     };
     let rotation = |index: usize| {
-        let limits = bounds(limit(index)?, Angle::new);
+        let limits = bounds(limit(index)?, number("angle"), Angle::new);
         limits_unread.set(limits_unread.get() || limits.is_none());
         Some(AxisLimits::Rotation {
             axis: FrameAxis::Z,
@@ -175,7 +176,7 @@ fn relation(record: &Value) -> Option<Relation> {
         })
     };
     let translation = |index: usize| {
-        let limits = bounds(limit(index)?, Length::new);
+        let limits = bounds(limit(index)?, number("offset"), Length::new);
         limits_unread.set(limits_unread.get() || limits.is_none());
         Some(AxisLimits::Translation {
             axis: FrameAxis::Z,
@@ -196,7 +197,6 @@ fn relation(record: &Value) -> Option<Relation> {
             .map(NativeOption::Length)
     };
     let motion = |motion: JointMotion, limits: Vec<AxisLimits>| {
-        let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let lateral = record
             .get("offset_xy")
             .and_then(Value::as_array)
@@ -260,13 +260,19 @@ fn relation(record: &Value) -> Option<Relation> {
     })
 }
 
-/// The bounds that `range` states, a list of a minimum and a maximum.
-fn bounds<Q: PartialOrd>(range: &Value, value: impl Fn(f64) -> Option<Q>) -> Option<Bounds<Q>> {
-    let [minimum, maximum] = range.as_array()?.as_slice() else {
+/// The bounds that `range` states, a list of two ends in either order. A record
+/// measures them from `zero`, the coordinate at which its values start.
+fn bounds<Q: PartialOrd>(
+    range: &Value,
+    zero: f64,
+    value: impl Fn(f64) -> Option<Q>,
+) -> Option<Bounds<Q>> {
+    let [first, second] = range.as_array()?.as_slice() else {
         return None;
     };
-    let minimum = value(minimum.as_f64()?)?;
-    let maximum = value(maximum.as_f64()?)?;
+    let (first, second) = (first.as_f64()?, second.as_f64()?);
+    let minimum = value(zero + first.min(second))?;
+    let maximum = value(zero + first.max(second))?;
     Bounds::literal(Some(minimum), Some(maximum)).ok()?
 }
 

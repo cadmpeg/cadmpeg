@@ -434,9 +434,14 @@ enum Freedom {
 }
 
 /// The freedom that `limit` bounds, and its range: `null`, or a minimum and a
-/// maximum. A range with one side has no record form.
-fn limit_record(limit: &AxisLimits) -> Option<(Freedom, Value)> {
-    fn range<Q: Copy>(limits: Option<&Bounds<Q>>, number: fn(Q) -> f64) -> Option<Value> {
+/// maximum. A record measures a turn from `angle` and a slide from `offset`. A
+/// range with one side has no record form.
+fn limit_record(limit: &AxisLimits, offset: f64, angle: f64) -> Option<(Freedom, Value)> {
+    fn range<Q: Copy>(
+        limits: Option<&Bounds<Q>>,
+        number: fn(Q) -> f64,
+        zero: f64,
+    ) -> Option<Value> {
         let Some(limits) = limits else {
             return Some(Value::Null);
         };
@@ -445,19 +450,19 @@ fn limit_record(limit: &AxisLimits) -> Option<(Freedom, Value)> {
         else {
             return None;
         };
-        Some(json!([number(*minimum), number(*maximum)]))
+        Some(json!([number(*minimum) - zero, number(*maximum) - zero]))
     }
     match limit {
         AxisLimits::Rotation {
             axis: FrameAxis::Z,
             limits,
             rest: None,
-        } => Some((Freedom::Turn, range(limits.as_ref(), Angle::get)?)),
+        } => Some((Freedom::Turn, range(limits.as_ref(), Angle::get, angle)?)),
         AxisLimits::Translation {
             axis: FrameAxis::Z,
             limits,
             rest: None,
-        } => Some((Freedom::Slide, range(limits.as_ref(), Length::get)?)),
+        } => Some((Freedom::Slide, range(limits.as_ref(), Length::get, offset)?)),
         _ => None,
     }
 }
@@ -512,9 +517,21 @@ pub(super) fn joint_record(
         }
         _ => return Err(fail()),
     };
+    let length = |v: &Option<Dimension<Length>>| match v {
+        None => Ok(0.0),
+        Some(Dimension::Literal(v)) => Ok(v.get()),
+        _ => Err(fail()),
+    };
+    let along = length(&offset.z)?;
+    let angle = match &offset.angle {
+        None if joint.half_turned(&placement) => std::f64::consts::PI,
+        None => 0.0,
+        Some(Dimension::Literal(v)) => v.get(),
+        _ => return Err(fail()),
+    };
     let mut ranges = limits
         .iter()
-        .map(limit_record)
+        .map(|limit| limit_record(limit, along, angle))
         .collect::<Option<BTreeMap<_, _>>>()
         .ok_or_else(fail)?;
     let limits: Vec<_> = freedoms
@@ -524,17 +541,6 @@ pub(super) fn joint_record(
     if !ranges.is_empty() {
         return Err(fail());
     }
-    let length = |v: &Option<Dimension<Length>>| match v {
-        None => Ok(0.0),
-        Some(Dimension::Literal(v)) => Ok(v.get()),
-        _ => Err(fail()),
-    };
-    let angle = match &offset.angle {
-        None if joint.half_turned(&placement) => std::f64::consts::PI,
-        None => 0.0,
-        Some(Dimension::Literal(v)) => v.get(),
-        _ => return Err(fail()),
-    };
     let connector = |connector: &JointConnector| -> Result<Value, cadmpeg_core::CodecError> {
         let (path, frame) = connector.component_frame().ok_or_else(fail)?;
         let component = path.and_then(|path| path.0.last()).ok_or_else(fail)?;
@@ -548,7 +554,7 @@ pub(super) fn joint_record(
             json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": origin, "x": x, "z": z}}),
         )
     };
-    let mut record = json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": length(&offset.z)?, "angle": angle, "flip": joint.opposed(&placement) != Some(true)});
+    let mut record = json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": along, "angle": angle, "flip": joint.opposed(&placement) != Some(true)});
     if !freedoms.is_empty() {
         record["limits"] = json!(limits);
         let values = freedoms.iter().map(|freedom| coordinate(joint, *freedom));

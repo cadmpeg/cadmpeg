@@ -283,20 +283,23 @@ turn, or the half turn with `flip`. `values` hold the current degrees of
 freedom (an angle for `revolute`, a distance for `slider`, an angle and a
 distance for `cylindrical`). They move `b` about and along the z axis of `a`,
 start from `offset` and `angle`, and do not include them. `limits` hold one
-range of a minimum and a maximum, or `null`, for each value.
+range of two ends, or `null`, for each value. The ends bound the value, so they
+too start from `offset` and `angle`, and they can stand in either order.
 
-CADIR decision: the offset and the limits of a joint are `offset_xy`,
-`offset`, `angle` and `limits` as stored, with or without `flip`, and the
-values are the native options `angle` and `distance`. A limit with one side
-has no record, so a joint with one is not written. A joint that states no sense
-is written in the sense in which the placed frames lie.
+CADIR decision: the offset of a joint is `offset_xy`, `offset` and `angle` as
+stored, with or without `flip`. A CADIR limit is measured from where the two
+frames meet, so it is the stored range plus `offset` for a distance and plus
+`angle` for an angle. The values are the native options `angle` and `distance`,
+as stored. A limit with one side has no record, so a joint with one is not
+written. A joint that states no sense is written in the sense in which the
+placed frames lie.
 
 CADIR decision: a joint names an occurrence and not its copy, so a joint on an
 occurrence inside a component that is placed several times is stated on the
 first placement of that component, and
 `solidcraft/assembly.joint-copy-assumed` counts it. A limit that is not two
-numbers in ascending order does not transfer, and
-`solidcraft/assembly.joint-limits-unread` counts its joint.
+numbers does not transfer, and `solidcraft/assembly.joint-limits-unread` counts
+its joint.
 
 CADIR decision: `identification_color_index` of a component selects the
 colour that tells the component from the others. It is an attribute of the

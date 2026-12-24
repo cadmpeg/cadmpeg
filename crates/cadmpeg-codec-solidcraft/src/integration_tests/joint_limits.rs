@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The offset, the values and the limits of a joint, read and written back,
-//! and the colour index of a component.
+//! The values and the limits of a joint, read and written back, and the colour
+//! index of a component.
 
 use cadmpeg_core::json;
 use cadmpeg_ir::attributes::AttributeValue;
@@ -8,6 +8,7 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, Joint, JointKind};
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
@@ -78,22 +79,38 @@ fn a_joint_with_limits_is_written_as_it_was_read() {
     }
 }
 
-/// `b` stands at `offset` along the z axis of `a` and turned by `angle` about
-/// it, with either sense of the two z axes.
+/// A record measures a limit from its offset and its angle, and a model from
+/// where the two frames meet. The ends of a range come in either order.
 #[test]
-fn the_offset_of_a_joint_is_along_the_first_axis_in_both_senses() {
+fn the_limits_of_a_joint_start_where_its_frames_meet() {
     for flip in [false, true] {
-        let ir = crate::test_support::design_ir(&pair("rigid", flip, &json!([]), &json!([])));
-        let JointKind::Motion { offset, .. } = &joint(&ir).kind else {
-            panic!("a motion")
-        };
-        let Some(Dimension::Literal(z)) = &offset.z else {
-            panic!("an offset")
-        };
-        let Some(Dimension::Literal(angle)) = &offset.angle else {
-            panic!("an angle")
-        };
-        assert_eq!((z.get(), angle.get()), (5.0, 0.5), "flip {flip}");
+        for limits in [
+            json!([[-0.5, 1.0], [0.0, 10.0]]),
+            json!([[1.0, -0.5], [10.0, 0.0]]),
+        ] {
+            let ir = crate::test_support::design_ir(&pair(
+                "cylindrical",
+                flip,
+                &json!([0.25, 2.0]),
+                &limits,
+            ));
+            let JointKind::Motion { limits: found, .. } = &joint(&ir).kind else {
+                panic!("a motion")
+            };
+            let [AxisLimits::Rotation {
+                limits: Some(turn), ..
+            }, AxisLimits::Translation {
+                limits: Some(slide),
+                ..
+            }] = found.as_slice()
+            else {
+                panic!("two limits")
+            };
+            let angle = |value| Some(Dimension::Literal(Angle::new(value).unwrap()));
+            let length = |value| Some(Dimension::Literal(Length::new(value).unwrap()));
+            assert_eq!((&turn.min, &turn.max), (&angle(0.0), &angle(1.5)));
+            assert_eq!((&slide.min, &slide.max), (&length(5.0), &length(15.0)));
+        }
     }
 }
 
