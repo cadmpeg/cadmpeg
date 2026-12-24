@@ -149,6 +149,15 @@ Built through the Fusion API in Fusion `2706.1.17`. `extrude_to_cylinder_face.f3
 
 Built through the Fusion API in Fusion `2706.1.17`. `extrude_distance_then_face.f3d` holds a `40 × 30 × 10 mm` block from `z = 0..10 mm` and a two-sided New Body Extrude of a `10 × 10 mm` rectangle on its top face. Side one travels `3 mm` along `+Z`, and side two ends at the bottom face of the block. The new body spans `z = 0..13 mm` and has `1300 mm³`.
 
+### Extrude of a Sketch text
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. One Sketch on the XY plane holds the texts `AB` and `CD` in Arial, `10 mm` high, left and top aligned in frames of `40 × 14 mm` whose lower left corners are at `(0, 0)` and `(0, 30) mm`. The Extrude picks the text `CD` alone, `3 mm` along `+Z` as New Body, and gives one body for each letter, `87.3640` and `108.4667 mm³`.
+
+| File | Flips of both texts | `C` spans in x | `D` spans in x |
+| --- | --- | --- | --- |
+| `extrude_one_of_two_texts.f3d` | none | `0..8.8404 mm` | `10.4707..18.7381 mm` |
+| `extrude_flipped_text.f3d` | horizontal and vertical | `9.8977..18.7381 mm` | `0..8.2674 mm` |
+
 ### Tapered Cuts
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` contains a radius-`4 mm` circle at `(20, 15) mm`. `Extrude2` cuts that circle through all of the block with a taper angle. The API read the edges and the volume at the end of the timeline.

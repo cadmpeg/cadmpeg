@@ -4067,6 +4067,30 @@ sha256 = "219f5281149e2df22adfd9fd50986f584c95752e673ca21ac13d51a025530329"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box, then a two-sided New Body Extrude of a 10 x 10 mm rectangle on its top face: side one 3 mm along +Z, side two to the bottom face of the box. The new body spans z 0 to z 13, 1300 mm³."
 
 [[file]]
+filename = "f3d/extrude_flipped_text.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "89562e7621e7a8152e30efdbd3770fda8d1e8403955962855e5e146428ceed75"
+notes = "CC0 Fusion API save. Two Sketch texts 'AB' and 'CD' in Arial, 10 mm high, left and top aligned in 40 x 14 mm frames, both flipped horizontally and vertically; a 3 mm New Body Extrude of 'CD' alone."
+
+[[file]]
+filename = "f3d/extrude_one_of_two_texts.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "e7abb796c4e2b1d34233707042b144d20759b9a24c0ae8418cdb5f2831dbc550"
+notes = "CC0 Fusion API save. Two Sketch texts 'AB' and 'CD' in Arial, 10 mm high, left and top aligned in 40 x 14 mm frames, and a 3 mm New Body Extrude of 'CD' alone."
+
+[[file]]
 filename = "f3d/extrude_two_sided_signs.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
