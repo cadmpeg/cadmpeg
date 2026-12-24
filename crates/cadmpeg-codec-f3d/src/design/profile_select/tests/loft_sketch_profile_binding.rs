@@ -209,24 +209,22 @@ fn assert_native_revolve(losses: &[cadmpeg_ir::report::loss::LossNote], reason: 
     assert!(losses
         .iter()
         .all(|loss| loss.code.local_code() == "feature.profile-region-unresolved"));
-    let revolve = losses
-        .iter()
-        .filter(|loss| loss.message.starts_with("Feature "))
-        .collect::<Vec<_>>();
-    let [revolve] = revolve.as_slice() else {
-        panic!("one loss of the Revolve");
-    };
     let scope = DesignParameterScope::empty(
         &format!("{STREAM}:scope#8"),
         DesignScopePayload::Revolve(None),
         8,
     );
+    let feature = format!("Feature {} ", neutral_feature_id(&scope));
+    let revolve = losses
+        .iter()
+        .filter(|loss| loss.message.starts_with(&feature))
+        .collect::<Vec<_>>();
+    let [revolve] = revolve.as_slice() else {
+        panic!("one loss of the Revolve");
+    };
     assert_eq!(
         revolve.message,
-        format!(
-            "Feature {} keeps its profile as a native pick within its Sketch: {reason}.",
-            neutral_feature_id(&scope)
-        )
+        format!("{feature}keeps its profile as a native pick within its Sketch: {reason}.")
     );
     assert_eq!(losses.len(), 2);
 }
