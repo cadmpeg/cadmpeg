@@ -4,34 +4,46 @@ use crate::layout::{end_record, zip64_end, zip64_locator};
 use cadmpeg_core::decode::View;
 
 impl super::ArchiveSnapshot<'_> {
-    /// Admits a single-disk ZIP with a local header within caller directory limits.
+    /// Admits a ZIP with a local header where an end record that ends the ZIP
+    /// declares a single-disk directory, and each such directory is within the
+    /// caller limits.
     pub fn admit_directory(root: View<'_>, members_limit: u64, directory_limit: u64) -> Option<()> {
         let bytes = root.window();
         if !bytes.starts_with(b"PK\x03\x04") {
             return None;
         }
-        let start = bytes.len()
-            - bytes
-                .len()
-                .min(end_record::LEN + usize::from(u16::MAX) + zip64_locator::LEN);
-        let tail = bytes.get(start..)?;
-        let offset = tail.windows(4).rposition(|w| w == b"PK\x05\x06")?;
-        let end = root.child(start.checked_add(offset)?, bytes.len())?;
-        let word = |at| View::u16_le_at(end.window(), at);
-        let dword = |at| View::u32_le_at(end.window(), at);
-        if end.window().len()
-            != end_record::LEN.checked_add(usize::from(word(end_record::COMMENT_LENGTH)?))?
-            || word(end_record::DISK)? != 0
-            || word(end_record::DIRECTORY_DISK)? != 0
-        {
-            return None;
+        let start = bytes.len() - bytes.len().min(end_record::LEN + usize::from(u16::MAX));
+        let mut admitted = None;
+        for offset in super::terminal_end_records(bytes.get(start..)?) {
+            let Some((members, size)) =
+                declared_directory(root, start.checked_add(offset)?, directory_limit)
+            else {
+                continue;
+            };
+            if members > members_limit || size > directory_limit {
+                return None;
+            }
+            admitted = Some(());
         }
-        let locator = offset
-            .checked_sub(zip64_locator::LEN)
-            .and_then(|at| root.child(start + at, start + offset));
-        let (members, size, position) = if let Some(locator) =
-            locator.filter(|l| l.window().starts_with(b"PK\x06\x07"))
-        {
+        admitted
+    }
+}
+
+/// The member count and the size of the single-disk directory that the end
+/// record at `offset` declares, or `None` where it declares none in `root`.
+fn declared_directory(root: View<'_>, offset: usize, directory_limit: u64) -> Option<(u64, u64)> {
+    let bytes = root.window();
+    let end = root.child(offset, bytes.len())?;
+    let word = |at| View::u16_le_at(end.window(), at);
+    let dword = |at| View::u32_le_at(end.window(), at);
+    if word(end_record::DISK)? != 0 || word(end_record::DIRECTORY_DISK)? != 0 {
+        return None;
+    }
+    let locator = offset
+        .checked_sub(zip64_locator::LEN)
+        .and_then(|at| root.child(at, offset));
+    let (members, size, position) =
+        if let Some(locator) = locator.filter(|l| l.window().starts_with(b"PK\x06\x07")) {
             let disk = View::u32_le_at(locator.window(), zip64_locator::END_RECORD_DISK)?;
             let at = View::u64_le_at(locator.window(), zip64_locator::END_RECORD_POSITION)?;
             let disks = View::u32_le_at(locator.window(), zip64_locator::DISKS)?;
@@ -74,14 +86,8 @@ impl super::ArchiveSnapshot<'_> {
                 u64::from(dword(end_record::DIRECTORY_POSITION)?),
             )
         };
-        if members > members_limit
-            || size > directory_limit
-            || position.checked_add(size)? > cadmpeg_core::decode::u64_from_index(bytes.len())
-        {
-            return None;
-        }
-        Some(())
-    }
+    (position.checked_add(size)? <= cadmpeg_core::decode::u64_from_index(bytes.len()))
+        .then_some((members, size))
 }
 
 #[cfg(test)]

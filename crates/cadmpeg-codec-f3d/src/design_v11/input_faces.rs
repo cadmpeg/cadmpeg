@@ -139,7 +139,7 @@ pub(super) fn resolve(
                 losses,
             ) {
                 marks.push(super::exactness::Mark {
-                    feature: feature.clone(),
+                    owner: super::exactness::MarkOwner::Feature(feature.clone()),
                     field: format!("value.face.picks.value.{position}.resolved"),
                     exactness: cadmpeg_ir::Exactness::Inferred,
                 });

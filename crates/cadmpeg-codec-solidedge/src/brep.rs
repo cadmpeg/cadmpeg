@@ -260,8 +260,31 @@ pub(crate) struct Projected {
     /// The numbers of bodies without and with the construction role.
     pub(crate) design: usize,
     pub(crate) construction: usize,
-    /// Bodies of the partition that store no body role.
-    pub(crate) roleless: usize,
+}
+
+/// Charges `body.construction` for each of the admitted `bodies` of a
+/// construction partition that does not state the construction role.
+/// [`project`] charges the bodies that state it.
+pub(crate) fn construction_partition_losses(
+    nodes: &Nodes<'_>,
+    stream: u32,
+    displays: &BTreeMap<u32, crate::parts_lite::Entry>,
+    bodies: &[BodyId],
+    losses: &mut Vec<LossNote>,
+) {
+    let roles = role_values(nodes);
+    let admitted: std::collections::BTreeSet<&BodyId> = bodies.iter().collect();
+    for node in nodes.values().filter(|node| node.kind() == kind::BODY) {
+        let index = node.index();
+        let stated = stated_role(&roles, index, displays)
+            .is_some_and(|(number, _)| number == ROLE_CONSTRUCTION);
+        if !stated && admitted.contains(&body_id(stream, index)) {
+            losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
+                "the body of node {index} of partition {stream} is a construction body: its \
+                 construction partition holds it without the construction role"
+            )));
+        }
+    }
 }
 
 /// The role number that an attribute of the role definition on `body` states.
@@ -692,7 +715,6 @@ pub(crate) fn project(
     let mut design_bodies = Vec::new();
     let mut design = 0_usize;
     let mut construction = 0_usize;
-    let mut roleless = 0_usize;
     let mut body_shell_order: Vec<(u32, Vec<u32>)> = Vec::new();
     let roles = role_values(nodes);
     let mut body_regions: BTreeMap<u32, Vec<Node<'_>>> = BTreeMap::new();
@@ -766,14 +788,11 @@ pub(crate) fn project(
             Some(ROLE_CONSTRUCTION) => {
                 construction += 1;
                 losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
-                    "the body of node {} is a construction body, not design geometry",
+                    "the body of node {} of partition {stream} is a construction body, not design geometry",
                     body.index()
                 )));
             }
-            None => {
-                construction += 1;
-                roleless += 1;
-            }
+            None => construction += 1,
             Some(_) => design += 1,
         }
         if role == Some(ROLE_DESIGN) {
@@ -1825,7 +1844,6 @@ pub(crate) fn project(
         design_bodies,
         design,
         construction,
-        roleless,
     })
 }
 

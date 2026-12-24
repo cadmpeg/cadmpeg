@@ -58,7 +58,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::Exactness;
 
 use self::tail_slots::{TailBodies, TailSlot};
-use super::exactness::{self, Mark};
+use super::exactness::{self, Mark, MarkOwner};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
@@ -360,9 +360,7 @@ pub(crate) fn walk_batch_with_base(
             request.head_consumed,
         );
         let copy_sources = body_identity::copy_sources(records, request.head_consumed);
-        let needs_sketch_derivation = !(slots.sketch_derivations.is_empty()
-            && slots.sketch_derivation_candidates.is_empty()
-            && slots.sketch_derivation_entities.is_empty());
+        let needs_sketch_derivation = slots.names_derivation_source();
         let walk_env = ScopeWalkEnv {
             states: &states,
             slots: &slots,
@@ -462,7 +460,7 @@ pub(crate) fn apply_scope_outcome(
                     .any(|prefix| loss.message.starts_with(prefix)))
         });
         marks.retain(|mark| {
-            !(resolved_set.contains(&mark.feature)
+            !(matches!(&mark.owner, MarkOwner::Feature(id) if resolved_set.contains(id))
                 && mark.exactness == Exactness::Inferred
                 && mark.field
                     == "value.element.value.inputs.0.reference.value.picks.value.0.witness")
@@ -499,11 +497,7 @@ pub(crate) fn apply_scope_outcome(
                 let slots =
                     OperandSlots::new(records, request.inputs.scope_histories, &mut ignored_losses);
                 let prefix = history_prefix(request.scope_definition.as_str());
-                let occurrence_breps = if slots
-                    .sketch_derivation_candidates
-                    .values()
-                    .any(|(_, occs)| !occs.is_empty())
-                {
+                let occurrence_breps = if slots.names_derivation_occurrence() {
                     build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
                 } else {
                     HashMap::new()
@@ -1007,7 +1001,7 @@ fn resolve_inner(
                     .any(|prefix| loss.message.starts_with(prefix)))
         });
         marks.retain(|mark| {
-            !(resolved_set.contains(&mark.feature)
+            !(matches!(&mark.owner, MarkOwner::Feature(id) if resolved_set.contains(id))
                 && mark.exactness == Exactness::Inferred
                 && mark.field
                     == "value.element.value.inputs.0.reference.value.picks.value.0.witness")
@@ -1021,11 +1015,7 @@ fn resolve_inner(
             cleared.insert(feature_id);
         }
     }
-    let occurrence_breps = if slots
-        .sketch_derivation_candidates
-        .values()
-        .any(|(_, occs)| !occs.is_empty())
-    {
+    let occurrence_breps = if slots.names_derivation_occurrence() {
         build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
     } else {
         HashMap::new()
@@ -1122,6 +1112,11 @@ fn is_identity_transform(transform: Option<cadmpeg_ir::transform::Transform>) ->
     })
 }
 
+/// The path of the picks of a derived sketch entity.
+const DERIVATION_PICKS: &str = "definition.value.form.value.source.picks.value";
+
+/// Bind the sources of the derived sketch entities, and give the losses of the
+/// assumed ones.
 fn resolve_sketch_derivation_picks(
     design: &mut cadmpeg_ir::document::Design,
     occurrence_breps: &HashMap<(&str, u32), Option<HashSet<&str>>>,
@@ -1131,10 +1126,7 @@ fn resolve_sketch_derivation_picks(
     scopes_by_id: &FastMap<&str, (&str, u32)>,
     (marks, losses): (&mut Vec<Mark>, &mut Vec<LossNote>),
 ) {
-    if slots.sketch_derivations.is_empty()
-        && slots.sketch_derivation_candidates.is_empty()
-        && slots.sketch_derivation_entities.is_empty()
-    {
+    if !slots.names_derivation_source() {
         return;
     }
     let mut planar_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
@@ -1208,12 +1200,13 @@ fn resolve_sketch_derivation_picks(
         }
         OrderedFeaturePaths::build(&design.containers)
     });
-    let resolve_source = |feature_id: &FeatureId,
-                          stream: &str,
-                          scope_record_index: u32,
-                          entity_id: &str,
-                          source: &mut cadmpeg_ir::design::selection::OrderedSelection,
-                          marks: &mut Vec<Mark>|
+    let mut assumed_sources = BTreeSet::new();
+    let mut resolve_source = |feature_id: &FeatureId,
+                              stream: &str,
+                              scope_record_index: u32,
+                              owner: &MarkOwner,
+                              source: &mut cadmpeg_ir::design::selection::OrderedSelection,
+                              marks: &mut Vec<Mark>|
      -> bool {
         let Picks::Named(members) = &mut source.picks else {
             return false;
@@ -1264,9 +1257,47 @@ fn resolve_sketch_derivation_picks(
                 changed = true;
                 assumed |= history_assumed;
                 marks.push(Mark {
-                    feature: feature_id.clone(),
-                    field: format!("sketch_entity.{entity_id}.source.picks.{index}.resolved"),
+                    owner: owner.clone(),
+                    field: format!("{DERIVATION_PICKS}.{index}.resolved"),
                     exactness: derivation_exactness(history_assumed),
+                });
+                continue;
+            }
+            if let Some(Some(assumed)) =
+                slots
+                    .sketch_derivation_assumed
+                    .get(&(stream, scope_record_index, record))
+            {
+                let DerivationSlot {
+                    brep_source,
+                    entity_kind,
+                    slot,
+                    ..
+                } = assumed.slot;
+                let in_place = assumed.occurrences.iter().all(|occurrence| {
+                    occurrence_breps
+                        .get(&(stream, *occurrence))
+                        .and_then(Option::as_ref)
+                        .is_some_and(|breps| brep_source.is_some_and(|brep| breps.contains(brep)))
+                });
+                if stored.is_empty()
+                    || !in_place
+                    || states.slot_entities(&stored, prefix, brep_source, entity_kind, slot) != 1
+                {
+                    continue;
+                }
+                let Some(entity) =
+                    states.match_slot(&stored, prefix, brep_source, entity_kind, slot)
+                else {
+                    continue;
+                };
+                pick.resolved = Some(vec![entity]);
+                changed = true;
+                assumed_sources.insert(assumed.derivation);
+                marks.push(Mark {
+                    owner: owner.clone(),
+                    field: format!("{DERIVATION_PICKS}.{index}.resolved"),
+                    exactness: Exactness::Inferred,
                 });
                 continue;
             }
@@ -1334,10 +1365,8 @@ fn resolve_sketch_derivation_picks(
                         changed = true;
                         assumed |= history_assumed;
                         marks.push(Mark {
-                            feature: feature_id.clone(),
-                            field: format!(
-                                "sketch_entity.{entity_id}.source.picks.{index}.resolved"
-                            ),
+                            owner: owner.clone(),
+                            field: format!("{DERIVATION_PICKS}.{index}.resolved"),
                             exactness: derivation_exactness(history_assumed),
                         });
                         continue;
@@ -1377,8 +1406,8 @@ fn resolve_sketch_derivation_picks(
                 pick.target = target;
                 changed = true;
                 marks.push(Mark {
-                    feature: feature_id.clone(),
-                    field: format!("sketch_entity.{entity_id}.source.picks.{index}.target"),
+                    owner: owner.clone(),
+                    field: format!("{DERIVATION_PICKS}.{index}.target"),
                     exactness: Exactness::Derived,
                 });
             }
@@ -1414,7 +1443,7 @@ fn resolve_sketch_derivation_picks(
                     feature_id,
                     stream,
                     *scope_record_index,
-                    entity.id.as_str(),
+                    &MarkOwner::SketchEntity((&entity.id).into()),
                     &mut derivation.source,
                     marks,
                 ) {
@@ -1438,7 +1467,7 @@ fn resolve_sketch_derivation_picks(
                     feature_id,
                     stream,
                     *scope_record_index,
-                    entity.id.as_str(),
+                    &MarkOwner::SketchEntity((&entity.id).into()),
                     &mut derivation.source,
                     marks,
                 ) {
@@ -1452,6 +1481,33 @@ fn resolve_sketch_derivation_picks(
             "sketch {sketch}: the source of {count} derived entities, first {first}, is the match of a recipe in a B-rep history that the selection record does not settle; the match is assumed to be the picked entity"
         )));
     }
+    losses.extend(assumed_source_losses(&assumed_sources));
+}
+
+/// The most notes that name a derivation whose source is assumed; one further
+/// note counts the rest.
+const ASSUMED_SOURCE_NOTES: usize = 16;
+
+/// The losses of the derivations that state an entity which only their solved
+/// results select.
+fn assumed_source_losses(derivations: &BTreeSet<&str>) -> Vec<LossNote> {
+    let code = F3dLossCode::DesignSketchDerivationSourceAssumed;
+    let mut losses = derivations
+        .iter()
+        .take(ASSUMED_SOURCE_NOTES)
+        .map(|derivation| {
+            code.note(format!(
+                "The selection record of sketch derivation {derivation} does not name one model entity; its source is assumed to be the one entity that the record admits and whose compared points and directions agree with the solved results."
+            ))
+        })
+        .collect::<Vec<_>>();
+    let rest = derivations.iter().skip(ASSUMED_SOURCE_NOTES).count();
+    if rest != 0 {
+        losses.push(code.note(format!(
+            "{rest} further sketch derivation(s) take their source from their solved results in the same way."
+        )));
+    }
+    losses
 }
 
 /// The exactness of a derivation source whose history is assumed or confirmed.
@@ -1599,6 +1655,13 @@ struct BodyRecipeSlots {
     face: Option<i64>,
 }
 
+/// A derivation source that only the solved results select.
+struct AssumedDerivationSlot<'a> {
+    derivation: &'a str,
+    slot: DerivationSlot<'a>,
+    occurrences: &'a [u32],
+}
+
 /// The B-rep entity that a derivation source names.
 #[derive(Clone, Copy)]
 struct DerivationSlot<'a> {
@@ -1655,6 +1718,9 @@ struct OperandSlots<'a> {
     vertex_operands: HashSet<OperandKey<'a>>,
     /// Resolved sketch derivation recipe or body sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivations: HashMap<OperandKey<'a>, DerivationSlot<'a>>,
+    /// Sketch derivation sources that only the solved results select, by the
+    /// same key; `None` where two derivations share it.
+    sketch_derivation_assumed: HashMap<OperandKey<'a>, Option<AssumedDerivationSlot<'a>>>,
     /// Multi-history candidate sketch derivation sources and any single-level
     /// occurrence placement records read from compact `2E3AC990` locators,
     /// keyed by `(stream, sketch_ref, member_record)`.
@@ -1748,6 +1814,26 @@ impl<'a> OrderedFeaturePaths<'a> {
 }
 
 impl<'a> OperandSlots<'a> {
+    /// Whether a sketch derivation has a source that can bind to an entity.
+    fn names_derivation_source(&self) -> bool {
+        !(self.sketch_derivations.is_empty()
+            && self.sketch_derivation_assumed.is_empty()
+            && self.sketch_derivation_candidates.is_empty()
+            && self.sketch_derivation_entities.is_empty())
+    }
+
+    /// Whether the source of a sketch derivation names an occurrence.
+    fn names_derivation_occurrence(&self) -> bool {
+        self.sketch_derivation_candidates
+            .values()
+            .any(|(_, occurrences)| !occurrences.is_empty())
+            || self
+                .sketch_derivation_assumed
+                .values()
+                .flatten()
+                .any(|assumed| !assumed.occurrences.is_empty())
+    }
+
     fn new(
         records: &'a Records,
         scope_histories: &HashMap<String, String>,
@@ -2202,6 +2288,23 @@ impl<'a> OperandSlots<'a> {
                     ))
                 })
                 .collect(),
+            sketch_derivation_assumed: unique_values(records.sketch_derivations.iter().filter_map(
+                |derivation| {
+                    let assumed = derivation.assumed_source.as_ref()?;
+                    Some((
+                        (
+                            native_stream(&derivation.id)?,
+                            derivation.sketch_reference,
+                            derivation.source_reference,
+                        ),
+                        AssumedDerivationSlot {
+                            derivation: &derivation.id,
+                            slot: DerivationSlot::new(&assumed.source),
+                            occurrences: &assumed.occurrence_records,
+                        },
+                    ))
+                },
+            )),
             sketch_derivation_candidates: records
                 .sketch_derivations
                 .iter()
@@ -4926,7 +5029,7 @@ impl FeatureWalker<'_, '_> {
                         Exactness::Inferred
                     };
                     new_marks.push(Mark {
-                        feature: self.feature.clone(),
+                        owner: MarkOwner::Feature(self.feature.clone()),
                         field: format!("{path_prefix}.{index}.target"),
                         exactness,
                     });
@@ -4949,7 +5052,7 @@ impl FeatureWalker<'_, '_> {
                 }
                 any = true;
                 new_marks.push(Mark {
-                    feature: self.feature.clone(),
+                    owner: MarkOwner::Feature(self.feature.clone()),
                     field: format!("{path_prefix}.{index}.resolved"),
                     exactness,
                 });
@@ -5132,7 +5235,7 @@ impl FeatureWalker<'_, '_> {
                 pick.resolved = Some(entities);
                 any = true;
                 new_marks.push(Mark {
-                    feature: self.feature.clone(),
+                    owner: MarkOwner::Feature(self.feature.clone()),
                     field: format!("{path_prefix}.{index}.resolved"),
                     exactness,
                 });
@@ -5176,7 +5279,7 @@ impl FeatureWalker<'_, '_> {
             pick.resolved = Some(vec![entity]);
             any = true;
             new_marks.push(Mark {
-                feature: self.feature.clone(),
+                owner: MarkOwner::Feature(self.feature.clone()),
                 field: format!("{path_prefix}.{index}.resolved"),
                 exactness: if group.inferred {
                     Exactness::Inferred
@@ -5320,7 +5423,7 @@ impl FeatureWalker<'_, '_> {
             };
             pick.resolved = Some(vec![EntityRef::Body(body)]);
             new_marks.push(Mark {
-                feature: self.feature.clone(),
+                owner: MarkOwner::Feature(self.feature.clone()),
                 field: format!("value.{at}.picks.value.{index}.resolved"),
                 exactness: Exactness::Inferred,
             });
@@ -5378,7 +5481,9 @@ impl FeatureWalker<'_, '_> {
             } else {
                 field.ends_with(".resolved") || field.starts_with(&format!("{list}."))
             };
-            mark.feature != *self.feature || !field.starts_with(&prefix) || !dangling
+            !matches!(&mark.owner, MarkOwner::Feature(id) if id == self.feature)
+                || !field.starts_with(&prefix)
+                || !dangling
         });
     }
 
@@ -5541,7 +5646,7 @@ impl FeatureWalker<'_, '_> {
         if let Some(entity) = matched_entity {
             updated[0].resolved = Some(vec![entity]);
             self.marks.push(Mark {
-                feature: self.feature.clone(),
+                owner: MarkOwner::Feature(self.feature.clone()),
                 field: "value.element.value.inputs.0.reference.value.picks.value.0.resolved"
                     .to_owned(),
                 exactness: Exactness::Derived,
@@ -6503,7 +6608,7 @@ impl FeatureWalker<'_, '_> {
                     section.point.resolved = Some(pt);
                     self.changed = true;
                     self.marks.push(Mark {
-                        feature: self.feature.clone(),
+                        owner: MarkOwner::Feature(self.feature.clone()),
                         field: format!("value.{at}.point.resolved"),
                         exactness: Exactness::Derived,
                     });
@@ -6513,7 +6618,7 @@ impl FeatureWalker<'_, '_> {
                     section.point.resolved = Some(pt);
                     self.changed = true;
                     self.marks.push(Mark {
-                        feature: self.feature.clone(),
+                        owner: MarkOwner::Feature(self.feature.clone()),
                         field: format!("value.{at}.point.resolved"),
                         exactness: Exactness::Derived,
                     });
@@ -6670,7 +6775,7 @@ impl FeatureWalker<'_, '_> {
                     self.changed = true;
                     for (index, exactness) in tentative_marks {
                         self.marks.push(Mark {
-                            feature: self.feature.clone(),
+                            owner: MarkOwner::Feature(self.feature.clone()),
                             field: format!("value.{at}.picks.value.{index}.resolved"),
                             exactness,
                         });
@@ -6720,7 +6825,7 @@ impl FeatureWalker<'_, '_> {
                 self.changed = true;
                 for (index, exactness) in tentative_marks {
                     self.marks.push(Mark {
-                        feature: self.feature.clone(),
+                        owner: MarkOwner::Feature(self.feature.clone()),
                         field: format!("value.{at}.picks.value.{index}.resolved"),
                         exactness,
                     });
@@ -6736,7 +6841,7 @@ impl FeatureWalker<'_, '_> {
                         self.changed = true;
                         for (index, exactness) in tentative_marks {
                             self.marks.push(Mark {
-                                feature: self.feature.clone(),
+                                owner: MarkOwner::Feature(self.feature.clone()),
                                 field: format!("value.{at}.picks.value.{index}.resolved"),
                                 exactness,
                             });

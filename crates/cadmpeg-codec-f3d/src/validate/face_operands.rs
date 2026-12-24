@@ -101,23 +101,6 @@ pub(super) fn validate_face_operands<'a>(
         let scope = scopes_by_index.get(&(native_stream, operand.scope_record_index));
         let header = records_by_index.get(&(native_stream, operand.record_index()));
         let recipe = recipes_by_id.get(operand.recipe_id.as_str());
-        let mut expected_faces = recipe
-            .and_then(|recipe| recipe.record_index)
-            .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0)
-            .into_iter()
-            .flat_map(|design_reference| {
-                ctx.recipe_tags
-                    .matching(design_reference)
-                    .filter(move |tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
-                    .filter_map(|tag| match &tag.target {
-                        cadmpeg_ir::attributes::AttributeTarget::Face(id) => Some(id),
-                        _ => None,
-                    })
-            })
-            .collect::<Vec<_>>();
-        expected_faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-        expected_faces.dedup();
         let mut expected_references = design::decode::dimension_frames::decode_recipe_references(
             &operand.recipe_prefix_bytes,
             operand.recipe_prefix_offset(),
@@ -131,6 +114,11 @@ pub(super) fn validate_face_operands<'a>(
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
             .filter(|value| *value >= 0);
+        let joined_faces = recipe_design_reference.map_or_else(Vec::new, |design_reference| {
+            ctx.recipe_tags
+                .recipe_faces(design_reference, &expected_references, &operand.id)
+        });
+        let expected_faces = joined_faces.iter().collect::<Vec<_>>();
         let referenced_faces = expected_references
             .iter()
             .filter(|reference| Some(reference.design_reference) == recipe_design_reference)

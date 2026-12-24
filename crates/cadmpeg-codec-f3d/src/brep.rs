@@ -748,17 +748,19 @@ fn persistent_subentity_tags(
             };
             design_references.push(*value);
         }
-        if matches!(version, GenericTagVersion::V3) {
-            if !matches!(
-                rest.get(reference_end),
-                Some(Some(AttributeValue::Integer(0)))
-            ) {
+        let discriminator = if matches!(version, GenericTagVersion::V3) {
+            let Some(Some(AttributeValue::Integer(word))) = rest.get(reference_end) else {
                 return Ok(Vec::new());
-            }
+            };
+            let Ok(word) = u32::try_from(*word) else {
+                return Ok(Vec::new());
+            };
             position = reference_end + 1;
+            word
         } else {
             position = reference_end;
-        }
+            0
+        };
         let ordinal = u32::try_from(ordinal).map_err(|_| {
             CodecError::Malformed("F3D persistent subentity ordinal overflows".into())
         })?;
@@ -771,6 +773,7 @@ fn persistent_subentity_tags(
             selector: *selector,
             token,
             token_integer,
+            discriminator,
             design_references,
             ordinal,
         };

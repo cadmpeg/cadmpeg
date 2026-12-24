@@ -54,7 +54,7 @@ impl Directory {
                         }
                     })
             })
-            .map_err(|error| format!("{}: {error}", joined.display()))
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -65,16 +65,14 @@ impl Companions for Directory {
 
     fn open(&self, anchor: Option<&str>, path: &str, max_bytes: u64) -> Result<Companion, String> {
         let resolved = self.resolve(anchor, path)?;
-        let file =
-            File::open(&resolved).map_err(|error| format!("{}: {error}", resolved.display()))?;
+        let file = File::open(&resolved).map_err(|error| error.to_string())?;
         let mut bytes = Vec::new();
         file.take(max_bytes.checked_add(1).unwrap_or(max_bytes))
             .read_to_end(&mut bytes)
-            .map_err(|error| format!("{}: {error}", resolved.display()))?;
+            .map_err(|error| error.to_string())?;
         if cadmpeg_core::decode::u64_from_index(bytes.len()) > max_bytes {
             return Err(format!(
-                "{} exceeds the remaining input budget of {max_bytes} bytes",
-                resolved.display()
+                "exceeds the remaining input budget of {max_bytes} bytes"
             ));
         }
         Ok(Companion {

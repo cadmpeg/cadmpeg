@@ -88,27 +88,23 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
 }
 
 pub(in crate::decode) fn retain_proved_boundaries(
-    scan: &ContainerScan<'_>,
     eligible_faces: &mut std::collections::BTreeMap<u32, Vec<&crate::topology::Loop>>,
     refused_curves: &std::collections::BTreeSet<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    for component in &scan.topology.face_components {
-        let Some(curve) = component
-            .curve_ids()
+    eligible_faces.retain(|face, loops| {
+        let refused = loops
             .iter()
-            .find(|curve| refused_curves.contains(curve))
-        else {
-            continue;
-        };
-        for face in component.face_ids() {
-            if eligible_faces.remove(face).is_some() {
-                losses.push(crate::loss::CreoLossCode::RevolutionBoundaryIntervalUnresolved.note(format!(
-                    "Source face {face} remains native because its connected boundary curve {curve} has no proved revolution interval"
-                )));
-            }
+            .flat_map(|lp| lp.half_edges())
+            .map(|half_edge| half_edge.curve_id)
+            .find(|curve| refused_curves.contains(curve));
+        if let Some(curve) = refused {
+            losses.push(crate::loss::CreoLossCode::RevolutionBoundaryIntervalUnresolved.note(format!(
+                "Source face {face} remains native because its boundary curve {curve} has no proved revolution interval"
+            )));
         }
-    }
+        refused.is_none()
+    });
 }
 
 const EPS_INTERVAL_ANGLE: f64 = 1.0e-10;

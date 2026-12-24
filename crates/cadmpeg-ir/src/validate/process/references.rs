@@ -426,30 +426,30 @@ pub(super) fn check_native_refs(
     }
 }
 
-/// The function steps of a setup's steps, folders included, walked without
-/// recursion.
+/// The function steps of a setup's steps, folders included, in order, walked
+/// without recursion.
 fn setup_functions(steps: &[Step]) -> Vec<&FunctionStep> {
     let mut found = Vec::new();
-    let mut pending: Vec<&Step> = steps.iter().collect();
+    let mut pending: Vec<&Step> = steps.iter().rev().collect();
     while let Some(step) = pending.pop() {
         match step {
             Step::Function(function) => found.push(function),
-            Step::Folder { steps, .. } => pending.extend(steps),
+            Step::Folder { steps, .. } => pending.extend(steps.iter().rev()),
             Step::Operation(_) => {}
         }
     }
     found
 }
 
-/// The function steps of a program's steps, groups included, walked without
-/// recursion.
+/// The function steps of a program's steps, groups included, in order, walked
+/// without recursion.
 fn program_functions(steps: &[ProgramStep]) -> Vec<&FunctionStep> {
     let mut found = Vec::new();
-    let mut pending: Vec<&ProgramStep> = steps.iter().collect();
+    let mut pending: Vec<&ProgramStep> = steps.iter().rev().collect();
     while let Some(step) = pending.pop() {
         match step {
             ProgramStep::Function(function) => found.push(function),
-            ProgramStep::Group { steps, .. } => pending.extend(steps),
+            ProgramStep::Group { steps, .. } => pending.extend(steps.iter().rev()),
             ProgramStep::Setup(_) | ProgramStep::Operation(_) => {}
         }
     }

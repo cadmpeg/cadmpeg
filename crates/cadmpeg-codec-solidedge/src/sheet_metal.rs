@@ -42,7 +42,7 @@ use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::topology::Unstated;
 
 /// The stream that lists the document variables.
-const STREAM: &str = "CustomPropertyVariableInfo";
+pub(crate) const STREAM: &str = "CustomPropertyVariableInfo";
 
 /// The variable indices of §15.1.
 const THICKNESS: usize = 4;
@@ -63,6 +63,7 @@ const KEY_LOW_GROUP: u32 = 2;
 const KEY_ORDINAL_SHIFT: u32 = 24;
 /// Physical-property key ids stored in group [`KEY_LOW_GROUP`]: density (1),
 /// accuracy (2), and weld-bead density (3).
+const PHYS_DENSITY: usize = 1;
 const PHYS_KEY_FIRST: usize = 1;
 const PHYS_KEY_LAST: usize = 3;
 /// The number of index slots the reader keeps.
@@ -70,6 +71,8 @@ const SLOTS: usize = BEND_METHOD + 1;
 
 /// The unit types of §15.1: length, density and unitless.
 const UNIT_TYPES: [u16; 3] = [1, 16, 58];
+/// The unit type of the density.
+const UNIT_DENSITY: u16 = 16;
 /// The integral bend-method codes the reader states as an integer.
 const METHOD_CODE_MAX: i32 = 255;
 /// The bend-method codes of §15.1.
@@ -109,8 +112,15 @@ fn decode_key(key: u32) -> Option<TableKey> {
     }
 }
 
-/// The values of the variable table `bytes`, by sheet-metal variable id.
-fn variables(bytes: &[u8]) -> Result<Variables, String> {
+/// The decoded physical density and sheet-metal rule variables of the table.
+struct Table {
+    sheet_metal: Variables,
+    density: Option<(f64, u16)>,
+}
+
+/// The values of the variable table `bytes`, keyed by variable key rather than
+/// row index.
+fn read_table(bytes: &[u8]) -> Result<Table, String> {
     let count = View::u32_le_at(bytes, header::COUNT)
         .ok_or_else(|| "the table has no record count".to_owned())?;
     let version = View::u32_le_at(bytes, header::VERSION)
@@ -129,6 +139,7 @@ fn variables(bytes: &[u8]) -> Result<Variables, String> {
         ));
     }
     let mut found: Variables = [None; SLOTS];
+    let mut density = None;
     let mut seen_physical = 0_u32;
     for ordinal in 0..count {
         let at = header::LEN + ordinal * record::LEN;
@@ -158,6 +169,9 @@ fn variables(bytes: &[u8]) -> Result<Variables, String> {
                     return Err(format!("physical key {key:#x} is listed twice"));
                 }
                 seen_physical |= bit;
+                if id == PHYS_DENSITY {
+                    density = Some((value, unit));
+                }
             }
             TableKey::SheetMetal(id) => {
                 let Some(slot) = found.get_mut(id) else {
@@ -169,7 +183,25 @@ fn variables(bytes: &[u8]) -> Result<Variables, String> {
             }
         }
     }
-    Ok(found)
+    Ok(Table {
+        sheet_metal: found,
+        density,
+    })
+}
+
+/// The values of the variable table `bytes`, by sheet-metal variable id.
+fn variables(bytes: &[u8]) -> Result<Variables, String> {
+    read_table(bytes).map(|table| table.sheet_metal)
+}
+
+/// The density that the variable table `bytes` lists, in kilograms per cubic
+/// metre.
+pub(crate) fn density(bytes: &[u8]) -> Result<Option<f64>, String> {
+    match read_table(bytes)?.density {
+        None => Ok(None),
+        Some((density, UNIT_DENSITY)) => Ok(Some(density)),
+        Some(_) => Err("the density record has another unit type".into()),
+    }
 }
 
 fn millimetres(metres: f64) -> Option<Length> {
