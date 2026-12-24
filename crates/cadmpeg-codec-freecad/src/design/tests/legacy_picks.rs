@@ -12,7 +12,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-const MINIMAL_SOLID_BREP: &[u8] = b"CASCADE Topology V1, (c) Matra-Datavision
+pub(super) const MINIMAL_SOLID_BREP: &[u8] = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 2
 1 0 0 1 0

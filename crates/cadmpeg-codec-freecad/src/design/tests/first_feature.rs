@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Boolean operation of the first solid feature of a `PartDesign` body.
 
+use super::legacy_picks::MINIMAL_SOLID_BREP;
 use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
@@ -54,6 +55,15 @@ fn feature_with(name: &str, base: Option<&str>, extra: &str) -> String {
 }
 
 fn decode(objects: &[(&str, &str)], data: &[String]) -> cadmpeg_ir::DecodeResult {
+    decode_with_shape(objects, data, BREP)
+}
+
+/// Decodes a document in which each object stores the shape `shape`.
+fn decode_with_shape(
+    objects: &[(&str, &str)],
+    data: &[String],
+    shape: &[u8],
+) -> cadmpeg_ir::DecodeResult {
     let mut declared = String::new();
     for (index, (kind, name)) in objects.iter().enumerate() {
         write!(
@@ -73,7 +83,7 @@ fn decode(objects: &[(&str, &str)], data: &[String]) -> cadmpeg_ir::DecodeResult
         .map(|(_, name)| format!("{name}.Shape.brp"))
         .collect::<Vec<_>>();
     let mut entries = vec![("Document.xml", document.as_bytes())];
-    entries.extend(names.iter().map(|name| (name.as_str(), BREP)));
+    entries.extend(names.iter().map(|name| (name.as_str(), shape)));
     let result = FcstdCodec
         .decode(
             &mut Cursor::new(archive_entries(&entries)),
@@ -199,7 +209,8 @@ fn later_pad_joins_the_body_that_owns_it() {
 fn the_first_active_pad_after_a_suppressed_one_starts_the_body() {
     let suppressed =
         r#"<Property name="Suppressed" type="App::PropertyBool"><Bool value="true"/></Property>"#;
-    let result = decode(
+    // The state after `Pad2` holds the solid that `Pad3` joins.
+    let result = decode_with_shape(
         &[
             ("PartDesign::Body", "Part"),
             ("PartDesign::Pad", "Pad"),
@@ -212,6 +223,7 @@ fn the_first_active_pad_after_a_suppressed_one_starts_the_body() {
             feature("Pad2", Some("Pad")),
             feature("Pad3", Some("Pad2")),
         ],
+        MINIMAL_SOLID_BREP,
     );
     assert_eq!(extrude_op(&result, "Pad"), "new_body");
     assert_eq!(extrude_op(&result, "Pad2"), "new_body");
