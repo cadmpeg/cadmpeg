@@ -6887,6 +6887,8 @@ fn native_embedded_cone(
 pub(super) enum NativePcurveForm<'a> {
     Inline(Cow<'a, PcurveInlineForm>),
     Reference {
+        /// Whether the pcurve runs against its companion.
+        reversed: bool,
         uv_offset: [f64; 2],
         companion_ref: i64,
     },
@@ -6900,6 +6902,7 @@ pub(super) fn native_pcurve(
 ) -> Result<(), CodecError> {
     let inline = match form {
         NativePcurveForm::Reference {
+            reversed,
             uv_offset,
             companion_ref,
         } => {
@@ -6907,7 +6910,7 @@ pub(super) fn native_pcurve(
             native_ref(bytes, -1);
             native_i64(bytes, -1);
             native_ref(bytes, -1);
-            native_i64(bytes, 2);
+            native_i64(bytes, if *reversed { -2 } else { 2 });
             native_ref(bytes, *companion_ref);
             native_f64(bytes, uv_offset[0]);
             native_f64(bytes, uv_offset[1]);
