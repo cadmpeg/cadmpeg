@@ -2,6 +2,7 @@
 //! The edge that an edge recipe names by a reference of its own.
 
 use super::body_closures::stable_ref;
+use super::edge_operand_history::EdgeReading;
 use super::face_resolution::effective_faces;
 use super::selection::EdgeContextIndex;
 use crate::history_records::AsmHistoricalTopology;
@@ -11,18 +12,27 @@ use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 use std::collections::BTreeSet;
 
-/// The one edge that [`own_edges`] leaves.
+/// The edge that the recipe of `operand` proves by its reference to the edge
+/// itself.
 pub(super) fn own_edge(
     operand: &DesignEdgeOperand,
     topology: &AsmHistoricalTopology,
     edge_contexts: &EdgeContextIndex<'_>,
 ) -> Option<i64> {
-    sole(&own_edges(operand, topology, edge_contexts))
+    let edges = own_edges(operand, topology, edge_contexts);
+    match named_edge(
+        &edges,
+        &operand.recipe_references,
+        operand.recipe_structure.as_ref(),
+        topology,
+    )? {
+        (edge, EdgeReading::Plain) => Some(edge),
+        _ => None,
+    }
 }
 
 /// The edges of `topology` that carry a name of the prefix reference to the
-/// edge itself, whose faces are those that the recipe counts, and that
-/// [`best_named`] keeps.
+/// edge itself and whose faces are those that the recipe counts.
 ///
 /// A counted prelude stores the ordinal of that reference, a tag, the number
 /// of the faces at the edge, and the ordinal and a tag for each face. A free
@@ -32,13 +42,7 @@ pub(super) fn own_edges(
     topology: &AsmHistoricalTopology,
     edge_contexts: &EdgeContextIndex<'_>,
 ) -> BTreeSet<i64> {
-    let bounded = bounded_own_edges(operand, topology, edge_contexts).unwrap_or_default();
-    best_named(
-        bounded,
-        &operand.recipe_references,
-        operand.recipe_structure.as_ref(),
-        topology,
-    )
+    bounded_own_edges(operand, topology, edge_contexts).unwrap_or_default()
 }
 
 fn bounded_own_edges(
@@ -113,73 +117,101 @@ pub(super) fn sole(edges: &BTreeSet<i64>) -> Option<i64> {
     edges.next().is_none().then_some(edge)
 }
 
-/// The one edge of `edges` that the first Design reference to name any of
-/// them names. `references` starts with the reference to the edge itself.
-pub(super) fn first_named(
-    edges: &BTreeSet<i64>,
-    references: &[DesignRecipeReference],
-) -> Option<i64> {
-    let lane = *reference_lanes(references).first()?;
-    let named = naming(lane)
-        .map(|reference| {
-            edge_slots(reference)
-                .filter(|edge| edges.contains(edge))
-                .collect::<BTreeSet<_>>()
-        })
-        .find(|named| !named.is_empty())?;
-    sole(&named)
+/// The references of the first operand of a recipe prefix. Only a counted
+/// prefix stores where an operand starts; elsewhere the references of the
+/// first name are the operand.
+pub(super) fn first_operand(references: &[DesignRecipeReference]) -> &[DesignRecipeReference] {
+    let counted = reference_lanes(references)
+        .first()
+        .map_or(0, |lane| lane.len());
+    let named = references.chunk_by(same_name).next().map_or(0, <[_]>::len);
+    &references[..counted.max(named)]
 }
 
-/// Of several `edges` that carry a name of the reference to the edge itself,
-/// those that a persistent tag gives the complete Design reference list of
-/// the name, and of these the ones between the edges that the clauses name at
-/// the two ends. Evidence that no edge satisfies selects nothing.
-pub(super) fn best_named(
-    mut edges: BTreeSet<i64>,
+/// Whether two neighboring references are of one stored name.
+fn same_name(left: &DesignRecipeReference, right: &DesignRecipeReference) -> bool {
+    left.operand_offset == right.operand_offset
+        && left.token_offset == right.token_offset
+        && left.token == right.token
+}
+
+/// The edge of `edges` that the recipe selects, each of which carries a name
+/// of the reference to the edge itself.
+///
+/// The edges whose persistent tag holds every Design reference of the name,
+/// and the edges between the ones that the clauses name at the two ends, prove
+/// an edge that alone satisfies both. Without such an edge, the tag that holds
+/// exactly the list of the name, then the clauses, then the first Design
+/// reference select, and the reading is assumed.
+pub(super) fn named_edge(
+    edges: &BTreeSet<i64>,
     references: &[DesignRecipeReference],
     structure: Option<&DesignEdgeRecipeStructure>,
     topology: &AsmHistoricalTopology,
-) -> BTreeSet<i64> {
+) -> Option<(i64, EdgeReading)> {
     if edges.len() < 2 {
-        return edges;
+        return Some((sole(edges)?, EdgeReading::Plain));
     }
-    let lanes = reference_lanes(references);
-    if let Some(own) = lanes.first() {
-        let complete = topology
-            .persistent_subentity_tags
-            .iter()
-            .filter(|tag| {
-                tag.entity_kind == AsmHistoricalEntityKind::Edge
-                    && edges.contains(&tag.entity_ref)
-                    && own
-                        .chunk_by(|left, right| left.token_offset == right.token_offset)
-                        .any(|name| {
-                            name[0].token == tag.token
-                                && name[0].token_integer == tag.token_integer
-                                && name
-                                    .iter()
-                                    .map(|reference| &reference.design_reference)
-                                    .eq(&tag.design_references)
-                        })
-            })
-            .map(|tag| tag.entity_ref)
-            .collect::<BTreeSet<_>>();
-        if !complete.is_empty() {
-            edges = complete;
+    let own = first_operand(references);
+    let mut complete = BTreeSet::new();
+    let mut exact = BTreeSet::new();
+    for tag in topology.persistent_subentity_tags.iter().filter(|tag| {
+        tag.entity_kind == AsmHistoricalEntityKind::Edge && edges.contains(&tag.entity_ref)
+    }) {
+        for name in own
+            .chunk_by(same_name)
+            .filter(|name| name[0].token == tag.token && name[0].token_integer == tag.token_integer)
+        {
+            let mut listed = name.iter().map(|reference| &reference.design_reference);
+            if listed.clone().eq(&tag.design_references) {
+                exact.insert(tag.entity_ref);
+            }
+            if listed.all(|reference| tag.design_references.contains(reference)) {
+                complete.insert(tag.entity_ref);
+            }
         }
     }
-    let Some(ends) = structure.and_then(|structure| end_edges(structure, &lanes)) else {
-        return edges;
-    };
-    let between = edges
+    let ends = structure.and_then(|structure| end_edges(structure, &reference_lanes(references)));
+    let between = ends.map_or_else(BTreeSet::new, |ends| {
+        edges
+            .iter()
+            .copied()
+            .filter(|&edge| lies_between(edge, &ends, topology))
+            .collect()
+    });
+    let proven = edges
         .iter()
         .copied()
-        .filter(|&edge| lies_between(edge, &ends, topology))
+        .filter(|edge| {
+            [&complete, &between]
+                .into_iter()
+                .all(|evidence| evidence.is_empty() || evidence.contains(edge))
+        })
         .collect::<BTreeSet<_>>();
-    if between.is_empty() {
+    if let Some(edge) = sole(&proven) {
+        return Some((edge, EdgeReading::Plain));
+    }
+    let likely = narrowed(narrowed(edges.clone(), &exact), &between);
+    sole(&likely)
+        .or_else(|| {
+            naming(own)
+                .map(|reference| {
+                    edge_slots(reference)
+                        .filter(|edge| likely.contains(edge))
+                        .collect::<BTreeSet<_>>()
+                })
+                .find(|named| !named.is_empty())
+                .and_then(|named| sole(&named))
+        })
+        .map(|edge| (edge, EdgeReading::FirstNamed))
+}
+
+/// The members of `edges` that `evidence` holds, or all where it holds none.
+fn narrowed(edges: BTreeSet<i64>, evidence: &BTreeSet<i64>) -> BTreeSet<i64> {
+    if edges.is_disjoint(evidence) {
         edges
     } else {
-        between
+        edges.intersection(evidence).copied().collect()
     }
 }
 

@@ -992,15 +992,15 @@ pub(crate) fn one_side_zero_based_note(
     ))
 }
 
-/// The note for an edge operand whose recipe names several edges and whose
-/// edge is the one that its first Design reference names.
+/// The note for an edge operand whose recipe names several edges, or marks an
+/// edge as changed and names none, and proves none of them.
 fn first_named_edge_note(
     operand: &str,
     state: i64,
     edge: i64,
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::HistoricalEdgeFirstNameAssumed.note(format!(
-        "edge operand {operand} reads edge slot {edge} of history state {state} from the first Design reference of its recipe that names an edge; no other stored evidence confirms that this edge is the selected one."
+        "edge operand {operand} reads edge slot {edge} of history state {state} from the names that its recipe gives the edge; its Design references and the adjacent edges that it names do not prove that this edge is the selected one."
     ))
 }
 
@@ -1013,8 +1013,8 @@ pub(super) enum EdgeReading {
     Plain,
     /// The named faces alone select the edge.
     Inferred,
-    /// The first Design reference selects among the edges that the recipe
-    /// names, or marks the edge as changed and names none.
+    /// The recipe names several edges and proves none, or only a negative
+    /// Design reference marks the edge.
     FirstNamed,
     /// The two values of a one-side recipe read as zero-based ordinals, and
     /// the clause does not match the edge as its face fan.
@@ -1198,7 +1198,15 @@ fn resolve_swept_edge_in_topology<'a>(
     operand.recipe_selectors =
         super::selection::recipe_selector_candidates(operand.recipe_structure.as_ref(), &contexts);
     let own_edges = super::own_edge::own_edges(operand, topology, edge_contexts);
-    operand.resolved_edge_slot = super::own_edge::sole(&own_edges)
+    let own_edge = super::own_edge::named_edge(
+        &own_edges,
+        &operand.recipe_references,
+        operand.recipe_structure.as_ref(),
+        topology,
+    );
+    operand.resolved_edge_slot = own_edge
+        .filter(|(_, reading)| *reading == EdgeReading::Plain)
+        .map(|(edge, _)| edge)
         .or_else(|| {
             crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
                 &operand.recipe_selectors,
@@ -1214,17 +1222,17 @@ fn resolve_swept_edge_in_topology<'a>(
             )
         });
     if operand.resolved_edge_slot.is_none() {
-        operand.resolved_edge_slot =
-            super::own_edge::first_named(&own_edges, &operand.recipe_references);
-        if operand.resolved_edge_slot.is_some() {
-            return Ok(EdgeReading::FirstNamed);
-        }
-        if let Some((edge, reading)) = unique_open_boundary_recipe_edge(
-            &operand.recipe_references,
-            operand.recipe_structure.as_ref(),
-            topology,
-            edge_contexts,
-        ) {
+        let named = if own_edges.is_empty() {
+            unique_open_boundary_recipe_edge(
+                &operand.recipe_references,
+                operand.recipe_structure.as_ref(),
+                topology,
+                edge_contexts,
+            )
+        } else {
+            own_edge
+        };
+        if let Some((edge, reading)) = named {
             operand.resolved_edge_slot = Some(edge);
             return Ok(reading);
         }
@@ -1240,8 +1248,7 @@ fn resolve_swept_edge_in_topology<'a>(
 
 /// Resolve a swept/loft edge-recipe operand whose first prefix reference names
 /// an open-sheet boundary edge (incident to a single live face) corroborated by
-/// a face named among the recipe's remaining references. When the names of that
-/// reference leave several such edges, the first Design reference selects.
+/// a face named among the recipe's remaining references.
 pub(super) fn unique_open_boundary_recipe_edge(
     references: &[crate::records::dimensions::DesignRecipeReference],
     structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
@@ -1290,7 +1297,7 @@ pub(super) fn unique_open_boundary_recipe_edge(
         }
         Some(edges)
     };
-    let own = *crate::records::dimensions::reference_lanes(references).first()?;
+    let own = super::own_edge::first_operand(references);
     // A negative Design reference marks what a feature changed and names nothing.
     let named = own
         .iter()
@@ -1299,16 +1306,19 @@ pub(super) fn unique_open_boundary_recipe_edge(
         .flatten()
         .collect::<BTreeSet<_>>();
     if named.is_empty() {
-        let edge = super::own_edge::sole(&free_edges(first)?)?;
+        let marked = own
+            .iter()
+            .filter_map(free_edges)
+            .flatten()
+            .collect::<BTreeSet<_>>();
+        let edge = super::own_edge::sole(&marked)
+            .or_else(|| {
+                let mut marks = own.iter().filter_map(free_edges);
+                super::own_edge::sole(&marks.find(|edges| !edges.is_empty())?)
+            })?;
         return Some((edge, EdgeReading::FirstNamed));
     }
-    let edges = super::own_edge::best_named(named, references, Some(structure), topology);
-    super::own_edge::sole(&edges)
-        .map(|edge| (edge, EdgeReading::Plain))
-        .or_else(|| {
-            super::own_edge::first_named(&edges, references)
-                .map(|edge| (edge, EdgeReading::FirstNamed))
-        })
+    super::own_edge::named_edge(&named, references, Some(structure), topology)
 }
 
 pub(super) fn surface_patch_edge_operand_slot<'a>(

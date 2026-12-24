@@ -877,8 +877,8 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionInferred,
     /// A sweep path uses the unique wire edge named by its persistent references.
     HistoricalSweepWireReferenceAssumed,
-    /// A Loft or Sweep edge is the one that the first Design reference of its
-    /// recipe selects; the other stored evidence does not single it out.
+    /// The recipe of a Loft or Sweep edge names several edges and proves none
+    /// of them, or only a negative Design reference marks the edge.
     HistoricalEdgeFirstNameAssumed,
     /// The edge that the two values of a one-side edge recipe select as
     /// zero-based prefix-reference ordinals does not match the face fan that

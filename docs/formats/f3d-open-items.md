@@ -2635,11 +2635,11 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** An unresolved member retains the native group. A singleton without the deletion proof and a disjoint-name reading report `history.edge-selection-inferred`. A non-unique or incomplete reference proof reports `feature.design-operand-native`. A Chamfer operand can have two common preceding edges of which the transition deletes one, or deletes both. A Fillet operand can name three faces whose edge-set intersection in the preceding state is empty. These cases require the recipe selector proof. A deletion filter changes the cardinality of an ambiguous intersection. On two-sided primary-side edge recipes, the decoder also resolves a unique transition-deleted changed edge slot shared by the primary side, optionally narrowed by selector incidence or clause-triplet edges.
 
-### DR-4641. Edge recipe whose own reference names several edges
+### DR-4676. Edge recipe whose own reference names several edges
 
-**Question.** Which edge does a `Loft` or `Sweep` edge recipe select when several edges carry a Design reference of the name that the recipe gives the edge, and neither the complete reference list nor the adjacent edges single one out?
+**Question.** Which edge does a `Loft` or `Sweep` edge recipe select when several edges carry a Design reference of the name that the recipe gives the edge, and the edge tags and the adjacent edges leave several or disagree?
 
-**Known.** `f3d.md` §3.1 "Several edges of the feature-input topology can carry a name" gives the evidence that a recipe stores for the edge itself and its order. The decoder takes the edge of the first nonnegative Design reference that names a remaining edge. A negative Design reference marks what a feature changed, and an edge that such a reference alone marks is taken when it is the only one.
+**Known.** `f3d.md` §3.1 "Several edges of the feature-input topology can carry a name" gives the rules that prove the edge and the order of the assumed reading. Two tags can hold every Design reference of the name, one of them with a further reference. The decoder then takes the tag without it. Where the tags and the adjacent edges name different edges, it takes the edge of the tag. A negative Design reference marks what a feature changed, and an edge that such references alone mark is taken.
 
 **Need.** Saves of a Sweep along one free edge of a sheet, before and after an upstream edit that divides this edge, with each part selected in turn, and a save whose edge has a name with two Design references. Compare the names and the clause fields of the recipes with the edge tags of the input state.
 
