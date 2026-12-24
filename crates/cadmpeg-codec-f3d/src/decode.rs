@@ -6467,6 +6467,9 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote>
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),
         ),
+        AsmLoss::FacesWithoutSurface { .. } => {
+            (F3dLossCode::TopologyFacesNotEmitted, format!("{loss}."))
+        }
         AsmLoss::SurfaceUndecoded { faces } => (
             F3dLossCode::SurfaceShapeNotDecoded,
             format!(

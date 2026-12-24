@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
-use super::{complete_assignment, fan_matches, ClauseDirection, FaceRecipeIndex};
+use super::{fan_matches, has_distinct_edges, ClauseDirection, FaceRecipeIndex};
 use crate::design::decode::operands::recipe_structure::{edge_recipe_entries, recipe_delimiter};
 use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
 use crate::records::topology::edge_recipe::DesignTopologyRecipeSide;
@@ -365,7 +365,7 @@ fn vertex_has_distinct_edges(
         }
         choices.push(matching);
     }
-    complete_assignment(&choices, budget)
+    has_distinct_edges(&choices, budget)
 }
 
 /// Ordered face fan around an open vertex whose incident corners form a single
@@ -907,7 +907,7 @@ pub(super) fn resolve_mixed_boundary_program(
             }
             choices.push(edges);
         }
-        if !ok || !complete_assignment(&choices, budget)? {
+        if !ok || !has_distinct_edges(&choices, budget)? {
             continue;
         }
         if resolved.is_some_and(|previous| previous != face) {

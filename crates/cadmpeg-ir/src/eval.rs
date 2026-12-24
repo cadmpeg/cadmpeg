@@ -14,6 +14,7 @@
 
 use crate::math::portable::Portable;
 use std::cmp::Ordering;
+use std::ops::Range;
 use surface_local::{
     nurbs_surface_first_order, nurbs_surface_first_order_with_hint,
     nurbs_surface_foot_jet_with_hint as nurbs_surface_foot_jet_local_with_hint, nurbs_surface_jet,
@@ -21,6 +22,7 @@ use surface_local::{
 };
 
 use crate::geometry::helix::HelixCurveConstruction;
+use crate::geometry::isoline::{Isoline, IsolineCurve};
 use crate::geometry::laws::{LawExpression, LawFormula};
 use crate::geometry::nurbs::bezier::{homogeneous_spans, positive_controls, split_into};
 use crate::geometry::nurbs::bounds::speed_bound_by;
@@ -30,6 +32,7 @@ use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::sweep_surfaces::SweepSurfaceLayout;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::math::period::{nearest_lift, nearest_turn};
 use crate::math::sum::{scaled_ratio_products, ExactSignedSum};
 use crate::math::{product_quotient, scaled_sinh_cosh};
 use crate::math::{Point2, Point3, Vector3};
@@ -88,7 +91,7 @@ pub mod end_order;
 mod fast_nurbs;
 /// Nearest-point search on a curve or surface from a seed.
 pub mod foot;
-mod model_surface_point;
+pub(crate) mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
@@ -117,7 +120,9 @@ pub use basis::{differentiate_window_const, SpanBasis};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
-use model_surface_point::{model_surface_jet, offset_surface_jet, SurfaceOrder};
+use model_surface_point::{
+    model_surface_jet, model_surface_with_base, offset_surface_jet, SurfaceOrder,
+};
 use near_point::{nurbs_surface_point_with_hint, refine_nurbs_surface_parameters};
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
 use rational::{finite_lanes, Homogeneous};
@@ -322,6 +327,17 @@ struct RationalBezierSurfacePatch {
     controls: Vec<[f64; 4]>,
 }
 
+impl RationalBezierSurfacePatch {
+    /// Moves the origin of the controls to `point`.
+    fn make_relative_to(&mut self, point: Point3) {
+        for control in &mut self.controls {
+            for (axis, coordinate) in [point.x, point.y, point.z].into_iter().enumerate() {
+                control[axis] -= control[3] * coordinate;
+            }
+        }
+    }
+}
+
 struct SurfacePatchQueueEntry {
     lower_bound: f64,
     diameter: f64,
@@ -364,17 +380,33 @@ fn rational_surface_patches_with_budget(
     if !budget.charge() {
         return None;
     }
+    rational_surface_patches_of_poles(surface, 0..surface.u_count(), 0..surface.v_count())
+}
+
+/// The patches of the knot spans on which no poles act but those in the rows
+/// `u_poles` and the columns `v_poles`.
+fn rational_surface_patches_of_poles(
+    surface: &NurbsSurface,
+    u_poles: Range<usize>,
+    v_poles: Range<usize>,
+) -> Option<Vec<RationalBezierSurfacePatch>> {
     let u_degree = usize::try_from(surface.u_degree()).ok()?;
     let v_degree = usize::try_from(surface.v_degree()).ok()?;
-    let u_count = surface.u_count();
-    let v_count = surface.v_count();
+    let u_count = u_poles.len();
+    let v_count = v_poles.len();
     if u_degree >= u_count || v_degree >= v_count {
         return None;
     }
+    let u_knots = surface
+        .u_knots()
+        .get(u_poles.start..=u_poles.end + u_degree)?;
+    let v_knots = surface
+        .v_knots()
+        .get(v_poles.start..=v_poles.end + v_degree)?;
     let mut points = Vec::new();
     let mut weights = surface.weight(0, 0).is_some().then(Vec::new);
-    for u in 0..u_count {
-        for v in 0..v_count {
+    for u in u_poles.clone() {
+        for v in v_poles.clone() {
             let point = surface.pole(u, v)?;
             points.push(point);
             if let Some(weights) = &mut weights {
@@ -385,14 +417,18 @@ fn rational_surface_patches_with_budget(
     }
     let homogeneous_controls = positive_controls(&points, weights.as_deref())?;
     // Every row and column has the same active knot intervals.
-    let u_domains = surface.u_knots().active_spans(u_degree, u_count)?;
-    let v_domains = surface.v_knots().active_spans(v_degree, v_count)?;
+    let u_domains = surface
+        .u_knots()
+        .active_spans(u_poles.start + u_degree, u_poles.end)?;
+    let v_domains = surface
+        .v_knots()
+        .active_spans(v_poles.start + v_degree, v_poles.end)?;
     let mut u_spans_by_v = Vec::new();
     for v in 0..v_count {
         let controls: Vec<_> = (0..u_count)
             .map(|u| homogeneous_controls[u * v_count + v])
             .collect();
-        let spans = homogeneous_spans(u_degree, surface.u_knots(), &controls)?;
+        let spans = homogeneous_spans(u_degree, u_knots, &controls)?;
 
         u_spans_by_v.push(spans);
     }
@@ -408,7 +444,7 @@ fn rational_surface_patches_with_budget(
             let controls: Vec<_> = (0..v_count)
                 .map(|v| u_spans_by_v[v][u_span].controls[u_control])
                 .collect();
-            let spans = homogeneous_spans(v_degree, surface.v_knots(), &controls)?;
+            let spans = homogeneous_spans(v_degree, v_knots, &controls)?;
 
             v_spans_by_u.push(spans);
         }
@@ -447,11 +483,41 @@ fn rational_surface_residual_patches(
         if !budget.charge() {
             return None;
         }
-        for control in &mut patch.controls {
-            for (axis, coordinate) in [point.x, point.y, point.z].into_iter().enumerate() {
-                control[axis] -= control[3] * coordinate;
-            }
+        patch.make_relative_to(point);
+    }
+    Some(patches)
+}
+
+/// The patches of [`rational_surface_residual_patches`] without those whose
+/// poles show that they stay farther than `reach` from `point`. `None` where a
+/// weight that acts on the surface is not positive.
+///
+/// The surface is split only on the knot spans that stay, and each one costs
+/// as much work as it has poles, so the work slice also bounds the memory.
+fn rational_surface_residual_patches_near(
+    surface: &NurbsSurface,
+    point: Point3,
+    reach: f64,
+    budget: &WorkBudget,
+) -> Option<Vec<RationalBezierSurfacePatch>> {
+    if !point.is_finite() {
+        return None;
+    }
+    let u_order = usize::try_from(surface.u_degree()).ok()? + 1;
+    let v_order = usize::try_from(surface.v_degree()).ok()? + 1;
+    let mut patches = Vec::new();
+    for [u, v] in pole_hull_bounds::spans_near(surface, point, reach, budget)? {
+        if !budget.charge_by(u_order * v_order) {
+            return None;
         }
+        patches.extend(rational_surface_patches_of_poles(
+            surface,
+            u..u + u_order,
+            v..v + v_order,
+        )?);
+    }
+    for patch in &mut patches {
+        patch.make_relative_to(point);
     }
     Some(patches)
 }
@@ -817,7 +883,18 @@ fn complete_nurbs_surface_starts(
     const MAX_PATCHES: usize = 1_000_000;
     const STACK_PATCH_CONTROLS: usize = 16;
 
-    let Some(mut patches) = rational_surface_residual_patches(surface, point, budget) else {
+    let requested_tolerance = match fit_tolerance {
+        Some(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => tolerance,
+        Some(_) => return Ok(None),
+        None => 0.0,
+    };
+    let patches = match fit_tolerance {
+        Some(tolerance) => {
+            rational_surface_residual_patches_near(surface, point, tolerance, budget)
+        }
+        None => rational_surface_residual_patches(surface, point, budget),
+    };
+    let Some(patches) = patches else {
         return Ok(None);
     };
     let mut coordinate_scale = 1.0_f64;
@@ -836,12 +913,22 @@ fn complete_nurbs_surface_starts(
             }
         }
     }
-    let requested_tolerance = match fit_tolerance {
-        Some(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => tolerance,
-        Some(_) => return Ok(None),
-        None => 0.0,
-    };
     let distance_tolerance = requested_tolerance.max(256.0 * f64::EPSILON * coordinate_scale);
+    // A patch whose control hull lies beyond the tolerance has no fitting
+    // parameter. The allowance covers the rounding of the residual controls.
+    let reach = fit_tolerance.map_or(f64::INFINITY, |tolerance| {
+        let magnitude = [point.x, point.y, point.z]
+            .into_iter()
+            .fold(coordinate_scale, |largest, value| largest.max(value.abs()));
+        tolerance + 256.0 * f64::EPSILON * magnitude
+    });
+    let mut near = Vec::with_capacity(patches.len());
+    for patch in patches {
+        let bounds = rational_patch_distance_bounds_with_budget(&patch, budget);
+        if bounds.is_none_or(|(lower_bound, _)| lower_bound <= reach) {
+            near.push((patch, bounds));
+        }
+    }
     let distance_from = |position: FinitePoint3| {
         let distance = (position.x - point.x)
             .portable_hypot(position.y - point.y)
@@ -905,7 +992,7 @@ fn complete_nurbs_surface_starts(
         };
     let mut best_distance = f64::INFINITY;
     let mut best_upper_parameters = Vec::new();
-    let mut initial_uppers = Vec::with_capacity(patches.len());
+    let mut initial_uppers = Vec::with_capacity(near.len());
     {
         let mut consider_upper =
             |(parameters, distance): (FinitePoint2, f64)| -> Result<(), ResourceLimit> {
@@ -935,7 +1022,7 @@ fn complete_nurbs_surface_starts(
                 consider_upper(candidate)?;
             }
         }
-        for patch in &patches {
+        for (patch, _) in &near {
             let Some(candidate) =
                 refined_upper(center(patch), patch.u_domain.into(), patch.v_domain.into())?
             else {
@@ -955,10 +1042,8 @@ fn complete_nurbs_surface_starts(
     }
     let mut queue = BinaryHeap::new();
     let mut sequence = 0usize;
-    for (patch, upper) in patches.drain(..).zip(initial_uppers) {
-        let Some((lower_bound, diameter)) =
-            rational_patch_distance_bounds_with_budget(&patch, budget)
-        else {
+    for ((patch, bounds), upper) in near.into_iter().zip(initial_uppers) {
+        let Some((lower_bound, diameter)) = bounds else {
             return Ok(None);
         };
         queue.push(SurfacePatchQueueEntry {
@@ -970,7 +1055,6 @@ fn complete_nurbs_surface_starts(
         });
         sequence += 1;
     }
-    drop(patches);
     let mut terminal = Vec::<(FinitePoint2, f64)>::new();
     let mut examined = 0usize;
     while let Some(entry) = queue.pop() {
@@ -1183,8 +1267,10 @@ fn solve_nurbs_surface_parameter(
             }
         }
     }
+    // The block above has settled the seed of a fit.
+    let start = seed.filter(|_| fit_tolerance.is_none());
     let Some(starts) =
-        complete_nurbs_surface_starts(ctx, surface, point, seed, fit_tolerance, budget)?
+        complete_nurbs_surface_starts(ctx, surface, point, start, fit_tolerance, budget)?
     else {
         return Ok(None);
     };
@@ -1723,6 +1809,9 @@ pub fn nurbs_pcurve_parameter_domain(
 // resource-cap: MAX_NURBS_SEARCH_INTERVALS = 4
 pub const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
 const MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS: usize = 12;
+/// The gap in millimeters that rounding leaves between a point and its place on a
+/// curve.
+const MODEL_CURVE_FOOT_ROUNDING: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 struct NurbsSearchWindow<'a> {
@@ -1730,13 +1819,11 @@ struct NurbsSearchWindow<'a> {
     boundaries: &'a [FiniteReal],
 }
 
-/// Find a parameter witness whose NURBS curve point lies within `tolerance` of
-/// `point`, searching finite knot spans in proximity to `seed`.
-///
-/// Interval rejection uses a rational-curve speed bound, so skipped intervals
-/// cannot contain an admissible witness. The returned parameter is always
-/// forward-evaluated within `tolerance`; `None` also covers malformed input or
-/// exhaustion of the bounded certified search.
+/// The parameter of the foot of `point` on a NURBS curve where that foot lies
+/// within `tolerance`, the one that [`nurbs_curve_witness_near_point`] leads
+/// to. A witness at an end of the domain is returned as it is, so that an end of
+/// the curve stays that end. So is a witness that only rounding holds off `point`,
+/// so that a vertex on a knot stays on it.
 pub fn nurbs_curve_parameter_near_point(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -1756,6 +1843,78 @@ pub fn nurbs_curve_parameter_near_point(
 
 /// [`nurbs_curve_parameter_near_point`] with an admitted tolerance and seed.
 fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+    point: Point3,
+    tolerance: NonNegativeLength,
+    seed: FiniteReal,
+) -> Result<Option<FiniteReal>, ResourceLimit> {
+    let (Some(witness), Some(domain)) = (
+        nurbs_curve_witness(ctx, curve, point, tolerance, seed)?,
+        nurbs_curve_parameter_domain(curve),
+    ) else {
+        return Ok(None);
+    };
+    if domain.endpoints().contains(&witness.get()) {
+        return Ok(Some(witness));
+    }
+    let search = foot::FootSearch {
+        axes: [foot::FootAxis::Within(domain.into())],
+        steps: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        trials: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        reach: MODEL_CURVE_FOOT_ROUNDING,
+    };
+    let foot = foot::curve_foot(&search, point, witness, |parameter| {
+        let position = decode::nurbs_curve_point_at(ctx, curve, parameter.get());
+        let Some(point) = finite_or_refusal(position)? else {
+            return Ok(None);
+        };
+        let scratch = decode::Scratch::new(ctx);
+        let tangent = scratch.settle(nurbs_curve_poles_derivative_unsettled(
+            &scratch,
+            curve.degree(),
+            curve.knots(),
+            CurvePoles::Rows(curve.pole_rows()),
+            parameter,
+            CurveDerivative::First,
+        ));
+        Ok::<_, ResourceLimit>(Some(foot::FootJet {
+            point,
+            partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+        }))
+    })?;
+    Ok(Some(
+        foot.filter(|foot| foot.distance <= tolerance.get())
+            .map_or(witness, |foot| foot.parameters[0]),
+    ))
+}
+
+/// Find a parameter witness whose NURBS curve point lies within `tolerance` of
+/// `point`, searching finite knot spans in proximity to `seed`. The witness is
+/// the first such place that the search meets. It is not the nearest one.
+///
+/// Interval rejection uses a rational-curve speed bound, so skipped intervals
+/// cannot contain an admissible witness. The returned parameter is always
+/// forward-evaluated within `tolerance`; `None` also covers malformed input or
+/// exhaustion of the bounded certified search.
+pub fn nurbs_curve_witness_near_point(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+    point: Point3,
+    tolerance: f64,
+    seed: f64,
+) -> Result<Option<FiniteReal>, CodecError> {
+    let Some(tolerance) = NonNegativeLength::new(tolerance) else {
+        return Ok(None);
+    };
+    let Some(seed) = FiniteReal::new(seed) else {
+        return Ok(None);
+    };
+    nurbs_curve_witness(ctx, curve, point, tolerance, seed).map_err(Into::into)
+}
+
+/// [`nurbs_curve_witness_near_point`] with an admitted tolerance and seed.
+fn nurbs_curve_witness(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
     point: Point3,
@@ -2778,37 +2937,31 @@ fn finite_vector([x, y, z]: [FiniteReal; 3]) -> FiniteVector3 {
     FiniteVector3::from_components(x, y, z)
 }
 
-/// The parametric direction a surface isoline holds fixed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IsolineDirection {
-    /// `u` is fixed; the curve runs along `v` in the surface's `v` parameter.
-    ConstantU,
-    /// `v` is fixed; the curve runs along `u` in the surface's `u` parameter.
-    ConstantV,
-}
-
-/// The isoline of `surface` at `at` in `direction`, as an exact NURBS curve.
-///
-/// A tensor-product surface restricted to a constant parameter in one direction
-/// is a NURBS curve of the free direction's degree over the free direction's
-/// knot vector, whose poles are the fixed direction's pole rows blended by the
-/// basis at `at`. The result is exact, not a fit; its parameter is the
-/// surface's own parameter in the free direction.
-pub fn nurbs_surface_isoline<'ctx, 'arena: 'ctx>(
+/// The curve of a plane, of an analytic surface of revolution or of a spline
+/// surface on which the parameter `fixed` is `at`. A line starts at the
+/// parameter `line_start`. Another kind of surface has no closed form.
+pub fn surface_isocurve<'ctx, 'arena: 'ctx>(
     admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
-    surface: &NurbsSurface,
-    direction: IsolineDirection,
+    surface: &SolvedSurfaceGeometry,
+    fixed: SurfaceParameterAxis,
     at: f64,
-) -> Result<Option<NurbsCurve>, ResourceLimit> {
-    let fixed_axis = match direction {
-        IsolineDirection::ConstantU => SurfaceParameterAxis::U,
-        IsolineDirection::ConstantV => SurfaceParameterAxis::V,
-    };
-    nurbs_surface_isocurve(admission, surface, fixed_axis, at)
+    line_start: f64,
+) -> Result<Option<IsolineCurve>, ResourceLimit> {
+    if let SolvedSurfaceGeometry::Nurbs(surface) = surface {
+        let curve = nurbs_surface_isocurve(admission, surface, fixed, at)?;
+        return Ok(curve
+            .map(SolvedCurveGeometry::Nurbs)
+            .map(IsolineCurve::on_surface_parameter));
+    }
+    Ok(Isoline::of(surface, fixed, at).and_then(|isoline| isoline.curve(line_start)))
 }
 
 /// Extract the exact rational NURBS curve obtained by fixing one parameter of
 /// a tensor-product NURBS surface.
+///
+/// The curve has the degree and the knots of the surface along the other
+/// parameter, so its parameter is that surface parameter. Its poles are the
+/// pole rows of the surface blended by the basis at the fixed parameter.
 pub fn nurbs_surface_isocurve<'ctx, 'arena: 'ctx>(
     admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
     surface: &NurbsSurface,
@@ -5212,114 +5365,25 @@ fn model_curve_parameter_near_point_with_tolerance(
                 (denominator.is_finite() && denominator > 0.0)
                     .then(|| offset.dot(tangent) / denominator)
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
+            SurfaceGeometry::Solved(
+                solved @ (SolvedSurfaceGeometry::Cylinder(_)
+                | SolvedSurfaceGeometry::Cone(_)
+                | SolvedSurfaceGeometry::Sphere(_)
+                | SolvedSurfaceGeometry::Torus(_)),
+            ) => analytic_surface_parameters(&surface.geometry, point)
+                .map(Point2::from)
+                .and_then(|uv| {
+                    let [u_period, v_period] = solved.parameter_periods();
+                    if direction.v == 0.0 && direction.u != 0.0 {
+                        let expected = origin.u + direction.u * seed;
+                        Some((nearest_lift(uv.u, expected, u_period) - origin.u) / direction.u)
+                    } else if direction.u == 0.0 && direction.v != 0.0 {
+                        let expected = origin.v + direction.v * seed;
+                        Some((nearest_lift(uv.v, expected, v_period) - origin.v) / direction.v)
+                    } else {
+                        None
+                    }
+                }),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
                 let (fixed_axis, fixed_parameter, varying_origin, varying_scale) =
                     if direction.u == 0.0 && direction.v != 0.0 {
@@ -5519,9 +5583,7 @@ fn subset_parameter_near_point(
     let parameter = local(parameter.get());
     let period = edge_range::model_curve_period(index, subset.source())
         .map(|period| period.upper() - period.lower());
-    let next = period.map_or(parameter, |period| {
-        parameter + ((seed - parameter) / period).round() * period
-    });
+    let next = nearest_lift(parameter, seed, period);
     let places = match period {
         Some(period) if !(0.0..=span).contains(&next) => {
             [Some(next), Some(next - period), Some(next + period)]
@@ -5602,11 +5664,7 @@ fn direct_curve_parameter_near_point(
             }
             SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
                 let canonical = edge_range::conic_angle(geometry, point)?;
-                FiniteReal::new(
-                    canonical
-                        + ((seed.get() - canonical) / std::f64::consts::TAU).round()
-                            * std::f64::consts::TAU,
-                )?
+                FiniteReal::new(nearest_turn(canonical, seed.get(), std::f64::consts::TAU))?
             }
             SolvedCurveGeometry::Parabola(parabola_curve) => {
                 let vertex = parabola_curve.vertex().get();
@@ -8349,6 +8407,12 @@ fn pcurve_uv_differential(
             .iter()
             .all(|(wrapper, _)| matches!(wrapper, Wrapper::Trimmed));
     let mut evaluated = pcurve_uv_unsettled(scratch, current, parameter, point_only);
+    if let PcurveGeometry::Nurbs { nurbs } = current {
+        if nurbs.periodic() {
+            evaluated =
+                evaluated.and_then(|within| advance_by_periods(scratch, nurbs, parameter, within));
+        }
+    }
     if let Some(refusal) = scratch.refused() {
         return Some(PcurveEvaluation::refused(refusal));
     }
@@ -8368,6 +8432,87 @@ fn pcurve_uv_differential(
         Some(refusal) => Some(PcurveEvaluation::refused(refusal)),
         None => evaluated,
     }
+}
+
+/// Part of a coordinate by which the ends of a periodic pcurve that closes in
+/// the parameter plane differ through rounding.
+const EPS_PERIODIC_PCURVE_CLOSURE: f64 = 1.0e-9;
+
+/// `evaluated`, which a periodic pcurve has at `parameter` mapped into its knot
+/// domain, moved to `parameter`. A pcurve that goes around a periodic surface
+/// closes on the surface only. In the parameter plane each period of the pcurve
+/// ends a period of the surface after its start.
+fn advance_by_periods(
+    scratch: &decode::Scratch<'_, '_>,
+    nurbs: &crate::geometry::pcurve::PcurveNurbs,
+    parameter: FiniteReal,
+    mut evaluated: PcurveEvaluation,
+) -> Option<PcurveEvaluation> {
+    use crate::geometry::pcurve::PcurveNurbsPoles;
+
+    let Ok(point) = evaluated.point else {
+        return Some(evaluated);
+    };
+    let poles = nurbs.pole_rows();
+    let (knots, count) = (nurbs.knots(), poles.count());
+    let degree = usize::try_from(nurbs.degree()).ok()?;
+    let within = canonical_periodic_parameter(knots, degree, count, true, parameter)?;
+    if within == parameter {
+        return Some(evaluated);
+    }
+    let [start, end] =
+        [degree, count].map(|index| knots.get(index).copied().and_then(FiniteReal::new));
+    let (start, end) = (start?, end?);
+    let weights = match poles {
+        PcurveNurbsPoles::Polynomial { .. } => None,
+        PcurveNurbsPoles::Rational { points } => {
+            Some(scratch.collect(points.iter().map(|pole| Some(pole.weight.get())))?)
+        }
+    };
+    let pole = |index: usize| {
+        match poles {
+            PcurveNurbsPoles::Polynomial { points } => points.get(index).copied(),
+            PcurveNurbsPoles::Rational { points } => points.get(index).map(|pole| pole.point),
+        }
+        .map(planar_pole)
+    };
+    let mut ends = [[0.0; 2]; 2];
+    for (corner, parameter) in ends.iter_mut().zip([start, end]) {
+        let reached = nurbs_pcurve_point_with(
+            scratch,
+            nurbs.degree(),
+            knots,
+            count,
+            pole,
+            weights.as_deref(),
+            parameter,
+        );
+        *corner = match reached {
+            Ok(point) => point.get().into(),
+            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => {
+                return Some(evaluated)
+            }
+            Err(EvaluationFailure::WorkExhausted) => {
+                return Some(PcurveEvaluation::refused(EvaluationRefusal::WorkExhausted))
+            }
+            Err(EvaluationFailure::ResourceLimit(limit)) => {
+                return Some(PcurveEvaluation::refused(limit))
+            }
+        };
+    }
+    let turns = ((parameter.get() - within.get()) / (end.get() - start.get())).round();
+    let moved = |coordinate: f64, axis: usize| {
+        let [first, last] = [ends[0][axis], ends[1][axis]];
+        let step = last - first;
+        if step.abs() <= EPS_PERIODIC_PCURVE_CLOSURE * first.abs().max(last.abs()) {
+            coordinate
+        } else {
+            coordinate + turns * step
+        }
+    };
+    let moved = Point2::new(moved(point.get().u, 0), moved(point.get().v, 1));
+    evaluated.point = FinitePoint2::new(moved).ok_or(moved);
+    Some(evaluated)
 }
 
 fn transform_pcurve_evaluation(

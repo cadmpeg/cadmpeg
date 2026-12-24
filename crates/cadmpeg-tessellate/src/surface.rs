@@ -14,12 +14,16 @@ use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{
     analytic_surface_parameters_solved, finite_or_refusal, model_curve_point_by_id,
-    nurbs_surface_parameter_near_point, ModelSurfaceEvaluator, SurfacePartials,
+    nurbs_domain_knots, nurbs_surface_isocurve, nurbs_surface_parameter_near_point,
+    EvaluationFailure, ModelSurfaceEvaluator, SurfacePartials,
 };
+use cadmpeg_ir::geometry::nurbs::sides::side_gap;
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
+use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -219,13 +223,14 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             points: RefCell::new(HashMap::default()),
             partials: RefCell::new(HashMap::default()),
         };
+        if let Some(solved) = solved {
+            carrier.periods = solved.parameter_periods();
+        }
         match solved.map(basis) {
             Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-                carrier.periods = [Some(TAU), None];
                 carrier.size = cylinder.radius().get();
             }
             Some(SolvedSurfaceGeometry::Cone(cone)) => {
-                carrier.periods = [Some(TAU), None];
                 carrier.size = cone.radius().get().max(1.0);
                 let slope = cone.half_angle().get().portable_tan();
                 if slope != 0.0 && slope.is_finite() {
@@ -233,12 +238,10 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 }
             }
             Some(SolvedSurfaceGeometry::Sphere(sphere)) => {
-                carrier.periods = [Some(TAU), None];
                 carrier.domain = Some([[0.0, TAU], [-FRAC_PI_2, FRAC_PI_2]]);
                 carrier.size = sphere.radius().get().abs();
             }
             Some(SolvedSurfaceGeometry::Torus(torus)) => {
-                carrier.periods = [Some(TAU), Some(TAU)];
                 carrier.domain = Some([[0.0, TAU], [0.0, TAU]]);
                 carrier.size = torus.major_radius().get();
                 let (major, minor) = (torus.major_radius().get(), torus.minor_radius().get());
@@ -256,20 +259,8 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 if nurbs.normal_reversed() {
                     carrier.normal_sign = -1.0;
                 }
-                let domain = |knots: &[f64], degree: u32, count: usize| -> Option<[f64; 2]> {
-                    let degree = usize::try_from(degree).ok()?;
-                    Some([*knots.get(degree)?, *knots.get(count)?])
-                };
-                let u = domain(
-                    nurbs.u_knots().as_slice(),
-                    nurbs.u_degree(),
-                    nurbs.u_count(),
-                );
-                let v = domain(
-                    nurbs.v_knots().as_slice(),
-                    nurbs.v_degree(),
-                    nurbs.v_count(),
-                );
+                let u = nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count());
+                let v = nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count());
                 if let (Some(u), Some(v)) = (u, v) {
                     carrier.domain = Some([u, v]);
                 }
@@ -346,44 +337,39 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 _ => {}
             }
         }
-        if matches!(solved.map(basis), Some(SolvedSurfaceGeometry::Nurbs(_))) {
-            carrier.detect_closure()?;
+        if let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = solved.map(basis) {
+            carrier.detect_closure(nurbs)?;
         }
         Ok(carrier)
     }
 
-    /// Marks a NURBS parameter periodic when its two domain ends meet.
-    fn detect_closure(&mut self) -> Result<(), Refusal> {
+    /// Marks each parameter of `nurbs` periodic whose two domain ends are one
+    /// curve.
+    fn detect_closure(&mut self, nurbs: &NurbsSurface) -> Result<(), Refusal> {
         let Some(domain) = self.domain else {
             return Ok(());
         };
         let tolerance = self.size * SINGULAR_RATIO.sqrt();
-        for axis in 0..2 {
-            let other = 1 - axis;
-            let mut closed = true;
-            for step in 0..=4_u8 {
-                let across = domain[other][0]
-                    + (domain[other][1] - domain[other][0]) * f64::from(step) / 4.0;
-                let at = |value: f64| -> Uv {
-                    let mut uv = [0.0; 2];
-                    uv[axis] = value;
-                    uv[other] = across;
-                    uv
-                };
-                let (Some(first), Some(last)) = (
-                    self.point_uncached(at(domain[axis][0]))?,
-                    self.point_uncached(at(domain[axis][1]))?,
-                ) else {
-                    closed = false;
-                    break;
-                };
-                if distance(first, last) > tolerance {
-                    closed = false;
-                    break;
-                }
-            }
-            if closed {
-                self.periods[axis] = Some(domain[axis][1] - domain[axis][0]);
+        for (axis, fixed) in [SurfaceParameterAxis::U, SurfaceParameterAxis::V]
+            .into_iter()
+            .enumerate()
+        {
+            let end = |at: f64| {
+                finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
+                    nurbs_surface_isocurve(admission, nurbs, fixed, at)
+                        .map_err(EvaluationFailure::<Point3>::ResourceLimit)?
+                        .ok_or(EvaluationFailure::NoValue)
+                }))
+                .map_err(resource)
+            };
+            let [low, high] = domain[axis];
+            let (Some(first), Some(last)) = (end(low)?, end(high)?) else {
+                continue;
+            };
+            if side_gap(first.weighted_poles(), last.weighted_poles())
+                .is_some_and(|gap| gap <= tolerance)
+            {
+                self.periods[axis] = Some(high - low);
             }
         }
         Ok(())
@@ -888,10 +874,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
     /// `value` moved by whole periods of parameter `axis` to lie nearest
     /// `reference`.
     pub(crate) fn nearest_branch(&self, axis: usize, value: f64, reference: f64) -> f64 {
-        match self.periods[axis] {
-            Some(period) => value - ((value - reference) / period).round() * period,
-            None => value,
-        }
+        nearest_lift(value, reference, self.periods[axis])
     }
 }
 

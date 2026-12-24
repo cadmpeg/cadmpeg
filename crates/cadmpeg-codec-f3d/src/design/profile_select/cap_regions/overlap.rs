@@ -4,12 +4,11 @@ use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
-use super::{
-    boundary_use_samples, clearance, point_in_polygon, ScanRing, CURVE_SAMPLES, MAX_SCANLINES,
-};
+use super::{boundary_use_samples, clearance, ScanRing, CURVE_SAMPLES, MAX_SCANLINES};
 use crate::design::geometry::sketch_geometry_point;
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::Point2;
 
 /// The sampled rings of each region, the exterior ring first. `None` when a
@@ -115,8 +114,10 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
             })
             .fold(tolerance, f64::max);
         points.iter().any(|point| {
-            point_in_polygon(*point, outer)
-                && holes.iter().all(|hole| !point_in_polygon(*point, hole))
+            encloses(outer.iter().copied(), *point)
+                && holes
+                    .iter()
+                    .all(|hole| !encloses(hole.iter().copied(), *point))
                 && rings.iter().all(|ring| clearance(*point, ring) > margin)
         })
     }))

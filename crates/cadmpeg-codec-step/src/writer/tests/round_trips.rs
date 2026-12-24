@@ -79,13 +79,14 @@ fn curve_geometry_for_sheet_pcurve(
         }
         PcurveGeometry::Parabola(parabola_pcurve) => {
             let vertex = parabola_pcurve.vertex();
-            let x_axis = parabola_pcurve.x_axis();
+            let x_axis = parabola_pcurve.x_axis().get();
+            let length = x_axis.u.hypot(x_axis.v);
             let focal_distance = parabola_pcurve.focal_distance();
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
                 cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
                     point(vertex.get()),
                     Vector3::new(0.0, 0.0, 1.0),
-                    vector(x_axis.get()),
+                    vector(Point2::new(x_axis.u / length, x_axis.v / length)),
                     focal_distance.get(),
                 )
                 .unwrap(),
@@ -220,9 +221,6 @@ fn an_offset_states_the_side_that_the_record_of_its_basis_gives(
         OffsetPcurve, ParabolaPcurve, PcurveGeometry, TrimmedPcurve,
     };
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::HypotDirection2;
-
-    use crate::geometry::parabola::from_step;
 
     let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
     let template = decode_source(bytes).into_parts().0;
@@ -263,8 +261,13 @@ fn an_offset_states_the_side_that_the_record_of_its_basis_gives(
     }
 
     // The record of the clockwise parabola runs with `-t / (2 F)`.
-    let x_axis = HypotDirection2::X_AXIS;
-    let record = from_step(Point2::new(2.0, 3.0), x_axis, x_axis.quarter_turn(), 1.5).unwrap();
+    let record = ParabolaPcurve::with_curve_parameter(
+        Point2::new(2.0, 3.0),
+        Point2::new(1.0, 0.0),
+        Point2::new(0.0, 1.0),
+        1.5,
+    )
+    .unwrap();
     for (geometry, parameter) in [
         (offset(parabola(clockwise), 0.25), 1.0),
         (offset(PcurveGeometry::Parabola(record), -0.25), -1.0 / 3.0),
@@ -625,7 +628,7 @@ fn writer_round_trips_every_exact_step_pcurve_family(
             .unwrap(),
         ),
         PcurveGeometry::Parabola(
-            cadmpeg_ir::geometry::pcurve::ParabolaPcurve::try_new(
+            cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
                 Point2::new(2.0, 3.0),
                 x_axis,
                 y_axis,

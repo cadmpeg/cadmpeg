@@ -14,12 +14,13 @@ use crate::eval::composition_bounds::CompositionBound;
 use crate::eval::end_order::EndMisses;
 use crate::eval::{
     decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
-    nurbs_pcurve_parameter_domain, EvaluationFailure,
+    nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain, surface_isocurve,
+    EvaluationFailure,
 };
 use crate::geometry::analytic::CircleCurve;
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-use crate::geometry::pcurve::{Pcurve, PcurveGeometry};
+use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3, SurfaceParameterAxis};
+use crate::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
 use crate::geometry::procedural_curves::{
     DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
 };
@@ -833,6 +834,73 @@ fn certified_composition(
     }
 }
 
+/// The straight edge between the ends of a candidate.
+fn chord(
+    candidate: &PcurveCandidate<'_>,
+    index: &ModelIndex<'_>,
+    work: &RecoveryEvaluation<'_>,
+) -> Option<(SolvedCurveGeometry, [f64; 2])> {
+    let points = vec![
+        candidate_point(candidate, 0.0, index, work)?,
+        candidate_point(candidate, 1.0, index, work)?,
+    ];
+    let curve = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        NurbsPoles3::Polynomial { points },
+        false,
+    )
+    .ok()?;
+    Some((SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]))
+}
+
+/// The curve of a straight pcurve along which one parameter of `surface` is
+/// constant.
+fn exact_isocurve(
+    candidate: &PcurveCandidate<'_>,
+    line: &LinePcurve,
+    surface: &SolvedSurfaceGeometry,
+    index: &ModelIndex<'_>,
+    work: &RecoveryEvaluation<'_>,
+) -> Option<(SolvedCurveGeometry, [f64; 2])> {
+    let (origin, direction) = (line.origin().as_raw(), line.direction().as_raw());
+    let (fixed, at, start, speed) = if direction.u == 0.0 {
+        (SurfaceParameterAxis::U, origin.u, origin.v, direction.v)
+    } else if direction.v == 0.0 {
+        (SurfaceParameterAxis::V, origin.v, origin.u, direction.u)
+    } else {
+        return None;
+    };
+    let mut curve = work.evaluate(|admission| {
+        surface_isocurve(admission, surface, fixed, at, 0.0)?
+            .ok_or(EvaluationFailure::<()>::NoValue)
+    })?;
+    let [first, last] = candidate
+        .range
+        .map(|t| curve.parameter(speed.mul_add(t, start)));
+    match &curve.geometry {
+        SolvedCurveGeometry::Line(_) => return chord(candidate, index, work),
+        SolvedCurveGeometry::Nurbs(nurbs) => {
+            let [lower, upper] = nurbs_curve_parameter_domain(nurbs)?.endpoints();
+            let inside = |parameter: f64| (lower..=upper).contains(&parameter);
+            if first == last || !inside(first) || !inside(last) {
+                return None;
+            }
+        }
+        _ => {
+            let span = (last - first).abs();
+            if span.is_nan() || span == 0.0 || span >= std::f64::consts::TAU {
+                return None;
+            }
+        }
+    }
+    if first < last {
+        return Some((curve.geometry, [first, last]));
+    }
+    curve.geometry.reverse_parameterization()?;
+    Some((curve.geometry, [-first, -last]))
+}
+
 fn exact_curve(
     candidate: &PcurveCandidate<'_>,
     index: &ModelIndex<'_>,
@@ -842,87 +910,19 @@ fn exact_curve(
     let crate::geometry::SurfaceGeometry::Solved(solved) = &surface.geometry else {
         return None;
     };
-    if let (SolvedSurfaceGeometry::Cylinder(cylinder), PcurveGeometry::Line(line)) =
-        (solved, candidate.geometry)
-    {
-        let direction = line.direction().as_raw();
-        if direction.u == 0.0 {
-            let points = vec![
-                candidate_point(candidate, 0.0, index, work)?,
-                candidate_point(candidate, 1.0, index, work)?,
-            ];
-            let curve = NurbsCurve::new(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                NurbsPoles3::Polynomial { points },
-                false,
-            )
-            .ok()?;
-            return Some((SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]));
-        }
-        if direction.v == 0.0 {
-            let origin = line.origin().as_raw();
-            let start_u = origin.u + direction.u * candidate.range[0];
-            let end_u = origin.u + direction.u * candidate.range[1];
-            let span = (end_u - start_u).abs();
-            if !span.is_finite() || span == 0.0 || span >= std::f64::consts::TAU {
-                return None;
-            }
-            let axis = *cylinder.frame().axis().as_raw();
-            let base = cylinder.origin().get();
-            let center = Point3::new(
-                base.x + origin.v * axis.x,
-                base.y + origin.v * axis.y,
-                base.z + origin.v * axis.z,
-            );
-            let start = candidate_point(candidate, 0.0, index, work)?;
-            let radius = cylinder.radius().get();
-            let reference = Vector3::new(
-                (start.x - center.x) / radius,
-                (start.y - center.y) / radius,
-                (start.z - center.z) / radius,
-            );
-            let normal = if end_u > start_u {
-                axis
-            } else {
-                Vector3::new(-axis.x, -axis.y, -axis.z)
-            };
-            let circle = CircleCurve::try_new(center, normal, reference, radius).ok()?;
-            return Some((SolvedCurveGeometry::Circle(circle), [0.0, span]));
-        }
-    }
     let SolvedSurfaceGeometry::Plane(plane) = solved else {
-        return None;
+        let PcurveGeometry::Line(line) = candidate.geometry else {
+            return None;
+        };
+        return exact_isocurve(candidate, line, solved, index, work);
     };
     let range = candidate.range;
     let ascending = range[0] < range[1];
     let low = range[0].min(range[1]);
     let high = range[0].max(range[1]);
-    let point = |p: Point2| {
-        let origin = plane.origin().get();
-        let x = plane.frame().reference().as_raw();
-        let y = plane.frame().axis().as_raw().cross(*x);
-        Point3::new(
-            origin.x + p.u * x.x + p.v * y.x,
-            origin.y + p.u * x.y + p.v * y.y,
-            origin.z + p.u * x.z + p.v * y.z,
-        )
-    };
+    let point = |uv: Point2| plane.point(uv);
     match candidate.geometry {
-        PcurveGeometry::Line(_) => {
-            let points = vec![
-                candidate_point(candidate, 0.0, index, work)?,
-                candidate_point(candidate, 1.0, index, work)?,
-            ];
-            let curve = NurbsCurve::new(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                NurbsPoles3::Polynomial { points },
-                false,
-            )
-            .ok()?;
-            Some((SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]))
-        }
+        PcurveGeometry::Line(_) => chord(candidate, index, work),
         PcurveGeometry::Nurbs { nurbs } => {
             let domain = nurbs_pcurve_parameter_domain(
                 nurbs.degree(),

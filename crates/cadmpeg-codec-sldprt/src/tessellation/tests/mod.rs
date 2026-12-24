@@ -230,29 +230,40 @@ fn add_square_face(ir: &mut CadIr, name: &str, x: f64) -> FaceId {
 }
 
 #[test]
-fn face_tolerance_below_display_resolution_is_refused() {
-    let mut ir = CadIr::empty();
-    let face_id = add_square_face(&mut ir, "below-display-floor", 0.0);
-    let stated = EPS_DISPLAY_QUANTIZATION / 2.0;
-    ir.geometry
-        .faces
-        .iter_mut()
-        .find(|face| face.id == face_id)
-        .expect("test face exists")
-        .tolerance = Some(
-        cadmpeg_ir::scalar::PositiveLength::new(stated)
-            .expect("the test tolerance is positive and finite"),
-    );
+fn a_face_finer_than_the_display_lane_keeps_its_tolerance_and_owns_its_mesh() {
+    let mut ir = model_with_body();
+    let other = add_square_face(&mut ir, "other", -4.0);
+    let fine = add_square_face(&mut ir, "fine", 2.0);
+    set_shell_faces(&mut ir, &[other, fine.clone()]);
+    let stated = cadmpeg_ir::scalar::PositiveLength::new(EPS_DISPLAY_QUANTIZATION / 2.0)
+        .expect("the test tolerance is positive and finite");
+    let tolerance = |ir: &CadIr| {
+        ir.geometry
+            .faces
+            .iter()
+            .find(|face| face.id == fine)
+            .expect("test face exists")
+            .tolerance
+    };
+    for face in &mut ir.geometry.faces {
+        face.tolerance = Some(stated);
+    }
+    ir.model.tessellations.push(mesh_from(
+        "synthetic:test:tessellation#mesh",
+        vec![
+            Point3::new(2.25, -0.75, 0.0),
+            Point3::new(3.75, -0.75, 0.0),
+            Point3::new(3.0, 0.75, 0.0),
+        ],
+        vec![[0, 1, 2]],
+    ));
 
-    let error = assign_unique_surface_owners!(&mut ir)
-        .expect_err("a display lane cannot evaluate a finer stated tolerance");
-    let text = error.to_string();
-    assert!(text.contains(face_id.as_str()), "{text}");
-    assert!(text.contains(&stated.to_string()), "{text}");
-    assert!(
-        text.contains(&EPS_DISPLAY_QUANTIZATION.to_string()),
-        "{text}"
+    assert_eq!(
+        assign_unique_surface_owners!(&mut ir).unwrap(),
+        vec!["synthetic:test:tessellation#mesh"]
     );
+    assert_eq!(tolerance(&ir), Some(stated));
+    assert_mesh_bound_to(&ir, fine);
 }
 
 fn test_nurbs_surface() -> NurbsSurface {
@@ -1203,6 +1214,17 @@ fn cylindrical_trim_uses_the_short_boundary_arc() {
         std::f64::consts::PI,
         0.0
     ));
+}
+
+#[test]
+fn a_seam_on_both_sides_of_the_angle_zero_bounds_a_full_turn() {
+    let turn = std::f64::consts::TAU;
+    let (_, span) = circular_interval(&mut vec![4.7e-15, 0.0, turn - 3.6e-15]).unwrap();
+    assert_eq!(span, turn);
+
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let (start, span) = circular_interval(&mut vec![quarter, 0.0, turn - 1.0e-15]).unwrap();
+    assert_eq!((start, span), (0.0, quarter));
 }
 
 #[test]

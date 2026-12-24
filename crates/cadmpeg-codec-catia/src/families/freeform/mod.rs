@@ -45,6 +45,7 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+mod bezier;
 mod owned_patch;
 mod parameter_cache;
 pub(crate) mod rolling_ball_patch;
@@ -2971,10 +2972,13 @@ impl ConsolidatedCarrierChart<'_> {
                 construction_radius,
             } => [u / construction_radius, v / construction_radius],
             Self::Cone { cone } => [
-                u / cone.angular_scale.get(),
-                (v - cone.slant_range.lower()) * cone.half_angle.get().cos(),
+                cone.azimuth_sense() * u / cone.angular_scale.get(),
+                (v - cone.slant_range.lower()) * cone.axial_per_slant(),
             ],
-            Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
+            Self::Torus { torus } => [
+                torus.azimuth_sense() * u / torus.major_scale.get(),
+                v / torus.minor_scale.get(),
+            ],
             Self::RollingBall { arc_length } => [u, v / arc_length],
             Self::Revolution(turn) => [u, turn.parameter_from_even(v)],
             Self::Rigid { linear, offset } => [
@@ -2992,10 +2996,13 @@ impl ConsolidatedCarrierChart<'_> {
                 construction_radius,
             } => [u / construction_radius, v / construction_radius],
             Self::Cone { cone } => [
-                u / cone.angular_scale.get(),
-                v * cone.half_angle.get().cos(),
+                cone.azimuth_sense() * u / cone.angular_scale.get(),
+                v * cone.axial_per_slant(),
             ],
-            Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
+            Self::Torus { torus } => [
+                torus.azimuth_sense() * u / torus.major_scale.get(),
+                v / torus.minor_scale.get(),
+            ],
             Self::RollingBall { arc_length } => [u, v / arc_length],
             Self::Rigid { linear, .. } => [
                 linear[0][0] * u + linear[0][1] * v,

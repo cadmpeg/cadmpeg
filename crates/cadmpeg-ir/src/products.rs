@@ -635,6 +635,7 @@ pub struct InstanceBodies {
 
 #[cfg(test)]
 mod tests {
+    mod instance;
     mod placements;
     mod root;
     mod wire;
@@ -698,6 +699,9 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationRef, "configuration");
 
 mod identity_rewrite;
+
+mod instance;
+pub use instance::{instance_bodies, InstanceState};
 
 mod nested_override;
 pub use nested_override::NestedOverride;

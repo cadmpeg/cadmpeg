@@ -16,10 +16,11 @@ const EPS_AXIS_COMPONENT: f64 = 1.0e-9;
 const EPS_CENTER_AGREEMENT: f64 = 1.0e-9;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 
-/// Signed offsets of an extrusion's bottom and top along the section normal.
+/// Signed offsets of an extrusion's bottom and top from its section plane, along the
+/// section normal.
 ///
-/// The interval contains the section plane (`lower <= 0 <= upper`), is not degenerate
-/// (`lower < upper`), and has a finite length `upper - lower`, so both offsets are finite.
+/// The interval is not degenerate (`lower < upper`), and has a finite length
+/// `upper - lower`, so both offsets are finite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::decode) struct ExtrusionSpan {
     lower: f64,
@@ -27,18 +28,22 @@ pub(in crate::decode) struct ExtrusionSpan {
 }
 
 impl ExtrusionSpan {
-    /// Admits an interval that contains the section plane and has a finite positive length.
+    /// Admits an interval that has a finite positive length.
     pub(in crate::decode) fn new(lower: f64, upper: f64) -> Option<Self> {
-        (lower <= 0.0 && upper >= 0.0 && lower < upper && (upper - lower).is_finite())
-            .then_some(Self { lower, upper })
+        (lower < upper && (upper - lower).is_finite()).then_some(Self { lower, upper })
     }
 
-    /// Returns the bottom offset, which is not positive.
+    /// Whether the section plane bounds or crosses the extrusion.
+    pub(in crate::decode) fn meets_section(self) -> bool {
+        self.lower <= 0.0 && self.upper >= 0.0
+    }
+
+    /// Returns the bottom offset.
     pub(in crate::decode) fn lower(self) -> f64 {
         self.lower
     }
 
-    /// Returns the top offset, which is not negative.
+    /// Returns the top offset.
     pub(in crate::decode) fn upper(self) -> f64 {
         self.upper
     }

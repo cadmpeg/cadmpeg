@@ -3,6 +3,7 @@
 
 use super::options::{self, BooleanAt};
 use super::{error, picks, warning, Site};
+use cadmpeg_core::matching;
 use std::collections::BTreeSet;
 
 use super::super::frames;
@@ -24,6 +25,7 @@ use crate::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane, Spa
 use crate::design::selection::{
     DatumPart, OrderedSelection, PickTarget, Picked, PrincipalEntity, SetSelection,
 };
+use crate::math::point_grid::PointGrid;
 use crate::math::Point3;
 use crate::report::check::Finding;
 use crate::scalar::PositiveLength;
@@ -707,7 +709,12 @@ fn check_hole_points_placed_agreement(
             .zip(&placed_points)
             .all(|(selected, placed)| selected.distance(*placed) <= tol)
     } else {
-        points_match_bijection(&selected_points, &placed_points, tol)
+        let placed = PointGrid::<_, 3>::of(tol, placed_points);
+        matching::complete(selected_points.len(), |selected| {
+            let near = placed.nearby(selected_points[selected]);
+            near.map(|(placed, _)| placed)
+        })
+        .is_some()
     };
     if !agrees {
         error(
@@ -846,38 +853,6 @@ fn resolve_pick_points(
         } => Some(vec![Point3::new(0.0, 0.0, 0.0)]),
         _ => None,
     }
-}
-
-fn points_match_bijection(selected: &[Point3], placed: &[Point3], tol: f64) -> bool {
-    fn augment(
-        u: usize,
-        selected: &[Point3],
-        placed: &[Point3],
-        tol: f64,
-        visited: &mut [bool],
-        matched: &mut [Option<usize>],
-    ) -> bool {
-        for (v, p) in placed.iter().enumerate() {
-            if visited[v] || selected[u].distance(*p) > tol {
-                continue;
-            }
-            visited[v] = true;
-            if matched[v].is_none_or(|prev| augment(prev, selected, placed, tol, visited, matched))
-            {
-                matched[v] = Some(u);
-                return true;
-            }
-        }
-        false
-    }
-    let mut matched = vec![None; placed.len()];
-    for u in 0..selected.len() {
-        let mut visited = vec![false; placed.len()];
-        if !augment(u, selected, placed, tol, &mut visited, &mut matched) {
-            return false;
-        }
-    }
-    true
 }
 
 /// Whether a pick targets a datum, or a part of one, that its feature's

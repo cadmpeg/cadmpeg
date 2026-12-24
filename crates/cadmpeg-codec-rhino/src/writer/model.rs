@@ -14,6 +14,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::topology::loop_order::open_joints;
+use cadmpeg_ir::topology::radial_rings;
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Sense, Vertex};
 
 use crate::loss::RhinoLossCode;
@@ -1044,14 +1046,12 @@ impl<'a> WritableModel<'a> {
             trim_misses,
         };
         for loop_ in &result.loops {
-            for (index, position) in loop_.coedges.iter().copied().enumerate() {
-                let next = loop_.coedges[(index + 1) % loop_.coedges.len()];
-                if result.endpoints(position).1 != result.endpoints(next).0 {
-                    return Err(CodecError::malformed(format_args!(
-                        "loop {} coedge traversal does not close",
-                        loop_.source.id.as_str()
-                    )));
-                }
+            let ends = loop_.coedges.iter().map(|&at| result.endpoints(at));
+            if open_joints(ends).next().is_some() {
+                return Err(CodecError::malformed(format_args!(
+                    "loop {} coedge traversal does not close",
+                    loop_.source.id.as_str()
+                )));
             }
         }
         let mut open_solid_edges = Vec::new();
@@ -1078,26 +1078,16 @@ impl<'a> WritableModel<'a> {
             if body.kind == BodyKind::Solid && uses.len() == 1 {
                 open_solid_edges.push(edge.source.id.as_str().to_owned());
             }
-            let start = uses[0];
-            let mut current = start;
-            let mut ordered = vec![start];
-            while ordered.len() < uses.len() {
-                let next = result.coedges[current].radial_next;
-                if !uses.contains(&next) || ordered.contains(&next) {
-                    return Err(CodecError::malformed(format_args!(
-                        "edge {} radial ring is inconsistent",
-                        edge.source.id.as_str()
-                    )));
-                }
-                ordered.push(next);
-                current = next;
-            }
-            if result.coedges[current].radial_next != start {
+            let next = |at: usize| {
+                let next = result.coedges[at].radial_next;
+                uses.contains(&next).then_some(next)
+            };
+            let Some(ordered) = radial_rings::ring(uses[0], uses.len(), next) else {
                 return Err(CodecError::malformed(format_args!(
-                    "edge {} radial ring does not close",
+                    "edge {} radial ring does not close over its uses",
                     edge.source.id.as_str()
                 )));
-            }
+            };
             if ordered.len() == 2
                 && result.coedges[ordered[0]].source.sense
                     == result.coedges[ordered[1]].source.sense

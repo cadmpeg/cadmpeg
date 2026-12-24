@@ -40,7 +40,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::geometry::{knot_domain, parabola};
+use crate::geometry::knot_domain;
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
@@ -2023,7 +2023,7 @@ pub(super) fn decode(
             for ((range, sense), domain) in parameter_ranges
                 .iter_mut()
                 .zip([u_sense, v_sense])
-                .zip(solved_geometry.map_or([None, None], surface_periodic_domains))
+                .zip(solved_geometry.map_or([None, None], SolvedSurfaceGeometry::periodic_domains))
             {
                 if let Some(domain) = domain {
                     if sense && range[1] < range[0] {
@@ -5324,12 +5324,15 @@ fn decode_pcurve_geometry(
                         named_parameter(record, "PARABOLA", 2).and_then(Value::number)
                     );
                     records.insert(placement);
-                    PcurveGeometry::Parabola(geometry_or_none!(parabola::from_step(
-                        vertex,
-                        x_axis,
-                        y_axis,
-                        focal_distance,
-                    )))
+                    PcurveGeometry::Parabola(geometry_or_none!(
+                        cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
+                            vertex,
+                            cadmpeg_ir::units::FinitePoint2::from(x_axis).get(),
+                            cadmpeg_ir::units::FinitePoint2::from(y_axis).get(),
+                            focal_distance,
+                        )
+                        .ok()
+                    ))
                 }
                 "HYPERBOLA" => {
                     let placement = geometry_or_none!(
@@ -5867,32 +5870,6 @@ fn directrix_geometry_parameter_scale(
         SolvedCurveGeometry::Degenerate(_)
         | SolvedCurveGeometry::Composite { .. }
         | SolvedCurveGeometry::Unknown { .. } => Ok(None),
-    }
-}
-
-pub(super) fn surface_periodic_domains(geometry: &SolvedSurfaceGeometry) -> [Option<[f64; 2]>; 2] {
-    match geometry {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [Some([0.0, std::f64::consts::TAU]), None],
-        SolvedSurfaceGeometry::Torus(_) => [
-            Some([0.0, std::f64::consts::TAU]),
-            Some([0.0, std::f64::consts::TAU]),
-        ],
-        SolvedSurfaceGeometry::Nurbs(surface) => [
-            surface
-                .u_periodic()
-                .then(|| knot_domain(surface.u_degree(), surface.u_knots(), surface.u_count()))
-                .flatten(),
-            surface
-                .v_periodic()
-                .then(|| knot_domain(surface.v_degree(), surface.v_knots(), surface.v_count()))
-                .flatten(),
-        ],
-        SolvedSurfaceGeometry::Transformed(placed) => surface_periodic_domains(placed.basis()),
-        SolvedSurfaceGeometry::Plane(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => [None, None],
     }
 }
 

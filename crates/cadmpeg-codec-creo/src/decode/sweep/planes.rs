@@ -457,38 +457,31 @@ fn feature_cylinder_frame(
     cylinder_frame_agrees_with_model(ir, surface_id, &frame, source_carriers).then_some(frame)
 }
 
-/// Whether the start cap of an ordered extrusion lies on the section plane.
+/// A model point of the start cap of an ordered extrusion.
 ///
-/// The stored envelope of the class-204 cap states one constant model axis. The
-/// cap lies on the section plane when the section normal and the travel follow
-/// that axis and the cap station is the station of the section origin. A missing
-/// or repeated envelope states nothing.
-pub(in super::super) fn start_cap_lies_on_section(
+/// The stored envelope of the class-204 cap gives it when it is flat across the
+/// `travel`. Otherwise the model plane of the cap does.
+pub(in super::super) fn start_cap_point(
     scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-    transform: &crate::placement::FeatureSectionTransform,
     travel: [f64; 3],
-) -> bool {
-    let station = || {
-        let (_, start, _) = ordered_cap_table(scan, feature_id)?;
-        let (corners, equal) = standard_envelope(
-            start.entity_id,
-            scan.planes
-                .envelopes
-                .iter()
-                .chain(&scan.planes.nonvisible_envelopes),
-        )?;
-        let axis = exactly_one((0..3).filter(|&axis| equal[axis] == Some(true)))?;
-        Some((axis, corners[0][axis]?))
+) -> Result<Option<[f64; 3]>, CodecError> {
+    let Some((_, start, _)) = ordered_cap_table(scan, feature_id) else {
+        return Ok(None);
     };
-    let Some((axis, station)) = station() else {
-        return false;
-    };
-    let follows_axis = |vector: [f64; 3]| (vector[axis].abs() - 1.0).abs() <= EPS_AXIS_ALIGNMENT;
-    follows_axis(transform.normal())
-        && follows_axis(travel)
-        && (station - transform.origin()[axis]).abs()
-            <= EPS_GEOMETRY_AGREEMENT * station.abs().max(1.0)
+    let stored = PlaneBox::read_retained(scan, feature_id, start.entity_id).filter(|plane| {
+        plane
+            .held_axis()
+            .is_some_and(|axis| (travel[axis].abs() - 1.0).abs() <= EPS_AXIS_ALIGNMENT)
+    });
+    if let Some(plane) = stored {
+        return Ok(Some(plane.corners[0]));
+    }
+    let local_planes = placed_planes(scan)?;
+    let plane = reconciled_model_plane(&local_planes, ir, source_carriers, start.entity_id);
+    Ok(plane.map(|plane| plane.origin))
 }
 
 /// The travel that a trimmed end cap still proves in a class-29 table with one

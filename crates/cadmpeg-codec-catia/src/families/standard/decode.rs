@@ -21,7 +21,6 @@ mod point_table;
 mod sphere_charts;
 pub(crate) mod stored_boundaries;
 mod stream_surfaces;
-mod surface_membership;
 use edge_geometry::{
     attach_standard_circles, attach_standard_lines, point_on_surface, standard_pcurve_geometry,
 };
@@ -35,6 +34,7 @@ use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, EntityRewrite};
 use cadmpeg_ir::eval::arc_chart::ArcChart;
+use cadmpeg_ir::eval::foot::rounding_at;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -85,8 +85,9 @@ use crate::families::standard::fbb;
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
-use crate::nurbs::nurbs_surface_parameter_domain;
+use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
 use crate::solve::matching::{distinct_domain_matching, retain_distinct_matching_supports};
+use crate::surface_distance::on_nurbs_surface;
 use crate::variant::Variant;
 use crate::wire::records::ConsolidatedRecord;
 
@@ -111,10 +112,6 @@ const STANDARD_FACE_BOUNDS_TOLERANCE: f64 = 2e-3;
 const PLANE_AXIS_PARALLEL_MIN_COSINE: f64 = 0.999;
 const NURBS_SURFACE_MEMBERSHIP_TOLERANCE: f64 = 2e-3;
 
-const NURBS_SURFACE_SEEDS_PER_SPAN: usize = 3;
-const NURBS_SURFACE_MAX_SEEDS: usize = 256;
-const NURBS_SURFACE_REFINEMENT_ITERATIONS: usize = 24;
-const NURBS_SURFACE_BACKTRACK_STEPS: usize = 8;
 /// Losses that the report of several populations states once for the file.
 const STANDARD_FILE_LOSSES: [CatiaLossCode; 4] = [
     CatiaLossCode::GeometryCarrierSummary,
@@ -873,10 +870,11 @@ fn refine_consolidated_analytic_surfaces(
     let cones = unique_by_key(
         crate::families::b2::records::b2_cones_from_records(bytes, records),
         |cone| {
+            let surface = cone.surface_from_apex()?;
             Some((
-                quantized_point(cone.apex.get().into())?,
+                quantized_point(surface.origin().get().into())?,
                 quantized_axis(cone.frame.axis().get())?,
-                quantized(cone.half_angle.get())?,
+                quantized(surface.half_angle().get())?,
             ))
         },
     );
@@ -924,20 +922,14 @@ fn refine_consolidated_analytic_surfaces(
                     bits(*cone_surface.frame().axis().as_raw()),
                     cone_surface.half_angle().get().to_bits(),
                 );
-                exactly_one(&cones, &key).map(|cone| {
-                    (
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                            cadmpeg_ir::geometry::analytic::ConeSurface::new(
-                                cone.apex,
-                                cone.frame.into(),
-                                cadmpeg_ir::scalar::NonNegativeLength::ZERO,
-                                cadmpeg_ir::scalar::PositiveReal::ONE,
-                                cone.half_angle,
-                            ),
-                        )),
-                        cone.pos,
-                    )
-                })
+                exactly_one(&cones, &key)
+                    .and_then(|cone| Some((cone.surface_from_apex()?, cone.pos)))
+                    .map(|(cone, pos)| {
+                        (
+                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)),
+                            pos,
+                        )
+                    })
             }
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) => {
                 let key = (
@@ -1098,6 +1090,13 @@ mod consolidated_analytic_refinement_tests {
     fn cylinder_and_cone_refinement_use_their_complete_exact_frames() {
         let mut bytes = crate::test_support::test_b2::b2_cylinder_stream();
         bytes.extend_from_slice(&crate::test_support::test_b2::b2_cone_stream());
+        // The record has the radius 4 at (1, 2, 3) and its rulings 0.25 above the
+        // radial plane.
+        let half_angle = std::f64::consts::FRAC_PI_2 - 0.25;
+        let apex_height = 3.0 - 4.0 * 0.25_f64.tan();
+        let coarse = |value: f64| {
+            f64::from(cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32"))
+        };
         let mut surfaces = vec![
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -1110,12 +1109,12 @@ mod consolidated_analytic_refinement_tests {
             ))),
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                 cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    Point3::new(1.0, 2.0, 3.0),
+                    Point3::new(1.0, 2.0, coarse(apex_height)),
                     Vector3::new(0.0, 0.0, 1.0),
                     Vector3::new(1.0, 0.0, 0.0),
                     0.0,
                     1.0,
-                    f64::from(0.25_f32),
+                    coarse(half_angle),
                 )
                 .expect("valid ConeSurface fixture"),
             ))),
@@ -1137,7 +1136,11 @@ mod consolidated_analytic_refinement_tests {
             })
         );
         assert!(
-            matches!(surfaces[1], Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))) if { cone_surface.half_angle().get() == 0.25 })
+            matches!(surfaces[1], Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
+            if {
+                cone_surface.half_angle().get() == half_angle
+                    && cone_surface.origin().get() == Point3::new(1.0, 2.0, apex_height)
+            })
         );
     }
 
@@ -6033,39 +6036,33 @@ fn nurbs_surface_control_bounds(surface: &NurbsSurface) -> Option<[[f64; 2]; 3]>
     Some(bounds)
 }
 
-fn point_outside_nurbs_control_bounds(point: Point3, surface: &NurbsSurface) -> bool {
+fn point_outside_nurbs_control_bounds(point: Point3, surface: &NurbsSurface, reach: f64) -> bool {
     nurbs_surface_control_bounds(surface).is_some_and(|bounds| {
         [point.x, point.y, point.z]
             .into_iter()
             .enumerate()
             .any(|(axis, coordinate)| {
-                coordinate < bounds[axis][0] - NURBS_SURFACE_MEMBERSHIP_TOLERANCE
-                    || coordinate > bounds[axis][1] + NURBS_SURFACE_MEMBERSHIP_TOLERANCE
+                coordinate < bounds[axis][0] - reach || coordinate > bounds[axis][1] + reach
             })
     })
 }
 
+/// Whether `point` lies on `surface` within the membership tolerance, or within
+/// the rounding of coordinates that no longer resolve it.
 fn point_on_nurbs_surface(
     ctx: &DecodeContext<'_>,
     point: Point3,
     surface: &NurbsSurface,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    let reach = NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point, 1.0));
     // Positive weights bound the surface by its control net.
-    if point_outside_nurbs_control_bounds(point, surface) {
+    if point_outside_nurbs_control_bounds(point, surface, reach) {
         return Ok(false);
     }
-    // A bound cannot exclude a point on the surface, and splits to its limit
-    // to find that out.
-    if surface_membership::nearest_pole_witnesses_point(ctx, surface, point)? {
-        return Ok(true);
-    }
-    // A witness search confirms a miss only by exhausting every seed; a
-    // subdivided control-net bound proves most misses directly.
-    if surface_membership::nurbs_surface_excludes_point(surface, point) {
-        return Ok(false);
-    }
-    let distance = surface_membership::nurbs_surface_witness_distance(ctx, surface, point)?;
-    Ok(distance.is_some_and(|distance| distance <= surface_membership::membership_reach(point)))
+    // The search from the nearest pole finds most points on the surface before
+    // the complete search splits the surface into patches.
+    let mut parameters = nearest_pole_parameters(surface, point);
+    on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }
 
 fn invariant_face_carrier_bindings(
@@ -6517,34 +6514,6 @@ mod circle_axis_tests {
     }
 
     #[test]
-    fn anisotropic_surface_chart_retains_its_point_witness() {
-        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-        let u = NurbsSurfaceAxis::new(1, vec![0., 0., 1e-10, 1e-10], false);
-        let v = NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false);
-        let surface = NurbsSurface::from_lanes(
-            u,
-            v,
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0., 0., 0.), Point3::new(0., 1., 0.)],
-                    vec![Point3::new(1., 0., 0.), Point3::new(1., 1., 0.)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .expect("anisotropic nurbs surface");
-        let residual = super::surface_membership::nurbs_surface_witness_distance(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &surface,
-            Point3::new(0.3, 0.4, 0.),
-        )
-        .expect("witness evaluation accepts the fixture")
-        .expect("witness distance for a point on the surface");
-        assert!(residual <= super::NURBS_SURFACE_MEMBERSHIP_TOLERANCE);
-    }
-
-    #[test]
     fn population_scope_retains_and_rescopes_weighted_pcurve_ids() {
         assert!(super::is_standard_population_owned_id(
             "catia:standard:coedge#1:0:0"
@@ -6774,5 +6743,7 @@ mod circle_axis_tests {
 
 #[cfg(test)]
 mod numerical_range_tests;
+#[cfg(test)]
+mod surface_point_tests;
 
 use cadmpeg_ir::schema::EntitySchema;

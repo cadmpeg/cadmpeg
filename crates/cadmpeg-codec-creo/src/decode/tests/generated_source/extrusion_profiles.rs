@@ -5,8 +5,8 @@ use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::SectionGeometry;
 use crate::decode::sweep::nurbs::extruded_nurbs_surface;
 use crate::decode::sweep::profiles::{
-    circular_pcurve, extrusion_cap_pcurve, extrusion_profile_signed_area, extrusion_side_uvs,
-    ordered_extrusion_profiles, oriented_arc_parameterization, oriented_full_turn_angles,
+    arc_axis_sign, circular_pcurve, extrusion_cap_pcurve, extrusion_profile_signed_area,
+    extrusion_side_uvs, ordered_extrusion_profiles, oriented_arc_range, oriented_full_turn_angles,
     point_on_profile_arc, profile_arc, resolved_sketch_profiles, ProfileEntity,
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -59,20 +59,22 @@ fn spline_extrusion_preserves_directrix_basis_and_weights() {
 
 #[test]
 fn reversed_arc_uses_opposite_axis_and_canonical_increasing_domain() {
-    let (axis_sign, range) = oriented_arc_parameterization(
-        true,
-        -std::f64::consts::FRAC_PI_2,
-        std::f64::consts::FRAC_PI_2,
-    );
-
-    assert_eq!(axis_sign, -1.0);
+    let quarter = std::f64::consts::FRAC_PI_2;
+    assert_eq!(arc_axis_sign(true), -1.0);
     assert_eq!(
-        range,
-        [
-            3.0 * std::f64::consts::FRAC_PI_2,
-            5.0 * std::f64::consts::FRAC_PI_2
-        ]
+        oriented_arc_range(true, -quarter, quarter),
+        Some([3.0 * quarter, 5.0 * quarter])
     );
+}
+
+#[test]
+fn an_arc_that_starts_a_rounding_step_below_the_seam_starts_at_zero() {
+    for start in [-1.0e-15, 0.0, 1.0e-15] {
+        let [first, last] = oriented_arc_range(false, start, 1.0).expect("range");
+        assert!(first.abs() <= 1.0e-12 && (last - 1.0).abs() <= 1.0e-12);
+        let [first, last] = oriented_arc_range(true, -1.0, -start).expect("range");
+        assert!(first.abs() <= 1.0e-12 && (last - 1.0).abs() <= 1.0e-12);
+    }
 }
 
 #[test]
@@ -204,12 +206,12 @@ fn full_turn_arc_remains_a_closed_extrusion_profile() {
     );
     assert!((area - 4.0 * std::f64::consts::PI).abs() < 1.0e-12);
     assert_eq!(
-        oriented_arc_parameterization(false, 0.0, std::f64::consts::TAU).1,
-        [0.0, std::f64::consts::TAU]
+        oriented_arc_range(false, 0.0, std::f64::consts::TAU),
+        Some([0.0, std::f64::consts::TAU])
     );
     assert_eq!(
-        oriented_arc_parameterization(true, 0.0, std::f64::consts::TAU).1,
-        [0.0, std::f64::consts::TAU]
+        oriented_arc_range(true, 0.0, std::f64::consts::TAU),
+        Some([0.0, std::f64::consts::TAU])
     );
 }
 

@@ -14,6 +14,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::edit_dropped;
+use crate::compare::numbers_agree;
 use crate::design::edit::EditError;
 use crate::design::expr::Expression;
 use crate::design::ids::ParameterId;
@@ -312,7 +313,8 @@ fn records(arena: &Value) -> Option<BTreeMap<&str, &Value>> {
 /// How two JSON values of a design are compared.
 #[derive(Debug, Clone, Copy)]
 pub struct Comparison {
-    /// The relative difference up to which two numbers are one value.
+    /// The relative difference up to which two fractional numbers are one
+    /// value.
     pub tolerance: f64,
     /// The fields that hold what the rest of their design derives.
     pub derived: &'static [&'static str],
@@ -381,13 +383,9 @@ impl Comparison {
     /// Whether two values are one value.
     fn same(self, left: &Value, right: &Value) -> bool {
         match (left, right) {
-            (Value::Number(left), Value::Number(right)) => match (left.as_f64(), right.as_f64()) {
-                (Some(left), Some(right)) => {
-                    let scale = left.abs().max(right.abs()).max(1.0);
-                    (left - right).abs() <= self.tolerance * scale
-                }
-                _ => left == right,
-            },
+            (Value::Number(left), Value::Number(right)) => {
+                numbers_agree(left, right, self.tolerance)
+            }
             (Value::Array(left), Value::Array(right)) => {
                 left.len() == right.len()
                     && left

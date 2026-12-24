@@ -26,18 +26,18 @@ const CLOSEST_POINT_STEPS: usize = 48;
 
 /// A parameter curve over the interval a trim runs, and what its image has to
 /// meet.
-pub(super) struct Trim<'a> {
-    pub(super) pcurve: &'a PcurveGeometry,
-    pub(super) interval: [f64; 2],
+struct Trim<'a> {
+    pcurve: &'a PcurveGeometry,
+    interval: [f64; 2],
     /// The vertices at the start and at the end of `interval`.
-    pub(super) ends: [Point3; 2],
+    ends: [Point3; 2],
     /// See [`trim_tolerance`].
-    pub(super) tolerance: f64,
+    tolerance: f64,
 }
 
 /// Why a trim does not run along its edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum TrimFault {
+enum TrimFault {
     /// The edge curve has no point at a sample of its domain.
     NoEdgePoint,
     /// The pcurve has no parameters at a sample of its interval.
@@ -90,11 +90,7 @@ fn no_image(pcurve: &str) -> String {
 
 /// The tolerance a trim is checked with: the largest of the face tolerance,
 /// the edge tolerance and the fit tolerance of the pcurve record written.
-pub(super) fn trim_tolerance(
-    face: f64,
-    edge: Option<PositiveLength>,
-    fit: Option<FitTolerance>,
-) -> f64 {
+fn trim_tolerance(face: f64, edge: Option<PositiveLength>, fit: Option<FitTolerance>) -> f64 {
     face.max(edge.map_or(0.0, PositiveLength::get))
         .max(fit.map_or(0.0, FitTolerance::get))
 }
@@ -110,11 +106,11 @@ pub(super) struct EdgeSamples {
 impl EdgeSamples {
     /// The samples of the edge curve `along` over the spans of `domain`
     /// between `knots`, `None` where the curve has no point at one of them.
-    pub(super) fn of<E>(
+    fn of(
         domain: [f64; 2],
         knots: &[f64],
-        along: impl Fn(f64) -> Result<Option<Point3>, E>,
-    ) -> Result<Option<Self>, E> {
+        along: impl Fn(f64) -> Result<Option<Point3>, CodecError>,
+    ) -> Result<Option<Self>, CodecError> {
         let parameters = span_samples(domain, knots);
         let mut points = Vec::with_capacity(parameters.len());
         for parameter in &parameters {
@@ -136,13 +132,13 @@ impl EdgeSamples {
 /// surface parameters of a sample to space. The pcurve and the edge are
 /// parameterized independently: each sample is measured against the closest
 /// point of the edge curve.
-pub(super) fn trim_fault<E: From<ResourceLimit>>(
+fn trim_fault(
     ctx: &DecodeContext<'_>,
     trim: &Trim<'_>,
     edge: &EdgeSamples,
-    along: impl Fn(f64) -> Result<Option<Point3>, E>,
-    image: impl Fn(Point2) -> Result<Result<Point3, TrimFault>, E>,
-) -> Result<Option<TrimFault>, E> {
+    along: impl Fn(f64) -> Result<Option<Point3>, CodecError>,
+    image: impl Fn(Point2) -> Result<Result<Point3, TrimFault>, CodecError>,
+) -> Result<Option<TrimFault>, CodecError> {
     let within = |distance: f64| distance.is_finite() && distance <= trim.tolerance;
     let samples = span_samples(trim.interval, pcurve_knots(trim.pcurve));
     let last = samples.len() - 1;
@@ -248,7 +244,7 @@ pub(super) fn validate_trim(
         if !inside(uv) {
             return Ok(Err(TrimFault::OutsideDomain));
         }
-        Ok::<_, CodecError>(surface_image(ctx, surface, uv)?.ok_or(TrimFault::NoImage))
+        Ok(surface_image(ctx, surface, uv)?.ok_or(TrimFault::NoImage))
     })?;
     Ok(fault.map(finding))
 }
@@ -392,14 +388,14 @@ pub(super) fn span_samples(domain: [f64; 2], knots: &[f64]) -> Vec<f64> {
 /// one is found, since refinement only lowers it. The scan runs outward
 /// from sample `hint` and stores in `hint` the sample it found closest.
 /// `distances` is scratch space for the sample distances.
-fn closest_edge_distance<E>(
+fn closest_edge_distance(
     samples: &EdgeSamples,
-    along: impl Fn(f64) -> Result<Option<Point3>, E>,
+    along: impl Fn(f64) -> Result<Option<Point3>, CodecError>,
     point: Point3,
     tolerance: f64,
     hint: &mut usize,
     distances: &mut Vec<f64>,
-) -> Result<f64, E> {
+) -> Result<f64, CodecError> {
     let count = samples.points.len();
     distances.resize(count, f64::NAN);
     // A NaN distance can order first under `total_cmp`, so only finite
@@ -434,7 +430,9 @@ fn closest_edge_distance<E>(
         }
     }
     let closest = refine_closest(&samples.parameters, distances, tolerance, |parameter| {
-        Ok::<_, E>(along(parameter)?.map_or(f64::INFINITY, |sample| sample.distance(point)))
+        Ok::<_, CodecError>(
+            along(parameter)?.map_or(f64::INFINITY, |sample| sample.distance(point)),
+        )
     })?;
     Ok(closest.map_or(f64::INFINITY, |(_, distance)| distance))
 }

@@ -1885,9 +1885,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             return Ok(None);
         };
         let TextTShapeGeometry::Edge {
-            degenerated,
-            representations,
-            ..
+            representations, ..
         } = &self.tables.tshapes[edge_use.shape - 1].geometry
         else {
             return Ok(None);
@@ -1925,7 +1923,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         };
         Ok(Some((
             self.pcurve_id(edge_use.shape, index, secondary)?,
-            bounded_pcurve_range(*degenerated, parameter_range),
+            bounded_pcurve_range(parameter_range),
         )))
     }
 
@@ -2046,14 +2044,11 @@ fn face_support_surface(mut surface: &TextSurface) -> &TextSurface {
     surface
 }
 
-fn bounded_pcurve_range(
-    degenerated: bool,
-    range: Option<[FiniteReal; 2]>,
-) -> Option<[FiniteReal; 2]> {
-    (!degenerated)
-        .then_some(range)
-        .flatten()
-        .filter(|range| range[0] < range[1])
+/// The interval that an edge states on one of its pcurves, when it is not
+/// empty. A degenerated edge has no 3D curve, and its interval states which
+/// part of the collapsed side of the face it covers.
+fn bounded_pcurve_range(range: Option<[FiniteReal; 2]>) -> Option<[FiniteReal; 2]> {
+    range.filter(|range| range[0] < range[1])
 }
 
 fn normalize_pcurve_parameter_range(

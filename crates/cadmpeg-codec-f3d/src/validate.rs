@@ -516,18 +516,13 @@ pub(crate) fn validate_native_with_source(
         native::F3dNative::load_with_options(decode, namespace, may_omit_arenas)
             .map(|native| (native, Vec::new()))
     };
-    let (native, skipped) = match loaded.map_err(CodecError::from) {
+    let (native, skipped) = match loaded {
         Ok(native) => native,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(vec![Finding {
-                rule: cadmpeg_ir::rule_name!("f3d/validate.fusion-native-namespace-does-not-match"),
-                related: Vec::new(),
-                check: Check::NativeLinks,
-                severity: Severity::Error,
-                message: "Fusion native namespace does not match the expected arena shape".into(),
-                entity: None,
-            }]);
+        Err(error) => {
+            return Ok(vec![error.into_finding(
+                cadmpeg_ir::rule_name!("f3d/validate.fusion-native-namespace-does-not-match"),
+                "Fusion native namespace does not match the expected arena shape",
+            )?]);
         }
     };
     let mut findings = validate_loaded(decode, token, ir, &native, compacted_with_source)?;

@@ -901,6 +901,57 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
     assert_eq!(pcurve_uses_and_rejections(&read(&bytes)), (0, 0));
 }
 
+/// A FIN runs along its pcurve from the start of the FIN to its end, whether or
+/// not the use states its interval.
+#[test]
+fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::topology::Sense;
+    use cadmpeg_parasolid::test_support::pcurve::{coedge_ends, edge_line_pcurves_cube};
+
+    for stated in [false, true] {
+        let ir = edge_line_pcurves_cube(stated).expect("the pcurve fixture");
+        let (bytes, _) = write(&ir).unwrap();
+        let decoded = read(&bytes);
+        let model = &decoded.ir().geometry;
+        assert_eq!(
+            pcurve_uses_and_rejections(&decoded),
+            (ir.geometry.coedges.len(), 0)
+        );
+        for (index, coedge) in model.coedges.iter().enumerate() {
+            let use_ = &coedge.pcurves[0];
+            let pcurve = model
+                .pcurves
+                .iter()
+                .find(|pcurve| pcurve.id == use_.pcurve)
+                .expect("the read-back pcurve");
+            let [first, last] = use_
+                .parameter_range
+                .map_or([0.0, 1.0], DirectedParameterRange::endpoints);
+            let [start, end] = coedge_ends(decoded.ir(), index).expect("the coedge ends");
+            let expected = match coedge.sense {
+                Sense::Forward => [start, end],
+                Sense::Reversed => [end, start],
+            };
+            for (parameter, expected) in [first, last].into_iter().zip(expected) {
+                let actual = cadmpeg_ir::eval::decode::pcurve_uv(
+                    EvaluationAdmission::Standard,
+                    &pcurve.geometry,
+                    parameter,
+                )
+                .expect("the pcurve has a value")
+                .get();
+                assert!(
+                    (expected.u - actual.u).hypot(expected.v - actual.v) <= POSITION_TOLERANCE,
+                    "stated {stated}, {:?}: {expected:?} {actual:?}",
+                    coedge.id
+                );
+            }
+        }
+    }
+}
+
 /// Whether `report` holds a loss with `code`.
 fn charged(report: &ExportReport, code: XtLossCode) -> bool {
     report.losses.iter().any(|loss| loss.code == code.kind())

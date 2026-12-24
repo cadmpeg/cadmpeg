@@ -3,7 +3,7 @@
 use cadmpeg_core::json;
 use serde_json::Value;
 
-use super::{dropped_edits, replay_expressions, unwritten_edits, DesignEdit, DOCUMENT};
+use super::{dropped_edits, replay_expressions, unwritten_edits, Comparison, DesignEdit, DOCUMENT};
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::expr::{parse, Expression, Neutral};
 use crate::design::ids::ParameterId;
@@ -51,9 +51,13 @@ fn two_lengths() -> CadIr {
 /// The path of each difference between two designs of one feature, which
 /// holds `read` in one and `stored` in the other.
 fn differences(read: &Value, stored: &Value) -> Vec<String> {
+    differences_in(DOCUMENT, read, stored)
+}
+
+fn differences_in(comparison: Comparison, read: &Value, stored: &Value) -> Vec<String> {
     let design = |held: &Value| json!({"features": [{"id": "boss", "held": held}]});
     let stored = design(stored);
-    DOCUMENT
+    comparison
         .residue(&design(read), &stored, &stored)
         .iter()
         .map(DesignEdit::path)
@@ -96,6 +100,23 @@ fn a_derived_field_is_no_difference() {
     ] {
         assert_eq!(differences(read, stored), Vec::<String>::new());
     }
+}
+
+/// A write rounds a length, and rounds no count.
+#[test]
+fn whole_numbers_differ_by_one() {
+    let read_back = Comparison {
+        tolerance: 1.0e-9,
+        derived: &[],
+    };
+    let path = ["design.features[boss].held"];
+    let (count, next) = (json!(2_000_000_000_u32), json!(2_000_000_001_u32));
+    assert_eq!(differences_in(read_back, &count, &next), path);
+    let (length, rounded) = (json!(2_000_000_000.5), json!(2_000_000_001.5));
+    assert_eq!(
+        differences_in(read_back, &length, &rounded),
+        Vec::<String>::new()
+    );
 }
 
 /// `b` cannot name itself through `a`, so `a` takes `b` only after `b` is a

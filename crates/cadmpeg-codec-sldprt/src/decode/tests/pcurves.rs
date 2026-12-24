@@ -14,6 +14,7 @@ use crate::test_support::parasolid::sphere_patch_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_line;
 use crate::test_support::parasolid::triangle_sheet;
+use crate::test_support::parasolid::two_ring_body;
 use crate::test_support::parasolid::Triangle;
 use crate::SldprtCodec;
 
@@ -503,6 +504,63 @@ fn closed_cylinder_gets_derived_seam() {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
     )));
 }
+
+/// The number of pcurves of each coedge, by loop, of the one face in `body`.
+fn pcurve_counts(body: &[u8]) -> Vec<Vec<usize>> {
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(body)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let geometry = &result.ir().geometry;
+    let [face] = geometry.faces.as_slice() else {
+        panic!("one face");
+    };
+    face.loops
+        .stated()
+        .map(|id| {
+            let item = geometry.loops.iter().find(|item| &item.id == id);
+            item.expect("a loop of the face")
+                .coedges()
+                .iter()
+                .map(|id| {
+                    let coedge = geometry.coedges.iter().find(|item| &item.id == id);
+                    coedge.expect("a coedge of the loop").pcurves.len()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_band_of_a_cone_gets_a_seam_along_its_generator() {
+    let (sin_half, cos_half) = std::f64::consts::FRAC_PI_4.sin_cos();
+    let axis = [0.0, 0.0, 1.0];
+    let band = two_ring_body(2.0, false, |nodes| {
+        nodes.cone(
+            100,
+            [0.0; 3],
+            axis,
+            1.0,
+            sin_half,
+            cos_half,
+            [1.0, 0.0, 0.0],
+        );
+    });
+    assert_eq!(pcurve_counts(&band), [[1; 4]]);
+}
+
+/// The material of a face lies to the left of its coedges, so the two rings of
+/// a band run in opposite directions around the axis.
+#[test]
+fn rings_that_run_the_same_way_get_no_seam() {
+    let rings = two_ring_body(1.0, true, |nodes| {
+        nodes.cylinder(100, [0.0; 3], [0.0, 0.0, 1.0], 1.0, [1.0, 0.0, 0.0]);
+    });
+    assert_eq!(pcurve_counts(&rings), [[1], [1]]);
+}
+
 #[test]
 fn sphere_patch_gets_degenerate_meridian_seam() {
     let mut cur = Cursor::new(sldprt_with_body(&sphere_patch_body()));
@@ -551,20 +609,21 @@ fn sphere_patch_gets_degenerate_meridian_seam() {
         .iter()
         .find(|pcurve| pcurve.id.as_str().contains("sphere-seam"))
         .expect("sphere pole pcurve");
-    assert!(
-        matches!(pole.geometry, cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line_pcurve)
-                if {
-                    let origin = line_pcurve.origin().as_raw();
-        let direction = line_pcurve.direction().as_raw();
-                    *origin == cadmpeg_ir::math::Point2::new(0.0, std::f64::consts::FRAC_PI_2)
-                        && *direction == cadmpeg_ir::math::Point2::new(1.0, 0.0)
-                })
-    );
+    // The ring comes to the pole on the meridian through (0, 1, 0) and leaves
+    // it on the one through (1, 0, 0), with the octant on its left.
+    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) = &pole.geometry else {
+        panic!("a line at the pole");
+    };
+    let origin = line.origin().as_raw();
+    assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
+    assert_eq!(origin.v, std::f64::consts::FRAC_PI_2);
     assert_eq!(
-        pole.parameter_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
-        Some([0.0, std::f64::consts::TAU])
+        *line.direction().as_raw(),
+        cadmpeg_ir::math::Point2::new(-1.0, 0.0)
     );
+    let [low, high] = pole.parameter_range().expect("a bounded line").get();
+    assert_eq!(low, 0.0);
+    assert!((high - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     let seam = result
         .ir()
         .geometry

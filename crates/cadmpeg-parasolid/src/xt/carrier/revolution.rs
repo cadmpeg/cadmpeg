@@ -16,6 +16,7 @@ use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_curve_p
 use cadmpeg_ir::geometry::{procedural_surfaces::ProceduralSurfaceDefinition, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -255,8 +256,7 @@ fn revolution_angle(
     let Some(near) = near.filter(|near| near.is_finite()) else {
         return Some(angle);
     };
-    let turns = ((near - angle) / std::f64::consts::TAU).round();
-    Some(angle + turns * std::f64::consts::TAU)
+    Some(nearest_turn(angle, near, std::f64::consts::TAU))
 }
 
 /// Refine `seed` on `surface` and return it when its image lies within

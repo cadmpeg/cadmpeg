@@ -30,6 +30,7 @@ use cadmpeg_ir::eval::end_order::{sense_from_inside, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
+use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsError, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SurfaceParameterAxis,
@@ -50,6 +51,8 @@ use cadmpeg_ir::report::{
     loss::LossNote,
 };
 use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::topology::loop_order::open_joints;
+use cadmpeg_ir::topology::radial_rings::ring;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
@@ -733,7 +736,7 @@ fn synthesize(
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
     let (bounded, unbounded_losses) = if brep {
-        unbounded_uses::omit_unbounded_uses(restated.as_ref())
+        unbounded_uses::bound_or_omit_uses(restated.as_ref())
     } else {
         (Cow::Borrowed(restated.as_ref()), Vec::new())
     };
@@ -2102,76 +2105,34 @@ fn validate_brep_topology<'a>(
         &used_pcurves,
         losses,
     );
+    report_unchained_loops(index, &used_loops, losses);
 
     for (edge_id, uses) in &edge_coedges {
         named(edge_id, || {
-            let first = uses.first().ok_or_else(|| {
-                CodecError::malformed(format_args!("IGES edge {edge_id} has no coedge uses"))
-            })?;
-            let mut ring = Vec::new();
-            let mut current = first.clone();
-            loop {
-                if ring.contains(&current) {
-                    if current == *first {
-                        break;
-                    }
-                    return Err(CodecError::malformed(format_args!(
-                        "IGES edge {edge_id} has an invalid radial ring"
-                    ))
-                    .into());
-                }
-                if ring.len() >= uses.len() {
-                    return Err(CodecError::malformed(format_args!(
-                        "IGES edge {edge_id} has an invalid radial ring"
-                    ))
-                    .into());
-                }
-                ring.push(current.clone());
-                let coedge = index
-                    .coedges
-                    .get(current.as_str())
-                    .copied()
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "IGES radial ring references missing coedge {current}"
-                        ))
-                    })?;
-                if coedge.edge.as_str() != edge_id {
-                    return Err(CodecError::malformed(format_args!(
-                        "IGES radial ring for edge {edge_id} names another edge"
-                    ))
-                    .into());
-                }
-                current = coedge.radial_next.as_str().to_owned();
-            }
-            if ring.len() != uses.len() {
+            let used: Vec<&Coedge> = uses
+                .iter()
+                .filter_map(|coedge| index.coedges.get(coedge.as_str()).copied())
+                .collect();
+            let next = |coedge: &str| {
+                let coedge = index.coedges.get(coedge)?;
+                (coedge.edge.as_str() == edge_id).then(|| coedge.radial_next.as_str())
+            };
+            if used
+                .first()
+                .is_none_or(|first| ring(first.id.as_str(), used.len(), next).is_none())
+            {
                 return Err(CodecError::malformed(format_args!(
-                    "IGES edge {edge_id} radial ring does not cover every use"
+                    "IGES edge {edge_id} has a radial ring that does not close over its uses"
                 ))
                 .into());
             }
-            let senses = ring
-                .iter()
-                .map(|coedge_id| {
-                    index
-                        .coedges
-                        .get(coedge_id.as_str())
-                        .copied()
-                        .map(|coedge| coedge.sense)
-                        .ok_or_else(|| {
-                            CodecError::malformed(format_args!(
-                                "IGES radial ring references missing coedge {coedge_id}"
-                            ))
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if senses.len() == 2 && senses[0] == senses[1] {
+            if matches!(used[..], [first, second] if first.sense == second.sense) {
                 return Err(CodecError::malformed(format_args!(
                     "IGES edge {edge_id} has two coedges with the same sense"
                 ))
                 .into());
             }
-            if edge_bodies[edge_id].1 == BodyKind::Solid && ring.len() != 2 {
+            if edge_bodies[edge_id].1 == BodyKind::Solid && used.len() != 2 {
                 return Err(CodecError::malformed(format_args!(
                     "IGES solid edge {edge_id} is not used by exactly two coedges"
                 ))
@@ -3032,6 +2993,42 @@ fn report_unowned_topology(
     for (kind, id, _) in omitted.filter(|(_, id, used)| !used.contains(*id)) {
         losses.push(IgesLossCode::WriterUnownedTopologyOmitted.note(format!(
             "IGES does not encode unowned {kind} topology record {id}"
+        )));
+    }
+}
+
+/// Charges the written loops whose coedges do not meet end to end. A Type 508
+/// loop states its edge uses in the order in which they do, so a reader joins
+/// no closed boundary from such a list.
+fn report_unchained_loops(
+    index: &TopologyIndex<'_>,
+    loops: &BTreeSet<String>,
+    losses: &mut Vec<LossNote>,
+) {
+    let unchained: Vec<&str> = loops
+        .iter()
+        .filter(|id| {
+            let ends = index.loops.get(id.as_str()).and_then(|loop_| {
+                loop_
+                    .coedges()
+                    .iter()
+                    .map(|coedge| {
+                        let coedge = index.coedges.get(coedge.as_str())?;
+                        let edge = index.edges.get(coedge.edge.as_str())?;
+                        Some(edge.ends.as_ref()?.along(coedge.sense))
+                    })
+                    .collect::<Option<Vec<_>>>()
+            });
+            ends.is_some_and(|ends| open_joints(ends.iter().copied()).next().is_some())
+        })
+        .map(String::as_str)
+        .collect();
+    if !unchained.is_empty() {
+        losses.push(IgesLossCode::WriterFaceLoopsUnchained.note(format!(
+            "{} loop(s) are written with coedges that do not meet end to end, in the order the \
+             document lists them: {}",
+            unchained.len(),
+            unchained.join(", ")
         )));
     }
 }
@@ -4969,23 +4966,40 @@ fn oriented_pcurve_entity(
     Ok(entity)
 }
 
+/// `nurbs` where its knot domain holds `range`, and its clamped part over
+/// `range` where the range crosses the seam of a periodic curve.
+fn nurbs_over(
+    nurbs: &NurbsCurve,
+    range: FiniteVector<2>,
+) -> Result<Cow<'_, NurbsCurve>, CodecError> {
+    let [start, end] = nurbs_domain(nurbs)?;
+    let [range_start, range_end] = range.finite_components();
+    if start <= range_start && range_start <= range_end && range_end <= end {
+        return Ok(Cow::Borrowed(nurbs));
+    }
+    nurbs
+        .restricted(range.get(), RANGE_ROUNDING)
+        .map(Cow::Owned)
+        .map_err(|error| {
+            CodecError::malformed(format_args!(
+                "IGES NURBS parameter range is not on its curve: {error}"
+            ))
+        })
+}
+
 fn reverse_nurbs(
     nurbs: &NurbsCurve,
     range: FiniteVector<2>,
 ) -> Result<(NurbsCurve, FiniteVector<2>), CodecError> {
-    let [start, end] = nurbs_domain(nurbs)?;
-    let invalid =
-        || CodecError::Malformed("IGES reversed NURBS domain or parameter range is invalid".into());
+    let nurbs = nurbs_over(nurbs, range)?;
+    let [start, end] = nurbs_domain(&nurbs)?;
     let [range_start, range_end] = range.finite_components();
-    if range_start > range_end || range_start < start || range_end > end {
-        return Err(invalid());
-    }
     let non_finite =
         || CodecError::malformed("IGES reversed NURBS knot or parameter is non-finite");
     let reflect = |parameter| {
         cadmpeg_ir::math::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
     };
-    let mut reversed = nurbs.clone();
+    let mut reversed = nurbs.into_owned();
     reversed
         .reverse_parameterization_in_range(start, end)
         .ok_or_else(non_finite)?;
@@ -8109,20 +8123,9 @@ fn encode_nurbs(
     range: FiniteVector<2>,
     label: &'static str,
 ) -> Result<Entity, CodecError> {
+    let part = nurbs_over(nurbs, range)?;
+    let nurbs = part.as_ref();
     let control_count = nurbs.control_points().len();
-    let degree = usize::try_from(nurbs.degree())
-        .map_err(|_| CodecError::Malformed("IGES NURBS degree overflows usize".into()))?;
-    if range[0] > range[1] {
-        return Err(CodecError::Malformed(
-            "IGES NURBS parameter range is invalid".into(),
-        ));
-    }
-    let domain = [nurbs.knots()[degree], nurbs.knots()[control_count]];
-    if range[0] < domain[0] || range[1] > domain[1] {
-        return Err(CodecError::Malformed(
-            "IGES NURBS parameter range lies outside its knot domain".into(),
-        ));
-    }
     let weights = match nurbs.weights() {
         Some(weights) => {
             if weights.iter().any(|weight| weight.get() <= 0.0) {

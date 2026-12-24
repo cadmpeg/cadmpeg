@@ -6,7 +6,8 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
+use cadmpeg_ir::math::{planar, Point3};
 use cadmpeg_ir::topology::Sense;
 
 use super::eval::{bspline_surface_point, curve_ends, curve_interval, curve_point, distance};
@@ -334,40 +335,25 @@ pub(crate) fn loop_polygon(
     periods: [Option<f64>; 2],
 ) -> Option<LoopPolygon> {
     let mut points: Vec<Vec2> = Vec::new();
-    let mut last = None;
+    let mut walk = LoopWalk::new(periods);
+    let mut wrap = [0.0; 2];
     for (coedge, forward) in coedges.iter().zip(directions) {
         let (index, _) = coedge.pcurve?;
         let pcurve = &model.pcurves.get(index)?.geometry;
         let [low, high] = coedge.interval?;
         let [start, end] = if *forward { [low, high] } else { [high, low] };
-        let first = curve_point(pcurve, start)?;
-        let shift = last.map_or([0.0, 0.0], |previous| {
-            period_shift(previous, first, periods)
-        });
+        let last = curve_point(pcurve, end)?;
+        let shift = walk.step([curve_point(pcurve, start)?, last]).shift;
         for step in 0..POLYGON_SAMPLES {
             let fraction = cadmpeg_core::convert::f64_from_index(step)?
                 / cadmpeg_core::convert::f64_from_index(POLYGON_SAMPLES)?;
             let point = curve_point(pcurve, start + (end - start) * fraction)?;
             points.push([point[0] + shift[0], point[1] + shift[1]]);
         }
-        let end = curve_point(pcurve, end)?;
-        last = Some([end[0] + shift[0], end[1] + shift[1]]);
+        let first = *points.first()?;
+        wrap = std::array::from_fn(|axis| last[axis] + shift[axis] - first[axis]);
     }
-    let first = *points.first()?;
-    let end = last?;
-    Some(LoopPolygon {
-        points,
-        wrap: [end[0] - first[0], end[1] - first[1]],
-    })
-}
-
-/// Whole-period shift that moves `point` nearest to `target`.
-fn period_shift(target: Vec2, point: Vec2, periods: [Option<f64>; 2]) -> Vec2 {
-    std::array::from_fn(|axis| {
-        periods[axis].map_or(0.0, |period| {
-            ((target[axis] - point[axis]) / period).round() * period
-        })
-    })
+    (!points.is_empty()).then_some(LoopPolygon { points, wrap })
 }
 
 /// Signed area of a closed polygon; positive for counter-clockwise order.
@@ -521,21 +507,11 @@ pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2])
             ]
         });
     let centre = [low[0].midpoint(high[0]), low[1].midpoint(high[1])];
-    let shift = period_shift(centre, point, periods);
-    let [u, v] = [point[0] + shift[0], point[1] + shift[1]];
-    let count = polygon.len();
-    let mut inside = false;
-    for index in 0..count {
-        let a = polygon[index];
-        let b = polygon[(index + 1) % count];
-        if (a[1] > v) != (b[1] > v) {
-            let crossing = a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-            if u < crossing {
-                inside = !inside;
-            }
-        }
-    }
-    inside
+    let shift = joint(centre, point, periods).shift;
+    planar::encloses(
+        polygon.iter().copied(),
+        [point[0] + shift[0], point[1] + shift[1]],
+    )
 }
 
 #[cfg(test)]

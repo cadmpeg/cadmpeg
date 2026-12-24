@@ -51,7 +51,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::products::{
+    InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshProperty, Meshed, Tessellation, TessellationMesh,
@@ -489,6 +491,28 @@ struct WireCurve {
     range: [f64; 2],
     /// Whether the curve runs past the range of its edge or carrier.
     whole: bool,
+}
+
+impl WireCurve {
+    /// `record` over `range`.
+    fn from_record(
+        record: crate::brep::NurbsCurveRecord<3>,
+        range: [f64; 2],
+        whole: bool,
+    ) -> Option<Self> {
+        Some(Self {
+            points: record
+                .points
+                .iter()
+                .map(|[x, y, z]| cadmpeg_ir::math::Point3::new(*x, *y, *z))
+                .collect(),
+            knots: record.knots,
+            weights: record.weights,
+            degree: u32::try_from(record.order.checked_sub(1)?).ok()?,
+            range,
+            whole,
+        })
+    }
 }
 
 /// `point` in scene units, and rounded to binary32. Records the point
@@ -1444,38 +1468,27 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         occurrence: &'a Occurrence,
         ancestors: &[&'a Occurrence],
     ) -> (std::borrow::Cow<'a, Occurrence>, bool, Vec<&'a Occurrence>) {
-        let mut effective = std::borrow::Cow::Borrowed(occurrence);
         let mut path = ancestors.to_vec();
         path.push(occurrence);
-        let mut expand = !occurrence.overrides.is_empty();
-        for (at, ancestor) in ancestors.iter().enumerate().rev() {
-            for nested in &ancestor.overrides {
-                let ids = nested
-                    .path
-                    .0
-                    .iter()
-                    .map(|step| match (&step.occurrence, &step.configuration) {
-                        (StepRef::Occurrence(id), None) => Some(id),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>();
-                let Some(ids) = ids else { continue };
-                let below = &path[at + 1..];
-                if ids.len() > below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
-                    expand = true;
-                }
-                if ids.len() == below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
-                    if nested.transform.is_some() {
-                        effective.to_mut().transform = nested.transform;
-                    }
-                    if nested.suppressed.is_some() {
-                        effective.to_mut().suppressed = nested.suppressed;
-                    }
-                    if nested.visible.is_some() {
-                        effective.to_mut().visible = nested.visible;
-                    }
-                }
-            }
+        // An override of an instance below this one gives it its own copy of
+        // the definition.
+        let expand = !occurrence.overrides.is_empty()
+            || ancestors.iter().enumerate().any(|(at, ancestor)| {
+                ancestor.overrides.iter().any(|nested| {
+                    let instance = path[at + 1..].iter().map(|step| &step.id);
+                    nested
+                        .path
+                        .past(instance)
+                        .is_some_and(|below| !below.is_empty())
+                })
+            });
+        let state = InstanceState::of(&path);
+        let mut effective = std::borrow::Cow::Borrowed(occurrence);
+        if state != InstanceState::from(occurrence) {
+            let effective = effective.to_mut();
+            effective.transform = state.transform;
+            effective.suppressed = state.suppressed;
+            effective.visible = state.visible;
         }
         (effective, expand, path)
     }
@@ -3369,7 +3382,8 @@ impl<'ir> Writer<'ir, '_> {
         if unwritten.whole_curves > 0 {
             losses.push(UsdLossCode::ExportCurveRangeNotWritten.note(format!(
                 "{} wire edges and free curves were written over the whole of their NURBS curve: \
-                 their vertices fix no range on it, or their range crosses its seam",
+                 their vertices fix no range on it, or their range crosses its seam and the \
+                 curve is open there",
                 unwritten.whole_curves
             )));
         }
@@ -3579,9 +3593,9 @@ fn count_supports(
 }
 
 /// The NURBS form of a curve carrier over `range`. A line can run between its
-/// end points `ends` in place of a range. A range across the seam of a periodic
-/// NURBS curve leaves its knot domain, which the prim does not hold; the curve
-/// is then written whole.
+/// end points `ends` in place of a range. A range that crosses the seam of a
+/// periodic NURBS curve gets the part of the curve on it; where the curve does
+/// not close at its seam, it is written whole.
 fn curve_nurbs(
     curve: &cadmpeg_ir::geometry::Curve,
     range: Option<[f64; 2]>,
@@ -3591,6 +3605,10 @@ fn curve_nurbs(
         CurveGeometry::Solved(geometry) => geometry,
         CurveGeometry::Procedural { cache, .. } => cache.as_ref()?,
     };
+    let part = range.and_then(|range| Some((records::part_record(geometry, range)?, range)));
+    if let Some((part, range)) = part {
+        return WireCurve::from_record(part, range, false);
+    }
     let across_seam = match (geometry.unplaced(), range) {
         (SolvedCurveGeometry::Nurbs(_), Some([start, end])) => geometry
             .period()
@@ -3648,18 +3666,7 @@ fn curve_nurbs(
         }
         other => {
             let (nurbs, range) = records::wire_nurbs(other, range?)?;
-            Some(WireCurve {
-                points: nurbs
-                    .points
-                    .iter()
-                    .map(|[x, y, z]| cadmpeg_ir::math::Point3::new(*x, *y, *z))
-                    .collect(),
-                knots: nurbs.knots,
-                weights: nurbs.weights,
-                degree: u32::try_from(nurbs.order.checked_sub(1)?).ok()?,
-                range,
-                whole,
-            })
+            WireCurve::from_record(nurbs, range, whole)
         }
     }
 }

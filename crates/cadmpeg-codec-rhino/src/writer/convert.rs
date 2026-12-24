@@ -16,6 +16,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
 use cadmpeg_ir::geometry::procedural_curves::{
     CompoundCurveConstruction, ProceduralCurveDefinition,
 };
@@ -29,10 +30,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use super::exact::{self, ParameterMap};
-use super::trims::{
-    pcurve_knots, refine_closest, span_samples, trim_fault, trim_tolerance, EdgeSamples, Trim,
-    TrimFault,
-};
+use super::trims::{pcurve_knots, refine_closest, span_samples};
 use super::EPS_WRITE_DEGENERATE;
 use ring_band::RingBand;
 
@@ -833,13 +831,16 @@ struct CoedgePcurve {
     /// The pcurve record the coedge keeps.
     id: String,
     form: PcurveForm,
+    /// Whether the form is known to run the coedge's way. It is not where the
+    /// uses state no interval and the edge decides no direction.
+    directed: bool,
 }
 
 /// How a coedge's pcurve is written.
 enum PcurveForm {
     /// The record as it is.
     AsIs,
-    /// A spline in the stated surface parameters, running the coedge's way.
+    /// A spline in the stated surface parameters.
     Stated(HomogeneousSpline),
     /// A new record: a spline in the parameters of the face's NURBS patch,
     /// running the coedge's way.
@@ -858,8 +859,8 @@ enum PcurveRule {
     Rebuilt,
 }
 
-/// The pcurve of `coedge` on `face`, `None` where the trim is the projection
-/// of the edge onto the face's plane.
+/// The pcurve of `coedge` on `face` as its uses state it, `None` where the trim
+/// is the projection of the edge onto the face's plane.
 fn coedge_pcurve(
     coedge: &Coedge,
     surface: &str,
@@ -868,6 +869,7 @@ fn coedge_pcurve(
     rule: PcurveRule,
 ) -> Result<Option<CoedgePcurve>, String> {
     let uses = face_uses(coedge, surface, pcurves);
+    let directed = uses.iter().any(|(use_, _)| use_.parameter_range.is_some());
     if let [(use_, pcurve)] = uses.as_slice() {
         let as_is = written_as_is(use_, pcurve, edge_range);
         let kept = match rule {
@@ -881,6 +883,7 @@ fn coedge_pcurve(
             return Ok(Some(CoedgePcurve {
                 id: pcurve.id.as_str().to_owned(),
                 form: PcurveForm::AsIs,
+                directed,
             }));
         }
     }
@@ -908,43 +911,67 @@ fn coedge_pcurve(
     Ok(Some(CoedgePcurve {
         id: first.id.as_str().to_owned(),
         form: joined.map_or(PcurveForm::AsIs, PcurveForm::Stated),
+        directed,
     }))
 }
 
-/// The parameter periods of a surface's u and v directions: 2π for an
-/// analytic angle, the knot domain for a periodic NURBS direction.
-fn surface_periods(surface: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-    use std::f64::consts::TAU;
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [Some(TAU), None],
-        SolvedSurfaceGeometry::Torus(_) => [Some(TAU), Some(TAU)],
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            let domain = nurbs_surface_domain(nurbs);
-            let period = |periodic: bool, [lo, hi]: [f64; 2]| {
-                let span = hi - lo;
-                (periodic && span.is_finite() && span > 0.0).then_some(span)
-            };
-            domain.map_or([None, None], |(u, v)| {
-                [period(nurbs.u_periodic(), u), period(nurbs.v_periodic(), v)]
-            })
-        }
-        SolvedSurfaceGeometry::Transformed(placed) => surface_periods(placed.basis()),
-        _ => [None, None],
-    }
-}
-
-/// The trims of one loop of a face, in loop order, with what directs them.
-struct LoopTrims<'a, 'b> {
-    coedges: &'a [&'b Coedge],
-    pcurves: &'a [(String, Option<CoedgePcurve>)],
-    /// The surface the coedges' pcurve uses lie on.
-    surface: &'a str,
-    records: &'a HashMap<&'b str, &'b Pcurve>,
-    edges: &'a HashMap<&'b str, &'b Edge>,
+/// The records of a scope that decide which way a trim runs.
+struct TrimRecords<'a, 'b> {
+    pcurves: &'a HashMap<&'b str, &'b Pcurve>,
     vertices: &'a HashMap<&'b str, (Point3, Option<f64>)>,
     curves: &'a HashMap<&'b str, &'b Curve>,
+}
+
+/// `pcurve` on `surface`, turned to run the way of `coedge` along `edge`. The
+/// trims of a loop run from end to start, and a use without an interval does
+/// not tell its way. A trim on a plane that runs the other way becomes the
+/// projection of its edge.
+fn along_coedge(
+    ctx: &DecodeContext<'_>,
+    surface: &SurfaceGeometry,
+    records: &TrimRecords<'_, '_>,
+    coedge: &Coedge,
+    edge: &Edge,
+    mut pcurve: CoedgePcurve,
+) -> Result<Option<CoedgePcurve>, ResourceLimit> {
+    if pcurve.directed {
+        return Ok(Some(pcurve));
+    }
+    let spline = match &pcurve.form {
+        PcurveForm::Stated(spline) => Some(spline.clone()),
+        PcurveForm::Patch(_) => None,
+        PcurveForm::AsIs => coedge
+            .pcurves
+            .iter()
+            .find(|use_| use_.pcurve.as_str() == pcurve.id)
+            .zip(records.pcurves.get(pcurve.id.as_str()))
+            .and_then(|(use_, record)| {
+                let edge_range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+                let interval = use_interval(use_, record, edge_range).ok()?;
+                exact::pcurve_spline(&record.geometry, interval).ok()
+            }),
+    };
+    let Some(spline) = spline else {
+        return Ok(Some(pcurve));
+    };
+    let image = |uv: [f64; 2]| surface_image(ctx, surface, uv);
+    let against = match edge.ends.as_ref() {
+        Some(ends) if ends.start != ends.end => {
+            runs_against_vertices(&spline, coedge.sense, ends, records.vertices, &image)?
+        }
+        _ => runs_against_closed_edge(ctx, &spline, coedge.sense, edge, records.curves, &image)?,
+    };
+    pcurve.directed = against.is_some();
+    if against == Some(true) {
+        if matches!(
+            (&pcurve.form, solved_surface(surface)),
+            (PcurveForm::AsIs, Some(SolvedSurfaceGeometry::Plane(_)))
+        ) {
+            return Ok(None);
+        }
+        pcurve.form = PcurveForm::Stated(spline.reversed());
+    }
+    Ok(Some(pcurve))
 }
 
 /// The joint tolerance of two parameter values in a direction of period
@@ -979,71 +1006,35 @@ fn shift_spline(spline: &mut HomogeneousSpline, shift: [f64; 2]) {
 }
 
 /// The splines of a loop on a periodic surface whose trims do not meet in
-/// the surface parameters as stated, where they meet once each spline whose
-/// uses state no interval runs from the coedge's start vertex, and each
-/// spline after the first moves by whole periods to start where the one
-/// before it ends. `None` where the loop has fewer than two trims or meets as
-/// stated, where a coedge has no stated spline, where the direction of a
-/// spline whose uses state no interval is not decided, or where the loop
-/// does not close.
+/// the surface parameters as stated, where they meet once each spline after
+/// the first moves by whole periods to start where the one before it ends.
+/// `None` where the loop has fewer than two trims or meets as stated, where a
+/// coedge has no stated spline or one of an undecided direction, or where the
+/// loop does not close.
 fn close_loop_by_periods(
-    ctx: &DecodeContext<'_>,
-    surface: &SurfaceGeometry,
     periods: [Option<f64>; 2],
-    trims: &LoopTrims<'_, '_>,
-) -> Result<Option<Vec<HomogeneousSpline>>, ResourceLimit> {
-    let mut splines = Vec::with_capacity(trims.pcurves.len());
-    for (_, pcurve) in trims.pcurves {
-        let Some(CoedgePcurve {
+    pcurves: &[(String, Option<CoedgePcurve>)],
+) -> Option<Vec<HomogeneousSpline>> {
+    let stated = |(_, pcurve): &(String, Option<CoedgePcurve>)| match pcurve {
+        Some(CoedgePcurve {
             form: PcurveForm::Stated(spline),
+            directed: true,
             ..
-        }) = pcurve
-        else {
-            return Ok(None);
-        };
-        splines.push(spline.clone());
-    }
+        }) => Some(spline.clone()),
+        _ => None,
+    };
+    let mut splines = pcurves.iter().map(stated).collect::<Option<Vec<_>>>()?;
     if splines.len() < 2 || loop_meets(&splines, periods) {
-        return Ok(None);
+        return None;
     }
-    let image = |uv: [f64; 2]| surface_image(ctx, surface, uv);
-    for (coedge, spline) in trims.coedges.iter().zip(&mut splines) {
-        let free = face_uses(coedge, trims.surface, trims.records)
-            .iter()
-            .all(|(use_, _)| use_.parameter_range.is_none());
-        if !free {
-            continue;
-        }
-        let Some(edge) = trims.edges.get(coedge.edge.as_str()) else {
-            return Ok(None);
-        };
-        let against = match edge.ends.as_ref() {
-            Some(ends) if ends.start != ends.end => {
-                runs_against_vertices(spline, coedge.sense, ends, trims.vertices, &image)?
-            }
-            _ => runs_against_closed_edge(ctx, spline, coedge.sense, edge, trims.curves, &image)?,
-        };
-        match against {
-            Some(true) => *spline = spline.clone().reversed(),
-            Some(false) => {}
-            None => return Ok(None),
-        }
-    }
-    for index in 1..splines.len() {
-        let [_, previous] = spline_ends(&splines[index - 1]);
-        let [start, _] = spline_ends(&splines[index]);
-        let mut shift = [0.0; 2];
-        for axis in 0..2 {
-            let gap = previous[axis] - start[axis];
-            if let Some(period) = periods[axis] {
-                shift[axis] = (gap / period).round() * period;
-            }
-        }
+    let mut walk = LoopWalk::new(periods);
+    for spline in &mut splines {
+        let shift = walk.step(spline_ends(spline)).shift;
         if shift != [0.0; 2] {
-            shift_spline(&mut splines[index], shift);
+            shift_spline(spline, shift);
         }
     }
-    Ok(loop_meets(&splines, periods).then_some(splines))
+    loop_meets(&splines, periods).then_some(splines)
 }
 
 /// The point of `surface` at the parameters `[u, v]`, `None` where it has
@@ -1104,13 +1095,8 @@ fn place_closed_loops(
             parameter_bounds(&placed_splines),
             parameter_bounds(&splines),
         ) {
-            for axis in 0..2 {
-                if let Some(period) = periods[axis] {
-                    let gap = reference[axis][0].midpoint(reference[axis][1])
-                        - bounds[axis][0].midpoint(bounds[axis][1]);
-                    shift[axis] = (gap / period).round() * period;
-                }
-            }
+            let middle = |bounds: [[f64; 2]; 2]| bounds.map(|[lo, hi]| lo.midpoint(hi));
+            shift = joint(middle(reference), middle(bounds), periods).shift;
         }
         if shift != [0.0; 2] {
             for spline in &mut splines {
@@ -1138,91 +1124,6 @@ fn spans_fit<'a>(
     })
 }
 
-/// Whether each trim of a face, run through `surface`, runs along its edge
-/// curve between its coedge's vertices, by the trim check and with the
-/// tolerance of the trim check of the written model. A trim that is not a
-/// stated spline, or whose edge has no curve, range, or two vertex points,
-/// does not.
-///
-/// The written patch is built to hold the trims, so the check tests no
-/// parameter domain.
-fn trims_fit_edges(
-    ctx: &DecodeContext<'_>,
-    surface: &SurfaceGeometry,
-    face_tolerance: f64,
-    trims: &LoopTrims<'_, '_>,
-) -> Result<bool, ResourceLimit> {
-    for (coedge, (_, pcurve)) in trims.coedges.iter().zip(trims.pcurves) {
-        let Some(CoedgePcurve {
-            id,
-            form: PcurveForm::Stated(spline),
-        }) = pcurve
-        else {
-            return Ok(false);
-        };
-        let Some(edge) = trims.edges.get(coedge.edge.as_str()) else {
-            return Ok(false);
-        };
-        let (Some(curve), Some(range), Some(ends)) = (
-            edge.curve().and_then(|id| trims.curves.get(id.as_str())),
-            edge.param_range(),
-            edge.ends.as_ref(),
-        ) else {
-            return Ok(false);
-        };
-        let (first, last) = match coedge.sense {
-            Sense::Forward => (&ends.start, &ends.end),
-            Sense::Reversed => (&ends.end, &ends.start),
-        };
-        let (Some((first, _)), Some((last, _))) = (
-            trims.vertices.get(first.as_str()),
-            trims.vertices.get(last.as_str()),
-        ) else {
-            return Ok(false);
-        };
-        let along = |parameter: f64| {
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-                &curve.geometry,
-                parameter,
-            ))
-            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
-        };
-        let knots = match solved_curve(&curve.geometry) {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.knots().as_slice(),
-            _ => &[],
-        };
-        let Some(samples) = EdgeSamples::of(increasing(range.get()), knots, along)? else {
-            return Ok(false);
-        };
-        let Ok(geometry) = exact::pcurve_geometry(spline.clone()) else {
-            return Ok(false);
-        };
-        let trim = Trim {
-            pcurve: &geometry,
-            interval: spline.domain(),
-            ends: [*first, *last],
-            tolerance: trim_tolerance(
-                face_tolerance,
-                edge.tolerance,
-                trims
-                    .records
-                    .get(id.as_str())
-                    .and_then(|record| record.fit_tolerance()),
-            ),
-        };
-        let fault = trim_fault(ctx, &trim, &samples, along, |uv| {
-            Ok::<_, ResourceLimit>(
-                surface_image(ctx, surface, [uv.u, uv.v])?.ok_or(TrimFault::NoImage),
-            )
-        })?;
-        if fault.is_some() {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 /// Whether `spline` runs from the coedge's end vertex to its start vertex
 /// through its surface: the sum of its ends' images' distances to those
 /// vertices is less than half the sum the other way round. `None` where
@@ -1235,10 +1136,7 @@ fn runs_against_vertices(
     vertices: &HashMap<&str, (Point3, Option<f64>)>,
     image: &impl Fn([f64; 2]) -> Result<Option<Point3>, ResourceLimit>,
 ) -> Result<Option<bool>, ResourceLimit> {
-    let (first, last) = match sense {
-        Sense::Forward => (&ends.start, &ends.end),
-        Sense::Reversed => (&ends.end, &ends.start),
-    };
+    let (first, last) = ends.along(sense);
     let (Some((first, _)), Some((last, _))) =
         (vertices.get(first.as_str()), vertices.get(last.as_str()))
     else {
@@ -2139,6 +2037,11 @@ pub(super) fn convert_scope(
     let vertex_points = cadmpeg_ir::codec::write::edge_ranges::vertex_positions(geometry);
     let mut limit = None;
     let mut assumed_bands = Vec::new();
+    let records = TrimRecords {
+        pcurves: &pcurves,
+        vertices: &vertex_points,
+        curves: &curves,
+    };
     for face in &geometry.faces {
         let plan = (|| -> Result<FacePlan, String> {
             if let Some(reason) = refused.get(face.id.as_str()) {
@@ -2207,8 +2110,19 @@ pub(super) fn convert_scope(
                     Some((id, spline)) => Some(CoedgePcurve {
                         id: id.as_str().to_owned(),
                         form: PcurveForm::Patch(spline.clone()),
+                        directed: true,
                     }),
                     None => coedge_pcurve(coedge, origin, edge_range, &pcurves, rule)?,
+                };
+                let pcurve = match (pcurve, edge) {
+                    (Some(pcurve), Some(edge)) => {
+                        along_coedge(ctx, &surface.geometry, &records, coedge, edge, pcurve)
+                            .map_err(|refusal| {
+                                limit = Some(refusal);
+                                String::new()
+                            })?
+                    }
+                    (pcurve, _) => pcurve,
                 };
                 if singular && pcurve.is_none() {
                     return Err(format!(
@@ -2222,42 +2136,21 @@ pub(super) fn convert_scope(
             if let Some(reason) = projected.refusals.get(face.id.as_str()) {
                 return Err(reason.clone());
             }
-            let periods = solved_surface(&surface.geometry).map_or([None, None], surface_periods);
+            let periods = solved_surface(&surface.geometry)
+                .map_or([None, None], SolvedSurfaceGeometry::parameter_periods);
             if rule == PcurveRule::Rebuilt
                 && periods != [None, None]
                 && !projected.hulls.contains_key(face.id.as_str())
             {
                 let mut closed = Vec::new();
                 for range in &loop_ranges {
-                    let trims = LoopTrims {
-                        coedges: &face_coedges[range.clone()],
-                        pcurves: &face_pcurves[range.clone()],
-                        surface: origin,
-                        records: &pcurves,
-                        edges: &edges,
-                        vertices: &vertex_points,
-                        curves: &curves,
-                    };
-                    match close_loop_by_periods(ctx, &surface.geometry, periods, &trims) {
-                        Ok(Some(splines)) => closed.push((range.clone(), splines)),
-                        Ok(None) => {}
-                        Err(refusal) => {
-                            limit = Some(refusal);
-                            return Err(String::new());
-                        }
+                    if let Some(splines) =
+                        close_loop_by_periods(periods, &face_pcurves[range.clone()])
+                    {
+                        closed.push((range.clone(), splines));
                     }
                 }
                 if let Some(placed) = place_closed_loops(&face_pcurves, closed, periods) {
-                    let admitted = !spans_fit(
-                        face_pcurves.iter().filter_map(|(_, pcurve)| {
-                            match &pcurve.as_ref()?.form {
-                                PcurveForm::Stated(spline) => Some(spline),
-                                PcurveForm::AsIs | PcurveForm::Patch(_) => None,
-                            }
-                        }),
-                        periods,
-                    );
-                    let mut stated = Vec::new();
                     for (range, splines) in placed {
                         for (index, spline) in range.zip(splines) {
                             if let Some((
@@ -2268,72 +2161,32 @@ pub(super) fn convert_scope(
                                 }),
                             )) = face_pcurves.get_mut(index)
                             {
-                                stated.push((index, std::mem::replace(current, spline)));
-                            }
-                        }
-                    }
-                    if admitted {
-                        let trims = LoopTrims {
-                            coedges: &face_coedges,
-                            pcurves: &face_pcurves,
-                            surface: origin,
-                            records: &pcurves,
-                            edges: &edges,
-                            vertices: &vertex_points,
-                            curves: &curves,
-                        };
-                        let face_tolerance = super::stated_write_tolerance(face.tolerance, ir);
-                        match trims_fit_edges(ctx, &surface.geometry, face_tolerance, &trims) {
-                            Ok(true) => {}
-                            Ok(false) => {
-                                for (index, spline) in stated {
-                                    if let Some((
-                                        _,
-                                        Some(CoedgePcurve {
-                                            form: PcurveForm::Stated(current),
-                                            ..
-                                        }),
-                                    )) = face_pcurves.get_mut(index)
-                                    {
-                                        *current = spline;
-                                    }
-                                }
-                            }
-                            Err(refusal) => {
-                                limit = Some(refusal);
-                                return Err(String::new());
+                                *current = spline;
                             }
                         }
                     }
                 }
             }
             if rule == PcurveRule::Rebuilt && !projected.hulls.contains_key(face.id.as_str()) {
-                let band = {
-                    let trims = LoopTrims {
-                        coedges: &face_coedges,
-                        pcurves: &face_pcurves,
-                        surface: origin,
-                        records: &pcurves,
-                        edges: &edges,
-                        vertices: &vertex_points,
-                        curves: &curves,
-                    };
-                    ring_band::ring_band(ctx, &surface.geometry, face.sense, &trims, &loop_ranges)
-                };
-                match band {
-                    Ok(RingBand::NotRings) => {}
-                    Ok(RingBand::Assumed { rings }) => {
+                match ring_band::ring_band(
+                    &surface.geometry,
+                    face.sense,
+                    &face_pcurves,
+                    &loop_ranges,
+                ) {
+                    RingBand::NotRings => {}
+                    RingBand::Assumed { rings } => {
                         assumed_bands.push(AssumedBand {
                             face: face.id.as_str().to_owned(),
                             rings,
                         });
                     }
-                    Ok(RingBand::SameSide) => {
+                    RingBand::SameSide => {
                         return Err("both of its rings put it on the same side of them, so no \
                              band of the torus is the face"
                             .to_owned())
                     }
-                    Ok(RingBand::Upper { index, turns }) => {
+                    RingBand::Upper { index, turns } => {
                         if let Some((
                             _,
                             Some(CoedgePcurve {
@@ -2346,10 +2199,6 @@ pub(super) fn convert_scope(
                                 shift_spline(spline, [0.0, turns * std::f64::consts::TAU]);
                             }
                         }
-                    }
-                    Err(refusal) => {
-                        limit = Some(refusal);
-                        return Err(String::new());
                     }
                 }
             }

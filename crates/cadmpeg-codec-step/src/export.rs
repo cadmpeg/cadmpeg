@@ -35,7 +35,7 @@ use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, Meshed, Tessellation};
-use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole, Sense};
+use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole};
 use cadmpeg_ir::CadIr;
 
 use crate::geometry;
@@ -93,6 +93,7 @@ mod face_emit;
 mod implicit_outer;
 mod instances;
 mod item_names;
+mod natural_bound;
 mod non_manifold;
 mod ownership;
 mod parallel;
@@ -322,7 +323,7 @@ fn write_step_outcome_inner(
         |_, definition| !will_emit_procedural_surface(None, definition, &FastMap::default()),
     )?;
     let undrawn = undrawn_message("STEP", &redrawn.undrawn);
-    let ir = if undrawn.is_some() {
+    let ir = if undrawn.is_some() || !redrawn.subsets.is_empty() {
         let mut owned = ir.into_owned();
         std::mem::take(&mut redrawn).apply(&mut owned);
         std::borrow::Cow::Owned(owned)
@@ -3632,9 +3633,10 @@ impl<'a> Builder<'a> {
     }
 
     /// The qualifying faces for a `GEOMETRIC_SET` of a region whose faces are
-    /// whole bounded surfaces: forward faces with no loops on a surface with no
+    /// whole bounded surfaces: faces with no loops on a surface with no
     /// procedural construction whose solved geometry is NURBS, or on a
-    /// rectangular parameter subset. An exact NURBS can be written wider than
+    /// rectangular parameter subset. A member with the opposite normal
+    /// qualifies only where the face has no bound. An exact NURBS can be written wider than
     /// its face, and a sub-surface is written by its solved carrier, not a
     /// trim to its ranges, so neither qualifies.
     fn qualifying_surface_set_faces(&self, shells: &[ShellId]) -> Option<Vec<&'a Face>> {
@@ -3645,7 +3647,8 @@ impl<'a> Builder<'a> {
             .collect::<Vec<_>>();
         let whole_bounded = |face: &&Face| {
             face.loops.boundary().is_some_and(FaceBoundary::is_empty)
-                && face.sense == Sense::Forward
+                && (self.tables.set_member_has_normal_of(face)
+                    || !self.implicit_outer_bounds.contains_key(face.id.as_str()))
                 && match self.procedural_surfaces.get(face.surface.as_str()) {
                     Some(procedural) => matches!(
                         procedural.definition(),
@@ -3661,7 +3664,7 @@ impl<'a> Builder<'a> {
                 }
         };
         let curve_bounded = |face: &&Face| {
-            face.sense == Sense::Forward
+            self.tables.set_member_has_normal_of(face)
                 && face.name.is_none()
                 && !self.implicit_outer_bounds.contains_key(face.id.as_str())
                 && self.bounded_by_its_boundaries(face)
@@ -3680,6 +3683,18 @@ impl<'a> Builder<'a> {
 
     fn emit_surface_set_region(&mut self, shells: &[ShellId]) -> Option<Ref> {
         let faces = self.qualifying_surface_set_faces(shells)?;
+        for face in &faces {
+            if !self.tables.set_member_has_normal_of(face) {
+                self.topology_relation_loss(
+                    format!("face:{}:normal", face.id),
+                    StepLossCode::FaceNormalNotWritten,
+                    format!(
+                        "face {} was written with the opposite normal: it has no bounds, and a member of a geometric set states no sense",
+                        face.id
+                    ),
+                );
+            }
+        }
         let members = faces
             .iter()
             .map(|face| {
@@ -3907,7 +3922,8 @@ impl<'a> Builder<'a> {
             .filter_map(|edge| edge.curve())
             .map(|curve| curve.as_str().to_owned())
             .collect();
-        let support = self.emit_surface(support.as_str())?;
+        let support_id = support;
+        let support = self.emit_surface(support_id.as_str())?;
         let mut members = Vec::new();
         for boundary in &boundaries {
             let Some(SolvedCurveGeometry::Composite {
@@ -3944,14 +3960,15 @@ impl<'a> Builder<'a> {
             ),
         );
         if let Some(face_rec) = self.tables.faces.get(face.id.as_str()).copied() {
-            self.surface_refs.insert(
-                face_rec.surface.as_str(),
-                WrittenSurface {
-                    reference,
-                    chart: None,
-                    reversed_normal: false,
-                },
-            );
+            let written = WrittenSurface {
+                reference,
+                chart: self.surface_chart(support_id.as_str()),
+                reversed_normal: face_emit::EmitStore::surface_normal_reversed(
+                    self,
+                    support_id.as_str(),
+                ),
+            };
+            self.surface_refs.insert(face_rec.surface.as_str(), written);
         }
         let points: Vec<String> = face
             .loops

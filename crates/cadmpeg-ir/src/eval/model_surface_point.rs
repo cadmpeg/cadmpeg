@@ -17,7 +17,9 @@ use super::{
     vector_sum, EvaluationFailure, ModelEvaluationDepthGuard, ModelEvaluationIdentity,
     SurfaceFirstOrder, SurfaceJet, UNREACHED_POINT,
 };
+use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use crate::geometry::surface_payloads::SubsetSurfaceConstruction;
 use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::ids::SurfaceId;
 use crate::index::{ModelIndex, SurfaceLookup};
@@ -36,6 +38,10 @@ pub(super) enum SurfaceOrder {
     First,
     Second,
 }
+
+/// The deviation from a similarity up to which a replica keeps the offset of its
+/// source an offset.
+const OFFSET_REPLICA_DEVIATION: f64 = 1.0e-9;
 
 /// The orders a walk evaluates of a direct support.
 #[derive(Clone, Copy)]
@@ -106,6 +112,31 @@ pub(super) fn model_surface_jet<'ir>(
 ) -> JetResult {
     let order = SupportOrder::of(order);
     surface_mapping(admission, index, surface, [u, v], order, selected)?.jet()
+}
+
+/// An arena surface at one place, with the surface that it is an offset of.
+pub(super) struct SurfaceWithBase {
+    /// The point of the surface with its first partials.
+    pub(super) surface: SurfaceFirstOrder,
+    /// The jet of the surface without its offset, in the same parameters. The
+    /// two have one unit normal at each place, up to its sign.
+    pub(super) base: SurfaceJet,
+}
+
+/// The point of an arena surface and the jet that states how its unit normal
+/// turns, or why the point has none.
+pub(super) fn model_surface_with_base(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'_>,
+    surface: &SurfaceId,
+    [u, v]: [f64; 2],
+) -> Result<SurfaceWithBase, EvaluationFailure<Point3>> {
+    let order = SupportOrder::of(SurfaceOrder::Second);
+    let mapping = surface_mapping(admission, index, surface, [u, v], order, None)?;
+    Ok(SurfaceWithBase {
+        surface: mapping.jet()?.first_order(),
+        base: mapping.in_own_parameters(mapping.base),
+    })
 }
 
 /// The point of a surface carrier: its solved geometry where it states one,
@@ -190,8 +221,13 @@ impl SurfaceMapping {
     }
 
     /// The jet of the evaluated surface in its own parameters.
-    fn jet(self) -> JetResult {
-        let jet = self.offset_base()?;
+    fn jet(&self) -> JetResult {
+        self.offset_base().map(|jet| self.in_own_parameters(jet))
+    }
+
+    /// `jet`, stated in the parameters of `base`, in those of the evaluated
+    /// surface.
+    fn in_own_parameters(&self, jet: SurfaceJet) -> SurfaceJet {
         let [u_reversed, v_reversed] = self.reversed;
         let directed = |vector: FiniteVector3, reversed: bool| {
             if reversed {
@@ -200,7 +236,7 @@ impl SurfaceMapping {
                 vector
             }
         };
-        Ok(SurfaceJet {
+        SurfaceJet {
             point: jet.point,
             first: jet
                 .first
@@ -208,7 +244,7 @@ impl SurfaceMapping {
             second: jet
                 .second
                 .map(|[duu, duv, dvv]| [duu, directed(duv, u_reversed != v_reversed), dvv]),
-        })
+        }
     }
 }
 
@@ -454,6 +490,16 @@ fn construction_mapping(
             let order = SupportOrder::of(order.order);
             let source = surface_mapping(admission, index, source, uv, order, None)
                 .map_err(|failure| failure.map(|point| placed_reach(*transform, point)))?;
+            // The image of an offset under a similarity is the offset of the image,
+            // so an offset of the replica adds to it and has its normal.
+            if let Some(map) = transform.similarity(OFFSET_REPLICA_DEVIATION) {
+                let side = if map.mirrored { -1.0 } else { 1.0 };
+                return Ok(SurfaceMapping {
+                    base: placed_jet(*transform, Ok(source.base))?,
+                    offset_distance: side * map.scale.get() * source.offset_distance,
+                    ..source
+                });
+            }
             Ok(SurfaceMapping {
                 base: placed_jet(*transform, source.offset_base())?,
                 offset_distance: 0.0,
@@ -502,6 +548,23 @@ fn construction_mapping(
     }
 }
 
+/// For each parameter of `subset`, the interval from zero that it runs over and
+/// the interval of its support parameter from the same end.
+pub(crate) fn subset_intervals(subset: &SubsetSurfaceConstruction) -> Option<[[[f64; 2]; 2]; 2]> {
+    let interval = |range: DirectedParameterRange, sense| {
+        let range = range.finite_endpoints();
+        let [start, end] = range.map(FiniteReal::get);
+        let span = (end - start).abs();
+        let (last, _) = subset_parameter(range, span, sense)?;
+        Some([[0.0, span], [start, last]])
+    };
+    let [u, v] = subset.parameter_ranges();
+    Some([
+        interval(u, *subset.u_sense())?,
+        interval(v, *subset.v_sense())?,
+    ])
+}
+
 /// Map a subset parameter onto its support: the support parameter, and
 /// whether it runs against the subset's. The range endpoints are finite and
 /// distinct, so the span is not zero. A sense against the range direction
@@ -528,7 +591,7 @@ fn subset_parameter(
 /// outside the finite range reaches no coordinate; a zero normal has no
 /// direction. Where the cross product of finite partials leaves the finite
 /// range, the point has a value and the first partials do not. The second
-/// partials are the base's.
+/// partials read the base's third, which no jet has, so they have no value.
 pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
     if !distance.is_finite() {
@@ -583,7 +646,7 @@ pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
     Ok(SurfaceJet {
         point,
         first,
-        second: base.second,
+        second: Err(EvaluationFailure::NoValue),
     })
 }
 

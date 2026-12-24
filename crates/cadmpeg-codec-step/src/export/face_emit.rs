@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -34,7 +35,8 @@ use cadmpeg_ir::CadIr;
 use super::closed_surfaces;
 use super::closed_surfaces::spindle::Spindle;
 use super::edge_split;
-use super::implicit_outer::{self, OuterBound};
+use super::implicit_outer::OuterBound;
+use super::natural_bound;
 use super::pcurves;
 use super::{
     single_vertex, will_emit_procedural_curve, will_emit_procedural_surface, FastMap, FastSet,
@@ -169,6 +171,65 @@ pub(crate) struct ModelTables<'a> {
 }
 
 impl<'a> ModelTables<'a> {
+    /// The chart of the record that states `surface`, and whether the surface
+    /// declares its normal against the cross product of its partials. A surface
+    /// over another one declares the normal of that one.
+    pub(super) fn declared_side(&self, surface: &str) -> (Option<UnsignedChart>, bool) {
+        let (mut surface, mut of_part) = (surface, false);
+        for _ in 0..=self.procedural_surfaces.len() {
+            let solved = self
+                .surfaces
+                .get(surface)
+                .and_then(|surface| surface.geometry.solved())
+                .map(SolvedSurfaceGeometry::unplaced);
+            let definition = self
+                .procedural_surfaces
+                .get(surface)
+                .map(|procedural| procedural.definition());
+            let over = match definition {
+                Some(ProceduralSurfaceDefinition::Subset(subset)) => {
+                    of_part = true;
+                    Some(subset.support())
+                }
+                Some(
+                    ProceduralSurfaceDefinition::CurveBounded { support, .. }
+                    | ProceduralSurfaceDefinition::Replica {
+                        source: support, ..
+                    },
+                ) => Some(support),
+                Some(definition) => definition.uniform_offset().map(|(support, _)| support),
+                None => None,
+            };
+            if let Some(support) = over {
+                surface = support.as_str();
+                continue;
+            }
+            let stated = definition.is_some_and(|definition| {
+                will_emit_procedural_surface(solved, definition, &self.procedural_surfaces)
+                    && !matches!(
+                        definition,
+                        ProceduralSurfaceDefinition::DegenerateTorus { .. }
+                    )
+            });
+            let Some(solved) = solved.filter(|_| !stated) else {
+                break;
+            };
+            let chart = solved.unsigned().1.filter(|_| !of_part);
+            let reversed =
+                matches!(solved, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
+            return (chart, reversed);
+        }
+        (None, false)
+    }
+
+    /// Whether the record of the surface of `face`, as a member of a
+    /// `GEOMETRIC_SET`, has the normal of the face. The member states no sense.
+    pub(super) fn set_member_has_normal_of(&self, face: &Face) -> bool {
+        let (chart, reversed) = self.declared_side(face.surface.as_str());
+        let mirrored = chart.is_some_and(UnsignedChart::reverses_normal);
+        (face.sense == Sense::Forward) == (reversed == mirrored)
+    }
+
     /// The heights and section start of the net that writes the elliptical
     /// cone `cone` exactly, over the faces that use it.
     ///
@@ -642,9 +703,9 @@ impl<'a> ModelTables<'a> {
             else {
                 continue;
             };
-            let periods = pcurves::surface_periods(surface);
-            if periods != [None, None] {
-                candidates.push((face, periods));
+            let walk = LoopWalk::on(surface);
+            if walk.periods() != [None, None] {
+                candidates.push((face, walk));
             }
         }
         let shifts = map_sharing_feet(
@@ -652,7 +713,7 @@ impl<'a> ModelTables<'a> {
             workers,
             support_feet,
             &candidates,
-            |ctx, &(face, periods)| {
+            |ctx, (face, walk)| {
                 let mut local = Vec::new();
                 for loop_id in face.loops.stated() {
                     let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
@@ -669,7 +730,7 @@ impl<'a> ModelTables<'a> {
                     for (coedge_id, shift) in lp
                         .coedges()
                         .iter()
-                        .zip(pcurves::loop_period_shifts(&ends, periods))
+                        .zip(pcurves::loop_period_shifts(&ends, walk.clone()))
                     {
                         if shift != [0.0, 0.0] {
                             local.push((coedge_id.as_str(), shift));
@@ -702,7 +763,8 @@ impl<'a> ModelTables<'a> {
         let Some(range) = edge.param_range() else {
             return Ok(None);
         };
-        let lowered = pcurves::lower_placed_conic(&pcurve.geometry, use_.parameter_range);
+        let lowered =
+            pcurves::lower_conic_without_record(&pcurve.geometry, use_.parameter_range, edge);
         if !matches!(lowered.as_ref(), PcurveGeometry::Nurbs { .. }) {
             return Ok(None);
         }
@@ -1350,7 +1412,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     if let Some(OuterBound::Rectangle(rectangle)) = s.tables().implicit_outer_bounds.get(face_id) {
         let rectangle = rectangle.clone();
         let Some(bound) =
-            implicit_outer::emit_parameter_rectangle(s.emitter(), &rectangle, surf_ref, bound_flag)
+            natural_bound::emit_natural_bound(s.emitter(), &rectangle, surf_ref, bound_flag)
         else {
             s.topology_relation_loss(
                 format!("face:{face_id}:implicit-outer"),
@@ -2018,7 +2080,8 @@ fn emit_pcurve_with<'a, S: EmitStore<'a>>(
             .ok()
             .flatten()
     };
-    let lowered = pcurves::lower_placed_conic(&pcurve.geometry, use_.use_.parameter_range);
+    let lowered =
+        pcurves::lower_conic_without_record(&pcurve.geometry, use_.use_.parameter_range, edge);
     let recovered = s.tables().recovered_edges.contains(&edge.id);
     let aligned = match lowered.as_ref() {
         PcurveGeometry::Line(line) if recovered => {
@@ -2125,7 +2188,8 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             }
             let reference = reference?;
             // An offset and a replica take the chart and the normal of the
-            // surface they are written over.
+            // surface they are written over. The parameters of a subset run as
+            // those of its record do.
             let written_over = match definition {
                 ProceduralSurfaceDefinition::Replica { source, .. } => Some(source),
                 _ => definition.uniform_offset().map(|(support, _)| support),
@@ -2135,6 +2199,13 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     s.surface_chart(source.as_str()),
                     s.surface_normal_reversed(source.as_str()),
                 ),
+                (None, ProceduralSurfaceDefinition::Subset(subset)) => {
+                    let support = subset.support().as_str();
+                    let mirrored = s
+                        .surface_chart(support)
+                        .is_some_and(UnsignedChart::reverses_normal);
+                    (None, s.surface_normal_reversed(support) != mirrored)
+                }
                 (None, ProceduralSurfaceDefinition::DegenerateTorus { .. }) => {
                     let chart = solved.and_then(|solved| solved.unsigned().1);
                     (chart, chart.is_some_and(UnsignedChart::reverses_normal))
@@ -2198,7 +2269,8 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             let (procedural, surface) = s.resolve_approx_surface(surface_id)?;
             let reference = geometry::surface(s.emitter(), &surface)?;
             s.record_sampled_surface(procedural);
-            (reference, None, false)
+            let (_, reversed_normal) = s.tables().declared_side(surface_id);
+            (reference, None, reversed_normal)
         };
         Some((r, chart, reversed_normal))
     })();

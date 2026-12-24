@@ -20,7 +20,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::{DirectionAboveEpsilon, UnitVector3};
+use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint2, UnitVector3};
 
 use self::parabola::WrittenParabola;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
@@ -30,6 +30,8 @@ use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 const EPS_OPERATOR_SIMILARITY: f64 = 2.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E12: f64 = 1.0e-12;
+/// The largest relative deviation from the frame that a placement record gives.
+const EPS_CONIC_FRAME: f64 = 1.0e-9;
 
 pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
     surface.placements().all(states_similarity)
@@ -287,6 +289,14 @@ fn transformation_operator_2d(e: &mut impl StepEmit, transform: Transform2) -> O
     }))
 }
 
+/// Whether the record of a conic with the axes `x` and `y` has its points at
+/// the same parameters. The record states `x` alone, by its direction, and `y`
+/// is a quarter turn counterclockwise from it.
+fn is_step_frame(x: &FinitePoint2, y: &FinitePoint2) -> bool {
+    let gap = (y.u + x.v).hypot(y.v - x.u);
+    gap <= EPS_CONIC_FRAME && (x.u.hypot(x.v) - 1.0).abs() <= EPS_CONIC_FRAME
+}
+
 /// Emit a two-dimensional curve for use inside a `PCURVE` representation.
 ///
 /// `Transformed`, `Trimmed` and `Offset` each hold their basis inline in a
@@ -322,6 +332,9 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
         PcurveGeometry::Circle(circle_pcurve) => {
             let center = circle_pcurve.center();
             let x_axis = circle_pcurve.x_axis();
+            if !is_step_frame(x_axis, circle_pcurve.y_axis()) {
+                return None;
+            }
             let radius = circle_pcurve.radius();
             let placement = axis2_placement_2d(e, center.get(), x_axis.get())?;
             e.emit_entity("CIRCLE", |out| {
@@ -334,6 +347,9 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
         PcurveGeometry::Ellipse(ellipse_pcurve) => {
             let center = ellipse_pcurve.center();
             let x_axis = ellipse_pcurve.x_axis();
+            if !is_step_frame(x_axis, ellipse_pcurve.y_axis()) {
+                return None;
+            }
             let major_radius = ellipse_pcurve.major_radius();
             let minor_radius = ellipse_pcurve.minor_radius();
             let placement = axis2_placement_2d(e, center.get(), x_axis.get())?;
@@ -359,6 +375,9 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
         PcurveGeometry::Hyperbola(hyperbola_pcurve) => {
             let center = hyperbola_pcurve.center();
             let x_axis = hyperbola_pcurve.x_axis();
+            if !is_step_frame(x_axis, hyperbola_pcurve.y_axis()) {
+                return None;
+            }
             let major_radius = hyperbola_pcurve.major_radius();
             let minor_radius = hyperbola_pcurve.minor_radius();
             let placement = axis2_placement_2d(e, center.get(), x_axis.get())?;
@@ -507,11 +526,59 @@ pub(crate) fn pcurve_record_runs_back(geometry: &PcurveGeometry) -> bool {
     }
 }
 
-/// Whether [`pcurve`] writes `geometry` without a `CURVE_REPLICA`: it is not
-/// placed, or its placement is baked into its basis.
-pub(crate) fn pcurve_placement_bakes(geometry: &PcurveGeometry) -> bool {
-    !matches!(geometry, PcurveGeometry::Transformed(_))
-        || placement::placed_pcurve(Transform2::identity(), geometry).is_some()
+/// Whether `geometry` is a conic that no conic record states at the same
+/// parameters: one with another frame than the record gives, such as a circle
+/// that runs clockwise, one with skew axes, or one under a placement that is no
+/// proper rigid motion.
+pub(crate) fn is_conic_without_record(geometry: &PcurveGeometry) -> bool {
+    match geometry {
+        PcurveGeometry::Circle(circle) => !is_step_frame(circle.x_axis(), circle.y_axis()),
+        PcurveGeometry::Ellipse(ellipse) => !is_step_frame(ellipse.x_axis(), ellipse.y_axis()),
+        PcurveGeometry::Hyperbola(hyperbola) => {
+            !is_step_frame(hyperbola.x_axis(), hyperbola.y_axis())
+        }
+        PcurveGeometry::Parabola(parabola) => {
+            !WrittenParabola::of(parabola).is_some_and(WrittenParabola::keeps_parameter)
+        }
+        PcurveGeometry::Harmonic(_) | PcurveGeometry::Hyperbolic(_) => true,
+        PcurveGeometry::Trimmed(trimmed) => match trimmed.basis() {
+            // The trims of the record state its parameters.
+            PcurveGeometry::Parabola(parabola) => WrittenParabola::of(parabola).is_none(),
+            basis => is_conic_without_record(basis),
+        },
+        PcurveGeometry::Transformed(_) => {
+            match placement::placed_pcurve(Transform2::identity(), geometry) {
+                Some(placed) => is_conic_without_record(&placed),
+                None => is_conic(geometry),
+            }
+        }
+        PcurveGeometry::Line(_)
+        | PcurveGeometry::Nurbs { .. }
+        | PcurveGeometry::Offset(_)
+        | PcurveGeometry::PolarHarmonic(_)
+        | PcurveGeometry::PolarNurbs { .. }
+        | PcurveGeometry::SphericalGreatCircle(_) => false,
+    }
+}
+
+/// Whether `geometry` is a conic below its trims and placements.
+fn is_conic(geometry: &PcurveGeometry) -> bool {
+    match geometry {
+        PcurveGeometry::Trimmed(trimmed) => is_conic(trimmed.basis()),
+        PcurveGeometry::Transformed(placed) => is_conic(placed.basis()),
+        PcurveGeometry::Circle(_)
+        | PcurveGeometry::Ellipse(_)
+        | PcurveGeometry::Harmonic(_)
+        | PcurveGeometry::Parabola(_)
+        | PcurveGeometry::Hyperbola(_)
+        | PcurveGeometry::Hyperbolic(_) => true,
+        PcurveGeometry::Line(_)
+        | PcurveGeometry::Nurbs { .. }
+        | PcurveGeometry::Offset(_)
+        | PcurveGeometry::PolarHarmonic(_)
+        | PcurveGeometry::PolarNurbs { .. }
+        | PcurveGeometry::SphericalGreatCircle(_) => false,
+    }
 }
 
 /// Emit a pcurve in the parameters of the record [`surface`] writes, without
@@ -1072,7 +1139,7 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
 mod curve_knots;
 #[cfg(test)]
 mod elliptical_cone_tests;
-pub(crate) mod parabola;
+mod parabola;
 #[cfg(test)]
 mod replica_tests;
 #[cfg(test)]

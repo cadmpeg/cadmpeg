@@ -25,10 +25,12 @@ use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide,
     nurbs::{NurbsPoleGrid, NurbsSurface},
     pcurve::PcurveGeometry,
+    periods::unwrap_lane,
     procedural_surfaces::ProceduralSurfaceDefinition,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
@@ -1891,8 +1893,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
             for (coordinate, period) in surface_periods.into_iter().enumerate() {
                 let index = side * 2 + coordinate;
                 if let Some(period) = period {
-                    predictor[index] =
-                        lift_periodic_parameter(predictor[index], current[index], period);
+                    predictor[index] = nearest_turn(predictor[index], current[index], period);
                 }
             }
         }
@@ -1942,45 +1943,6 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
     Ok(Some(lanes))
 }
 
-pub(crate) fn lift_periodic_parameter(value: f64, reference: f64, period: f64) -> f64 {
-    let direct = value + ((reference - value) / period).round() * period;
-    if direct.is_finite()
-        || !value.is_finite()
-        || !reference.is_finite()
-        || !period.is_finite()
-        || period <= 0.0
-    {
-        return direct;
-    }
-    let mut delta = value.rem_euclid(period) - reference.rem_euclid(period);
-    let half = period * 0.5;
-    if delta > half || (delta == half && reference < value) {
-        delta -= period;
-    } else if delta < -half || (delta == -half && reference > value) {
-        delta += period;
-    }
-    let lifted = reference + delta;
-    if lifted.is_finite() {
-        lifted
-    } else {
-        (reference - period.copysign(delta)) + delta
-    }
-}
-
-/// Lift each periodic parameter of a support lane by integral periods to the
-/// representative nearest the preceding lane sample.
-pub(super) fn unwrap_periodic_lane(periods: [Option<f64>; 2], uv: &mut [Point2]) {
-    for index in 1..uv.len() {
-        let previous = uv[index - 1];
-        if let Some(period) = periods[0] {
-            uv[index].u = lift_periodic_parameter(uv[index].u, previous.u, period);
-        }
-        if let Some(period) = periods[1] {
-            uv[index].v = lift_periodic_parameter(uv[index].v, previous.v, period);
-        }
-    }
-}
-
 /// Return the parameter periods of one surface carrier.
 pub(crate) fn surface_parameter_periods_with_index(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
@@ -2019,7 +1981,7 @@ fn period_step<'a>(
     ) -> Option<&'a ProceduralSurfaceDefinition>,
 ) -> PeriodStep<'a> {
     match geometry {
-        SurfaceGeometry::Solved(solved) => PeriodStep::Periods(solved_surface_periods(solved)),
+        SurfaceGeometry::Solved(solved) => PeriodStep::Periods(solved.parameter_periods()),
         SurfaceGeometry::Procedural {
             construction,
             cache,
@@ -2030,48 +1992,13 @@ fn period_step<'a>(
             Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => {
                 PeriodStep::Periods([Some(std::f64::consts::TAU), None])
             }
-            _ => PeriodStep::Periods(cache.as_ref().map_or([None, None], solved_surface_periods)),
+            _ => PeriodStep::Periods(
+                cache
+                    .as_ref()
+                    .map_or([None, None], SolvedSurfaceGeometry::parameter_periods),
+            ),
         },
     }
-}
-
-pub(crate) fn solved_surface_periods(geometry: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-    let turn = Some(std::f64::consts::TAU);
-    match geometry {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [turn, None],
-        SolvedSurfaceGeometry::Torus(_) => [turn, turn],
-        SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs_surface_periods(nurbs),
-        SolvedSurfaceGeometry::Transformed(placed) => solved_surface_periods(placed.basis()),
-        _ => [None, None],
-    }
-}
-
-pub(crate) fn nurbs_surface_periods(
-    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
-) -> [Option<f64>; 2] {
-    let period = |periodic: bool, knots: &[f64], degree: u32, count: usize| {
-        periodic.then(|| {
-            let degree = usize::try_from(degree).ok()?;
-            let period = knots.get(count)? - knots.get(degree)?;
-            (period.is_finite() && period > 0.0).then_some(period)
-        })?
-    };
-    [
-        period(
-            nurbs.u_periodic(),
-            nurbs.u_knots(),
-            nurbs.u_degree(),
-            nurbs.u_count(),
-        ),
-        period(
-            nurbs.v_periodic(),
-            nurbs.v_knots(),
-            nurbs.v_degree(),
-            nurbs.v_count(),
-        ),
-    ]
 }
 
 // Newton correction carries its chart, scale, and shared work slice together
@@ -2521,7 +2448,7 @@ pub(crate) fn intersection_side(
                     Point2::new(u, v)
                 })
                 .collect::<Vec<_>>();
-            unwrap_periodic_lane(periods, &mut model);
+            unwrap_lane(periods, &mut model);
             model
                 .into_iter()
                 .map(|point| FinitePoint2::new(point).map(FinitePoint2::get))
@@ -2981,11 +2908,11 @@ pub(crate) struct SupportParameterMaps(
 );
 
 /// The parameter map and the model parameter periods of one procedural
-/// surface.
+/// surface. A surface without periods here has those of its cache.
 #[derive(Clone, Copy)]
 struct ProceduralParameterization {
     map: Option<SupportParameterMap>,
-    periods: [Option<f64>; 2],
+    periods: Option<[Option<f64>; 2]>,
 }
 
 impl SupportParameterMaps {
@@ -3040,12 +2967,12 @@ impl SupportParameterMaps {
                     },
                     periods: match procedural.definition() {
                         ProceduralSurfaceDefinition::Offset(offset) => {
-                            surface_of(offset.support()).map_or([None, None], periods_of)
+                            Some(surface_of(offset.support()).map_or([None, None], periods_of))
                         }
                         ProceduralSurfaceDefinition::AxisRevolution(_) => {
-                            [Some(std::f64::consts::TAU), None]
+                            Some([Some(std::f64::consts::TAU), None])
                         }
-                        _ => [None, None],
+                        _ => None,
                     },
                 });
         }
@@ -3070,15 +2997,17 @@ impl SupportParameterMaps {
     /// table as [`Self::get`].
     pub(crate) fn periods(&self, ir: &CadIr, surface: &SurfaceGeometry) -> [Option<f64>; 2] {
         match surface {
-            SurfaceGeometry::Solved(_) => match period_step(surface, |_| None) {
-                PeriodStep::Periods(periods) => periods,
-                PeriodStep::Support(_) => [None, None],
-            },
-            SurfaceGeometry::Procedural { construction, .. } => self
+            SurfaceGeometry::Solved(solved) => solved.parameter_periods(),
+            SurfaceGeometry::Procedural {
+                construction,
+                cache,
+            } => self
                 .0
                 .get_or_init(|| Self::read(ir))
                 .get(construction.as_str())
-                .map_or([None, None], |parameterization| parameterization.periods),
+                .and_then(|parameterization| parameterization.periods)
+                .or_else(|| cache.as_ref().map(SolvedSurfaceGeometry::parameter_periods))
+                .unwrap_or([None, None]),
         }
     }
 }
