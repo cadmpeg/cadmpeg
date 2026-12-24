@@ -86,7 +86,7 @@ fn named_cylinder_reports_unbound_placement() {
 /// The stored frame is the solved frame for every value of the bytes.
 #[test]
 fn a_nonzero_inferred_axis_byte_keeps_the_solved_frame_and_reports_it() {
-    for [inferred_x, inferred_z] in [[1, 0], [0, 54], [6, 25]] {
+    for [inferred_x, inferred_z] in [[1, 0], [0, 9], [3, 7]] {
         let mut placement = placement();
         placement.fields.inferred_x_axis.value = inferred_x;
         placement.fields.inferred_z_axis.value = inferred_z;
