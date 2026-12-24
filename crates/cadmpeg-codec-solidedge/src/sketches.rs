@@ -573,6 +573,8 @@ struct Profile {
     plane_reference: Option<u32>,
     /// For a pattern profile, the profiles that list a member of it.
     pattern_sources: Option<Vec<u32>>,
+    /// Whether the profile header states a non-empty standalone sketch (§5.1).
+    standalone_stated: bool,
 }
 
 fn profile_list<'a>(
@@ -627,6 +629,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         let replacements = current_members::replacements(cluster, types, &list, &ids);
         (frame, ids, extended, None, replacements)
     };
+    let standalone_stated = pattern_sources.is_none()
+        && object.bytes.get(profile::KIND).copied() == Some(profile::KIND_VALUE)
+        && object.bytes.get(profile::KIND_MARKER).copied() == Some(profile::KIND_MARKER_VALUE)
+        && View::u16_le_at(object.bytes, profile::CURVE_COUNT).is_some_and(|count| count > 0);
     let mut profile = Profile {
         frame,
         curves: Vec::new(),
@@ -644,6 +650,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
             .then(|| View::u32_le_at(object.bytes, profile_extended::PLANE))
             .flatten(),
         pattern_sources,
+        standalone_stated,
     };
     let mut seen = BTreeSet::new();
     let mut null_entries = Vec::new();
@@ -729,6 +736,31 @@ pub(crate) fn profile_side_curves(
         }
     }
     Ok((profile.curves, profile.unread > 0))
+}
+
+/// Whether profile `id` reads with no unread or assumed-empty members, holds
+/// at least one non-point curve, and has known endpoints on every curve.
+pub(crate) fn profile_is_closed_complete(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+) -> bool {
+    let Ok(profile) = read_profile(cluster, types, id) else {
+        return false;
+    };
+    if profile.unread > 0 || profile.assumed_empty > 0 {
+        return false;
+    }
+    let mut has_curve = false;
+    for (_, curve) in &profile.curves {
+        if !matches!(curve, PlanarCurve::Point(_)) {
+            has_curve = true;
+        }
+        if current_members::curve_ends(curve).is_err() {
+            return false;
+        }
+    }
+    has_curve
 }
 
 /// The member identifiers of a profile-2d object.
@@ -1016,9 +1048,13 @@ pub(crate) fn project(
                 }
             }
             if direct {
-                losses.push(SolidEdgeLossCode::SketchStandaloneAssumed.note(
-                    "a navigator profile is read as a standalone sketch on its stored frame",
-                ));
+                if !profile.standalone_stated {
+                    losses.push(SolidEdgeLossCode::SketchStandaloneAssumed.note(
+                        "a navigator profile whose header does not state a non-empty standalone \
+                         sketch (kind 0, marker 1, non-zero curve count) is read as a standalone \
+                         sketch on its stored frame",
+                    ));
+                }
                 if let Some(feature) = feature_indices
                     .get(&feature_id(entry.object))
                     .and_then(|&i| ir.design.features.get_mut(i))

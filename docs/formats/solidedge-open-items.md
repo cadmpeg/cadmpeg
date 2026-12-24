@@ -353,7 +353,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** How does a protrusion or cutout combine consecutive profiles and the loops within each profile?
 
-**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. It assumes that a profile completely inside another profile bounds holes in it and that chains can close across profiles, and states these profiles as one sketch (§5.3). CADIR v11 states all other profiles as distinct sketch picks in one extrusion operation. The decoder does not decide the nesting of a profile with a spline, of profiles that cross or touch, of a profile that is partly inside another, or of profiles on different planes. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
+**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The feature prefix, 20-byte profile entry metadata, and trailing words carry no combination selector field. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. It assumes that a profile completely inside another profile bounds holes in it and that chains can close across profiles, and states these profiles as one sketch (§5.3). CADIR v11 states all other profiles as distinct sketch picks in one extrusion operation. Nested closed circular and rectangular profiles produce holes matching the solid volumes and face counts. The decoder does not decide the nesting of a profile with a spline, of profiles that cross or touch, of a profile that is partly inside another, or of profiles on different planes. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
 
 **Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Save two nested profiles, two profiles whose chains close only together, and two profiles that cross. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
 
@@ -447,11 +447,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-3811. Empty profile-side selection with several profiles
 
-**Question.** Does a null profile-side slot always mean no profile-side selection?
+**Question.** Does a null profile-side slot on an open or incomplete multi-profile run select no profile side?
 
-**Known.** The side and extent operands remain present when the profile-side slot is null. For a closed profile, the profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
+**Known.** The side and extent operands remain present when the profile-side slot is null. When every profile of a multi-profile run reads completely without assumed-empty members, holds at least one non-point curve, has known curve endpoints, and forms closed loops, the profile side does not affect the feature geometry (§6.2), and the decoder omits `feature.profile-side-assumed`. For an open, empty, or incomplete multi-profile run, or one with an assumed-empty member or a curve without known endpoints, a null profile-side slot is assumed to select no profile side and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
 
-**Need.** Save a base protrusion with two profiles and no selected profile side. Save one copy with only the profile-side selection changed and one with only the extent side changed. Compare the profile-side reference and exported geometry.
+**Need.** Save a base protrusion with two open profiles and a null profile-side slot, and one copy with only the profile-side selection changed. Compare the profile-side reference and exported geometry.
 
 ### DR-4065. Unsupported recursive `BLEND_SURF` and `BLEND_BOUND` carriers
 
@@ -583,10 +583,13 @@ and `STREAM<n>.X_B` exist for the same index `<n>`?
 `PARASOLID/STREAM<n>S<m>.P_B` (with a paired `.D_B`) carrying a body whose
 `MONIKER/BODY_ID_ATTRIB` role string ends with `Type93`, or
 `PARASOLID/STREAM<n>FLAT<m>.P_B` (with a paired `.D_B`) carrying a body whose
-role string ends with `Type87`. Both streams stay unread under
-`partition.other-unread`. When both `STREAM<n>.P_B` and `STREAM<n>.X_B` exist
-for the same index `<n>`, the decoder admits `STREAM<n>.P_B` and reports
-`STREAM<n>.X_B` with `partition.other-unread`.
+role string ends with `Type87`. `PARASOLID/REFERENCE.P_B` (`Type96`) and
+`PARASOLID/SVSKETCH.P_B` (wire body) also remain unread under
+`partition.other-unread`. `PARASOLID/SKETCH.P_B` and
+`PARASOLID/DESIGNREGIONS.P_B` are handled as caches under §10. When both
+`STREAM<n>.P_B` and `STREAM<n>.X_B` exist for the same index `<n>`, the decoder
+admits `STREAM<n>.P_B` and reports `STREAM<n>.X_B` with
+`partition.other-unread`.
 
 **Need.** Save a part with a simplified body state and a sheet-metal part with
 a flattened state, each with one geometry edit between saves, and export both

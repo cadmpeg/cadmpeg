@@ -128,7 +128,7 @@ pub(crate) fn decode(
         let mut partitions = Partitions::default();
         let mut all_design_bodies_read = true;
         let (mut primary_bodies, mut primary_regions) = (0_usize, 0_usize);
-        let mut other_partitions = Vec::new();
+        let mut other_partitions: Vec<(&str, partition::OtherKind)> = Vec::new();
         let (selected_streams, duplicate_streams) = select_body_streams(&snapshot, &member);
         for entry in snapshot.entries() {
             let CompoundEntry::Stream(entry) = entry else {
@@ -137,8 +137,8 @@ pub(crate) fn decode(
             let Some(path) = member.relative(entry.path()) else {
                 continue;
             };
-            if partition::is_other(path) {
-                other_partitions.push(path);
+            if let Some(kind) = partition::classify_other(path) {
+                other_partitions.push((path, kind));
             }
         }
         for selected in selected_streams {
@@ -223,15 +223,7 @@ pub(crate) fn decode(
             embedded.state(ctx, &keys, &bodies, &mut ir, &mut body.losses)?;
         }
         let Partitions { kernels, given_up } = partitions;
-        if !other_partitions.is_empty() {
-            body.losses
-                .push(SolidEdgeLossCode::PartitionOtherUnread.note(format!(
-                    "{} partition stream(s) are not primary partitions and their geometry is not \
-                     transferred: {}",
-                    other_partitions.len(),
-                    other_partitions.join(", ")
-                )));
-        }
+        let other_paths: Vec<&str> = other_partitions.iter().map(|(path, _)| *path).collect();
         if !duplicate_streams.is_empty() {
             body.losses
                 .push(duplicate_stream_loss(false, &duplicate_streams));
@@ -246,7 +238,7 @@ pub(crate) fn decode(
             body.losses
                 .push(SolidEdgeLossCode::BodiesPending.note(bodies_absent(
                     &member,
-                    &other_partitions,
+                    &other_paths,
                     displays.len(),
                 )));
         }
@@ -272,6 +264,16 @@ pub(crate) fn decode(
                     &mut body.losses,
                 )?;
             }
+        }
+        let unread_partitions = unread_other_partitions(&other_partitions, &ir, &body.losses);
+        if !unread_partitions.is_empty() {
+            body.losses
+                .push(SolidEdgeLossCode::PartitionOtherUnread.note(format!(
+                    "{} partition stream(s) are not primary partitions and their geometry is not \
+                     transferred: {}",
+                    unread_partitions.len(),
+                    unread_partitions.join(", ")
+                )));
         }
         let mut layers = dialect::layers();
         for message in cadmpeg_parasolid::push_extras(
@@ -357,6 +359,54 @@ pub(crate) fn decode(
         body,
         source_fidelity: fidelity,
     })
+}
+
+/// Describe non-primary partition streams that are not proven caches of the
+/// emitted document sketches (§10).
+fn unread_other_partitions(
+    other_partitions: &[(&str, partition::OtherKind)],
+    ir: &CadIr,
+    losses: &[LossNote],
+) -> Vec<String> {
+    let has_loss = |code: SolidEdgeLossCode| {
+        let wanted = code.note("").code;
+        losses.iter().any(|loss| loss.code == wanted)
+    };
+    let sketches_present = !ir.design.sketches.is_empty();
+    let sketch_cache_covered = sketches_present
+        && !has_loss(SolidEdgeLossCode::SketchUnread)
+        && !has_loss(SolidEdgeLossCode::SketchEmptyMemberAssumed)
+        && !has_loss(SolidEdgeLossCode::FeatureUnlisted);
+    let regions_cache_covered = sketch_cache_covered
+        && !has_loss(SolidEdgeLossCode::FeaturePatternUnread)
+        && !has_loss(SolidEdgeLossCode::FeatureExtentUnread);
+    let mut unread = Vec::new();
+    for &(path, kind) in other_partitions {
+        match kind {
+            partition::OtherKind::SketchCache if sketch_cache_covered => {}
+            partition::OtherKind::DesignRegionsCache if regions_cache_covered => {}
+            partition::OtherKind::SketchCache => unread.push(format!(
+                "{path} (sketch-curve cache; document sketches absent or incomplete)"
+            )),
+            partition::OtherKind::DesignRegionsCache => unread.push(format!(
+                "{path} (planar region cache; document sketches or features absent or incomplete)"
+            )),
+            partition::OtherKind::Simplified => {
+                unread.push(format!("{path} (simplified body state)"));
+            }
+            partition::OtherKind::FlatPattern => {
+                unread.push(format!("{path} (flat-pattern body state)"));
+            }
+            partition::OtherKind::Reference => {
+                unread.push(format!("{path} (reference body)"));
+            }
+            partition::OtherKind::SectionViewSketch => {
+                unread.push(format!("{path} (section-view sketch wire body)"));
+            }
+            partition::OtherKind::Other => unread.push(path.to_owned()),
+        }
+    }
+    unread
 }
 
 /// Why a document without a primary partition transfers no body, with what it
@@ -539,7 +589,9 @@ impl Partitions {
                 partition::Kind::Transmit => "transmit stream",
             };
             partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(format!(
-                "primary {label} supplies the saved body state; delta selection is unresolved"
+                "primary {label} supplies the saved body state; the paired delta stream is not \
+                 read or applied, so the transferred geometry could differ from another delta or \
+                 rollback state"
             )));
         }
         let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {

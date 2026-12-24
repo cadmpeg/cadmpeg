@@ -624,12 +624,15 @@ the `CLSID_JProfile2d` object `S` + 2. A profile can be consumed by a feature or
 In some documents the `CLSID_JProfile2d` object has another identifier; the
 identifier at offset 127 of the `CLSID_JProfile` object names it.
 
-A navigator entry of class `CLSID_JProfile` names the profile directly. The decoder reads it as a standalone sketch with `sketch.standalone-assumed`. The profile owns the sketch once. A feature that uses the profile names this sketch and does not state a second one. A member list of another class leaves the operation unresolved. A curve member that does not read charges `sketch.unread`, and the sketch states its other curves. The stored frame supplies placement. `sketch.relations-unread` counts the constraints, dimensions and other members that are not transferred. Trailing profile fields are not read.
+A navigator entry of class `CLSID_JProfile` names the profile directly. When its header stores profile kind `0`, marker `1`, and a non-zero curve count, the decoder reads it as a standalone sketch without `sketch.standalone-assumed`. Otherwise the decoder reads it as a standalone sketch with `sketch.standalone-assumed`. The profile owns the sketch once. A feature that uses the profile names this sketch and does not state a second one. A member list of another class leaves the operation unresolved. A curve member that does not read charges `sketch.unread`, and the sketch states its other curves. The stored frame supplies placement. `sketch.relations-unread` counts the constraints, dimensions and other members that are not transferred. Trailing profile fields are not read.
 
 A `CLSID_JProfile` object stores the sketch frame:
 
 | Offset | Field |
 | ---: | --- |
+| 12 | `u8` profile kind: `0` sketch profile (standalone, profile-set, or shared by a feature), `1` open or reference profile, `2` closed feature profile |
+| 13 | `u8` `1` |
+| 14 | `u16` stored curve count (`0` on empty, unattached, or `CLSID_JProfileSet` profiles) |
 | 26 | three `f64`: origin in model space |
 | 50 | three `f64`: vector `A`, the plane normal |
 | 74 | three `f64`: vector `B`, the local x axis |
@@ -1245,11 +1248,15 @@ spline end, conflicting chain sides, an unread slot or a value other than `1`
 or `2` gets `feature.open-profile-side-unread`, with the reason. A closed
 profile states no open-profile side and gets no loss for that side.
 
-For a feature with several profiles, a null profile-side reference is read
-as no profile-side selection with `feature.profile-side-assumed`. A nonzero
-reference must name a readable `Double Value Object`. If it does not read,
-the decoder keeps the profiles and extent, marks the feature members
-unstated and charges `feature.extent-unread`.
+For a feature with several profiles, a null profile-side reference applies no
+profile side when all profiles read completely without assumed-empty members,
+hold at least one non-point curve, have known curve endpoints, and form closed
+loops; no loss is charged. When any profile is open, empty, incomplete, has an
+assumed-empty member, or contains a curve without known endpoints, a null
+profile-side reference is read as no profile-side selection with
+`feature.profile-side-assumed`. A nonzero reference must name a readable
+`Double Value Object`. If it does not read, the decoder keeps the profiles and
+extent, marks the feature members unstated and charges `feature.extent-unread`.
 
 For an exact full turn, either rotation direction sweeps the same points.
 When a profile has points on both sides of the axis, the decoder assumes
@@ -2816,9 +2823,29 @@ body without that role. These bodies do not enter the count of design bodies
 that §12.2 uses.
 
 Other `.P_B` and `.X_B` streams of the storage are kernel streams of another
-role: `SKETCH.P_B` holds sketch geometry, and `STREAM<n>FLAT<m>.P_B` holds a
-flat pattern. The decoder does not read them. It names them with
-`partition.other-unread`.
+role:
+
+- `SKETCH.P_B` is a wire or general-body cache of the document's sketch curves
+  with no faces or surfaces. The decoder does not parse this partition to
+  compare curves at each decode; it uses the sketch-completeness losses as the
+  coverage test. When the document emits at least one sketch and charges none
+  of `sketch.unread`, `sketch.empty-member-assumed`, or `feature.unlisted`, the
+  decoder omits `SKETCH.P_B` from `partition.other-unread`. Otherwise it
+  reports `SKETCH.P_B` as an unread sketch-curve cache.
+- `DESIGNREGIONS.P_B` carries `Type96` sheet bodies marked with
+  `SolidEdge/NONLOCATABLEENTITY_ATTR` that cache planar regions derived from
+  sketches and primary body faces. The decoder uses the same loss-based test
+  rather than parsing this partition at each decode. When the document emits at
+  least one sketch and charges none of `sketch.unread`,
+  `sketch.empty-member-assumed`, `feature.pattern-unread`, `feature.unlisted`,
+  or `feature.extent-unread`, the decoder omits `DESIGNREGIONS.P_B` from
+  `partition.other-unread`. Otherwise it reports `DESIGNREGIONS.P_B` as an
+  unread planar region cache.
+- `STREAM<n>S<m>.P_B` holds a `Type93` simplified body state,
+  `STREAM<n>FLAT<m>.P_B` holds a `Type87` flat-pattern body state,
+  `REFERENCE.P_B` holds a `Type96` reference body, and `SVSKETCH.P_B` holds a
+  section-view sketch wire body. The decoder does not read them and names them
+  with their roles in `partition.other-unread`.
 
 An assembly stores the bodies of its occurrences in the referenced documents
 (§9.3). Its own `PARASOLID` storage then holds no primary partition. An
@@ -3402,7 +3429,7 @@ The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
 
-A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Because each §12.2 entry stores a single shared name for both the body and its display entry, the decoder assigns that shared string as the body name and reports `body.name-assumed`.
+A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Each §12.2 entry stores an internal feature name and a separate body name; when `CLSID_JMPartOwner` stores no body name, the decoder assigns the `PartsLiteData` body name and reports `body.name-assumed` because whether that field differs from a renamed display name is unconfirmed (DR-4065C).
 
 ## 14. Drawings
 

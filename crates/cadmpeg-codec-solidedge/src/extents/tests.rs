@@ -705,8 +705,70 @@ fn empty_combined_profile_side_keeps_the_stored_depth() {
         panic!("expected finite extent");
     };
     assert!((mm(end) - 7.0).abs() < EPS_VALUE);
-    assert!(codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
     assert!(design_errors(&result).is_empty());
+
+    let xy = || ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let open = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Line([0.0, 0.0, 0.01, 0.0])]),
+            (xy(), vec![Member2d::Line([0.0, 0.005, 0.01, 0.005])]),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&open).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let unclamped_spline = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (
+                xy(),
+                vec![Member2d::Spline(
+                    &[[0.0, 0.0], [0.01, 0.01], [0.02, 0.01], [0.03, 0.0]],
+                    &[(3, 0.0), (2, 1.0), (2, 2.0)],
+                )],
+            ),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&unclamped_spline).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let empty_profile = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (xy(), vec![]),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&empty_profile).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let assumed_empty = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (
+                xy(),
+                vec![Member2d::Circle([0.0, 0.0, 0.004]), Member2d::AssumedEmpty],
+            ),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&assumed_empty).contains(&"feature.profile-side-assumed".to_owned()));
 }
 
 #[test]
