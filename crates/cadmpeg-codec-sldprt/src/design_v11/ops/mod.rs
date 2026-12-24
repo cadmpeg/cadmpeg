@@ -105,6 +105,9 @@ pub(super) struct Out {
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
+    /// The holes whose own faces pass through every point of their position
+    /// sketch that no curve uses, and through no other point.
+    free_positions: Vec<FeatureId>,
     /// The patterns whose seeds the hops of their copy faces name.
     face_named_seeds: Vec<FeatureId>,
     /// The linear and mirror patterns whose seeds no copy face names, so the
@@ -189,6 +192,13 @@ impl Out {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
                 "{feature}: no face that the hole made passes through some points of its \
                  position sketch; every point stays a position (EV-252)"
+            )));
+        }
+        for feature in &self.free_positions {
+            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
+                "{feature}: the faces that the hole made pass through each point of its position \
+                 sketch that no curve uses, and through no other point. Assumed: those points are \
+                 its positions (EV-252)"
             )));
         }
         if !self.fillet_radii.is_empty() {
