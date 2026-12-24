@@ -1869,10 +1869,12 @@ fn bind_one_extrude_profile_selection_indexed(
                 .entry(cadmpeg_core::nonblank_literal!("extrude_to_distance"))
                 .or_insert_with(|| dist.to_string());
         }
-        if !matches!(
-            profile,
-            ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
-        ) {
+        if has_unstated
+            || !matches!(
+                profile,
+                ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+            )
+        {
             resolution.profile_work.discard_island_assumptions();
         }
         resolution.profile_work.finish_selection();
