@@ -24,7 +24,7 @@ const PIN_AXIS: &str = "3922767D-C201-427B-AD5C-9C63204D57C0";
 const PLATE_AXIS: &str = "EFC680D6-9B81-4703-AD01-2D39AC346F21";
 
 /// The document GUID of a committed file.
-fn document(bytes: &[u8]) -> String {
+pub(super) fn document(bytes: &[u8]) -> String {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();

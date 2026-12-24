@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_core::decode::{Companion, Companions};
 
 use super::assembly::{
-    assert_valid, count_loss, decode_with, named, swap, ASM_BOX, ASM_CYLINDER, ASM_TWO,
+    assert_valid, count_loss, decode_with, named, swap, ASM_BOX, ASM_CYLINDER, ASM_TWO, SUB3,
 };
 use crate::loss::AlibreLossCode;
 
@@ -57,6 +57,8 @@ struct Inc {
     own: Option<bool>,
     /// The hidden flag of a member that names a component of a subassembly.
     nested: Option<bool>,
+    /// The GUID of the member of the subassembly that the nested member names.
+    link: String,
     configuration: String,
     /// Attributes after the fifteenth.
     extra: usize,
@@ -80,6 +82,7 @@ impl Inc {
             no_operator: false,
             own: Some(false),
             nested: None,
+            link: "A1B2C3D4-0000-4000-8000-000000000001".to_owned(),
             configuration: "Config<1>".to_owned(),
             extra: 0,
             profile: Profile::Empty,
@@ -106,6 +109,9 @@ struct Mating {
     /// The inclusion number and the topology signature of each operand.
     first: (usize, String),
     second: (usize, String),
+    /// Whether each operand names the nested member of its inclusion and not
+    /// the own member.
+    below: [bool; 2],
     /// The distance in centimetres, or the angle in radians.
     value: f64,
     /// The logical at attribute 3, which is true in a concentric and an angle
@@ -122,6 +128,7 @@ impl Mating {
             entity,
             first: (first.0, first.1.to_owned()),
             second: (second.0, second.1.to_owned()),
+            below: [false; 2],
             value: 0.0,
             first_logical: matches!(entity, "CONCENTRICMATEOPERATION" | "ANGLEMATEOPERATION"),
             odd_logical: None,
@@ -206,6 +213,7 @@ impl Synth {
         let mut references = std::collections::BTreeMap::new();
         let mut config_ids = Vec::new();
         let mut own_members: Vec<Option<u32>> = Vec::new();
+        let mut nested_members: Vec<Option<u32>> = Vec::new();
         for _ in &self.configurations {
             config_ids.push(id());
         }
@@ -261,17 +269,21 @@ impl Synth {
                 });
             let mut members = Vec::new();
             own_members.push(None);
+            nested_members.push(None);
             for (hidden, nested) in [(inc.own, false), (inc.nested, true)] {
                 if let Some(hidden) = hidden {
                     let member = id();
-                    if !nested {
-                        own_members[at] = Some(member);
-                    }
+                    let members_of = if nested {
+                        &mut nested_members
+                    } else {
+                        &mut own_members
+                    };
+                    members_of[at] = Some(member);
                     let flag = if hidden { "T" } else { "F" };
                     let link = if nested {
-                        "'A1B2C3D4-0000-4000-8000-000000000001'"
+                        format!("'{}'", inc.link)
                     } else {
-                        "$"
+                        "$".to_owned()
                     };
                     writeln!(
                         out,
@@ -342,11 +354,13 @@ impl Synth {
         let mut mating_ids = Vec::new();
         for mate in &self.mates {
             let mut proxies = Vec::new();
-            for (at, signature) in [&mate.first, &mate.second] {
+            for ((at, signature), below) in [&mate.first, &mate.second].into_iter().zip(mate.below)
+            {
                 let signature_id = id();
                 writeln!(out, "#{signature_id}=TOPOLOGYSIGNATURE('{signature}');").unwrap();
                 let proxy = id();
-                let member = own_members[*at].expect("an inclusion with an own member");
+                let listed = if below { &nested_members } else { &own_members };
+                let member = listed[*at].expect("an inclusion with the member");
                 writeln!(
                     out,
                     "#{proxy}=OPERATIONTARGETPROXY(#{member},#{signature_id},0,0,3,0);"
@@ -1059,9 +1073,14 @@ fn the_assembly_states_the_tolerances_of_its_components() {
 
 /// The GUID of the datum of `asm_box` of this kind whose direction is `direction`.
 fn box_datum(kind: crate::assembly::DatumKind, direction: [f64; 3]) -> String {
+    datum_of(ASM_BOX, kind, direction)
+}
+
+/// The GUID of the datum of a part of this kind whose direction is `direction`.
+fn datum_of(part: &[u8], kind: crate::assembly::DatumKind, direction: [f64; 3]) -> String {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(ASM_BOX, &arena, &policy).unwrap();
+    let (ctx, root) = DecodeContext::from_root_bytes(part, &arena, &policy).unwrap();
     let container = crate::container::AlibreContainer::open(&ctx, root).unwrap();
     let step = container
         .stream(&ctx, crate::container::STEP_STREAM)
@@ -1073,7 +1092,7 @@ fn box_datum(kind: crate::assembly::DatumKind, direction: [f64; 3]) -> String {
         .find(|(_, datum)| datum.kind == kind && datum.direction == direction)
         .map(|(guid, _)| guid.clone());
     ctx.finish_session().unwrap();
-    found.unwrap_or_else(|| panic!("no {kind:?} datum of asm_box toward {direction:?}"))
+    found.unwrap_or_else(|| panic!("no {kind:?} datum of the part toward {direction:?}"))
 }
 
 #[test]
@@ -1247,6 +1266,137 @@ fn a_part_under_several_mates_keeps_what_no_mate_holds() {
     ] {
         assert_eq!(freedom_under(mates, what), freedom, "{what}");
     }
+}
+
+/// The member GUID of `asm_cylinder<2>` in `sub3`, which `sub3` places at
+/// (30, 0, 20) mm.
+const SUB3_SECOND_CYLINDER: &str = "C441B953-E343-49AE-B0A8-CF95C40DEE97";
+
+/// An anchored box at `at` cm and an occurrence of `sub3` at the origin, whose
+/// second cylinder stands 20 mm above the base of the box and on its axis.
+fn mated_below(at: [f64; 3], link: &str) -> Synth {
+    use crate::assembly::DatumKind;
+    let up = [0.0, 0.0, 1.0];
+    let mut fixed = Inc::new("a/asm_box", BOX_GUID);
+    fixed.anchored = true;
+    fixed.origin = at;
+    let mut sub = Inc::new("a/sub3", &super::mate_operands::document(SUB3));
+    sub.nested = Some(false);
+    link.clone_into(&mut sub.link);
+    let mut synth = Synth::new(vec![fixed, sub]);
+    for (entity, kind, value) in [
+        ("DISTANCEMATEOPERATION", DatumKind::Plane, 2.0),
+        ("CONCENTRICMATEOPERATION", DatumKind::Axis, 0.0),
+    ] {
+        let mut mate = Mating::new(
+            entity,
+            (0, box_datum(kind, up).as_str()),
+            (1, datum_of(ASM_CYLINDER, kind, up).as_str()),
+        );
+        mate.below = [false, true];
+        mate.value = value;
+        synth.mates.push(mate);
+    }
+    synth
+}
+
+fn with_sub3() -> Beside {
+    let mut files = Beside::parts();
+    files.files.push(("sub3.AD_ASM".to_owned(), SUB3.to_vec()));
+    files
+}
+
+#[test]
+fn a_mate_on_a_component_of_a_subassembly_states_a_joint_through_both_occurrences() {
+    use cadmpeg_ir::design::selection::{PickContext, StepRef};
+    let synth = mated_below([3.0, 0.0, 0.0], SUB3_SECOND_CYLINDER);
+    let result = decode_synth(&synth, &with_sub3());
+    assert_valid(&result, "a mate below a subassembly");
+    assert_eq!(
+        losses_of(&result, AlibreLossCode::AssemblyConstraintUnresolved),
+        Vec::<String>::new()
+    );
+    let ir = result.ir();
+    let sub = named(ir, "sub3<1>");
+    let inner = super::assembly::definition(ir, sub);
+    let cylinder = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| {
+            inner.occurrences.contains(&occurrence.id)
+                && occurrence.name.as_deref() == Some("asm_cylinder<2>")
+        })
+        .expect("the second cylinder of sub3");
+    let steps = [&sub.id, &cylinder.id].map(|id| StepRef::Occurrence(id.clone()));
+    let mut joints = 0;
+    for feature in &ir.design.features {
+        let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+            continue;
+        };
+        joints += 1;
+        let inputs = match &joint.connectors[1] {
+            JointConnector::Axis(axis) => &axis.inputs,
+            JointConnector::Plane(plane) => &plane.inputs,
+            other => panic!("a datum connector, found {other:?}"),
+        };
+        let Some(InputReference::Picks(selection)) = &inputs[0].reference else {
+            panic!("a pick of the datum");
+        };
+        let Picks::Named(members) = &selection.picks else {
+            panic!("named picks");
+        };
+        let Some(PickContext::Occurrence(path)) = &members.as_slice()[0].context else {
+            panic!("a pick in an occurrence");
+        };
+        let found = path
+            .0
+            .iter()
+            .map(|step| step.occurrence.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(found, steps);
+        if let JointKind::Coincident { offset } = &joint.kind {
+            let Some(Dimension::Literal(offset)) = offset else {
+                panic!("an offset, found {offset:?}");
+            };
+            assert!((offset.get() - 20.0).abs() < 1e-9, "{offset:?}");
+        }
+    }
+    assert_eq!(joints, 2);
+    // The subassembly moves as one part: the insert leaves it one turn.
+    assert_eq!(super::freedom::remaining(ir)["sub3<1>"], 1);
+}
+
+#[test]
+fn a_mate_below_a_subassembly_is_checked_against_both_placements() {
+    // The box stands off the axis of the cylinder.
+    let synth = mated_below([2.0, 0.0, 0.0], SUB3_SECOND_CYLINDER);
+    let losses = losses_of(
+        &decode_synth(&synth, &with_sub3()),
+        AlibreLossCode::AssemblyConstraintUnresolved,
+    );
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].starts_with("1 of 2 constraint(s)")
+            && losses[0].contains("put the axes 10 mm apart"),
+        "{}",
+        losses[0]
+    );
+    // A member that no component of the subassembly answers.
+    let synth = mated_below([3.0, 0.0, 0.0], "A1B2C3D4-0000-4000-8000-000000000001");
+    let losses = losses_of(
+        &decode_synth(&synth, &with_sub3()),
+        AlibreLossCode::AssemblyConstraintUnresolved,
+    );
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].starts_with("2 of 2 constraint(s)")
+            && losses[0].contains(
+                "names a component of sub3 that no occurrence of a decoded subassembly answers"
+            ),
+        "{}",
+        losses[0]
+    );
 }
 
 #[test]

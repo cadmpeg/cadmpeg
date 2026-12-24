@@ -54,6 +54,7 @@ use crate::container::{AlibreContainer, DocumentKind, STEP_STREAM};
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
 use crate::merge::{merge_component, scoped_datums};
+use crate::nested::{answered, Below, Members, Reached};
 use crate::operands::{self, Elements};
 use crate::part21;
 
@@ -89,10 +90,8 @@ pub(crate) struct Expansion {
     root: Option<Sha256Digest>,
     /// The most occurrences the expansion places.
     limit: usize,
-    /// The inclusions of the assembly that was decoded last, by the upper-case
-    /// GUID of their members: the nested occurrences that a member of a
-    /// parent assembly names.
-    members: Option<BTreeMap<String, OccurrenceId>>,
+    /// What the assembly that was decoded last gives to a parent assembly.
+    below: Option<Below>,
 }
 
 impl Default for Expansion {
@@ -102,7 +101,7 @@ impl Default for Expansion {
             occurrences: 0,
             root: None,
             limit: MAX_OCCURRENCES,
-            members: None,
+            below: None,
         }
     }
 }
@@ -129,15 +128,16 @@ struct Build {
     unplaced: Vec<(u32, String)>,
     /// Whether the components are read for the datums that constraints name.
     wants_datums: bool,
-    /// The elements of each component definition that a constraint can name.
+    /// The elements of each component definition that a constraint can name,
+    /// the definitions below a subassembly included.
     elements: BTreeMap<ProductDefinitionId, Elements>,
     /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
     /// The occurrences of the flexible inclusions.
     flexible: BTreeSet<OccurrenceId>,
-    /// The occurrences of each subassembly definition, by the upper-case GUID
-    /// of the member of the subassembly that a nested member names.
-    nested: BTreeMap<ProductDefinitionId, BTreeMap<String, OccurrenceId>>,
+    /// The components below each subassembly definition that a nested member
+    /// can name.
+    nested: BTreeMap<ProductDefinitionId, Members>,
     /// The hidden nested members that no occurrence of a decoded subassembly
     /// answers, by inclusion.
     nested_unread: BTreeMap<u32, usize>,
@@ -230,6 +230,7 @@ fn decode_assembly_with_elements<'a>(
         ));
     }
     let model = assembly::read(&part)?;
+    let wants_elements = elements.is_some();
     if let Some(elements) = elements {
         elements.datums = assembly::datums(&part);
     }
@@ -254,7 +255,7 @@ fn decode_assembly_with_elements<'a>(
         externals: 0,
         ordinals: BTreeMap::new(),
         unplaced: Vec::new(),
-        wants_datums: !model.constraints.is_empty(),
+        wants_datums: wants_elements || !model.constraints.is_empty(),
         elements: BTreeMap::new(),
         grounded: BTreeSet::new(),
         flexible: BTreeSet::new(),
@@ -284,18 +285,6 @@ fn decode_assembly_with_elements<'a>(
         prototypes.push(prototype);
     }
     state_tolerances(&mut build);
-    // The occurrences that a parent assembly names by the members of this one.
-    let mut named = BTreeMap::new();
-    for (inclusion, occurrence) in model.inclusions.iter().zip(&owned) {
-        for guid in inclusion
-            .members
-            .iter()
-            .filter_map(|member| member.guid.as_ref())
-        {
-            named.insert(guid.to_ascii_uppercase(), occurrence.clone());
-        }
-    }
-    expansion.members = Some(named);
     if !build.unplaced.is_empty() {
         let examples = build
             .unplaced
@@ -350,6 +339,14 @@ fn decode_assembly_with_elements<'a>(
             .push(AlibreLossCode::AssemblyNestedStateUnread.note(note));
     }
     scope(&mut build, active);
+    expansion.below = Some(Below {
+        members: reached(&build, &model, &owned, &prototypes),
+        elements: if wants_elements {
+            std::mem::take(&mut build.elements)
+        } else {
+            BTreeMap::new()
+        },
+    });
     let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
         cadmpeg_core::decode::DecodeDepth::Design,
         build.geometry_transferred,
@@ -707,7 +704,7 @@ fn component(
             opened,
             decoded,
             elements,
-            members,
+            below,
         } => {
             let scope = format!("m{}", next(&mut build.scopes)?);
             let mut document = reference.clone();
@@ -741,15 +738,11 @@ fn component(
             if let Some(tolerances) = merged.tolerances {
                 build.tolerances.push((file.to_owned(), tolerances));
             }
-            let mut nested = BTreeMap::new();
-            for (guid, occurrence) in members {
-                if let Some(id) = crate::merge::scoped(&scope, occurrence.as_str())
-                    .and_then(|id| OccurrenceId::mint(id).ok())
-                {
-                    nested.insert(guid, id);
-                }
-            }
-            build.nested.insert(merged.definition.clone(), nested);
+            let below = below.scoped(ctx, &scope)?;
+            build
+                .nested
+                .insert(merged.definition.clone(), below.members);
+            build.elements.extend(below.elements);
             build.elements.insert(
                 merged.definition.clone(),
                 Elements {
@@ -786,8 +779,8 @@ enum Loaded<'a> {
         opened: Opened<'a>,
         decoded: Box<Decoded>,
         elements: Elements,
-        /// The occurrences of a subassembly by member GUID; empty for a part.
-        members: BTreeMap<String, OccurrenceId>,
+        /// The components below a subassembly; empty for a part.
+        below: Below,
     },
     Absent,
 }
@@ -840,7 +833,7 @@ fn load<'a>(
     }
     let _depth = ctx.enter_nested("decode Alibre component")?;
     expansion.stack.push(opened.id.clone());
-    expansion.members = None;
+    expansion.below = None;
     let result = decode_file(
         ctx,
         token,
@@ -856,7 +849,7 @@ fn load<'a>(
             opened,
             decoded,
             elements,
-            members: expansion.members.take().unwrap_or_default(),
+            below: expansion.below.take().unwrap_or_default(),
         }),
         Ok(FileDecode::OtherDocument(actual)) => {
             losses.push(AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
@@ -995,7 +988,9 @@ fn place(
             continue;
         }
         match known.and_then(|members| answered(members, member)) {
-            Some(target) => occurrence.overrides.push(nested_visibility(target, false)),
+            Some(target) => occurrence
+                .overrides
+                .push(nested_visibility(&target.path, false)),
             None => unread += 1,
         }
     }
@@ -1023,23 +1018,73 @@ fn hides(configuration: Option<&assembly::Configuration>, member: &assembly::Mem
         || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
 }
 
-/// The nested occurrence that a member names, among the occurrences of its
-/// subassembly by member GUID.
-fn answered<'k>(
-    known: &'k BTreeMap<String, OccurrenceId>,
-    member: &assembly::Member,
-) -> Option<&'k OccurrenceId> {
-    known.get(&member.target.as_ref()?.to_ascii_uppercase())
+/// The components that the members of the assembly name, for a parent
+/// assembly. A nested member that no component of a decoded subassembly
+/// answers names nothing.
+fn reached(
+    build: &Build,
+    model: &Assembly,
+    owned: &[OccurrenceId],
+    prototypes: &[ProductDefinitionId],
+) -> Members {
+    let mut members = Members::new();
+    for ((inclusion, occurrence), prototype) in model.inclusions.iter().zip(owned).zip(prototypes) {
+        let direct = own(inclusion, occurrence, prototype);
+        let known = build.nested.get(prototype);
+        for member in &inclusion.members {
+            let Some(guid) = &member.guid else {
+                continue;
+            };
+            let named = if member.nested() {
+                known
+                    .and_then(|known| answered(known, member))
+                    .map(|below| below.through(occurrence, direct.placement))
+            } else {
+                Some(direct.clone())
+            };
+            if let Some(named) = named {
+                members.insert(guid.to_ascii_uppercase(), named);
+            }
+        }
+    }
+    members
 }
 
-/// The visible state of the occurrence below an occurrence that `target`
-/// names, a direct occurrence of the subassembly.
-fn nested_visibility(target: &OccurrenceId, visible: bool) -> NestedOverride {
+/// The component that an inclusion places itself.
+fn own(
+    inclusion: &Inclusion,
+    occurrence: &OccurrenceId,
+    prototype: &ProductDefinitionId,
+) -> Reached {
+    Reached {
+        path: vec![occurrence.clone()],
+        placement: inclusion
+            .placement
+            .as_ref()
+            .and_then(|placement| transform(placement).ok()),
+        component: prototype.clone(),
+        file: stem(&inclusion.path).to_owned(),
+    }
+}
+
+/// The path through the occurrences `steps`, outermost first.
+fn occurrence_path(steps: &[OccurrenceId]) -> OccurrencePath {
+    OccurrencePath(
+        steps
+            .iter()
+            .map(|step| PathStep {
+                occurrence: StepRef::Occurrence(step.clone()),
+                configuration: None,
+            })
+            .collect(),
+    )
+}
+
+/// The visible state of the occurrence that `steps` reach below an occurrence
+/// of the subassembly.
+fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
     NestedOverride {
-        path: OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(target.clone()),
-            configuration: None,
-        }]),
+        path: occurrence_path(steps),
         transform: None,
         suppressed: None,
         visible: Some(visible),
@@ -1113,45 +1158,58 @@ fn world(placement: &Transform, local: &Transform) -> ([f64; 3], [f64; 3]) {
 }
 
 /// The connector that an operand of a mate names: a datum of the component
-/// of the member, of the `wanted` kind.
+/// of the member, of the `wanted` kind. The component is the one that the
+/// inclusion of the member places, or a component below a subassembly.
 fn operand(
     build: &Build,
     model: &Assembly,
     placed: &[(OccurrenceId, ProductDefinitionId)],
-    owner: &BTreeMap<u32, (usize, bool)>,
+    owner: &BTreeMap<u32, (usize, &assembly::Member)>,
     target: &Target,
     wanted: DatumKind,
 ) -> Result<Operand, String> {
-    let Some(&(index, nested)) = owner.get(&target.member) else {
+    let Some(&(index, member)) = owner.get(&target.member) else {
         return Err(format!(
             "the member #{} belongs to no inclusion",
             target.member
         ));
     };
     let inclusion = &model.inclusions[index];
-    let file = stem(&inclusion.path);
-    if nested {
-        return Err(format!(
-            "the member #{} names a component of the subassembly {file}, which the decode does not resolve",
-            target.member
-        ));
-    }
     let Some((occurrence, prototype)) = placed.get(index) else {
         return Err(format!(
-            "the inclusion of {file} lies past the occurrence limit"
+            "the inclusion of {} lies past the occurrence limit",
+            stem(&inclusion.path)
         ));
     };
+    let mut component = own(inclusion, occurrence, prototype);
+    if member.nested() {
+        let Some(below) = build
+            .nested
+            .get(prototype)
+            .and_then(|known| answered(known, member))
+        else {
+            return Err(format!(
+                "the member #{} names a component of {} that no occurrence of a decoded subassembly answers",
+                target.member, component.file
+            ));
+        };
+        component = below.through(occurrence, component.placement);
+    }
+    let file = component.file.as_str();
     let signature = &target.signature;
-    let datum = operands::named(build.elements.get(prototype), file, signature, wanted)?;
+    let datum = operands::named(
+        build.elements.get(&component.component),
+        file,
+        signature,
+        wanted,
+    )?;
     let frame = datum_frame(datum).map_err(|why| format!("{signature} of {file}: {why}"))?;
-    let in_assembly = inclusion
+    let in_assembly = component
         .placement
-        .as_ref()
-        .and_then(|placement| transform(placement).ok())
         .map(|placement| world(&placement, &frame));
     Ok(Operand {
         connector: connector(
-            occurrence,
+            &component.path,
             signature,
             datum,
             &frame,
@@ -1161,22 +1219,19 @@ fn operand(
     })
 }
 
-/// The connector of the datum `datum` of the occurrence `occurrence`, which
-/// the text `signature` names in the component, in the frame `frame` of the
+/// The connector of the datum `datum` of the occurrence that `steps` reach,
+/// which the text `signature` names in the component, in the frame `frame` of the
 /// component. A face of the part is the entity pick of its name; an origin
 /// datum is an axis or a plane, built on a pick of its GUID, with the value
 /// that its frame states.
 fn connector(
-    occurrence: &OccurrenceId,
+    steps: &[OccurrenceId],
     signature: &str,
     datum: &Datum,
     frame: &Transform,
     origin_datum: bool,
 ) -> JointConnector {
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence.clone()),
-        configuration: None,
-    }]);
+    let path = occurrence_path(steps);
     let target = match &datum.name {
         Some(name) if !origin_datum => PickTarget::Entity(name.clone()),
         _ => PickTarget::Native { within: None },
@@ -1246,7 +1301,7 @@ fn mate(
     build: &Build,
     model: &Assembly,
     placed: &[(OccurrenceId, ProductDefinitionId)],
-    owner: &BTreeMap<u32, (usize, bool)>,
+    owner: &BTreeMap<u32, (usize, &assembly::Member)>,
     constraint: &Constraint,
 ) -> Result<Feature, String> {
     let wanted = match constraint.kind {
@@ -1470,7 +1525,7 @@ fn constrain(
     let mut owner = BTreeMap::new();
     for (index, inclusion) in model.inclusions.iter().enumerate() {
         for member in &inclusion.members {
-            owner.insert(member.id, (index, member.nested()));
+            owner.insert(member.id, (index, member));
         }
     }
     let mut unresolved = Vec::new();
@@ -1583,7 +1638,9 @@ fn configure(
                         continue;
                     }
                     match known.and_then(|members| answered(members, member)) {
-                        Some(target) => nested.push(nested_visibility(target, !hidden)),
+                        Some(target) => {
+                            nested.push(nested_visibility(&target.path, !hidden));
+                        }
                         None => unread += 1,
                     }
                 }

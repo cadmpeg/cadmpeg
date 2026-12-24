@@ -164,9 +164,9 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** How does an inclusion of a subassembly state a suppressed component below it, and a component of a flexible subassembly that the top assembly moves?
 
-**Known.** Attribute 10 of the inclusion states a flexible subassembly, and attribute 27 of the configuration lists the flexible inclusions. A hidden nested member stores true at attribute 3 and is named by the hidden list of the configuration (`alibre.md` §5.2.2). The decoder states both. The API could not suppress a nested component, and it could not move a child of a flexible instance.
+**Known.** Attribute 10 of the inclusion states a flexible subassembly, and attribute 27 of the configuration lists the flexible inclusions. A hidden nested member stores true at attribute 3 and is named by the hidden list of the configuration (`alibre.md` §5.2.2). The decoder states both, and places each component of a flexible subassembly where the file of the subassembly places it, as the STEP exports of `top_flex` and `top_two_subs` do. A mate on a component of a subassembly states a joint through both occurrences when the placements hold it; no public file has such a mate. The API could not suppress a nested component, and it could not move a child of a flexible instance.
 
-**Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared.
+**Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared. A mate on a component of a rigid subassembly, and one on a component of a flexible subassembly that the mate moves. An assembly that places `asm_nested` and hides the cylinder of its `asm_two`. A subassembly that hides one of its own components, placed in an assembly that shows it.
 
 ### ALB-17. Thin extrusion, revolution, and sweep output
 
