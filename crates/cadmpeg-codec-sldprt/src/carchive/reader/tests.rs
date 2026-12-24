@@ -308,7 +308,7 @@ fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
             assert_eq!(reader.counter, 2);
             assert!(reader.objs.is_empty());
             assert!(reader.positions.is_empty());
-            assert_eq!(*reader.known, known);
+            assert_eq!(reader.known.clone().into_map(), known);
             reader.p = bytes.len() - 2;
             assert_eq!(reader.ptr(None), Err(Stop::DepthLimit));
             reader.restore(snapshot);

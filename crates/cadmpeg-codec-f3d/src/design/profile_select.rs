@@ -1023,6 +1023,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             &matching_groups,
                             members,
                             spatial_sketch,
+                            curve_resolution.curve_identities,
                             scoped_resolution,
                             scope.history_state_id(),
                             effective_previous_history_state_id,
@@ -1127,6 +1128,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             &matching_groups,
                             members,
                             spatial_sketch,
+                            curve_resolution.curve_identities,
                             scoped_resolution,
                             scope.history_state_id(),
                             effective_previous_history_state_id,
@@ -4239,6 +4241,7 @@ fn spatial_group_profiles(
     groups: &[&DesignExtrudeSelectionGroup],
     members: &[DesignExtrudeSelectionMember],
     sketch: &crate::design::sketches::SpatialSketch,
+    curve_identities: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
     history_state_id: Option<i64>,
     previous_history_state_id: Option<i64>,
@@ -4249,7 +4252,7 @@ fn spatial_group_profiles(
             group,
             members,
             sketch,
-            resolution.spatial_entities,
+            curve_identities,
             resolution,
             history_state_id,
             previous_history_state_id,
@@ -4268,7 +4271,7 @@ fn resolved_spatial_extrude_profile_selection(
     group: &DesignExtrudeSelectionGroup,
     members: &[DesignExtrudeSelectionMember],
     sketch: &crate::design::sketches::SpatialSketch,
-    entities: &[crate::design::sketches::SpatialSketchEntity],
+    curve_identities: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
     history_state_id: Option<i64>,
     previous_history_state_id: Option<i64>,
@@ -4298,7 +4301,7 @@ fn resolved_spatial_extrude_profile_selection(
     {
         transition_spatial_profile_selection(
             sketch,
-            entities,
+            resolution.spatial_entities,
             resolution.histories,
             state_id,
             previous_state_id,
@@ -4307,7 +4310,32 @@ fn resolved_spatial_extrude_profile_selection(
     } else {
         None
     };
-    Ok(transition.or_else(|| (sketch.profiles.len() == 1).then_some(0)))
+    // A member can name a curve without resolving to one record, so every curve
+    // that its local identity matches counts. The only profile is not proven to
+    // be the selection when one of them is in no profile.
+    let unprofiled = |curve: &SketchCurveIdentity| {
+        resolution.spatial_entities.iter().any(|entity| {
+            entity.sketch == sketch.id
+                && entity.native_ref.as_deref() == Some(curve.id.as_str())
+                && loops_using(&sketch.profiles, entity.id()).next().is_none()
+        })
+    };
+    let names_unprofiled = |member: &DesignExtrudeSelectionMember| {
+        curve_identities.iter().any(|curve| {
+            (curve.primary_id.get() == member.local_id
+                || curve.secondary_id != 0 && curve.secondary_id == member.local_id)
+                && unprofiled(curve)
+        })
+    };
+    Ok(transition.or_else(|| {
+        (sketch.profiles.len() == 1
+            && !members.iter().any(|member| {
+                native_stream(&member.id) == native_stream(&group.id)
+                    && member.group_record_index == group.record_index
+                    && names_unprofiled(member)
+            }))
+        .then_some(0)
+    }))
 }
 
 fn transition_spatial_profile_selection(
@@ -4371,6 +4399,67 @@ fn transition_spatial_profile_selection(
     unique(&transition.topology.faces.deleted, &previous_topology)
 }
 
+/// Whether a point of `points` is certainly outside `profile`, a boundary of
+/// lines and elliptical curves with at least one elliptical curve. The region
+/// is in the box, along the profile axes, of its lines and of the whole
+/// ellipses of its elliptical curves.
+fn outside_elliptical_profile(
+    sketch: &crate::design::sketches::SpatialSketch,
+    profile: &crate::design::sketches::SpatialSketchProfile,
+    entities: &[crate::design::sketches::SpatialSketchEntity],
+    points: &[Point3],
+    tolerance: f64,
+) -> bool {
+    let u_axis = Vector3::from(profile.u_axis);
+    let axes = [u_axis, Vector3::from(profile.normal).cross(u_axis)];
+    let project =
+        |point: Point3| axes.map(|axis| point.vector_from(profile.origin.get()).dot(axis));
+    let mut low = [f64::INFINITY; 2];
+    let mut high = [f64::NEG_INFINITY; 2];
+    let mut elliptical = false;
+    for use_ in &profile.boundary {
+        let Some(entity) = entities
+            .iter()
+            .find(|entity| entity.sketch == sketch.id && entity.id() == &use_.entity)
+        else {
+            return false;
+        };
+        let boxes = match &entity.geometry {
+            SpatialSketchGeometry::Line { start, end } => {
+                [start, end].map(|end| (project(end.get()), [0.0; 2]))
+            }
+            SpatialSketchGeometry::Ellipse {
+                center,
+                normal,
+                reference_direction,
+                radii,
+                ..
+            } => {
+                elliptical = true;
+                let major = *reference_direction.as_raw();
+                let minor = normal.as_raw().cross(major);
+                let half = axes.map(|axis| {
+                    (radii.major().get() * major.dot(axis))
+                        .hypot(radii.minor().get() * minor.dot(axis))
+                });
+                [(project(center.get()), half); 2]
+            }
+            _ => return false,
+        };
+        for (middle, half) in boxes {
+            low = std::array::from_fn(|axis| low[axis].min(middle[axis] - half[axis]));
+            high = std::array::from_fn(|axis| high[axis].max(middle[axis] + half[axis]));
+        }
+    }
+    elliptical
+        && points.iter().any(|point| {
+            let point = project(*point);
+            (0..2).any(|axis| {
+                point[axis] < low[axis] - tolerance || point[axis] > high[axis] + tolerance
+            })
+        })
+}
+
 fn spatial_polyline_profile_containing_points(
     sketch: &crate::design::sketches::SpatialSketch,
     entities: &[crate::design::sketches::SpatialSketchEntity],
@@ -4397,6 +4486,9 @@ fn spatial_polyline_profile_containing_points(
             let offset = point.vector_from(profile.origin.get());
             Point2::new(offset.dot(u_axis), offset.dot(v_axis))
         };
+        if outside_elliptical_profile(sketch, profile, entities, points, tolerance) {
+            continue;
+        }
         let mut polygon = Vec::new();
         for use_ in &profile.boundary {
             let entity = entities
@@ -6911,6 +7003,53 @@ fn native_revolve_profile(
     PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap_or_else(|_| native())
 }
 
+/// What the Revolve keeps as its profile, where `profile`, which `operand`
+/// selects, names no region of its Sketch, and why.
+fn unresolved_revolve_reason(
+    scope: &DesignParameterScope,
+    profile: &crate::design::profiles::PlanarProfileRef,
+    operand: Option<&DesignSketchProfileOperand>,
+    resolution: &SketchProfileResolution<'_>,
+) -> Option<String> {
+    use crate::design::profiles::PlanarProfileRef;
+    let sketch = match profile {
+        PlanarProfileRef::SketchSelection { sketch, .. } => sketch,
+        PlanarProfileRef::Native(_) => {
+            return Some("a native pick: its selection names no single planar Sketch".to_owned())
+        }
+        _ => return None,
+    };
+    let held = resolution.sketches.iter().find(|held| held.id == *sketch)?;
+    let stream = native_stream(&scope.id)?;
+    if let Some(operand) = operand.filter(|operand| operand.planar_region_selection().is_some()) {
+        return Some(format!(
+            "a native pick within its Sketch: {}",
+            unresolved_region_reason(
+                stream,
+                operand,
+                held,
+                resolution.curve_identities,
+                resolution.sketch_entities,
+            )
+        ));
+    }
+    resolution
+        .profile_curves
+        .iter()
+        .any(|selection| {
+            native_stream(&selection.id) == Some(stream)
+                && selection.scope_record_index == scope.record_index
+        })
+        .then(|| {
+            // An operand without a region selection states its whole Sketch.
+            let stated = match operand {
+                Some(_) => "its whole Sketch",
+                None => "a native pick within its Sketch",
+            };
+            format!("{stated}: its curve selections bound no unique region of the curve arrangement of Sketch {sketch}")
+        })
+}
+
 /// What binding the sketch selections of profile operands yields.
 pub(crate) struct BoundSketchSelections {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -7506,9 +7645,19 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         resolved_profiles.insert(group.id.clone(), (resolved, None));
     }
     for revolution in revolutions {
-        if let Some((ProfileRef::Planar(profile), _)) =
+        if let Some((ProfileRef::Planar(profile), operand)) =
             resolved_revolve_profiles.get(&revolution.group)
         {
+            if let Some(reason) =
+                unresolved_revolve_reason(revolution.scope, profile, operand.as_ref(), resolution)
+            {
+                losses.push(
+                    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+                        "Feature {} keeps its profile as {reason}.",
+                        crate::record_ids::neutral_feature_id(revolution.scope)
+                    )),
+                );
+            }
             revolution.profile = Some(profile.clone());
             revolution.inferred = inferred.contains(&revolution.group);
         }

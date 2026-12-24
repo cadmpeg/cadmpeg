@@ -17,7 +17,7 @@ use super::output_chain::OutputChain;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
+    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
@@ -367,7 +367,7 @@ fn equal_target(
     closest: &[i64],
     retained: &BTreeSet<i64>,
     before: &AsmHistoricalTopology,
-    (linear, angular): (f64, f64),
+    tolerances: (f64, f64),
 ) -> Option<i64> {
     let (&first, others) = closest.split_first()?;
     if others.is_empty() {
@@ -376,17 +376,25 @@ fn equal_target(
     if let Some(slot) = sole(retained.iter()).filter(|slot| closest.contains(slot)) {
         return Some(*slot);
     }
-    let plane = exact_plane(before, first)?;
-    others
-        .iter()
-        .all(|slot| {
-            exact_plane(before, *slot).is_some_and(|other| {
-                let offset = other.origin.vector_from(plane.origin).dot(plane.normal);
-                (other.normal.dot(plane.normal).abs() - 1.0).abs() <= angular
-                    && offset.abs() <= linear
-            })
+    share_plane(closest, before, tolerances).then_some(first)
+}
+
+/// Whether `faces` lie on one plane of `topology`.
+pub(super) fn share_plane(
+    faces: &[i64],
+    topology: &AsmHistoricalTopology,
+    (linear, angular): (f64, f64),
+) -> bool {
+    let mut planes = faces.iter().map(|slot| exact_plane(topology, *slot));
+    let Some(Some(plane)) = planes.next() else {
+        return false;
+    };
+    planes.all(|other| {
+        other.is_some_and(|other| {
+            let offset = other.origin.vector_from(plane.origin).dot(plane.normal);
+            (other.normal.dot(plane.normal).abs() - 1.0).abs() <= angular && offset.abs() <= linear
         })
-        .then_some(first)
+    })
 }
 
 fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
@@ -394,18 +402,18 @@ fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
     rows.next().is_none().then_some(row)
 }
 
-/// The faces inserted or updated from the preceding state to the result
-/// state, in transition order: the result transition alone when it follows
-/// the preceding state, otherwise every transition of the complete chain.
-fn changed_faces(
+/// The transitions from the preceding state to the result state, in order: the
+/// result transition alone when it follows the preceding state, otherwise every
+/// transition of the complete chain.
+pub(super) fn transitions_between<'a>(
     histories: &[AsmHistory],
-    history: &AsmHistory,
-    current: &AsmDeltaState,
+    history: &'a AsmHistory,
+    current: &'a AsmDeltaState,
     previous: &AsmDeltaState,
-) -> Option<Vec<i64>> {
+) -> Option<Vec<&'a AsmHistoricalTransition>> {
     let transition = current.transition.as_ref()?;
-    let transitions = if transition.previous_state_id == Some(previous.state_id) {
-        vec![transition]
+    if transition.previous_state_id == Some(previous.state_id) {
+        Some(vec![transition])
     } else {
         let chain = OutputChain::resolve(
             histories,
@@ -419,8 +427,19 @@ fn changed_faces(
             .iter()
             .rev()
             .map(|id| states.get(id).copied().flatten()?.transition.as_ref())
-            .collect::<Option<Vec<_>>>()?
-    };
+            .collect()
+    }
+}
+
+/// The faces inserted or updated from the preceding state to the result
+/// state, in transition order.
+fn changed_faces(
+    histories: &[AsmHistory],
+    history: &AsmHistory,
+    current: &AsmDeltaState,
+    previous: &AsmDeltaState,
+) -> Option<Vec<i64>> {
+    let transitions = transitions_between(histories, history, current, previous)?;
     let mut changed = Vec::new();
     let mut seen = HashSet::new();
     for transition in transitions {

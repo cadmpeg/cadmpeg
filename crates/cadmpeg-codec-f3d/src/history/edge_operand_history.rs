@@ -859,10 +859,30 @@ fn bind_edge_operand_transition<'a>(
                 | crate::design::DesignFeatureFamily::Chamfer
         )
     );
+    // A treatment deletes the edges that it takes, and an edge flange or a hem
+    // can keep its edge as an updated one.
+    let clause_candidates = if is_treatment {
+        operand.transition_deleted_edge_slots.clone()
+    } else if matches!(
+        crate::design::design_feature_family(&scope.kind()),
+        Some(
+            crate::design::DesignFeatureFamily::SheetMetalEdgeFlange
+                | crate::design::DesignFeatureFamily::SheetMetalHem
+        )
+    ) {
+        topology
+            .edges
+            .iter()
+            .copied()
+            .filter(|edge| changed_edges.contains(edge))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // The clauses read each prefix reference as the faces that every Design
     // reference of each of its names joins, then as the faces that all its
     // names join, then as the faces that any of its names joins.
-    if is_treatment {
+    if !clause_candidates.is_empty() {
         let any_name = crate::records::dimensions::reference_lanes(&operand.recipe_references)
             .into_iter()
             .map(|lane| {
@@ -884,10 +904,19 @@ fn bind_edge_operand_transition<'a>(
         });
         let mut readings = [common, union, any_name].into_iter().enumerate();
         let bound = readings.find_map(|(reading, lanes)| {
-            let edges = clause_edge_slots(operand, &lanes, topology, topology_queries);
+            let edges = clause_edge_slots(
+                operand,
+                &lanes,
+                &clause_candidates,
+                topology,
+                topology_queries,
+            );
             (!edges.is_empty()).then_some((reading, edges))
         });
-        if let Some((reading, edges)) = bound {
+        // Several edges are the candidates of a treatment member. A member of
+        // an edge flange or a hem then takes the readings below.
+        if let Some((reading, edges)) = bound.filter(|(_, edges)| is_treatment || edges.len() == 1)
+        {
             if let [edge] = edges[..] {
                 operand.resolved_edge_slot = Some(edge);
                 if reading == 0 {
@@ -1006,8 +1035,8 @@ fn face_slots<'f>(faces: impl IntoIterator<Item = &'f cadmpeg_ir::ids::FaceId>) 
         .collect()
 }
 
-/// The edges that the transition of `operand` deletes and that the endpoint
-/// clauses of its recipe bind. A recipe program starts with the ordinal of a
+/// The edges of `candidates` that the endpoint clauses of the recipe of
+/// `operand` bind. A recipe program starts with the ordinal of a
 /// prefix reference to the edge, or `-1`, and a tag. The face count and the
 /// fields that follow are those of one face-recipe node.
 ///
@@ -1015,6 +1044,7 @@ fn face_slots<'f>(faces: impl IntoIterator<Item = &'f cadmpeg_ir::ids::FaceId>) 
 fn clause_edge_slots<'a>(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
     lanes: &[BTreeSet<i64>],
+    candidates: &[i64],
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<i64> {
@@ -1024,9 +1054,6 @@ fn clause_edge_slots<'a>(
     let Some(structure) = &operand.recipe_structure else {
         return Vec::new();
     };
-    if operand.transition_deleted_edge_slots.is_empty() {
-        return Vec::new();
-    }
     let names_faces = |ordinal: i32| {
         usize::try_from(ordinal)
             .ok()
@@ -1045,7 +1072,7 @@ fn clause_edge_slots<'a>(
     topology_queries
         .face_recipes
         .get(topology, super::face_recipe::FaceRecipeIndex::new)
-        .node_edges(&node, lanes, &operand.transition_deleted_edge_slots)
+        .node_edges(&node, lanes, candidates)
 }
 
 /// The note for an edge operand whose edge the faces its recipe's first
