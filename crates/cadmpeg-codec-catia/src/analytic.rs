@@ -20,18 +20,6 @@ use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::wire::cursor::Cursor;
 
-/// Keep the surface frame, with the reference reversed when the circle
-/// radius is negative: the circle then starts on the opposite side of the axis.
-pub(crate) fn signed_reference_frame(
-    mut frame: OrthonormalFrame3,
-    circle_radius: f64,
-) -> OrthonormalFrame3 {
-    if circle_radius.is_sign_negative() {
-        frame.reverse_reference();
-    }
-    frame
-}
-
 /// The sign of a stored azimuth about the axis of `frame`. The azimuth runs
 /// from the reference direction to `direction_y`, which can be on either side.
 pub(crate) fn azimuth_sense(frame: &OrthonormalFrame3, direction_y: Vector3) -> f64 {

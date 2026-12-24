@@ -26,7 +26,7 @@ use super::super::graph::{
 use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
 use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
-use crate::analytic::{azimuth_sense, signed_reference_frame};
+use crate::analytic::azimuth_sense;
 use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::math::{distance, unit_vector};
 use crate::nurbs::reverse_nurbs_curve;
