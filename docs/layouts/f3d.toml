@@ -11166,7 +11166,7 @@ anchor = "A u32 `1` follows the orientation u32"
 name = "short_six_lane_sweep_controls"
 kind = "byte"
 section = "3.1"
-anchor = "A six-lane scope of scope type version `5` omits the u32 `3`"
+anchor = "a six-lane scope of scope type version `5` omits the u32 `3`"
 size = 132
 note = "Offsets are relative to the result-operation u32 of the Sweep scope."
 
@@ -11175,7 +11175,7 @@ name = "operation"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "After its result-operation u32 it stores byte `1`"
+anchor = "When byte `1` follows the result-operation u32"
 
 [[record.field]]
 name = "lead_flag"
@@ -11183,7 +11183,7 @@ offset = 4
 type = "u8"
 value = 1
 source = "spec"
-anchor = "After its result-operation u32 it stores byte `1`"
+anchor = "When byte `1` follows the result-operation u32"
 
 [[record.field]]
 name = "guide_flag"

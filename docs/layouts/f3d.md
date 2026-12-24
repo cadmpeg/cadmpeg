@@ -3720,8 +3720,8 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `operation` | `u32` | little | spec | After its result-operation u32 it stores byte `1` |
-| 4 | 1 | `lead_flag` | `u8` | little | spec | After its result-operation u32 it stores byte `1` · value `1` |
+| 0 | 4 | `operation` | `u32` | little | spec | When byte `1` follows the result-operation u32 |
+| 4 | 1 | `lead_flag` | `u8` | little | spec | When byte `1` follows the result-operation u32 · value `1` |
 | 5 | 1 | `guide_flag` | `u8` | little | spec | a byte that is `1` when the scope names guide faces or a guide rail |
 | 6 | 1 | `zero_byte` | `u8` | little | spec | a zero byte, and the solid flag · value `0` |
 | 7 | 1 | `solid_flag` | `u8` | little | spec | a zero byte, and the solid flag |

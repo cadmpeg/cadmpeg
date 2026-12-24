@@ -4328,7 +4328,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Need.** Controlled changes of the section representation, region membership and linearization, with the remaining selections and scalar values held fixed.
 
-**Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`.
+**Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`. The decoder does not read guide faces from a role-`0x0000000500000000` group: the design states such a group as a guide rail, and reports the orientation and the profile scaling with `feature.design-operand-omitted`.
 
 ### DR-4231. Turn of a Sweep section with a guide rail
 
