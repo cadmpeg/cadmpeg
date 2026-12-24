@@ -69,6 +69,8 @@ pub use partial::{leave_out, without_faces_and_bodies, without_partial_topology,
 mod scene;
 #[doc(hidden)]
 pub mod subset_lowering;
+#[doc(hidden)]
+pub mod taken_names;
 pub mod target;
 
 use carried::{EntityLocation, FindingLocator};

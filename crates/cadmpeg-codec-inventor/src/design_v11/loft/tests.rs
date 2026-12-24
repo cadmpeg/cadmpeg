@@ -9,7 +9,8 @@ use crate::design_v11::tests::section_features::{
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::PmDcReference;
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::options::{BooleanOp, Targets};
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 
 #[test]
 fn partial_projection_keeps_options_and_other_native_families() {
@@ -262,6 +263,22 @@ fn loft_join_and_cut_map_to_their_booleans() {
             .boolean,
         Boolean::Apply {
             op: BooleanOp::Cut,
+            targets: Some(Targets::unread(Anchor::Input))
+        }
+    );
+    set_enum(
+        &mut properties,
+        1,
+        crate::feature::PmDcFeatureEnumFamily::PartOperation,
+        5,
+        4,
+    );
+    assert_eq!(
+        loft_sections(&source, lookup(&properties))
+            .expect("intersect")
+            .boolean,
+        Boolean::Apply {
+            op: BooleanOp::Intersect,
             targets: Some(Targets::unread(Anchor::Input))
         }
     );

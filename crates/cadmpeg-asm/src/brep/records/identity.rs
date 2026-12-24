@@ -103,6 +103,11 @@ impl NativeRecordNamespace {
         record_index: u32,
         map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
+        if let Some(target_namespace) = map.rewrite_namespace_prefix(self.as_str()) {
+            return Ok(Self {
+                namespace: NamespaceText::from_namespace_str(&target_namespace),
+            });
+        }
         let source = self.serialized_id(kind, record_index).to_string();
         let target = map.identity(&source)?;
 
@@ -322,9 +327,21 @@ mod tests {
             let mut map =
                 cadmpeg_ir::schema::rewrite::typed::IdentityMap::new(|s| Ok(s.to_owned()));
             let rewritten = parsed
+                .clone()
                 .rewrite("edge-continuity", 42, &mut map)
                 .expect("rewrite roundtrip");
             assert_eq!(rewritten, ns);
+
+            let mut bijective = cadmpeg_ir::schema::rewrite::typed::IdentityMap::bijective_prefix(
+                &format!("{format}:"),
+                "nested/",
+                |s| Ok(s.to_owned()),
+            )
+            .expect("bijective map");
+            let scoped = parsed
+                .rewrite("edge-continuity", 42, &mut bijective)
+                .expect("bijective rewrite");
+            assert_eq!(scoped.as_str(), format!("{format}:nested/asm"));
         }
     }
 }
