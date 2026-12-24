@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bind the Extrude terminations that select a face of another component.
+//! Bind the Extrude terminations that select a face of another component, or of
+//! another occurrence of the same component.
 
 use std::collections::HashMap;
 
@@ -61,10 +62,51 @@ enum FaceLimit {
     End(f64),
 }
 
-/// The face of another component that each start or termination group of
-/// `extrusions` selects, where no reference of its recipe names a face of the
-/// history of the Extrude. The operand of such an end keeps no face of that
-/// history.
+/// Whether `group` selects in another occurrence of the component that the
+/// Extrude works in. A face that its recipe names in the history of the Extrude
+/// then has another place than in the occurrence of the Extrude.
+pub(crate) fn is_elsewhere(group: &str, places: &HashMap<String, LimitPlaces>) -> bool {
+    places.get(group).is_some_and(LimitPlaces::same_component)
+}
+
+/// Clear the faces that operands select in the occurrence of the Extrude for a
+/// group that selects elsewhere, before a rule charges or uses them.
+pub(crate) fn withdraw(
+    operands: &mut [DesignFaceOperand],
+    groups: &[DesignConstructionOperandGroup],
+    places: &HashMap<String, LimitPlaces>,
+) {
+    for group in groups
+        .iter()
+        .filter(|group| is_elsewhere(&group.id, places))
+    {
+        for operand in operands
+            .iter_mut()
+            .filter(|operand| selects_for(operand, group))
+        {
+            clear(operand);
+        }
+    }
+}
+
+/// Clear the face that `operand` selects.
+fn clear(operand: &mut DesignFaceOperand) {
+    operand.resolved_face_slots.clear();
+    operand.resolved_active_face = None;
+}
+
+/// Whether `operand` is a member of `group`.
+fn selects_for(operand: &DesignFaceOperand, group: &DesignConstructionOperandGroup) -> bool {
+    operand.scope_record_index == group.scope_record_index
+        && operand.group_record_index() == Some(group.record_index)
+        && native_stream(&operand.id) == native_stream(&group.id)
+}
+
+/// The face in another occurrence that each start or termination group of
+/// `extrusions` selects. A face of another component is read where no reference
+/// of its recipe names a face of the history of the Extrude. The operand of such
+/// an end keeps no face of that history, and neither does one that selects in
+/// another occurrence of the component of the Extrude.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
@@ -92,21 +134,20 @@ pub(crate) fn bind(
             let Some(places) = inputs.places.get(&group.id) else {
                 continue;
             };
-            let Some(operand) = sole(operands.iter_mut().filter(|operand| {
-                operand.scope_record_index == group.scope_record_index
-                    && operand.group_record_index() == Some(group.record_index)
-                    && native_stream(&operand.id) == native_stream(&group.id)
-            })) else {
+            let members = operands
+                .iter_mut()
+                .filter(|operand| selects_for(operand, group));
+            let Some(operand) = sole(members) else {
                 continue;
             };
             let face = inputs.face(extrusion, (group, places, limit), operand, &ordinals)?;
+            // A start in another component keeps the face of its own one, for a
+            // pick whose occurrence the design does not hold.
+            let is_end = matches!(limit, FaceLimit::End(_));
+            if face.is_some() && is_end || places.same_component() {
+                clear(operand);
+            }
             if let Some(face) = face {
-                // A start keeps the face of its own component, for a pick whose
-                // occurrence the design does not hold.
-                if matches!(limit, FaceLimit::End(_)) {
-                    operand.resolved_face_slots.clear();
-                    operand.resolved_active_face = None;
-                }
                 found.push((extrusion.scope.id.clone(), face));
             }
         }
@@ -152,11 +193,11 @@ impl Inputs<'_> {
         operand: &DesignFaceOperand,
         ordinals: &ScopeOrder<'_>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
-        if operand
+        let names_own_face = operand
             .recipe_references
             .iter()
-            .any(|reference| !effective_faces(reference).is_empty())
-        {
+            .any(|reference| !effective_faces(reference).is_empty());
+        if names_own_face && !places.same_component() {
             return Ok(None);
         }
         let entered = component_of_context(
