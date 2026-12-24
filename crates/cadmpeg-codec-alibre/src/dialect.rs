@@ -37,7 +37,7 @@ pub(crate) struct KernelStream {
 /// boundary.
 pub(crate) fn kernel_stream(bytes: &[u8]) -> Option<KernelStream> {
     let header = acis_header::parse(bytes)?;
-    let records_at = acis_header::record_stream_start_with_header(bytes, &header)?;
+    let records_at = header.record_stream_start(bytes)?;
     Some(KernelStream { header, records_at })
 }
 

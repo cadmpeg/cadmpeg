@@ -294,7 +294,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         "extrusion feature {feature_id} profile entity {entity_index} cap"
                     ),
                     &mut cap_refusal,
-                )? {
+                ) {
                     Some(cap) => profile_caps.push(cap),
                     None => {
                         if missing_cap.is_none() {
