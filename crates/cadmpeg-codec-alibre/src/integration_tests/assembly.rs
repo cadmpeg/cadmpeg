@@ -302,6 +302,7 @@ pub(super) fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -
         .map(|occurrence| &occurrence.prototype)
         .collect();
     let mut union: Option<Extent> = None;
+    let mut empty = Vec::new();
     for definition in
         ir.model.product_definitions.iter().filter(|definition| {
             !placed.contains(&definition.id) && !definition.occurrences.is_empty()
@@ -313,6 +314,7 @@ pub(super) fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -
                 continue;
             }
             let Some((low, high)) = occurrence_extent(ir, id) else {
+                empty.push(&occurrence.name);
                 continue;
             };
             union = Some(match union {
@@ -324,7 +326,7 @@ pub(super) fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -
             });
         }
     }
-    union.expect("an occurrence with geometry")
+    union.unwrap_or_else(|| panic!("no occurrence places a body, not even {empty:?}"))
 }
 
 pub(super) fn assert_extent(actual: Extent, expected: Extent, what: &str) {

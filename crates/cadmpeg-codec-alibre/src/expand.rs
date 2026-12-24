@@ -922,9 +922,9 @@ enum Loaded<'a> {
     Decoded {
         opened: Opened<'a>,
         decoded: Box<Decoded>,
-        facts: Facts,
+        facts: Box<Facts>,
         /// The components below a subassembly; empty for a part.
-        below: Below,
+        below: Box<Below>,
     },
     Absent,
 }
@@ -1011,8 +1011,8 @@ fn load<'a>(
                 return Ok(Loaded::Decoded {
                     opened,
                     decoded,
-                    facts,
-                    below: expansion.below.take().unwrap_or_default(),
+                    facts: Box::new(facts),
+                    below: Box::new(expansion.below.take().unwrap_or_default()),
                 });
             }
             Ok(FileDecode::OtherDocument(actual)) => {

@@ -48,11 +48,10 @@ fn record(text: &str) -> Option<Record> {
     let (tag, rest) = text.split_once("/>:")?;
     let tag = tag.strip_prefix("<Repository")?;
     let fields = rest.split('|').collect::<Vec<_>>();
-    let (path, document, kind, last) = match fields.as_slice() {
-        [path, document, "", kind, last] | [path, document, "", kind, "", "", "", last] => {
-            (path, document, kind, last)
-        }
-        _ => return None,
+    let ([path, document, "", kind, last] | [path, document, "", kind, "", "", "", last]) =
+        fields.as_slice()
+    else {
+        return None;
     };
     if !cadmpeg_core::text::is_guid_hyphenated(document) {
         return None;
