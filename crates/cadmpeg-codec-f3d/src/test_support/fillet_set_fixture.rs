@@ -151,6 +151,39 @@ impl Stream {
         self.references.push(u64::from(record));
     }
 
+    /// The edge recipe of the first set, with a Position scope without ordered
+    /// references between its records. Its closing header has no fixed record
+    /// distance. The types of the two records follow the timeline type.
+    fn edge_past_a_position(&mut self) {
+        let edge = set_records(0)[2];
+        let class = |place: usize| -> [u8; 3] {
+            let class = self.first_class + TYPES.len() + 1 + place;
+            class.to_string().as_bytes().try_into().expect("class tag")
+        };
+        let (edge_class, position_class) = (class(0), class(1));
+        self.records.push((
+            u64::from(edge),
+            u64::try_from(self.bytes.len()).expect("edge offset"),
+        ));
+        indexed_header(&mut self.bytes, edge_class, edge);
+        indexed_header(&mut self.bytes, edge_class, edge);
+        self.records.push((
+            500,
+            u64::try_from(self.bytes.len()).expect("Position offset"),
+        ));
+        self.bytes
+            .extend(super::position::without_references(position_class));
+        for record in [edge + 1, edge + 2, edge + 3] {
+            indexed_header(&mut self.bytes, edge_class, record);
+        }
+        self.bytes.extend_from_slice(&16_u32.to_le_bytes());
+        self.bytes.extend_from_slice(b"edge_recipe_data");
+        for value in [-1_i32, -1, 2, 0, -1, 1, -1, 7] {
+            self.bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        indexed_header(&mut self.bytes, edge_class, edge + 80);
+    }
+
     /// The set at `ordinal`, its edge group and its owners. The set frame is
     /// the current form of `docs/formats/f3d.md` §3.1.
     fn set(&mut self, ordinal: u32, set: &Set) {
@@ -287,6 +320,16 @@ fn scope(count: u32, references: &[u64]) -> Vec<u8> {
 
 /// An archive whose one timeline item is a `Fillet` with `sets`.
 pub(crate) fn f3d_with_fillet(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
+    archive(smbh, sets, false)
+}
+
+/// [`f3d_with_fillet`] with the edge recipe of the first set, whose records a
+/// Position scope without ordered references divides.
+pub(crate) fn f3d_with_fillet_edge_past_a_position(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
+    archive(smbh, sets, true)
+}
+
+fn archive(smbh: &[u8], sets: &[Set], edge_past_a_position: bool) -> Vec<u8> {
     let (bytes, records) = generated_design_bulkstream();
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> =
         generated_design_types(GeneratedDesignMetastreamVariant::BaseFeature);
@@ -300,6 +343,9 @@ pub(crate) fn f3d_with_fillet(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
     };
     for (ordinal, set) in (0..).zip(sets) {
         stream.set(ordinal, set);
+    }
+    if edge_past_a_position {
+        stream.edge_past_a_position();
     }
     let count = u32::try_from(sets.len()).expect("set count");
     let offset = u64::try_from(stream.bytes.len()).expect("scope offset");
@@ -316,6 +362,22 @@ pub(crate) fn f3d_with_fillet(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
         u64::from(SCOPE),
     );
     types.push(TIMELINE_TYPE);
+    if edge_past_a_position {
+        types.push((
+            "00000000-0000-0000-0000-000000001505",
+            BASE_TYPE,
+            1,
+            "Fusion",
+            &[1505],
+        ));
+        types.push((
+            crate::design::decode::scopes::position::TYPE_GUID,
+            "",
+            6,
+            "Fusion",
+            &[500],
+        ));
+    }
     let metastream = design_metastream_with_records(&types, &stream.records);
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(
         smbh,

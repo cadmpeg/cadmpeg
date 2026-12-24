@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Which closed loops lie inside which others, and the regions they bound.
+
+use std::convert::Infallible;
+
+/// The nesting of closed loops, each named by its position.
+///
+/// A loop is next inside another where no third loop lies between them. Two
+/// loops that cross can both be next around a third.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nesting {
+    /// The loops around each loop, in ascending order.
+    around: Vec<Vec<usize>>,
+    /// The loops next inside each loop, in ascending order.
+    inside: Vec<Vec<usize>>,
+}
+
+impl Nesting {
+    /// The nesting of `count` loops, where `contains` tells whether its first
+    /// loop holds its second.
+    pub fn new(count: usize, mut contains: impl FnMut(usize, usize) -> bool) -> Self {
+        let Ok(found) = Self::try_new(count, |outer, inner| {
+            Ok::<_, Infallible>(contains(outer, inner))
+        });
+        found
+    }
+
+    /// As [`Self::new`], where a pair can have no answer.
+    ///
+    /// # Errors
+    ///
+    /// The first error of `contains`.
+    pub fn try_new<E>(
+        count: usize,
+        mut contains: impl FnMut(usize, usize) -> Result<bool, E>,
+    ) -> Result<Self, E> {
+        let mut found = Self {
+            around: Vec::with_capacity(count),
+            inside: (0..count).map(|_| Vec::new()).collect(),
+        };
+        for inner in 0..count {
+            let mut around = Vec::new();
+            for outer in (0..count).filter(|outer| *outer != inner) {
+                if contains(outer, inner)? {
+                    around.push(outer);
+                }
+            }
+            found.around.push(around);
+        }
+        for inner in 0..count {
+            for outer in found.next_around(inner).collect::<Vec<_>>() {
+                found.inside[outer].push(inner);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The loops around `inner`, in ascending order.
+    pub fn around(&self, inner: usize) -> &[usize] {
+        &self.around[inner]
+    }
+
+    /// Whether loop `outer` holds loop `inner`.
+    pub fn contains(&self, outer: usize, inner: usize) -> bool {
+        self.around[inner].binary_search(&outer).is_ok()
+    }
+
+    /// Whether one of two loops holds the other.
+    pub fn related(&self, left: usize, right: usize) -> bool {
+        self.contains(left, right) || self.contains(right, left)
+    }
+
+    /// The loops next inside `outer`, in ascending order.
+    pub fn inside(&self, outer: usize) -> &[usize] {
+        &self.inside[outer]
+    }
+
+    /// The loop next around `inner`. `None` where no loop or more than one
+    /// is.
+    pub fn parent(&self, inner: usize) -> Option<usize> {
+        let mut next = self.next_around(inner);
+        next.next().filter(|_| next.next().is_none())
+    }
+
+    fn next_around(&self, inner: usize) -> impl Iterator<Item = usize> + '_ {
+        let around = &self.around[inner];
+        around
+            .iter()
+            .copied()
+            .filter(|outer| !around.iter().any(|between| self.contains(*outer, *between)))
+    }
+
+    /// The most loops around one loop.
+    pub fn deepest(&self) -> usize {
+        self.around.iter().map(Vec::len).max().unwrap_or(0)
+    }
+
+    /// The regions of alternating nesting: each loop with an even number of
+    /// loops around it, in ascending order, and the loops next inside it as
+    /// its holes.
+    pub fn alternating(&self) -> impl Iterator<Item = (usize, &[usize])> {
+        self.around
+            .iter()
+            .zip(&self.inside)
+            .enumerate()
+            .filter(|(_, (around, _))| around.len().is_multiple_of(2))
+            .map(|(outer, (_, holes))| (outer, holes.as_slice()))
+    }
+}
+
+#[cfg(test)]
+mod tests;

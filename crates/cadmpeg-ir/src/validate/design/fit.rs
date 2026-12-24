@@ -15,7 +15,7 @@
 //! origin may be a point, and that each pick of a `Fold` reference may be a
 //! straight edge.
 
-use crate::design::construction::{AnyConstruction, InputReference, Relation};
+use crate::design::construction::{InputReference, Kind, Relation};
 use crate::design::names::NameKind;
 use crate::design::ops::datum::DatumElement;
 use crate::design::ops::sketch::{
@@ -29,7 +29,6 @@ use crate::report::check::Ruled;
 use super::constructions::{datum_element, DatumFeature};
 use super::index::DesignIndex;
 use super::names::derived_kinds;
-use super::walk::Kind;
 
 /// Checks the kinds that an input of `relation` references.
 pub(super) fn check_input(
@@ -40,7 +39,7 @@ pub(super) fn check_input(
 ) {
     match reference {
         Some(InputReference::Built(built)) => {
-            let kind = built_kind(built);
+            let kind = built.view().kind();
             if !built_fits(relation, kind) {
                 error(crate::rule!("design.nested-construction-reference-input-does-not", 
                     "a nested {} construction is the reference of a {relation:?} input, which does not take one",
@@ -97,17 +96,6 @@ pub(super) fn check_input(
             }
         }
         None => {}
-    }
-}
-
-const fn built_kind(built: &AnyConstruction) -> Kind {
-    match built {
-        AnyConstruction::Point(_) => Kind::Point,
-        AnyConstruction::Direction(_) => Kind::Direction,
-        AnyConstruction::Axis(_) => Kind::Axis,
-        AnyConstruction::Plane(_) => Kind::Plane,
-        AnyConstruction::Frame(_) => Kind::Frame,
-        AnyConstruction::Curve(_) => Kind::Curve,
     }
 }
 

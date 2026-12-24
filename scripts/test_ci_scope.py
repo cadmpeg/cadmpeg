@@ -335,6 +335,12 @@ class ScopeTests(unittest.TestCase):
         for owner in ('cadmpeg', 'cadmpeg-registry'):
             self.assertTrue(select(ROOT, [f'crates/{owner}/src/main.rs'])['iges'])
 
+    def test_golden_document_selects_the_sweep_that_walks_it(self):
+        source = select(ROOT, ['crates/cadmpeg-codec-nx/src/lib.rs'])['packages']
+        golden = select(ROOT, ['crates/cadmpeg-codec-nx/tests/golden/decode/part.json'])['packages']
+        self.assertNotIn('cadmpeg-test-support', source)
+        self.assertEqual(golden, sorted([*source, 'cadmpeg-test-support']))
+
     def test_core_selects_every_codec(self):
         scope = select(ROOT, ['crates/cadmpeg-core/src/decode/context.rs'])
         full = select(ROOT, [], full=True)

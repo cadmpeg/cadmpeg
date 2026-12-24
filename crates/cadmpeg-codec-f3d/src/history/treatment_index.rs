@@ -4,19 +4,22 @@ use crate::history_records::AsmHistoricalTopology;
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+
 type TransitionKey = (*const AsmHistoricalTopology, *const AsmHistoricalTopology);
 pub(super) struct TreatmentIndex {
-    pub(super) result_boundaries: HashMap<i64, HashSet<i64>>,
-    pub(super) preceding_boundaries: HashMap<i64, HashSet<i64>>,
-    pub(super) supports: HashMap<i64, (i64, Vec<i64>)>,
-    pub(super) radii: HashMap<i64, Option<f64>>,
-    pub(super) spines: HashMap<i64, super::blend_spine::BlendSpine>,
-    pub(super) preceding_edges: HashMap<i64, super::blend_spine::EdgeGeometry>,
+    pub(super) result_boundaries: FastMap<i64, FastSet<i64>>,
+    pub(super) preceding_boundaries: FastMap<i64, FastSet<i64>>,
+    pub(super) supports: FastMap<i64, (i64, Vec<i64>)>,
+    pub(super) radii: FastMap<i64, Option<f64>>,
+    pub(super) spines: FastMap<i64, super::blend_spine::BlendSpine>,
+    pub(super) preceding_edges: FastMap<i64, super::blend_spine::EdgeGeometry>,
 }
 impl TreatmentIndex {
     fn new(result: &AsmHistoricalTopology, preceding: &AsmHistoricalTopology) -> Self {
-        let result_boundaries = super::treatment_candidates::face_boundary_edge_index(result);
-        let preceding_boundaries = super::treatment_candidates::face_boundary_edge_index(preceding);
+        let result_boundaries = super::topology_cache::complete_face_boundaries(result);
+        let preceding_boundaries = super::topology_cache::complete_face_boundaries(preceding);
         let rows = super::treatment_candidates::treatment_face_supports(
             &result.faces,
             result,
@@ -26,8 +29,8 @@ impl TreatmentIndex {
         let supports = rows
             .into_iter()
             .map(|(face, carrier, supports, _)| (face, (carrier, supports)))
-            .collect::<HashMap<_, _>>();
-        let mut radii = HashMap::new();
+            .collect::<FastMap<_, _>>();
+        let mut radii = FastMap::default();
         for radius in &result.surface_radii {
             radii
                 .entry(radius.surface)
@@ -46,7 +49,7 @@ impl TreatmentIndex {
 }
 #[derive(Default)]
 pub(super) struct TreatmentCache<'a> {
-    entries: HashMap<TransitionKey, TreatmentIndex>,
+    entries: FastMap<TransitionKey, TreatmentIndex>,
     snapshots: PhantomData<&'a AsmHistoricalTopology>,
 }
 impl<'a> TreatmentCache<'a> {

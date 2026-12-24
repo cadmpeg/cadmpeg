@@ -1002,6 +1002,7 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
         outward_offset: 0,
         wall_slots: None,
         prefix_flag: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let document =
@@ -1084,6 +1085,7 @@ fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
             ),
         }),
         prefix_flag: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let stated = Document::new([scope])
@@ -1242,12 +1244,17 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
     use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorStitchTolerance};
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let plane = work_plane(73);
-    for (by_datum, by_assumption, owned) in [
-        (false, false, true),
-        (true, false, true),
-        (false, true, true),
-        (false, false, false),
-        (true, false, false),
+    let along_x = (Vector3::new(1.0, 0.0, 0.0), UnitVector3::X_AXIS);
+    let along_y = (Vector3::new(0.0, 1.0, 0.0), UnitVector3::Y_AXIS);
+    let along_z = (Vector3::new(0.0, 0.0, 1.0), UnitVector3::Z_AXIS);
+    for (by_datum, by_assumption, owned, (normal, unit_normal), x_axis) in [
+        (false, false, true, along_z, UnitVector3::X_AXIS),
+        (false, false, true, along_x, UnitVector3::Y_AXIS),
+        (false, false, true, along_y, UnitVector3::Z_AXIS),
+        (true, false, true, along_z, UnitVector3::X_AXIS),
+        (false, true, true, along_z, UnitVector3::X_AXIS),
+        (false, false, false, along_z, UnitVector3::X_AXIS),
+        (true, false, false, along_z, UnitVector3::X_AXIS),
     ] {
         let mut scope = scope(DesignFeatureKind::Mirror);
         let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
@@ -1273,7 +1280,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                 .then(|| {
                     crate::records::feature::patterns::DesignPlane::from_parts(
                         origin,
-                        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+                        cadmpeg_ir::units::FiniteVector3::new(normal).unwrap(),
                     )
                 })
                 .flatten(),
@@ -1285,6 +1292,10 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                     unusable_faces: Vec::new(),
                 },
             ),
+            combine: Some(Located {
+                value: owned,
+                offset: 0,
+            }),
         });
         let stated = Document::new([scope, plane.clone()])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
@@ -1297,6 +1308,9 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };
+        assert!(
+            matches!(&pattern.seeds, PatternSeeds::Bodies { join, .. } if *join == Some(owned))
+        );
         let PatternLayout::Mirror(mirror) = &pattern.layout else {
             panic!("expected a mirror layout")
         };
@@ -1316,8 +1330,11 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
             assert_eq!(names(selection), [31]);
             let witness = pick.witness.as_ref().unwrap();
             assert_eq!(witness.point, Some(origin));
-            assert_eq!(witness.direction, Some(UnitVector3::Z_AXIS));
-            assert!(mirror.plane.resolved.is_none());
+            assert_eq!(witness.direction, Some(unit_normal));
+            let resolved = mirror.plane.resolved.as_ref().unwrap();
+            assert_eq!(resolved.origin, origin);
+            assert_eq!(resolved.normal, unit_normal);
+            assert_eq!(resolved.x_axis, x_axis);
         }
     }
 }
