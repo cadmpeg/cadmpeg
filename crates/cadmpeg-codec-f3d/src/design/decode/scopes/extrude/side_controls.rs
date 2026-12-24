@@ -3,10 +3,10 @@
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
-use super::{reference_slots, COMPACT_LANE};
+use super::frame_layouts::Shifted;
+use super::reference_slots;
 use crate::layout::current_extrude_non_target_extent_pair as extent_pair;
 use crate::layout::current_extrude_tapered_through_all_tail as tapered_all;
-use crate::layout::shifted_extrude_offset_profile_extent_lane as offset_lane;
 use crate::records::feature::extrude::{
     DesignExtrudePrologue, DesignExtrudeSideControls, DesignExtrudeTargetOrdinal,
 };
@@ -29,8 +29,8 @@ pub(super) const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SE
 /// The distances between the side extents of the compact and of the widened
 /// legacy extent lane.
 const LEGACY_LANES: [usize; 2] = [
-    COMPACT_LANE.1 - COMPACT_LANE.0,
-    offset_lane::SECOND_SIDE_EXTENT - offset_lane::FIRST_SIDE_EXTENT,
+    Shifted::PROFILE_LANE[1] - Shifted::PROFILE_LANE[0],
+    Shifted::OFFSET_LANE[1] - Shifted::OFFSET_LANE[0],
 ];
 
 /// Whether `ordinal` can stand before the extent of a shape target. In that

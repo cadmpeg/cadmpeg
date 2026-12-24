@@ -27,6 +27,7 @@ use crate::layout::legacy_class_338_two_sided_distance_extrude_frame as class_33
 use crate::layout::legacy_class_397_symmetric_extrude_frame as class_397;
 use crate::layout::legacy_class_415_one_sided_distance_extrude_prefix as class_415_distance;
 use crate::layout::legacy_class_415_one_sided_to_face_extrude_prefix as class_415_to_face;
+use crate::layout::shifted_extrude_five_slot_extent_lane as five_slot_lane;
 use crate::layout::shifted_extrude_offset_283_two_sided_tail as shifted_283;
 use crate::layout::shifted_extrude_offset_profile_extent_lane as offset_lane;
 use crate::layout::shifted_extrude_prologue as shifted;
@@ -446,14 +447,18 @@ pub(super) struct Shifted {
 impl Shifted {
     /// The offset that a two-sided prologue needs before its reference count.
     const TWO_SIDED_END: usize = 193;
-    const PROFILE_LANE: [usize; 2] = [106, 110];
-    const OFFSET_LANE: [usize; 2] = [
+    pub(super) const PROFILE_LANE: [usize; 2] = [106, 110];
+    pub(super) const OFFSET_LANE: [usize; 2] = [
         offset_lane::FIRST_SIDE_EXTENT,
         offset_lane::SECOND_SIDE_EXTENT,
     ];
+    const FIVE_SLOT_LANE: [usize; 2] = [
+        five_slot_lane::FIRST_SIDE_EXTENT,
+        five_slot_lane::SECOND_SIDE_EXTENT,
+    ];
     /// The side extents after three, four, and five present reference slots.
     pub(super) const SLOT_LANES: [[usize; 2]; 3] =
-        [Self::PROFILE_LANE, Self::OFFSET_LANE, [126, 140]];
+        [Self::PROFILE_LANE, Self::OFFSET_LANE, Self::FIVE_SLOT_LANE];
 
     pub(super) fn new(start: usize, reference_count: usize, marked: bool) -> Option<Self> {
         let marker = start.checked_add(shifted::OPERATION)?;

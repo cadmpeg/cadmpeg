@@ -618,6 +618,30 @@ fn a_compact_distance_frame_can_hold_any_number_of_its_seven_slots() {
 }
 
 #[test]
+fn a_shifted_frame_takes_the_extents_after_each_run_of_present_slots() {
+    let valid = |reference_count, sides| {
+        frame_is_valid(
+            ["304", "261"],
+            reference_count,
+            8,
+            legacy_shifted(
+                27,
+                [1, 2],
+                sides,
+                [1, 0],
+                DesignExtrudeExtent::OneSidedDistance,
+            ),
+        )
+    };
+    for sides in [[106, 110], [116, 130], [126, 140]] {
+        assert!(valid(262, sides), "{sides:?}");
+        assert!(!valid(261, sides), "{sides:?}");
+    }
+    assert!(!valid(262, [126, 139]));
+    assert!(!valid(262, [136, 150]));
+}
+
+#[test]
 fn a_two_sided_shifted_frame_takes_each_extent_of_the_decoder() {
     for (sides, extent) in [
         ([1, 1], DesignExtrudeExtent::TwoSidedDistance),
