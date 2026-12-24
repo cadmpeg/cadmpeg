@@ -258,6 +258,38 @@ fn reflect_across_line(point: (f64, f64), origin: (f64, f64), unit: (f64, f64)) 
     (2.0 * fx - point.0, 2.0 * fy - point.1)
 }
 
+fn curve_midpoint(curve: &PlanarCurve) -> Option<(f64, f64)> {
+    match curve {
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => {
+            let c = center.get();
+            let mid = 0.5 * (start.get() + end.get());
+            Some((
+                c.u + radius.get() * mid.cos(),
+                c.v + radius.get() * mid.sin(),
+            ))
+        }
+        PlanarCurve::Ellipse {
+            center,
+            major,
+            radii: [first, second],
+            range: Some([start, end]),
+        } => {
+            let c = center.get();
+            let [x, y] = major.get();
+            let mid = 0.5 * (start.get() + end.get());
+            let along = first.get() * mid.cos();
+            let across = second.get() * mid.sin();
+            Some((c.u + along * x - across * y, c.v + along * y + across * x))
+        }
+        _ => None,
+    }
+}
+
 fn symmetric_curves(
     axis: &PlanarCurve,
     a: &PlanarCurve,
@@ -275,6 +307,20 @@ fn symmetric_curves(
     let origin = (p0.u, p0.v);
     let unit = (dx / len, dy / len);
     let close = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= EPS_OFFSET_MM;
+    let reflected_ends_match = |a: &PlanarCurve, b: &PlanarCurve| -> bool {
+        let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(a), curve_ends(b)) else {
+            return false;
+        };
+        let r0 = reflect_across_line(a0, origin, unit);
+        let r1 = reflect_across_line(a1, origin, unit);
+        if !((close(r0, b0) && close(r1, b1)) || (close(r0, b1) && close(r1, b0))) {
+            return false;
+        }
+        match (curve_midpoint(a), curve_midpoint(b)) {
+            (Some(ma), Some(mb)) => close(reflect_across_line(ma, origin, unit), mb),
+            _ => false,
+        }
+    };
     match (a, b) {
         (PlanarCurve::Line { start: a0, end: a1 }, PlanarCurve::Line { start: b0, end: b1 }) => {
             let (a0, a1, b0, b1) = (a0.get(), a1.get(), b0.get(), b1.get());
@@ -315,17 +361,42 @@ fn symmetric_curves(
             if !close(rc, (bc.u, bc.v)) || (ar.get() - br.get()).abs() > EPS_OFFSET_MM {
                 return Ok(false);
             }
-            let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(a), curve_ends(b)) else {
-                return Ok(false);
-            };
-            let r0 = reflect_across_line(a0, origin, unit);
-            let r1 = reflect_across_line(a1, origin, unit);
-            Ok((close(r0, b0) && close(r1, b1)) || (close(r0, b1) && close(r1, b0)))
+            Ok(reflected_ends_match(a, b))
         }
-        (PlanarCurve::Ellipse { center: ac, .. }, PlanarCurve::Ellipse { center: bc, .. }) => {
+        (
+            PlanarCurve::Ellipse {
+                center: ac,
+                major: am,
+                radii: ar,
+                range: arange,
+            },
+            PlanarCurve::Ellipse {
+                center: bc,
+                major: bm,
+                radii: br,
+                range: brange,
+            },
+        ) => {
             let (ac, bc) = (ac.get(), bc.get());
             let rc = reflect_across_line((ac.u, ac.v), origin, unit);
-            Ok(close(rc, (bc.u, bc.v)))
+            if !close(rc, (bc.u, bc.v))
+                || (ar[0].get() - br[0].get()).abs() > EPS_OFFSET_MM
+                || (ar[1].get() - br[1].get()).abs() > EPS_OFFSET_MM
+            {
+                return Ok(false);
+            }
+            let [mx, my] = am.get();
+            let [bx, by] = bm.get();
+            let proj = mx * unit.0 + my * unit.1;
+            let (rx, ry) = (2.0 * proj * unit.0 - mx, 2.0 * proj * unit.1 - my);
+            if (rx * by - ry * bx).abs() > EPS_PARALLEL {
+                return Ok(false);
+            }
+            match (arange, brange) {
+                (None, None) => Ok(true),
+                (Some(_), Some(_)) => Ok(reflected_ends_match(a, b)),
+                _ => Ok(false),
+            }
         }
         (PlanarCurve::Point(ap), PlanarCurve::Point(bp)) => {
             let (ap, bp) = (ap.get(), bp.get());

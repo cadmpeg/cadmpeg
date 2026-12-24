@@ -154,8 +154,9 @@ const EPS_AXIS_ORTHO: f64 = 1e-6;
 const REAL: usize = 8;
 /// A member identifier that names no object (§5.1).
 const NO_MEMBER: u32 = 0xFFFF_FFFF;
-/// A member identifier that is read as an empty entry (§5.1).
-const ASSUMED_EMPTY_MEMBER: u32 = 0xFFFF_FFFD;
+/// A member identifier that marks construction geometry in the first member
+/// table (§5.1).
+const CONSTRUCTION_SENTINEL: u32 = 0xFFFF_FFFD;
 /// Bytes of one member identifier.
 const WORD: usize = 4;
 /// Bytes from the last pole of a spline to its knot count (§5.2).
@@ -586,14 +587,15 @@ struct Profile {
     curves: Vec<(u32, PlanarCurve)>,
     /// Members that are keypoints, constraints, dimensions or other items.
     relations: Vec<u32>,
-    /// Unmatched entries from the second member table kept as unread.
+    /// Unmatched entries from the trailing third member list kept as unread.
     extra_unread: Vec<u32>,
     /// Members that name a curve whose values do not read.
     unread: usize,
-    /// Entries that hold [`ASSUMED_EMPTY_MEMBER`].
-    assumed_empty: usize,
     /// Entries that name a deleted object.
     deleted: usize,
+    /// First-table source curve identifiers paired with different current
+    /// curve members.
+    source_curves: BTreeSet<u32>,
     /// Members that are curves marked as construction geometry (§5.1, §5.2).
     construction: BTreeSet<u32>,
     /// Members that are curves marked as centerlines (§5.1, §5.2).
@@ -653,7 +655,6 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
             members: ids,
             first: Vec::new(),
             extra_relations: Vec::new(),
-            has_second: false,
         };
         (frame, tables, false, Some(sources))
     } else {
@@ -665,7 +666,8 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
         let (list, extended) = profile_list(cluster, types, &object)?;
         let first = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
-        let tables = current_members::read_tables(&list, first);
+        let tables = current_members::read_tables(&list, first)
+            .ok_or_else(|| "its second member table does not read".to_owned())?;
         (frame, tables, extended, None)
     };
     let mut profile = Profile {
@@ -674,8 +676,8 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         relations: Vec::new(),
         extra_unread: Vec::new(),
         unread: 0,
-        assumed_empty: 0,
         deleted: 0,
+        source_curves: BTreeSet::new(),
         construction: BTreeSet::new(),
         centerline: BTreeSet::new(),
         current: BTreeSet::new(),
@@ -691,15 +693,8 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
     let mut seen = BTreeSet::new();
     let mut sentinel_lines = Vec::new();
     for (index, member_id) in tables.members.into_iter().enumerate() {
-        let first_entry = tables
-            .has_second
-            .then(|| tables.first.get(index).copied())
-            .flatten();
+        let first_entry = tables.first.get(index).copied();
         if member_id == NO_MEMBER {
-            continue;
-        }
-        if member_id == ASSUMED_EMPTY_MEMBER {
-            profile.assumed_empty += 1;
             continue;
         }
         if !seen.insert(member_id) {
@@ -721,15 +716,31 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 if direction_assumed(cluster, types, member_id) {
                     profile.direction_assumed += 1;
                 }
+                if let Some(source) = first_entry.filter(|&source| {
+                    source != member_id
+                        && !matches!(
+                            source,
+                            NO_MEMBER
+                                | CONSTRUCTION_SENTINEL
+                                | current_members::REFERENCE_LINE_MEMBER
+                        )
+                }) {
+                    profile.source_curves.insert(source);
+                }
                 match curve_flags(cluster, types, member_id) {
                     Some(CURVE_FLAG_CONSTRUCTION) => {
                         profile.construction.insert(member_id);
+                        if matches!(curve, PlanarCurve::Line { .. })
+                            && first_entry == Some(NO_MEMBER)
+                        {
+                            profile.centerline.insert(member_id);
+                        }
                     }
                     Some(CURVE_FLAG_CENTERLINE) => {
                         profile.construction.insert(member_id);
                         profile.centerline.insert(member_id);
                     }
-                    _ if first_entry == Some(ASSUMED_EMPTY_MEMBER) => {
+                    _ if first_entry == Some(CONSTRUCTION_SENTINEL) => {
                         profile.construction.insert(member_id);
                     }
                     _ if matches!(curve, PlanarCurve::Line { .. })
@@ -767,7 +778,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         }
     }
     for member_id in tables.extra_relations {
-        if member_id == NO_MEMBER || member_id == ASSUMED_EMPTY_MEMBER || !seen.insert(member_id) {
+        if member_id == NO_MEMBER || member_id == CONSTRUCTION_SENTINEL || !seen.insert(member_id) {
             continue;
         }
         if cluster.is_freed(member_id) {
@@ -848,7 +859,7 @@ pub(crate) fn profile_members(
     }
     let (list, _) = profile_list(cluster, types, &object).ok()?;
     let first = member_ids(&list)?;
-    let mut tables = current_members::read_tables(&list, first);
+    let mut tables = current_members::read_tables(&list, first)?;
     tables.members.extend(tables.extra_relations);
     Some(tables.members)
 }
@@ -992,6 +1003,7 @@ pub(crate) fn project(
     let mut claimed = BTreeSet::new();
     let mut sketches = Vec::new();
     let mut curves = Vec::new();
+    let mut source_curves = BTreeSet::new();
     let mut contexts: Vec<PendingSketch> = Vec::new();
     let standalone =
         |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
@@ -1157,13 +1169,6 @@ pub(crate) fn project(
                     profile.direction_assumed
                 )));
             }
-            if profile.assumed_empty > 0 {
-                losses.push(SolidEdgeLossCode::SketchEmptyMemberAssumed.note(format!(
-                    "profile object {profile_id:#x} has {} member entries with identifier \
-                     {ASSUMED_EMPTY_MEMBER:#x}; they are read as empty",
-                    profile.assumed_empty
-                )));
-            }
             ctx.charge_entities(1, "project Solid Edge sketch")?;
             let mut native_options = BTreeMap::new();
             if let Some(plane) = profile.plane_reference {
@@ -1222,6 +1227,9 @@ pub(crate) fn project(
                     centerline: profile.centerline.contains(&member_id).then_some(true),
                 });
             }
+            if profile.pattern_sources.is_none() {
+                source_curves.extend(profile.source_curves);
+            }
             contexts.push(PendingSketch {
                 profile: profile_id,
                 pattern: profile.pattern_sources.is_some(),
@@ -1233,13 +1241,26 @@ pub(crate) fn project(
         }
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
+    let stated_members: BTreeSet<u32> = contexts
+        .iter()
+        .filter(|pending| !pending.pattern)
+        .flat_map(|pending| pending.curve_members.iter().copied())
+        .collect();
     let (mut entities, shared_members) = sketch_entities(curves);
-    if !shared_members.is_empty() {
+    let mut linked_sources = shared_members.clone();
+    linked_sources.extend(
+        source_curves
+            .into_iter()
+            .filter(|id| stated_members.contains(id)),
+    );
+    if !linked_sources.is_empty() {
         losses.push(
             SolidEdgeLossCode::SketchSharedCurveLinkNotTransferred.note(format!(
-                "{} curve object(s) are members of several stated sketches; each sketch \
-                 states a copy, and an edit of one sketch does not change the others",
-                shared_members.len()
+                "{} source curve object(s) are referenced by another profile member list \
+                 (shared directly or paired in the first member table with a copied, split or \
+                 patterned curve in the second table); each sketch states its own curve, and the \
+                 link is not transferred",
+                linked_sources.len()
             )),
         );
     }

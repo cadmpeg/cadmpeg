@@ -309,16 +309,16 @@ pub(crate) mod line_2d {
 
 /// Byte offsets for the `circle_2d` record.
 ///
-/// Spec §5.2. Record length 38 B.
+/// Spec §5.2. Record length 55 B.
 pub(crate) mod circle_2d {
     /// Record length in bytes. Spec §5.2.
-    pub(crate) const LEN: usize = 38;
+    pub(crate) const LEN: usize = 55;
     /// Offset of `center_x` (`f64`, little-endian). Spec §5.2.
     pub(crate) const CENTER_X: usize = 10;
     /// Offset of `radius` (`f64`, little-endian). Spec §5.2.
     pub(crate) const RADIUS: usize = 26;
     /// Offset of `flags` (`u32`, little-endian). Spec §5.2.
-    pub(crate) const FLAGS: usize = 34;
+    pub(crate) const FLAGS: usize = 51;
 }
 
 /// Byte offsets for the `arc_2d` record.

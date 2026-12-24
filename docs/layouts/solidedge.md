@@ -357,7 +357,7 @@ Unstated regions:
 
 ## `circle_2d`
 
-Spec §5.2 · layout: byte offsets · size: 38 B
+Spec §5.2 · layout: byte offsets · size: 55 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches.rs`
@@ -367,11 +367,12 @@ Parsed by:
 | 10 | 8 | `center_x` | `f64` | little | spec | object offsets 10 and 18 are the centre x and y in the profile frame |
 | 18 | 8 | `center_y` | `f64` | little | spec | object offsets 10 and 18 are the centre x and y in the profile frame |
 | 26 | 8 | `radius` | `f64` | little | spec | `f64` at offset 26 is the radius. |
-| 34 | 4 | `flags` | `u32` | little | spec | at offset 34 stores its curve role flags |
+| 51 | 4 | `flags` | `u32` | little | spec | at offset 51 stores its curve role flags |
 
 Unstated regions:
 
 - `0..10` (10 B): §5.2 states no field before the centre x.
+- `34..51` (17 B): §5.2 states no field between the radius and the role flags.
 
 ## `arc_2d`
 

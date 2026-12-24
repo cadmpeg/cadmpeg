@@ -85,7 +85,7 @@ pub(super) struct SketchContext {
     pub(super) cw_arcs: BTreeSet<u32>,
     /// Non-curve profile members that are candidates for constraint decoding.
     pub(super) members: Vec<u32>,
-    /// Non-curve identifiers from the second member table that stay unread.
+    /// Non-curve identifiers from the trailing third member list that stay unread.
     pub(super) extra_unread: Vec<u32>,
 }
 
@@ -391,7 +391,7 @@ pub(super) fn project(
                 .object(member_id)
                 .and_then(|object| types.class_name(object.form, object.flags))
                 .unwrap_or("unknown");
-            add_count(&mut out.unread, class, "unmatched second-table entry")?;
+            add_count(&mut out.unread, class, "unmatched trailing-list entry")?;
         }
         let mut keypoints = Keypoints::new(sketch.profile, sketch.sketch.clone());
         for &member_id in &sketch.members {

@@ -654,20 +654,10 @@ the feature, profile and plane reference.
 The local y axis is `A` × `B`. A point (x, y) of the profile is the model
 point origin + x·`B` + y·(`A` × `B`).
 
-A `CLSID_JProfile2d` object lists the profile members. The `u32` at object
-offset 8 is the member count `n`, and `n` `u32` member identifiers follow
-it.
-A member identifier `0xFFFFFFFF` names no object; the profile of a revolved
-protrusion lists one.
-The identifier `0xFFFFFFFD` is read as an empty entry too, because its
-cluster bits name no cluster of the document. The decoder charges
-`sketch.empty-member-assumed`.
-An identifier with the same cluster number as the first held item, that the
-cluster does not hold, and whose serial is in the free list of the space map
-(§3.1) names an object that the document deleted. The
-decoder reads it as a member that no longer exists and charges
-`sketch.deleted-member-assumed`. Any other identifier that the cluster does
-not hold is an unread curve with `sketch.unread`.
+A `CLSID_JProfile2d` object lists the profile members. It stores two paired
+member tables followed by a third counted list. The `u32` at object offset 8 is
+the member count `n` of the first table, and `n` `u32` member identifiers
+follow it.
 
 A second member table follows the first member table and holds the current
 member list of the profile. It starts at the end of the first one:
@@ -679,13 +669,26 @@ member list of the profile. It starts at the end of the first one:
 | 17 | `u32` entry count `c` |
 | 21 | `c` `u32` member identifiers |
 
-The first member table holds source, sentinel and superseded entries, and can
-repeat an identifier or name an absent, deleted or reused object. When the
-second member table is present, its `c` entries are the current members of the
-profile; the decoder uses the second table as the member list and falls back
-to the first table only when the first 17 bytes do not match or the entries do
-not fit in the object. When `c` is less than `n`, detached dimension entries
-can appear in a third counted list immediately after the second table:
+The first member table holds the origin record paired by index with each entry
+of the second member table: the same identifier when the member is unchanged, a
+source curve identifier from another sketch (or a seed or parent curve before
+copy, split or pattern placement), an absent, deleted or reused identifier from
+an earlier edit, or a role sentinel (`0xFFFFFFFD` for construction geometry,
+`0xFFFFFFFE` for a reference line, `0xFFFFFFFF` for a revolution axis or
+model proxy). It can repeat an identifier when one parent curve splits or
+patterns into several current curves.
+
+The decoder reads the second member table as the member list of the profile.
+When the first 17 bytes do not match or the entries do not fit in the object,
+the profile does not read and the decoder charges `sketch.unread`. In the
+second member table, `0xFFFFFFFF` is skipped; an identifier with the same
+cluster number as the first held item, absent from the cluster, and listed in
+the free list of the space map (§3.1) is read as a deleted member with
+`sketch.deleted-member-assumed`; any other absent identifier is an unread
+curve with `sketch.unread`.
+
+Detached dimension entries follow the second member table in a third counted
+list immediately after the second table:
 
 | Offset | Field |
 | ---: | --- |
@@ -694,6 +697,7 @@ can appear in a third counted list immediately after the second table:
 
 The third list ends at an optional `u32` `0` followed by `u32` `1` and the
 16-byte class identifier `40 11 7d ba 44 76 1b 10 ac 07 08 00 36 01 b1 4e`.
+When `c` is less than `n`, the `n - c` detached dimension entries appear here.
 The decoder reads the third list only when that trailer matches, and appends
 any non-curve member not already listed to the profile's relation candidates.
 
@@ -703,18 +707,20 @@ geometry. When the paired first-table entry is `0xFFFFFFFE` or `0xFFFFFFFF`
 and the member is a line, the line is a reference or revolution-axis line:
 `0xFFFFFFFF` sets the centerline flag. If a curve carries the trailing role
 word `0x80000016` or `0x80000018` (§5.2), that word decides construction (and
-centerline for `0x80000018`) without a loss. If a line paired with `0xFFFFFFFE`
-or `0xFFFFFFFF` lacks that trailing word, the decoder marks it as construction
-only when it does not join two free ends of the boundary curves (and is not
-identical to a boundary line), and charges `sketch.current-member-assumed`.
-Construction and centerline curves stay in the sketch so relations can refer
-to them, and profile-side walks skip construction curves.
+centerline for `0x80000018`, plus `centerline` when `0x80000016` is paired
+with `0xFFFFFFFF` on a line) without a loss. If a line paired with
+`0xFFFFFFFE` or `0xFFFFFFFF` lacks that trailing word, the decoder marks it as
+construction only when it does not join two free ends of the boundary curves
+(and is not identical to a boundary line), and charges
+`sketch.current-member-assumed`. Construction and centerline curves stay in the
+sketch so relations can refer to them, and profile-side walks skip construction
+curves.
 
-Several profiles can list the same curve object. A feature that takes its
-profile from a sketch of the navigator can have its own `CLSID_JProfile`
-object. The member list of that object then names some or all of the curves of
-the sketch by their identifiers. One feature can take different curves of a
-sketch through several profiles.
+Several profiles can list the same curve object, or a profile's first member
+table can pair a copied, split or patterned curve of its second table with the
+source curve object of another sketch. A feature that takes its profile from a
+sketch of the navigator can have its own `CLSID_JProfile` object. One feature
+can take different curves of a sketch through several profiles.
 
 The decoder states a curve once in each stated sketch that lists it in its
 current member list. The identity key of a curve that one stated
@@ -724,10 +730,12 @@ identifier of the profile object, `-` and the identifier of the curve object.
 A pattern profile (§5.4) does not count here, and its curves always have a key
 of the second form.
 
-Each sketch has a copy of a shared curve, and an edit of one sketch does not
-change the others. The decoder charges
-`sketch.shared-curve-link-not-transferred` once, with the number of curve
-objects that several stated `CLSID_JProfile` objects list.
+Each sketch states its own curve, and the link to a shared or first-table
+source curve is not transferred. The decoder charges
+`sketch.shared-curve-link-not-transferred` once, with the number of distinct
+source curve objects that several stated `CLSID_JProfile` objects list or
+that a stated profile pairs in its first member table with a different curve
+of its second member table.
 
 ### 5.2 Profile curves
 
@@ -738,8 +746,9 @@ bytes, the trailing `u32` at offset 42 stores its curve role flags.
 
 A member of class `CLSID_JCircle2d` is a full circle. The `f64` at object
 offsets 10 and 18 are the centre x and y in the profile frame, and the
-`f64` at offset 26 is the radius. When the object has 38 bytes, the trailing
-`u32` at offset 34 stores its curve role flags.
+`f64` at offset 26 is the radius. When the object has 55 bytes, the trailing
+`u32` at offset 51 stores its curve role flags. Bytes 34 through 50 are not
+interpreted.
 
 A member of class `CLSID_JArc2d` is a circular arc. The `f64` at object
 offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
@@ -1080,8 +1089,10 @@ two operands about an axis line:
 
 Bytes 20 and 21 are zero. When the axis is a line in the sketch and both
 operands are distinct sketch curves matching the selector, the decoder emits a
-symmetric relation after verifying reflection of line ends or circle and arc
-centres and radii.
+symmetric relation after verifying reflection of line ends, circle centres
+and radii, arc centres, radii, ends and midpoints, ellipse centres, radii,
+major axis directions, and arc ends and midpoints when bounded, or point
+coordinates.
 
 Older named constraint classes (`KeyPoint Constraint`, `OnElement Constraint`,
 `Horizontal Constraint`, `Vertical Constraint`, `Concentric Constraint`,

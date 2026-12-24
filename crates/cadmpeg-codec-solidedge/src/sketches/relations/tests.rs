@@ -9,7 +9,7 @@ use cadmpeg_ir::report::Severity;
 
 use crate::test_support::{
     cluster_and_map, cluster_table, decode, document, messages, profile_2d_body, profile_body,
-    type_table, Object, ProfileFrame,
+    second_member_table, type_table, Object, ProfileFrame,
 };
 
 const CLASSES: &[&str] = &[
@@ -99,6 +99,8 @@ fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
         x_axis: [1.0, 0.0, 0.0],
     };
 
+    let mut list_body = profile_2d_body(members);
+    list_body.extend(second_member_table(members, 1));
     let mut raw = vec![
         (1, "ReferencePlaneObject", vec![0_u8; 16]),
         (2, "ReferencePlaneObject", vec![0_u8; 16]),
@@ -108,7 +110,7 @@ fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
         (10, "CLSID_JMPart", part),
         (100, "CLSID_JProfileSet", vec![0_u8; 16]),
         (101, "CLSID_JProfile", profile_body(&frame, 102, 1)),
-        (102, "CLSID_JProfile2d", profile_2d_body(members)),
+        (102, "CLSID_JProfile2d", list_body),
     ];
     raw.extend(extra);
     raw.sort_by_key(|(id, _, _)| *id);
@@ -896,6 +898,97 @@ fn symmetric_constraint_emits_for_lines_circles_and_arcs_and_checks_reflection()
         vec![
             "1 profile member(s) of class CLSID_JSymmetric2d are not read: unsupported symmetry \
              selector"
+        ]
+    );
+}
+
+#[test]
+fn symmetric_constraint_rejects_complementary_arcs_and_mismatched_ellipses() {
+    let sym = |axis: u32, a: u32, b: u32, selector: u32| {
+        let mut rec = vec![0_u8; 26 - 8];
+        put_u32(&mut rec, 8, axis);
+        put_u32(&mut rec, 12, a);
+        put_u32(&mut rec, 16, b);
+        put_u32(&mut rec, 22, selector);
+        rec
+    };
+    let ell_arc = |cx: f64, cy: f64, ax: f64, ay: f64, ratio: f64, dir: u8, s: f64, e: f64| {
+        let mut body = vec![0_u8; 71 - 8];
+        for (i, val) in [cx, cy, ax, ay, ratio].into_iter().enumerate() {
+            put_f64(&mut body, 10 + i * 8, val);
+        }
+        body[50 - 8] = dir;
+        put_f64(&mut body, 51, s);
+        put_f64(&mut body, 59, e);
+        body
+    };
+    let doc = build_doc(
+        &[200, 201, 202, 203, 204, 205, 300, 301, 302],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.0, 0.02)),
+            (
+                201,
+                "CLSID_JArc2d",
+                arc_body(0.01, 0.0, 0.005, 1, 0.0, FRAC_PI_2),
+            ),
+            (
+                202,
+                "CLSID_JArc2d",
+                arc_body(-0.01, 0.0, 0.005, 1, FRAC_PI_2, std::f64::consts::TAU),
+            ),
+            (
+                203,
+                "CLSID_JEllipArc2d",
+                ell_arc(0.01, 0.0, 0.004, 0.0, 0.5, 1, 0.0, FRAC_PI_2),
+            ),
+            (
+                204,
+                "CLSID_JEllipArc2d",
+                ell_arc(
+                    -0.01,
+                    0.0,
+                    0.005,
+                    0.0,
+                    0.5,
+                    0,
+                    std::f64::consts::PI,
+                    FRAC_PI_2,
+                ),
+            ),
+            (
+                205,
+                "CLSID_JEllipArc2d",
+                ell_arc(
+                    -0.01,
+                    0.0,
+                    0.004,
+                    0.0,
+                    0.5,
+                    0,
+                    std::f64::consts::PI,
+                    FRAC_PI_2,
+                ),
+            ),
+            (300, "CLSID_JSymmetric2d", sym(200, 201, 202, 0x4)),
+            (301, "CLSID_JSymmetric2d", sym(200, 203, 204, 0x4)),
+            (302, "CLSID_JSymmetric2d", sym(200, 203, 205, 0x4)),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    let syms = result
+        .ir()
+        .design
+        .sketch_constraints
+        .iter()
+        .filter(|c| matches!(c.relation, SketchRelation::Symmetric { .. }))
+        .count();
+    assert_eq!(syms, 1);
+    assert_eq!(
+        messages(&result, "sketch.relation-disagrees"),
+        vec![
+            "2 profile member(s) of class CLSID_JSymmetric2d disagree with the saved sketch \
+             geometry: operands are not symmetric about axis"
         ]
     );
 }

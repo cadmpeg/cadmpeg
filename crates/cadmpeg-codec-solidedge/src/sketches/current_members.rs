@@ -24,14 +24,12 @@ const TRAILING_LIST_MARKER: [u8; 20] = [
 
 /// The resolved member tables of a profile-2d object (§5.1).
 pub(super) struct MemberTables {
-    /// Current members: table 2 when present, otherwise table 1.
+    /// Current members from table 2 (or inline members of a pattern profile).
     pub(super) members: Vec<u32>,
-    /// First table when table 2 is present, paired by index with `members`.
+    /// First table paired by index with `members` (empty for pattern profiles).
     pub(super) first: Vec<u32>,
     /// Detached non-curve entries from the third counted list after table 2.
     pub(super) extra_relations: Vec<u32>,
-    /// Whether the object holds a valid second member table.
-    pub(super) has_second: bool,
 }
 
 /// Parse the second member table after `first_len` entries of table 1,
@@ -97,7 +95,13 @@ fn trailing_relations(list: &Object<'_>, after_second: usize) -> Vec<u32> {
     }
     let mut ids = Vec::with_capacity(count);
     for index in 0..count {
-        if let Some(id) = View::u32_le_at(bytes, trailing::FIRST_MEMBER + index * WORD) {
+        let Some(offset) = index
+            .checked_mul(WORD)
+            .and_then(|span| trailing::FIRST_MEMBER.checked_add(span))
+        else {
+            return Vec::new();
+        };
+        if let Some(id) = View::u32_le_at(bytes, offset) {
             ids.push(id);
         } else {
             return Vec::new();
@@ -106,25 +110,16 @@ fn trailing_relations(list: &Object<'_>, after_second: usize) -> Vec<u32> {
     ids
 }
 
-/// Read the active member list of `list`, preferring table 2 when valid and
-/// falling back to `first` otherwise.
-pub(super) fn read_tables(list: &Object<'_>, first: Vec<u32>) -> MemberTables {
-    if let Some((second, after_second)) = second_table(list, first.len()) {
-        let extra_relations = trailing_relations(list, after_second);
-        MemberTables {
-            members: second,
-            first,
-            extra_relations,
-            has_second: true,
-        }
-    } else {
-        MemberTables {
-            members: first,
-            first: Vec::new(),
-            extra_relations: Vec::new(),
-            has_second: false,
-        }
-    }
+/// Read the active member list of `list` from table 2 and the trailing list
+/// after it. `None` when table 2 is absent or does not fit.
+pub(super) fn read_tables(list: &Object<'_>, first: Vec<u32>) -> Option<MemberTables> {
+    let (second, after_second) = second_table(list, first.len())?;
+    let extra_relations = trailing_relations(list, after_second);
+    Some(MemberTables {
+        members: second,
+        first,
+        extra_relations,
+    })
 }
 
 /// The stored start and end of a curve that has them. `Ok(None)` is a curve

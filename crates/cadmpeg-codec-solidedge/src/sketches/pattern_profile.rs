@@ -93,7 +93,7 @@ pub(super) fn source_profiles(
                 .ok()
                 .and_then(|(list, _)| {
                     let first = member_ids(&list)?;
-                    Some(current_members::read_tables(&list, first))
+                    current_members::read_tables(&list, first)
                 })
                 .is_some_and(|tables| members.iter().any(|id| tables.members.contains(id)))
         })

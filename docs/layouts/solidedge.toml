@@ -830,7 +830,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.2"
 anchor = "A member of class `CLSID_JCircle2d` is a full circle."
-size = 38
+size = 55
 
 [[record.gap]]
 offset = 0
@@ -858,12 +858,17 @@ type = "f64"
 source = "spec"
 anchor = "`f64` at offset 26 is the radius."
 
+[[record.gap]]
+offset = 34
+size = 17
+note = "§5.2 states no field between the radius and the role flags."
+
 [[record.field]]
 name = "flags"
-offset = 34
+offset = 51
 type = "u32"
 source = "spec"
-anchor = "at offset 34 stores its curve role flags"
+anchor = "at offset 51 stores its curve role flags"
 
 [[record]]
 name = "arc_2d"
