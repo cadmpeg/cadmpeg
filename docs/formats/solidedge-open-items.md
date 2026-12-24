@@ -555,3 +555,11 @@ with a draft angle. Save an intersection curve between selected faces of two
 surfaces in place of all their faces, and one whose intersection has two
 separate runs. Sweep a protrusion along one run and along part of a run.
 Compare the slots, the proxy records and the construction bodies.
+
+### DR-9980. Thread feature pitch, hand, modeled state, and direction code
+
+**Question.** Where does a `JMThreadFunction` store thread pitch, hand, modeled flag, and the meaning of its direction `Double Value Object`?
+
+**Known.** Section 7.2 states the face, start, depth, and `CLSID_JMHolePropData` (type `5`) slots of `JMThreadFunction`, including major, internal minor, and minor diameters, designation, optional standard name, and blind/full mode word at offset `88`. The decoder emits `FeatureOperation::Thread` and charges `feature.thread-assumed`. All observed direction objects hold `29.0`, and no consistent pitch offset holds across all observed objects.
+
+**Need.** Save paired parts changing only thread pitch, left/right hand, physical vs cosmetic thread, and thread direction. Compare the `JMThreadFunction` slots and `CLSID_JMHolePropData` tail.

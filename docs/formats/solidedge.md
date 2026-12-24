@@ -536,6 +536,7 @@ byte. The function names are:
 | `JMHelixProtrusionFunction` | helical protrusion |
 | `JMLoftedProtrusionFunction` | lofted protrusion |
 | `JMHoleFunction` | hole |
+| `JMThreadFunction` | thread |
 | `JMRoundFunction` | round |
 | `JMChamferFunction` | chamfer |
 | `JMThinwallAssocFunctionNew` | thin wall |
@@ -1351,6 +1352,33 @@ start at the profile plane. The depth of the hole is measured from the
 profile plane and includes the counterbore depth. A tapped hole with no
 selected thread has the type of its hole shape, `2` with a counterbore and `0`
 without one, and it stores `-1` at offsets 1053 and 1061.
+
+A `CLSID_JMPart` feature with function `JMThreadFunction` stores these
+references after the end of its function name (and its `u32` slot count):
+
+| Bytes after the name | Slot | Object |
+| ---: | --- | --- |
+| 60 | single | the `CLSID_JMHolePropData` object with type `5` |
+| 88 | list of 1 | the `CLSID_JMTopologyProxy` that selects the cylindrical face |
+| 120 | list of 1 | a `Double Value Object` direction code |
+| 152 | list of 1 | the start `CLSID_JMTopologyProxy` (edge or vertex) |
+| 184 | single | a `Double Value Object` blind depth in metres, or `0` for full length |
+
+In a `CLSID_JMHolePropData` object of type `5`, offset `88` is `0` for a blind
+thread and `1` for a full-length thread. After the counted ASCII name
+`JMThreadParamsToHoleDataUpdateFunc\0`, a `u32` count of `5` precedes five typed
+reference slots (28 bytes for a single slot, 8 bytes for an empty list,
+12 + 20·`n` bytes for a list of `n` items), followed by 20 bytes, then three
+`f64` diameters in millimetres (major, internal minor, and minor), and a
+`u32`-counted UTF-16LE designation with no terminator. After the designation,
+when the constants `1`, `2`, `1`, three `f64`, `1`, 28 zero bytes, a counted
+UTF-16LE prefix, `0`, `3`, `2`, and 12 bytes follow, the next counted UTF-16LE
+string is the standard name (or empty). The decoder emits `FeatureOperation::Thread`
+with the face proxy, edge start proxy (retaining non-edge start object ids in
+`solidedge:thread-start-object`), internal minor diameter in
+`solidedge:thread-internal-minor-diameter`, and direction code in
+`solidedge:thread-direction`. It charges `feature.thread-assumed` because
+pitch, hand, modeled flag, and the direction code remain unread (DR-9980).
 
 ### 7.3 Rounds
 
