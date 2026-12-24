@@ -23,6 +23,8 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, LoopBoundary, LoopRing, Sense,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 
 use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
 
@@ -115,16 +117,9 @@ fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
     (length.is_finite() && length > 0.0).then(|| a.map(|value| value / length))
 }
 
-/// A unit vector perpendicular to `axis`.
-fn perpendicular(axis: [f64; 3]) -> [f64; 3] {
-    let helper = if axis[0].abs() <= axis[1].abs() && axis[0].abs() <= axis[2].abs() {
-        [1.0, 0.0, 0.0]
-    } else if axis[1].abs() <= axis[2].abs() {
-        [0.0, 1.0, 0.0]
-    } else {
-        [0.0, 0.0, 1.0]
-    };
-    unit(cross(axis, helper)).unwrap_or([1.0, 0.0, 0.0])
+/// The reference direction of a record that turns about or runs along `axis`.
+fn reference(axis: UnitVector3) -> [f64; 3] {
+    raw(ReferenceRule::USD_BREP.direction(axis).as_raw())
 }
 
 /// The scale of a transform whose linear part is a positive similarity.
@@ -878,14 +873,14 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             }
             ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
                 let (profile, map) = self.curve(revolution.directrix())?;
-                let axis = raw(revolution.axis_direction().as_raw());
+                let axis = revolution.axis_direction();
                 Some((
                     SurfaceRecord::Analytic(AnalyticSurface {
                         kind: SurfaceKind::Revolution,
                         frame: Frame {
                             position: point(revolution.axis_origin().get()),
-                            axis,
-                            ref_direction: perpendicular(axis),
+                            axis: raw(axis.as_raw()),
+                            ref_direction: reference(axis),
                         },
                         params: Vec::new(),
                         profile: Some(profile),
@@ -909,16 +904,16 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         direction: Vector3,
     ) -> Option<(SurfaceRecord, Chart)> {
         let (profile, map) = self.curve(directrix)?;
+        let axis = UnitVector3::normalized_nonzero(FiniteVector3::new(direction)?)?;
         let direction = raw(&direction);
         let length = dot(direction, direction).sqrt();
-        let axis = unit(direction)?;
         Some((
             SurfaceRecord::Analytic(AnalyticSurface {
                 kind: SurfaceKind::Extrusion,
                 frame: Frame {
                     position: [0.0; 3],
-                    axis,
-                    ref_direction: perpendicular(axis),
+                    axis: raw(axis.as_raw()),
+                    ref_direction: reference(axis),
                 },
                 params: Vec::new(),
                 profile: Some(profile),

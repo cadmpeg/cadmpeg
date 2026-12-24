@@ -2030,14 +2030,16 @@ fn project_joint_origin_operand(
         scope_record_index,
         &crate::records::feature::scope::DesignFeatureKind::JointOrigin,
     )?;
-    crate::design::datum::Frame::from(target_scope.joint_origin_transform()?)
-        .coordinate_system()?;
-    Some(Operand::root(
-        crate::record_ids::neutral_feature_id(target_scope)
-            .as_str()
-            .to_owned(),
-        Vec::new(),
-    ))
+    let frame = crate::design::datum::Frame::from(target_scope.joint_origin_transform()?);
+    frame.origin()?;
+    frame.is_right_handed().then(|| {
+        Operand::root(
+            crate::record_ids::neutral_feature_id(target_scope)
+                .as_str()
+                .to_owned(),
+            Vec::new(),
+        )
+    })
 }
 
 fn unique_scope<'a>(

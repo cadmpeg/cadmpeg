@@ -229,7 +229,7 @@ fn analytic_candidate(
         | NodeKind::Torus => {
             decode_surface_record(record_bytes, kind, frame.shift() + frame.payload_shift())
                 .ok()
-                .map(|(geometry, _)| AnalyticRecord::Surface(geometry))?
+                .map(AnalyticRecord::Surface)?
         }
         NodeKind::Line | NodeKind::Circle | NodeKind::Ellipse => {
             decode_curve_record(record_bytes, kind, frame.shift() + frame.payload_shift())
@@ -271,19 +271,13 @@ fn analytic(record: &[u8], kind: NodeKind, shift: usize) -> Result<Analytic, Ref
 }
 
 /// Decode a graph-owned analytic surface at its resolved payload shift.
-///
-/// The flag reports a torus whose stored major radius is negative; its
-/// geometry uses the magnitude and its parameter frame is reversed.
 pub(crate) fn decode_surface_record(
     record: &[u8],
     kind: NodeKind,
     shift: usize,
-) -> Result<(SurfaceGeometry, bool), SurfaceRefusal> {
+) -> Result<SurfaceGeometry, SurfaceRefusal> {
     match analytic(record, kind, shift).map_err(SurfaceRefusal::Analytic)? {
-        Analytic::Surface {
-            geometry,
-            negative_major,
-        } => Ok((geometry, negative_major)),
+        Analytic::Surface(geometry) => Ok(geometry),
         Analytic::Curve(_) => Err(SurfaceRefusal::Analytic(Refusal::Fields)),
     }
 }
@@ -297,7 +291,7 @@ pub(crate) fn decode_curve_record(
 ) -> Option<CurveGeometry> {
     match analytic(record, kind, shift).ok()? {
         Analytic::Curve(geometry) => Some(geometry),
-        Analytic::Surface { .. } => None,
+        Analytic::Surface(_) => None,
     }
 }
 

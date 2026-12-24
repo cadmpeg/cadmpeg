@@ -80,7 +80,6 @@ pub mod transform;
 pub mod units;
 pub mod up_axis;
 pub mod validate;
-mod walk_bound;
 
 pub use annotations::{AnnotationBuilder, Annotations, ExactnessNote};
 pub use cadmpeg_core::codec_id;

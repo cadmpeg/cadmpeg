@@ -13,6 +13,7 @@ use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::records::{Feature, FeatureHistory, ObjectId};
+use crate::sole::unanimous;
 
 /// Recognize the source-less legacy plane/origin/sketch/extrusion prefix.
 ///
@@ -101,12 +102,6 @@ pub(super) fn declared_objects<'a>(
         .collect()
 }
 
-/// The class that every one of `classes` is.
-fn agreed_class<'a>(classes: &[&'a str]) -> Option<&'a str> {
-    let (&first, rest) = classes.split_first()?;
-    rest.iter().all(|class| *class == first).then_some(first)
-}
-
 /// The class of each named object of `lanes`, by object identifier, from the archive walks:
 /// the class that the walk of the object's lane gives the class tag before the object's name.
 /// A name at or after the stop of a walk, and an identifier that two objects give different
@@ -158,7 +153,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
     for (feature, bound) in features.iter().zip(&mut bound) {
         *bound = feature
             .source_value()
-            .and_then(|object| agreed_class(classes_by_object.get(&object)?));
+            .and_then(|object| unanimous(classes_by_object.get(&object)?).copied());
     }
 
     let mut direct_classes_by_name = HashMap::<&str, Vec<&str>>::new();

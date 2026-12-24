@@ -32,6 +32,7 @@ use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 
+pub(crate) mod array_layout;
 pub(crate) mod copies;
 
 /// Elements one restored link array may contain. A larger count is malformed.
@@ -62,6 +63,8 @@ pub(crate) struct ProductNodes {
     pub(crate) deferred: Vec<Deferred>,
     /// The mirrors [`copies::transfer`] states as reflected products.
     pub(crate) mirrors: Vec<copies::ComponentMirror>,
+    /// The arrays whose numbers give the placement of each of their copies.
+    pub(crate) patterns: Vec<array_layout::CopyPattern>,
 }
 
 /// A link with no product record, and the placement it stores.
@@ -483,6 +486,7 @@ pub(crate) fn transfer(
         dropped_elements,
         deferred,
         mirrors: Vec::new(),
+        patterns: Vec::new(),
     })
 }
 
