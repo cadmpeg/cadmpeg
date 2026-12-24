@@ -15,8 +15,9 @@
 
 use cadmpeg_core::decode::View;
 
-use super::line::{self, Line, Segment};
+use super::line::{Line, Segment};
 use super::{counted, REPEAT, STRING};
+use crate::equation::quoted;
 use crate::layout::equation_dimension_reference_token as reference;
 use crate::layout::equation_expression_separator as separator;
 use crate::layout::equation_token_words as words;
@@ -204,5 +205,5 @@ fn name_token(payload: &[u8], from: usize, name: &str) -> Option<(usize, usize)>
 
 /// Whether a token's text is `name` quoted, in any letter case.
 fn same_name(text: &str, name: &str) -> bool {
-    text.to_lowercase() == line::quoted(name).to_lowercase()
+    text.to_lowercase() == quoted(name).to_lowercase()
 }

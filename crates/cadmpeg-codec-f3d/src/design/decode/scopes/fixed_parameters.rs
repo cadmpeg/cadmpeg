@@ -117,22 +117,7 @@ fn exact_ordered_fixed_extrude_lanes(
             return None;
         }
         seen_fixed_ordinals[ordinal] = true;
-        let source_kind = parameter_owners
-            .iter()
-            .find(|owner| {
-                native_stream(owner.id()) == native_stream(&scope.id)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == record_index
-            })
-            .and_then(|owner| {
-                parameters
-                    .iter()
-                    .find(|parameter| {
-                        native_stream(&parameter.id) == native_stream(&scope.id)
-                            && parameter.record_index == owner.parameter_record_index()
-                    })
-                    .map(crate::records::parameters::DesignParameter::source_kind)
-            });
+        let source_kind = linked_source_kind(scope, record_index, parameters, parameter_owners);
         let scalar = DesignFixedExtrudeScalar {
             value: lane.value,
             record_index,
@@ -146,7 +131,7 @@ fn exact_ordered_fixed_extrude_lanes(
             })
         };
         let lane_kind = match source_kind {
-            Some(kind) => kind.as_str(),
+            Some(kind) => kind,
             None if swapped_two_lane => match lane.ordinal {
                 0 => "TaperAngle",
                 _ => "AlongDistance",
@@ -302,6 +287,25 @@ fn reference_aware_lane_owners(
     })
 }
 
+/// The source kind of the parameter that the owner at `record_index` in
+/// `scope` references.
+fn linked_source_kind<'a>(
+    scope: &DesignParameterScope,
+    record_index: u32,
+    parameters: &'a [DesignParameter],
+    parameter_owners: &[DesignParameterOwner],
+) -> Option<&'a str> {
+    let owner = scope.owners_at(record_index, parameter_owners).next()?;
+    let stream = native_stream(&scope.id);
+    parameters
+        .iter()
+        .find(|parameter| {
+            parameter.record_index == owner.parameter_record_index()
+                && native_stream(&parameter.id) == stream
+        })
+        .map(DesignParameter::source_kind_str)
+}
+
 /// Assign every fixed scalar lane owned by the scope to the prologue slot
 /// that names it. A lane that no slot names, or whose linked parameter has
 /// another source kind, leaves the lanes unassigned.
@@ -312,24 +316,8 @@ fn exact_named_fixed_extrude_lanes(
     owners: &ReferenceAwareLaneOwners,
     (parameters, parameter_owners): (&[DesignParameter], &[DesignParameterOwner]),
 ) -> Option<DesignFixedExtrudeParameters> {
-    let linked_source_kind = |record_index: u32| {
-        parameter_owners
-            .iter()
-            .find(|owner| {
-                native_stream(owner.id()) == native_stream(&scope.id)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == record_index
-            })
-            .and_then(|owner| {
-                parameters
-                    .iter()
-                    .find(|parameter| {
-                        native_stream(&parameter.id) == native_stream(&scope.id)
-                            && parameter.record_index == owner.parameter_record_index()
-                    })
-                    .map(DesignParameter::source_kind)
-            })
-    };
+    let linked_source_kind =
+        |record_index: u32| linked_source_kind(scope, record_index, parameters, parameter_owners);
     let mut parameters = DesignFixedExtrudeParameters {
         along_distance: None,
         taper_angle: None,
@@ -369,7 +357,7 @@ fn exact_named_fixed_extrude_lanes(
         } else {
             return None;
         };
-        if linked_source_kind(*record_index).is_some_and(|kind| kind.as_str() != expected_kind) {
+        if linked_source_kind(*record_index).is_some_and(|kind| kind != expected_kind) {
             return None;
         }
         if owners.against_distance == Some(*record_index) {
@@ -508,11 +496,7 @@ pub(super) fn exact_fixed_fillet_parameters(
     } else if lanes.len() % 2 == 0 {
         let scope_stream = native_stream(&scope.id);
         let lane_kind = |lane: u32| -> Option<Option<&str>> {
-            let mut matching_owners = parameter_owners.iter().filter(|owner| {
-                (scope_stream.is_none() || native_stream(owner.id()) == scope_stream)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == lane
-            });
+            let mut matching_owners = scope.owners_at(lane, parameter_owners);
             let owner = matching_owners.next();
             if matching_owners.next().is_some() {
                 return None;

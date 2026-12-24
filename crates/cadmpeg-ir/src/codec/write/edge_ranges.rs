@@ -16,7 +16,8 @@ use super::record_invalid;
 use crate::document::{CadIr, Topology};
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::edge_range::{
-    forward_range, is_full_turn, model_curve_period, seed_domain, whole_range,
+    forward_arc, forward_range, is_full_turn, model_curve_period, seam_allowance, seed_domain,
+    whole_range,
 };
 use crate::eval::EvaluationFailure;
 use crate::geometry::legacy_cache::FitTolerance;
@@ -29,10 +30,6 @@ use crate::scalar::PositiveLength;
 use crate::schema::EntityKind;
 use crate::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval};
 use crate::units::binding_allowance;
-
-/// Angle in radians below one turn within which the vertex of a closed edge is
-/// at the angle 0.
-const EPS_EDGE_RANGES_SEAM_ANGLE: f64 = 1.0e-9;
 
 /// The ranges [`unstated_edge_ranges`] states, and what a writer reports for them.
 #[derive(Debug, Clone, Default)]
@@ -336,13 +333,10 @@ pub fn unstated_edge_ranges(
             let gap = |point: Point3, parameter| -> Result<Option<f64>, CodecError> {
                 Ok(point_at(parameter)?.map(|foot| foot.distance(point)))
             };
-            let mut solved = carrier.geometry.solved();
+            let solved = carrier.geometry.solved().map(SolvedCurveGeometry::unplaced);
             let period = model_curve_period(index, curve);
             // A curve with neither a solved form nor a domain can repeat unseen.
             let one_way = period.is_none() && (solved.is_some() || domain.is_some());
-            while let Some(SolvedCurveGeometry::Transformed(placed)) = solved {
-                solved = Some(placed.basis());
-            }
             let conic = matches!(
                 solved,
                 Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))
@@ -376,10 +370,7 @@ pub fn unstated_edge_ranges(
                             Some(angle) => Some(angle),
                             None => invert(start, 0.0, f64::MAX)?,
                         };
-                        let seam = EPS_EDGE_RANGES_SEAM_ANGLE;
-                        angle.and_then(|angle| {
-                            forward_range([angle; 2], IncreasingParameterInterval::TURN, seam)
-                        })
+                        angle.and_then(|angle| forward_arc([angle; 2]))
                     }
                     _ => None,
                 };
@@ -479,7 +470,7 @@ pub fn unstated_edge_ranges(
             ];
             let mut range = [first, last];
             if let Some(period) = period.filter(|_| conic || last < first) {
-                let Some(arc) = forward_range(range, period, 0.0) else {
+                let Some(arc) = forward_range(range, period, seam_allowance(period)) else {
                     continue;
                 };
                 range = arc;

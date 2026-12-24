@@ -3,6 +3,8 @@
 //! the patch, or the four sides of its parameter range.
 
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::portable::Portable;
 
 use super::lift::lifted;
@@ -248,27 +250,7 @@ fn area(polygon: &[Uv]) -> f64 {
         .sum()
 }
 
-/// The rounding of a crossing that [`inside`] computes, as a fraction of the
-/// largest `u` magnitude of its polygon.
-const CROSSING_ROUNDING: f64 = 16.0 * f64::EPSILON;
-
-/// Whether `point` is inside `polygon` by the even-odd rule.
-fn inside(polygon: &[Uv], point: Uv) -> bool {
-    let mut odd = false;
-    for index in 0..polygon.len() {
-        let [a, b] = [polygon[index], polygon[(index + 1) % polygon.len()]];
-        if (a[1] > point[1]) != (b[1] > point[1]) {
-            let x = a[0] + (point[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-            if point[0] < x {
-                odd = !odd;
-            }
-        }
-    }
-    odd
-}
-
-/// The box outside which [`inside`] is false for every point of the plane:
-/// the bounds of `polygon`, widened in `u` by the rounding of a crossing.
+/// The bounds of `polygon`.
 fn reach(polygon: &[Uv]) -> [Uv; 2] {
     let mut low = [f64::INFINITY; 2];
     let mut high = [f64::NEG_INFINITY; 2];
@@ -278,8 +260,7 @@ fn reach(polygon: &[Uv]) -> [Uv; 2] {
             high[axis] = high[axis].max(point[axis]);
         }
     }
-    let rounding = CROSSING_ROUNDING * low[0].abs().max(high[0].abs());
-    [[low[0] - rounding, low[1]], [high[0] + rounding, high[1]]]
+    [low, high]
 }
 
 /// Whether `point` is outside the box from `low` to `high`.
@@ -324,18 +305,11 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
         .map(|polygon| polygon[SPAN_SAMPLES / 2 % polygon.len()])
         .collect();
     let reaches: Vec<[Uv; 2]> = polygons.iter().map(|polygon| reach(polygon)).collect();
-    let holders: Vec<Vec<usize>> = (0..loops.len())
-        .map(|index| {
-            (0..loops.len())
-                .filter(|other| {
-                    *other != index
-                        && !outside(reaches[*other], probes[index])
-                        && inside(&polygons[*other], probes[index])
-                })
-                .collect()
-        })
-        .collect();
-    let depth = |index: usize| holders[index].len();
+    let nesting = Nesting::new(loops.len(), |outer, inner| {
+        !outside(reaches[outer], probes[inner])
+            && encloses(polygons[outer].iter().copied(), probes[inner])
+    });
+    let depth = |index: usize| nesting.around(index).len();
     let mut assumed = false;
     let mut oriented = Vec::with_capacity(loops.len());
     for (index, curves) in loops.into_iter().enumerate() {
@@ -357,14 +331,15 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
             faces.push(vec![curves.clone()]);
         }
     }
-    for index in 0..oriented.len() {
+    for (index, curves) in oriented.iter().enumerate() {
         if depth(index) % 2 == 1 {
-            let parent = holders[index]
+            let parent = nesting
+                .around(index)
                 .iter()
                 .find(|holder| depth(**holder) + 1 == depth(index))
                 .ok_or_else(|| format!("trim loop {index} has no holding loop"))?;
             if let Some(slot) = slots[*parent] {
-                faces[slot].push(oriented[index].clone());
+                faces[slot].push(curves.clone());
             }
         }
     }
@@ -419,15 +394,6 @@ impl Builder<'_> {
         }
         self.brep.vertices.push(point);
         self.brep.vertices.len() - 1
-    }
-
-    /// Whether every control point of `curve` lies within the tolerance of
-    /// its first.
-    fn collapsed(&self, curve: &NurbsCurveRecord<3>) -> bool {
-        curve
-            .points
-            .iter()
-            .all(|point| distance(*point, curve.points[0]) <= self.brep.tolerance)
     }
 
     /// Whether edge curve `known` runs along `curve` the other way: each
@@ -485,7 +451,7 @@ impl Builder<'_> {
             self.brep.nurbs_pcurves.push(record(curve));
             let pcurve = (Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1);
             let [from, to] = [joints[index], joints[(index + 1) % count]];
-            if self.collapsed(space) {
+            if space.collapsed(self.brep.tolerance) {
                 poles.push((oriented.len().checked_sub(1), from, pcurve.1));
                 continue;
             }

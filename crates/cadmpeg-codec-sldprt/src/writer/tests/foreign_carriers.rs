@@ -219,6 +219,60 @@ fn a_procedural_surface_without_a_cache_leaves_its_body_out() {
 }
 
 #[test]
+fn a_face_on_a_cacheless_extrusion_is_left_out_and_the_body_is_written() {
+    let mut ir = source_less_cube();
+    let face = cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
+    let losses = plan_losses(&ir);
+    assert!(
+        loss(&losses, "writer.bodies-omitted").is_none(),
+        "{losses:#?}"
+    );
+    let faces = loss(&losses, "writer.faces-omitted").unwrap();
+    assert!(
+        faces.message.contains(face.as_str()) && faces.message.contains("Extrusion"),
+        "{}",
+        faces.message
+    );
+    let decoded = crate::test_support::ir::encode_decode(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 5);
+    assert_eq!(decoded.geometry.edges.len(), 12);
+    assert_eq!(decoded.geometry.bodies[0].kind, BodyKind::Sheet);
+}
+
+#[test]
+fn a_body_whose_every_face_has_no_record_is_left_out() {
+    let mut ir = source_less_cube();
+    cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
+    let extrusion = ir.geometry.faces[0].surface.clone();
+    for face in &mut ir.geometry.faces {
+        face.surface = extrusion.clone();
+    }
+    let losses = plan_losses(&ir);
+    let bodies = loss(&losses, "writer.bodies-omitted").unwrap();
+    assert!(
+        bodies.message.contains(ir.geometry.bodies[0].id.as_str()),
+        "{}",
+        bodies.message
+    );
+    assert!(loss(&losses, "output.empty").is_some(), "{losses:#?}");
+}
+
+#[test]
+fn an_edge_on_a_cacheless_intersection_is_written_without_its_curve() {
+    let mut ir = source_less_cube();
+    let edge = cadmpeg_test_support::cacheless::intersect_first_edge(&mut ir);
+    let losses = plan_losses(&ir);
+    assert!(
+        loss(&losses, "writer.bodies-omitted").is_none(),
+        "{losses:#?}"
+    );
+    let curves = loss(&losses, "writer.edge-curves-omitted").unwrap();
+    assert!(curves.message.contains(edge.as_str()), "{}", curves.message);
+    let decoded = crate::test_support::ir::encode_decode(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 6);
+}
+
+#[test]
 fn every_shell_of_a_region_is_written_in_its_shell_chain() {
     use cadmpeg_ir::ids::ShellId;
     use cadmpeg_ir::topology::Shell;

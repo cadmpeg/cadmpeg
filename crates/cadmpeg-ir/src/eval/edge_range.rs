@@ -26,6 +26,21 @@ const TAU: f64 = std::f64::consts::TAU;
 /// Difference in radians within which a sweep is one full turn.
 const EPS_EDGE_RANGE_FULL_TURN: f64 = 1.0e-9;
 
+/// Difference in radians below a full turn within which an edge starts at 0.
+const EPS_EDGE_RANGE_SEAM: f64 = 1.0e-9;
+
+/// The allowance below the upper end of `period` within which an edge starts
+/// at the lower end: [`EPS_EDGE_RANGE_SEAM`] of a turn, and the same part of
+/// another period. The parameter of a vertex at the seam rounds to either side
+/// of it, and without an allowance the range starts at one end of the period or
+/// at the other by the last digit.
+#[must_use]
+pub fn seam_allowance(period: IncreasingParameterInterval) -> f64 {
+    let [lower, upper] = period.endpoints();
+    // Half the bounds first: the difference of two finite bounds can overflow.
+    EPS_EDGE_RANGE_SEAM * ((0.5 * upper - 0.5 * lower) / std::f64::consts::PI)
+}
+
 /// Whether an angular sweep, of either sign, is one full turn.
 #[must_use]
 pub fn is_full_turn(sweep: f64) -> bool {
@@ -87,6 +102,14 @@ pub fn forward_range(
         [first, upper + (last - lower)]
     };
     range[1].is_finite().then_some(range)
+}
+
+/// The [`forward_range`] between two angles on a circle or an ellipse, with
+/// the [`seam_allowance`] of a turn.
+#[must_use]
+pub fn forward_arc(ends: [f64; 2]) -> Option<[f64; 2]> {
+    let turn = IncreasingParameterInterval::TURN;
+    forward_range(ends, turn, seam_allowance(turn))
 }
 
 /// `parameter`, or the end of `domain` that it passes by no more than the

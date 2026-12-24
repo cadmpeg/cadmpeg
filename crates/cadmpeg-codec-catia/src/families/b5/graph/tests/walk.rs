@@ -462,7 +462,6 @@ fn indexed_frame_parse_matches_one_shot_parse() {
             &records,
             &frames,
             B5GraphScope::Topology,
-            None,
             &mut crate::nurbs::LaneRefusals::new()
         ))
         .expect("parse from records")

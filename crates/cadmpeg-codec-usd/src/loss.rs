@@ -105,7 +105,7 @@ pub(crate) enum UsdLossCode {
     /// transferred, or a texture connection of one was not transferred.
     MaterialNotTransferred,
     /// A texture path names no package member and no companion file; the
-    /// texture keeps the path as written.
+    /// texture keeps the path, stated from the input.
     TextureUnlocated,
     /// Wire edges and point shells of a `BrepArray` prim were not
     /// transferred.

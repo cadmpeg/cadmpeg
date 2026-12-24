@@ -6,21 +6,23 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{parameter_flattened, parameter_renamed};
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
+use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::state_view::ResolvedState;
 use cadmpeg_ir::design::edit::{cache_value, ConfiguredFeature, ConfiguredParameter};
-use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::{Evaluated, Position};
+use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 
-use super::expr::{self, Names};
+use super::expr::{self, Names, Rendered};
 
 /// The frame `SolidCraft` builds for an emitted plane: origin, in-plane x, normal.
 ///
@@ -234,6 +236,9 @@ pub(super) struct LoweredFeature {
     pub id: u64,
     pub suppressed: bool,
     pub rolled_back: bool,
+    /// Whether a container around the feature has a placement, so that the
+    /// feature's coordinates are not those of the timeline.
+    pub in_placed_container: bool,
 }
 
 pub(super) struct LoweredDesign {
@@ -265,7 +270,9 @@ fn identifier(name: &str) -> String {
     result
 }
 
-fn parameter_names(parameters: &[&DesignParameter], names: &mut Names) -> Names {
+/// The written name of each parameter, and the name its source gives it.
+fn parameter_names(parameters: &[&DesignParameter]) -> (Names, Names) {
+    let mut names = Names::new();
     let mut original_names = Names::new();
     let mut used = BTreeSet::new();
     for parameter in parameters {
@@ -284,13 +291,7 @@ fn parameter_names(parameters: &[&DesignParameter], names: &mut Names) -> Names 
         }
         names.insert(parameter.id.clone(), name);
     }
-    original_names
-}
-
-enum Binding {
-    Formula { text: String, measured: bool },
-    Cached(String),
-    Unavailable,
+    (names, original_names)
 }
 
 fn cached_literal(
@@ -329,86 +330,75 @@ pub(super) fn lower_parameters(
         );
         false
     });
-    let original_names = parameter_names(&parameters, &mut lineage.parameters);
-    let mut dependents = BTreeMap::<ParameterId, Vec<usize>>::new();
-    let mut pending = Vec::new();
-    let mut bindings = Vec::new();
-    for (index, parameter) in parameters.iter().enumerate() {
-        let expression = match configured.get(&parameter.id) {
-            Some(state) => state.expression.as_ref(),
-            None => match &parameter.definition {
-                ParameterDefinition::Expression(expression) => Some(expression),
-                _ => None,
-            },
-        };
-        let result = expression
-            .ok_or_else(|| "no expression".to_owned())
-            .and_then(|expression| {
-                expr::translate(expression, &lineage.parameters, &original_names, base)
-            });
-        match result {
-            Ok(rendered) => {
-                for id in rendered.reads {
-                    dependents.entry(id).or_default().push(index);
-                }
-                bindings.push(Binding::Formula {
-                    text: rendered.text,
-                    measured: rendered.flattened_measure,
-                });
-            }
-            Err(reason) => {
-                pending.push((index, reason));
-                bindings.push(Binding::Unavailable);
-            }
+    let (names, original_names) = parameter_names(&parameters);
+    let expressions = parameters
+        .iter()
+        .map(|parameter| {
+            let expression = match configured.get(&parameter.id) {
+                Some(state) => state.expression.as_ref(),
+                None => parameter.definition.expression(),
+            };
+            (&parameter.id, expression)
+        })
+        .collect::<Vec<_>>();
+    let mut table = parameter_table(
+        &expressions,
+        |_, expression| {
+            let expression = expression.ok_or("no expression")?;
+            expr::translate(expression, &names, &original_names, base)
+        },
+        |_, rendered, _| Ok(rendered),
+        |index, _| {
+            let parameter = parameters[index];
+            let text = cached_literal(parameter, configured.get(&parameter.id))?;
+            Some(Rendered {
+                text,
+                flattened_measure: false,
+            })
+        },
+    );
+    losses.extend(dependency_cycle_broken(
+        "SolidCraft",
+        "does not write the expressions of these parameters, each of which closes a cycle of \
+         parameter references",
+        table
+            .cycle_breaks()
+            .map(|index| parameters[index].id.to_string()),
+    ));
+    let entry = |index: usize, reason: &NoExpression<String>| {
+        let id = &parameters[index].id;
+        match reason {
+            NoExpression::NoForm(reason) => format!("{id} ({reason})"),
+            NoExpression::ReadsOmitted(read) => format!("{id} (reads omitted parameter {read})"),
+            NoExpression::ClosesCycle => format!("{id} (closes a cycle of references)"),
         }
-    }
-
-    // Stop at the nearest usable cache. Only an omitted parameter invalidates
-    // the expressions that read it, including forward references.
-    let mut flattened = Vec::new();
-    let mut omitted = Vec::new();
-    while let Some((index, reason)) = pending.pop() {
-        let parameter = parameters[index];
-        let entry = format!("{} ({reason})", parameter.id);
-        if let Some(literal) = cached_literal(parameter, configured.get(&parameter.id)) {
-            flattened.push(entry);
-            bindings[index] = Binding::Cached(literal);
-        } else {
-            omitted.push(entry);
-            lineage.parameters.remove(&parameter.id);
-            for reader in dependents.remove(&parameter.id).unwrap_or_default() {
-                if matches!(bindings[reader], Binding::Formula { .. }) {
-                    bindings[reader] = Binding::Unavailable;
-                    pending.push((reader, format!("reads omitted parameter {}", parameter.id)));
-                }
-            }
-        }
-    }
+    };
     losses.extend(parameter_flattened(
         "SolidCraft",
         "writes cached values for parameters",
-        flattened,
+        table.rows.iter().filter_map(|row| match &row.instead {
+            None | Some(NoExpression::ClosesCycle) => None,
+            Some(reason) => Some(entry(row.index, reason)),
+        }),
     ));
     losses.extend(parameter_flattened(
         "SolidCraft",
         "omits parameters without a writable expression or usable cache",
-        omitted,
+        table
+            .omitted
+            .iter()
+            .map(|(index, reason)| entry(*index, reason)),
     ));
+    table.rows.sort_unstable_by_key(|row| row.index);
     let mut measures = Vec::new();
     let mut renamed = Vec::new();
     let mut lowered = Vec::new();
-    for (parameter, binding) in parameters.iter().zip(bindings) {
-        let expression = match binding {
-            Binding::Formula { text, measured } => {
-                if measured {
-                    measures.push(parameter.id.to_string());
-                }
-                text
-            }
-            Binding::Cached(text) => text,
-            Binding::Unavailable => continue,
-        };
-        let name = lineage.parameters[&parameter.id].clone();
+    for row in table.rows {
+        let parameter = parameters[row.index];
+        if row.content.flattened_measure {
+            measures.push(parameter.id.to_string());
+        }
+        let name = names[&parameter.id].clone();
         let original = original_names.get(&parameter.id).map(String::as_str);
         if original != Some(name.as_str()) {
             renamed.push(format!(
@@ -417,9 +407,12 @@ pub(super) fn lower_parameters(
                 original.unwrap_or("<unnamed>")
             ));
         }
+        lineage
+            .parameters
+            .insert(parameter.id.clone(), name.clone());
         lowered.push(LoweredParameter {
             name,
-            expression,
+            expression: row.content.text,
             unit: super::parameter_unit(parameter).map(UnitSymbol::name),
         });
     }
@@ -436,131 +429,103 @@ pub(super) fn lower_parameters(
     lowered
 }
 
-fn walk(
-    ir: &CadIr,
-    states: &BTreeMap<FeatureId, ConfiguredFeature>,
-    id: &ContainerId,
-    rolled: bool,
-    seen: &mut BTreeSet<ContainerId>,
-    out: &mut Vec<(FeatureId, bool)>,
-) -> Result<(), CodecError> {
-    if !seen.insert(id.clone()) {
-        return Err(refuse("a container is repeated or cyclic"));
-    }
-    let container = ir
-        .design
-        .containers
-        .iter()
-        .find(|c| c.id() == id)
-        .ok_or_else(|| refuse("a container is missing"))?;
-    if let Container::Unordered { members, .. } = container {
-        for member in members {
-            let Member::Feature(id) = member else {
-                return Err(refuse(
-                    "an unordered container has no SolidCraft timeline order",
-                ));
-            };
-            let feature = ir
-                .design
-                .features
-                .iter()
-                .find(|feature| &feature.id == id)
-                .ok_or_else(|| refuse("a feature is missing"))?;
-            let definition = states
-                .get(id)
-                .and_then(|state| state.definition.as_ref())
-                .unwrap_or(&feature.definition);
-            if !matches!(
-                definition.operation,
-                FeatureOperation::Sketch(_)
-                    | FeatureOperation::Datum(_)
-                    | FeatureOperation::Spreadsheet(_)
-                    | FeatureOperation::Joint(_)
-            ) {
-                return Err(refuse(
-                    "an unordered container has no SolidCraft timeline order",
-                ));
-            }
-            out.push((id.clone(), rolled));
-        }
-        return Ok(());
-    }
-    let Container::Ordered {
-        members, rollback, ..
-    } = container
-    else {
-        return Err(refuse(
-            "an unordered container has no SolidCraft timeline order",
-        ));
-    };
-    let mut past = rolled;
-    for member in members {
-        if matches!(rollback, Some(Rollback::Before(at)) if at == member) {
-            past = true;
-        }
-        match member {
-            Member::Feature(id) => out.push((id.clone(), past)),
-            Member::Container(id) => walk(ir, states, id, past, seen, out)?,
-        }
-    }
-    Ok(())
+/// A feature at its place in the one `SolidCraft` timeline.
+struct Placed<'a> {
+    feature: &'a Feature,
+    rolled_back: bool,
+    in_placed_container: bool,
 }
 
-fn scope_has_features(ir: &CadIr, scope: &cadmpeg_ir::design::scope::DesignScope) -> bool {
-    let mut pending = scope.roots.clone();
-    let mut seen = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let Some(container) = ir.design.containers.iter().find(|c| c.id() == &id) else {
-            continue;
-        };
-        match container {
-            Container::Ordered { members, .. } => {
-                for member in members {
-                    match member {
-                        Member::Feature(_) => return true,
-                        Member::Container(id) => pending.push(id.clone()),
-                    }
-                }
-            }
-            Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-                for member in members {
-                    match member {
-                        Member::Feature(_) => return true,
-                        Member::Container(id) => pending.push(id.clone()),
-                    }
-                }
-            }
-        }
+/// The features of the timeline of `scope`, with the definitions of `states`.
+/// An unordered container gives an order only to features whose order changes
+/// nothing.
+fn placed_features<'a>(
+    ir: &'a CadIr,
+    timelines: &Timelines<'a>,
+    states: &BTreeMap<FeatureId, ConfiguredFeature>,
+    scope: &'a DesignScope,
+) -> Result<Vec<Placed<'a>>, CodecError> {
+    let unordered = || refuse("an unordered container has no SolidCraft timeline order");
+    let features = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| (&feature.id, feature))
+        .collect::<BTreeMap<_, _>>();
+    let timeline = timelines.of(scope);
+    if let Some(problem) = timeline.problems.first() {
+        return Err(refuse(problem.to_string()));
     }
-    false
+    let is_group = |at: usize| {
+        matches!(
+            timeline.containers[at].container,
+            Container::Unordered { .. }
+        )
+    };
+    if timeline.containers.iter().any(|held| {
+        matches!(held.container, Container::Unstated { .. })
+            || held.parent.is_some_and(|(at, _)| is_group(at))
+    }) {
+        return Err(unordered());
+    }
+    timeline
+        .features
+        .iter()
+        .map(|placed| {
+            let feature = *features
+                .get(placed.feature)
+                .ok_or_else(|| refuse("a feature is missing"))?;
+            let definition = states
+                .get(&feature.id)
+                .and_then(|state| state.definition.as_ref())
+                .unwrap_or(&feature.definition);
+            if is_group(placed.container)
+                && !matches!(
+                    definition.operation,
+                    FeatureOperation::Sketch(_)
+                        | FeatureOperation::Datum(_)
+                        | FeatureOperation::Spreadsheet(_)
+                        | FeatureOperation::Joint(_)
+                )
+            {
+                return Err(unordered());
+            }
+            Ok(Placed {
+                feature,
+                rolled_back: placed.rolled_back,
+                in_placed_container: timeline.around(placed).any(|(container, _)| {
+                    matches!(
+                        container,
+                        Container::Ordered {
+                            placement: Some(_),
+                            ..
+                        }
+                    )
+                }),
+            })
+        })
+        .collect()
 }
 
 pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
-    let root = ir.model.product_definitions.iter().find(|d| d.is_root());
-    if ir.design.scopes.len() > 1 {
-        for scope in &ir.design.scopes {
-            if root.is_some_and(|root| scope.definition == root.id) {
-                continue;
-            }
-            if scope_has_features(ir, scope)
-                || ir
-                    .design
-                    .parameters
-                    .iter()
-                    .any(|parameter| parameter.scope == scope.definition)
-            {
-                return Err(refuse(
-                    "features or parameters in a non-root product scope are unsupported",
-                ));
-            }
+    let scope = ir.root_scope();
+    let timelines = Timelines::new(&ir.design);
+    for other in &ir.design.scopes {
+        if scope.is_some_and(|scope| scope.definition == other.definition) {
+            continue;
+        }
+        if !timelines.of(other).features.is_empty()
+            || ir
+                .design
+                .parameters
+                .iter()
+                .any(|parameter| parameter.scope == other.definition)
+        {
+            return Err(refuse(
+                "features or parameters in a non-root product scope are unsupported",
+            ));
         }
     }
-    let scope = root
-        .and_then(|root| ir.design.scopes.iter().find(|s| s.definition == root.id))
-        .or_else(|| (ir.design.scopes.len() == 1).then(|| &ir.design.scopes[0]));
     let (configured, states) = match scope {
         Some(s) => (
             ir.configured_parameters(&s.definition, s.active_configuration.as_ref())
@@ -580,26 +545,23 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
     let base =
         scope.is_none_or(|s| s.active_configuration.is_none() && s.active_arrangements.is_empty());
     let lowered_parameters = lower_parameters(parameters, &configured, base, &mut lineage);
-    let mut order = Vec::new();
-    let mut seen = BTreeSet::new();
-    if let Some(scope) = scope {
-        for root in &scope.roots {
-            walk(ir, &states, root, false, &mut seen, &mut order)?;
-        }
-    } else {
-        for feature in &ir.design.features {
-            order.push((feature.id.clone(), false));
-        }
-    }
-    let mut features = Vec::new();
-    for (id, rolled_back) in order {
-        let mut feature = ir
+    let order = match scope {
+        Some(scope) => placed_features(ir, &timelines, &states, scope)?,
+        None => ir
             .design
             .features
             .iter()
-            .find(|f| f.id == id)
-            .cloned()
-            .ok_or_else(|| refuse("a feature is missing"))?;
+            .map(|feature| Placed {
+                feature,
+                rolled_back: false,
+                in_placed_container: false,
+            })
+            .collect(),
+    };
+    let mut features = Vec::new();
+    for placed in order {
+        let mut feature = placed.feature.clone();
+        let id = feature.id.clone();
         let suppressed = if scope.is_some() {
             let state = states
                 .get(&id)
@@ -646,7 +608,8 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
             feature,
             id: target,
             suppressed,
-            rolled_back,
+            rolled_back: placed.rolled_back,
+            in_placed_container: placed.in_placed_container,
         });
     }
     Ok(LoweredDesign {
@@ -676,56 +639,6 @@ pub(super) fn identity_state(
         .ok()
 }
 
-pub(super) fn admit_state(
-    ir: &CadIr,
-    scope: &ProductDefinitionId,
-    configuration: Option<&ConfigurationId>,
-    position: &Position,
-    limits: &ResourceLimits,
-) -> Option<ResolvedState> {
-    let evaluation = ir.design.evaluations.iter().find(|e| {
-        &e.scope == scope
-            && e.configuration.as_ref() == configuration
-            && e.of == Evaluated::State(position.clone())
-            && e.status == EvaluationStatus::Current
-    })?;
-    let mut next = evaluation;
-    let mut seen = BTreeSet::new();
-    loop {
-        if next.scope != *scope
-            || next.configuration.as_ref() != configuration
-            || next.status != EvaluationStatus::Current
-            || !seen.insert(&next.id)
-            || u64_from_index(seen.len()) > limits.max_state_chain_depth
-        {
-            return None;
-        }
-        match &next.content.as_ref()?.base {
-            StateBase::Empty => break,
-            StateBase::Evaluation(id) => {
-                next = ir.design.evaluations.iter().find(|e| &e.id == id)?;
-            }
-            StateBase::Current(at) => {
-                let current = ir
-                    .design
-                    .scopes
-                    .iter()
-                    .find(|s| {
-                        &s.definition == scope && s.active_configuration.as_ref() == configuration
-                    })?
-                    .current
-                    .iter()
-                    .find(|s| &s.at == at)?;
-                if current.status != EvaluationStatus::Current {
-                    return None;
-                }
-                break;
-            }
-        }
-    }
-    ir.resolved_evaluation_state(&evaluation.id, limits).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -733,14 +646,14 @@ mod tests {
     use cadmpeg_ir::design::configuration::{
         Arrangement, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     };
-    use cadmpeg_ir::design::container::UnorderedKind;
+    use cadmpeg_ir::design::container::{Rollback, UnorderedKind};
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-    use cadmpeg_ir::design::evaluation::{Evaluation, StateContent, StateDelta};
     use cadmpeg_ir::design::expr::{
         parse, Expression, ExpressionDialect, ExpressionToken, Measure, MeasureKind, MeasureTarget,
         Neutral, Node,
     };
-    use cadmpeg_ir::design::ids::{ArrangementId, EvaluationId};
+    use cadmpeg_ir::design::ids::{ArrangementId, ContainerId};
+    use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::units::{Quantity, Unit};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;
@@ -926,7 +839,32 @@ mod tests {
                 && note.message.contains(foreign.id.as_str())
                 && !note.message.contains(ir.design.parameters[0].id.as_str())
         }));
-        assert!(super::super::parameter_text(&ir, &ir.design.parameters[1]).is_err());
+        assert!(super::super::expression_text(&ir, &ir.design.parameters[1]).is_err());
+    }
+
+    #[test]
+    fn one_parameter_of_a_cycle_is_written_by_its_cached_value() {
+        let mut ir = ir();
+        let mut second = ir.design.parameters[0].clone();
+        second.id = "test:lower:parameter#second".try_into().unwrap();
+        second.name = NonBlankString::new("depth");
+        let twice = |id: &ParameterId| {
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                parse("2 * $0", &[reference(id)], &[]).unwrap(),
+            )))
+        };
+        second.definition = twice(&ir.design.parameters[0].id);
+        ir.design.parameters[0].definition = twice(&second.id);
+        ir.design.parameters[0].value = Some(number(6.0));
+        ir.design.parameters.push(second);
+        let lowered = lower(&ir).unwrap();
+        assert_eq!(lowered.parameters[0].expression, "6 mm");
+        assert_eq!(lowered.parameters[1].expression, "2 * w");
+        assert!(lowered.lineage.losses.borrow().iter().any(|note| {
+            note.code.to_string() == "export/dependency.cycle-broken"
+                && note.message.contains(ir.design.parameters[0].id.as_str())
+                && !note.message.contains(ir.design.parameters[1].id.as_str())
+        }));
     }
 
     #[test]
@@ -956,7 +894,7 @@ mod tests {
             loss.code.to_string() == "export/parameter.flattened"
                 && loss.message.contains(measured.id.as_str())
         }));
-        assert!(super::super::parameter_text(&ir, &measured).is_err());
+        assert!(super::super::expression_text(&ir, &measured).is_err());
     }
 
     #[test]
@@ -1177,42 +1115,5 @@ mod tests {
                 .collect::<Vec<_>>(),
             [false, true]
         );
-    }
-
-    #[test]
-    fn state_admission_requires_complete_current_chain() {
-        let mut ir = ir();
-        let scope = ir.design.scopes[0].definition.clone();
-        let position = Position::Start(ir.design.scopes[0].roots[0].clone());
-        let id: EvaluationId = "test:lower:evaluation#1".try_into().unwrap();
-        ir.design.evaluations.push(Evaluation {
-            id,
-            scope: scope.clone(),
-            configuration: None,
-            of: Evaluated::State(position.clone()),
-            status: EvaluationStatus::Current,
-            content: Some(StateContent {
-                base: StateBase::Empty,
-                delta: StateDelta::default(),
-            }),
-            native_ref: None,
-        });
-        let limits = ResourceLimits::default();
-        assert!(admit_state(&ir, &scope, None, &position, &limits).is_some());
-        let limited = ResourceLimits {
-            max_state_chain_depth: 0,
-            ..limits
-        };
-        assert!(admit_state(&ir, &scope, None, &position, &limited).is_none());
-        let other: ConfigurationId = "test:lower:configuration#other".try_into().unwrap();
-        assert!(admit_state(&ir, &scope, Some(&other), &position, &limits).is_none());
-        for status in [EvaluationStatus::Stale, EvaluationStatus::Failed] {
-            ir.design.evaluations[0].status = status;
-            assert!(admit_state(&ir, &scope, None, &position, &limits).is_none());
-        }
-        ir.design.evaluations[0].status = EvaluationStatus::Current;
-        ir.design.evaluations[0].content.as_mut().unwrap().base =
-            StateBase::Evaluation("test:lower:evaluation#missing".try_into().unwrap());
-        assert!(admit_state(&ir, &scope, None, &position, &limits).is_none());
     }
 }

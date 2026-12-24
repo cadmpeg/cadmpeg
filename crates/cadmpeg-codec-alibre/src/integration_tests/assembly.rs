@@ -6,15 +6,16 @@
 //! radius 10 and height 15 (z 0..15), each at the origin of its own file.
 
 use cadmpeg_test_support::decode::with_companions;
-use cadmpeg_test_support::losses::loss_kinds;
+use cadmpeg_test_support::losses::{given_up_stream, loss_kinds};
 use std::cell::Cell;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{
-    Companion, Companions, DecodeArena, DecodeContext, DecodePolicy, InspectOptions,
+    Companion, CompanionError, Companions, DecodeArena, DecodeContext, DecodePolicy, InspectOptions,
 };
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::selection::StepRef;
+use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::Severity;
@@ -110,7 +111,12 @@ impl Files {
 }
 
 impl Companions for Files {
-    fn open(&self, _anchor: Option<&str>, path: &str, _max: u64) -> Result<Companion, String> {
+    fn open(
+        &self,
+        _anchor: Option<&str>,
+        path: &str,
+        _max: u64,
+    ) -> Result<Companion, CompanionError> {
         self.0
             .iter()
             .find(|(name, _)| *name == path)
@@ -118,7 +124,7 @@ impl Companions for Files {
                 id: (*name).to_owned(),
                 bytes: bytes.to_vec(),
             })
-            .ok_or_else(|| "not found".to_owned())
+            .ok_or(CompanionError::NotFound)
     }
 }
 
@@ -146,7 +152,12 @@ impl Endless {
 }
 
 impl Companions for Endless {
-    fn open(&self, _anchor: Option<&str>, path: &str, _max: u64) -> Result<Companion, String> {
+    fn open(
+        &self,
+        _anchor: Option<&str>,
+        path: &str,
+        _max: u64,
+    ) -> Result<Companion, CompanionError> {
         match path {
             "asm_box.AD_PRT" => {
                 self.served.set(self.served.get() + 1);
@@ -159,7 +170,7 @@ impl Companions for Endless {
                 id: "cylinder".to_owned(),
                 bytes: ASM_CYLINDER.to_vec(),
             }),
-            _ => Err("not found".to_owned()),
+            _ => Err(CompanionError::NotFound),
         }
     }
 }
@@ -260,6 +271,30 @@ pub(super) type Extent = ([f64; 3], [f64; 3]);
 /// The box of the bodies one occurrence places, in the instance space of the
 /// occurrence.
 pub(super) fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option<Extent> {
+    measured_extent(
+        ir,
+        &Selection {
+            occurrence: Some(occurrence.clone()),
+            ..Selection::default()
+        },
+    )
+}
+
+/// The box of every placed instance of the bodies, also of a body that an
+/// assembly below the top one places more than once.
+pub(super) fn instances_extent(ir: &CadIr) -> Extent {
+    measured_extent(
+        ir,
+        &Selection {
+            instances: true,
+            ..Selection::default()
+        },
+    )
+    .expect("a placed body")
+}
+
+/// The box of the bodies that a pass over `selection` measures.
+fn measured_extent(ir: &CadIr, selection: &Selection) -> Option<Extent> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
@@ -268,12 +303,8 @@ pub(super) fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option
         fidelity: None,
         geometry_transferred: true,
     };
-    let selection = Selection {
-        occurrence: Some(occurrence.clone()),
-        ..Selection::default()
-    };
     let report = Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, &selection)
+        .measure(&ctx, selection)
         .unwrap();
     ctx.finish_session().unwrap();
     let mut extent: Option<Extent> = None;
@@ -302,6 +333,7 @@ pub(super) fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -
         .map(|occurrence| &occurrence.prototype)
         .collect();
     let mut union: Option<Extent> = None;
+    let mut empty = Vec::new();
     for definition in
         ir.model.product_definitions.iter().filter(|definition| {
             !placed.contains(&definition.id) && !definition.occurrences.is_empty()
@@ -313,6 +345,7 @@ pub(super) fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -
                 continue;
             }
             let Some((low, high)) = occurrence_extent(ir, id) else {
+                empty.push(&occurrence.name);
                 continue;
             };
             union = Some(match union {
@@ -324,7 +357,7 @@ pub(super) fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -
             });
         }
     }
-    union.expect("an occurrence with geometry")
+    union.unwrap_or_else(|| panic!("no occurrence places a body, not even {empty:?}"))
 }
 
 pub(super) fn assert_extent(actual: Extent, expected: Extent, what: &str) {
@@ -338,10 +371,14 @@ pub(super) fn assert_extent(actual: Extent, expected: Extent, what: &str) {
 }
 
 pub(super) fn twin_extent(bytes: &[u8], keep: impl Fn(&Occurrence) -> bool) -> Extent {
-    let result = cadmpeg_codec_step::StepCodec::default()
+    assembled_extent(twin(bytes).ir(), keep)
+}
+
+/// The decoded STEP export of an assembly.
+pub(super) fn twin(bytes: &[u8]) -> DecodeResult {
+    cadmpeg_codec_step::StepCodec::default()
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    assembled_extent(result.ir(), keep)
+        .unwrap()
 }
 
 pub(super) fn count_loss(result: &DecodeResult, code: AlibreLossCode) -> usize {
@@ -637,12 +674,50 @@ fn a_component_that_does_not_decode_stays_external() {
 }
 
 #[test]
+fn a_component_brings_its_digest_and_its_new_ids_into_what_it_gives_up() {
+    let part = super::with_sab(ASM_BOX, |stream| {
+        let at = super::face_surface_reference(stream).surface_reference;
+        stream[at + 1..at + 5].copy_from_slice(&i32::MAX.to_le_bytes());
+    });
+    let files = Files::corpus().replacing("asm_box.AD_PRT", part.clone());
+    let result = decode_with(ASM_TWO, &files);
+    assert_valid(&result, "asm_two with a box that gives up a face");
+    let ir = result.ir();
+    let [box_file, cylinder_file] =
+        ["asm_box<1>", "asm_cylinder<1>"].map(|name| definition(ir, named(ir, name)).id.clone());
+    let key = box_file.as_str().rsplit('#').next().unwrap().to_owned();
+    let charge = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .expect("the component gives up a face");
+    let (_, dropped) = charge.message.rsplit_once("; dropped=[").unwrap();
+    let (dropped, _) = dropped.split_once(']').unwrap();
+    for id in dropped.split(", ") {
+        assert!(id.starts_with(&format!("alibre:{key}@")), "{id}");
+    }
+    assert_eq!(
+        given_up_stream(charge, result.source_fidelity()),
+        format!("alibre:{key}@SAB_DATA")
+    );
+    assert_eq!(
+        result.source_fidelity().file_digests,
+        [
+            (box_file, Sha256Digest::digest(&part)),
+            (cylinder_file, Sha256Digest::digest(ASM_CYLINDER)),
+        ]
+        .into()
+    );
+}
+
+#[test]
 fn an_assembly_that_places_itself_is_cut_at_the_cycle() {
     // The file of the box request is the assembly that requests it.
     #[derive(Debug)]
     struct Loop;
     impl Companions for Loop {
-        fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, String> {
+        fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, CompanionError> {
             match path {
                 "asm_box.AD_PRT" => Ok(Companion {
                     id: "loop".to_owned(),
@@ -652,7 +727,7 @@ fn an_assembly_that_places_itself_is_cut_at_the_cycle() {
                     id: "cylinder".to_owned(),
                     bytes: ASM_CYLINDER.to_vec(),
                 }),
-                _ => Err("not found".to_owned()),
+                _ => Err(CompanionError::NotFound),
             }
         }
     }

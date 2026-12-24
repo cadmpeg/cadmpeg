@@ -21,7 +21,7 @@ pub(crate) fn inspect<'a>(
 ) -> Result<ContainerSummary, CodecError> {
     let package = Package::open(ctx, root)?;
     let structure = package.structure(ctx)?;
-    let classification = crate::dialect::classify(structure);
+    let (matched, dialect_loss) = crate::dialect::classify(structure);
     let mut entries = package.entries();
     for entry in &mut entries {
         let signature = match MemberRole::of(&entry.name) {
@@ -48,7 +48,7 @@ pub(crate) fn inspect<'a>(
     let losses = package
         .recovery_loss()
         .into_iter()
-        .chain(classification.loss())
+        .chain(dialect_loss)
         .collect();
     let notes = vec![format!(
         "structure member {}; {} geometry members",
@@ -56,7 +56,7 @@ pub(crate) fn inspect<'a>(
         package.geometry_names().len()
     )];
     Ok(ContainerSummary::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(matched),
         ContainerKind::Zip,
         entries,
         losses,

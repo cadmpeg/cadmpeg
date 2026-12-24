@@ -1348,7 +1348,7 @@ fn scope_class_type_selects_hole_and_preserves_the_display_name() {
     bytes.extend_from_slice(&tail);
     indexed_header(&mut bytes, *b"257", 1);
 
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -1882,7 +1882,7 @@ fn parameter_scope_chunked_parallel_matches_single_stream_parse() {
         frame[tail..].copy_from_slice(&rec);
         bytes.extend_from_slice(&frame);
     }
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)

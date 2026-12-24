@@ -993,10 +993,7 @@ fn a_curve_replica_chain_past_the_document_depth_is_given_up_at_decode() {
             .map(cadmpeg_ir::ids::ProceduralCurveId::as_str),
         Some("step:construction:curve_replica#9")
     );
-    assert!(matches!(
-        given_up.geometry.solved(),
-        Some(SolvedCurveGeometry::Unknown { .. })
-    ));
+    assert_eq!(given_up.geometry.solved(), None);
     assert_eq!(document_depth(decoded.ir()), MAX_DOCUMENT_DEPTH);
     assert!(decoded.ir().geometry.curves.iter().any(|curve| {
         curve.id.as_str() == "step:data:curve#10"
@@ -1060,10 +1057,7 @@ fn a_surface_replica_chain_past_the_document_depth_is_given_up_at_decode() {
             .map(cadmpeg_ir::ids::ProceduralSurfaceId::as_str),
         Some("step:construction:surface_replica#8")
     );
-    assert!(matches!(
-        given_up.geometry.solved(),
-        Some(SolvedSurfaceGeometry::Unknown { .. })
-    ));
+    assert_eq!(given_up.geometry.solved(), None);
     assert_eq!(document_depth(decoded.ir()), MAX_DOCUMENT_DEPTH);
     assert!(decoded.ir().geometry.surfaces.iter().any(|surface| {
         surface.id.as_str() == "step:data:surface#9"

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical bounds and the historical body index.
 
-use super::topology_cache::FaceBoundaries;
-use super::topology_rows::KeyedRows;
+use crate::history_records::face_points::FaceBoundaries;
+use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
 /// The keyed rows that decide the solidity and extent of one state's bodies.
@@ -34,6 +34,17 @@ impl<'a> HistoricalBodyIndex<'a> {
             .iter()
             .flat_map(move |&region| self.region_shells.members(region).unwrap_or_default())
             .copied()
+    }
+
+    /// Whether `body` has a shell and no face, as a wire body does.
+    pub(super) fn is_faceless(&self, body: i64) -> bool {
+        let mut shells = self.shells(body).peekable();
+        shells.peek().is_some()
+            && shells.all(|shell| {
+                self.shell_faces
+                    .members(shell)
+                    .is_none_or(<[i64]>::is_empty)
+            })
     }
 
     /// The edges of a solid `body`, or `None` when the body has no shell or

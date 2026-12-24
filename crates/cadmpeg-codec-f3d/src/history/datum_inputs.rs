@@ -6,13 +6,12 @@ use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
-use super::topology_cache::{
-    complete_face_boundaries, endpoint_index, BoundaryEdges, EdgeEndpoints,
-};
+use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
+use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use crate::ids::{native_stream, DEFAULT_STREAM};
 use crate::records::dimensions::reference_lanes;
@@ -54,8 +53,9 @@ pub(crate) fn bind(
     picks: Vec<DatumInputPick>,
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
 ) -> Result<(), CodecError> {
-    let states = input_states(scopes, &picks, timelines, histories);
+    let states = input_states(scopes, &picks, timelines, histories, scope_histories);
     let mut jobs = Vec::new();
     for (position, pick) in picks.iter().enumerate() {
         let DatumInputName::Recipe(recipe) = &pick.name else {
@@ -140,17 +140,23 @@ fn input_states(
     picks: &[DatumInputPick],
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
 ) -> HashMap<usize, BTreeMap<usize, usize>> {
     let ordinals = crate::design::features::ordinals(scopes, timelines).positions;
-    let mut indexes = HashMap::<i64, Option<(usize, usize)>>::new();
-    for (history, held) in histories.iter().enumerate() {
-        for (state, delta) in held.states().iter().enumerate() {
-            indexes
-                .entry(delta.state_id)
-                .and_modify(|index| *index = None)
-                .or_insert(Some((history, state)));
-        }
-    }
+    let lookup = StateLookup::new(histories);
+    let result = |scope: &DesignParameterScope| {
+        let id = scope.history_state_id()?;
+        let history = match scope_histories.get(&scope.id) {
+            Some(bound) => lookup.named(bound)?,
+            None => {
+                let &[history] = lookup.candidates(id, None).as_slice() else {
+                    return None;
+                };
+                history
+            }
+        };
+        Some((history, lookup.state(history, id)?))
+    };
     let stream = |scope: &DesignParameterScope| {
         native_stream(&scope.id)
             .unwrap_or(DEFAULT_STREAM)
@@ -162,10 +168,7 @@ fn input_states(
     };
     let mut results = HashMap::<String, BTreeMap<u64, (usize, usize)>>::new();
     for scope in scopes {
-        let index = scope
-            .history_state_id()
-            .and_then(|state| indexes.get(&state).copied().flatten());
-        if let (Some(ordinal), Some(index)) = (ordinal(scope), index) {
+        if let (Some(ordinal), Some(index)) = (ordinal(scope), result(scope)) {
             results
                 .entry(stream(scope))
                 .or_default()
@@ -202,11 +205,11 @@ struct Surroundings<'a> {
 
 impl<'a> Surroundings<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let boundaries = complete_face_boundaries(topology);
+        let boundaries = BoundaryEdges::new(topology);
         let ends = endpoint_index(topology);
         let mut edge_faces = HashMap::<i64, BTreeSet<i64>>::new();
         let mut vertex_faces = HashMap::<i64, BTreeSet<i64>>::new();
-        for (&face, edges) in &boundaries {
+        for (face, edges) in boundaries.iter() {
             for edge in edges {
                 edge_faces.entry(*edge).or_default().insert(face);
                 for vertex in ends.get(edge).copied().flatten().into_iter().flatten() {
@@ -251,7 +254,7 @@ impl<'a> Surroundings<'a> {
                     .filter(|reference| reference.design_reference >= 0)
                     .flat_map(|reference| &reference.candidate_faces)
                     .filter_map(|face| stable_ref(face.as_str()))
-                    .filter(|face| self.boundaries.contains_key(face))
+                    .filter(|face| self.boundaries.contains(*face))
                     .collect::<BTreeSet<_>>()
             })
             .collect::<Vec<_>>();
@@ -313,7 +316,7 @@ impl<'a> Surroundings<'a> {
         let named = lanes.iter().flatten().copied().collect::<BTreeSet<_>>();
         named
             .iter()
-            .filter_map(|face| self.boundaries.get(face))
+            .filter_map(|face| self.boundaries.get(*face))
             .flatten()
             .copied()
             .filter(|edge| {
@@ -354,7 +357,7 @@ impl<'a> Surroundings<'a> {
         match kind {
             DesignDatumEntityKind::Face => self
                 .boundaries
-                .get(&slot)
+                .get(slot)
                 .into_iter()
                 .flatten()
                 .flat_map(at_edge)
