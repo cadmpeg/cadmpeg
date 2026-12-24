@@ -42,7 +42,7 @@ pub(crate) fn charge_insertion_frames(
     let mut unused = Vec::new();
     bind_standalone_joints(ctx, token, ir, &mut joints, &mut unused)?;
     let tables = project_protected(ctx, token, ir, operations, &BTreeSet::new(), &mut unused)?;
-    let posed = place_with_rigid_groups(ctx, token, ir, &joints, tables, &mut unused)?;
+    let posed = place_with_rigid_groups(ctx, token, ir, &mut joints, tables, &mut unused)?;
     frames.charge(&ir.model, &before, &posed, losses);
     ir.model.occurrences = occurrences;
     if let Some(native) = ir.native.own_get_mut(token) {

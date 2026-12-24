@@ -28,7 +28,7 @@ pub(crate) struct PosePasses<'a> {
     pub(crate) member_tables: &'a [(OccurrenceId, XrefTable)],
     pub(crate) operation_poses: &'a BTreeMap<String, OperationPose>,
     pub(crate) instance_scopes: &'a InstanceScopes,
-    pub(crate) joints: &'a [ScopeJoint],
+    pub(crate) joints: &'a mut [ScopeJoint],
 }
 
 impl PosePasses<'_> {
@@ -37,7 +37,7 @@ impl PosePasses<'_> {
     /// places joins `protected`, and so does the contained occurrence that a
     /// component path names. Returns the occurrences that a stored pose places.
     pub(crate) fn place(
-        &self,
+        self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         protected: &mut BTreeSet<OccurrenceId>,

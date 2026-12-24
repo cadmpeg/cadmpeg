@@ -119,7 +119,7 @@ pub(crate) fn place_with_rigid_groups(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
-    joints: &[ScopeJoint],
+    joints: &mut [ScopeJoint],
     operations: Projection,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<OccurrenceId>, CodecError> {
