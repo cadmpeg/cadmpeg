@@ -545,7 +545,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -635,12 +635,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -3974,6 +3968,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -4352,7 +4347,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state E1: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -4364,7 +4359,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -5139,7 +5134,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "8574281dfe4ed5b468c6672d78d4ff603948c919a2cab2ed535a8f5ac2f93fe7",
+    "content_digest": "91bf917cae2865b10806aca3ea2aa09f26825dc1c5ac16b6b8bda071021e7e42",
     "decode_digest": "3748e1ccaa7813ef7fb868eac6fe0afdd1c76938c3fc3f84b83b401ad1bcfb26",
     "file_digests": {},
     "retained_records": {},

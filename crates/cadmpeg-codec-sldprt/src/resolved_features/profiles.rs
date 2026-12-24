@@ -142,6 +142,9 @@ pub(crate) struct ExactProfiles {
     /// The macro features of each lane that take the mesh of another feature,
     /// with the number of that feature, and those that hold a mesh.
     mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
+    /// The sketch lines that the references of each lane name and hold, in
+    /// stream order.
+    lines: HashMap<String, Vec<crate::carchive::reader::WalkedLine>>,
     /// The closing words of the combines of each lane, with the place of each.
     combine_words: HashMap<String, Vec<(usize, u32)>>,
     /// The chamfers that the walk of each lane read.
@@ -306,6 +309,32 @@ impl ExactProfiles {
         let mut held = sources.filter(|(number, _)| *number == object);
         let (_, source) = held.next()?;
         held.next().is_none().then_some(*source)
+    }
+
+    /// Keep the sketch lines that the references of the lane `lane` name.
+    pub(crate) fn insert_lines(
+        &mut self,
+        lane: &str,
+        lines: Vec<crate::carchive::reader::WalkedLine>,
+    ) {
+        self.lines.insert(lane.to_owned(), lines);
+    }
+
+    /// The sketch lines that the references in `span` of the lane `lane`
+    /// name, in stream order. None where the walk stopped before the end of
+    /// the span.
+    pub(crate) fn lines(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::reader::WalkedLine] {
+        if self.stopped_in(lane, span) {
+            return &[];
+        }
+        let lines = self.lines.get(lane).map_or(&[][..], Vec::as_slice);
+        let [first, last] =
+            [span.start, span.end].map(|at| lines.partition_point(|line| line.at < at));
+        lines.get(first..last).unwrap_or_default()
     }
 
     /// Keep the chamfers that the walk of the lane `lane` read.

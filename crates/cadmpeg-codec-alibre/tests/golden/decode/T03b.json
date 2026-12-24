@@ -908,7 +908,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -998,12 +998,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -1017,7 +1011,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "4[mm]"
+                "text": "0.15748031496063[in]"
               }
             }
           },
@@ -1107,12 +1101,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 4.0
@@ -1126,7 +1114,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "3[mm]"
+                "text": "0.1181102362204725[in]"
               }
             }
           },
@@ -1216,12 +1204,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 3.0
@@ -8411,6 +8393,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -9055,7 +9038,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -9067,7 +9050,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude4: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude4: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -9079,7 +9062,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Extrude6: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state Extrude6: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -9091,7 +9074,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -10763,7 +10746,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4ce577b556851e1e8d52194c55ce46f688e18f905991a1f926a47daa6617bbea",
+    "content_digest": "4fea416812670470637e0cfd4590e951d3b70751463b3738fd463e483daba785",
     "decode_digest": "f2a240e49d2467188b681cb52c508b397d517528884522c4c3824456ff66054a",
     "file_digests": {},
     "retained_records": {},

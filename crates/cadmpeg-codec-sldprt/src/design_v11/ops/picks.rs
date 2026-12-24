@@ -16,13 +16,15 @@ use cadmpeg_ir::design::selection::{
     PathStep, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
 };
 
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
 use super::super::sketch::pick;
 use super::Reader;
-use crate::carchive::reader::{ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity};
+use crate::carchive::reader::{
+    ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity, WalkedLine,
+};
 use crate::classification::{classify, FeatureClass};
 use crate::records;
 
@@ -192,23 +194,53 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The pick of the one point of the sketch whose feature has the number
-    /// `source` that lies at `point_m` in the model, in metres.
-    fn sketch_point(&self, source: u32, point_m: [f64; 3]) -> Option<Picked> {
+    /// The sketch of the feature with the number `source`, which precedes this
+    /// one, with its stored frame.
+    fn placed_sketch(&self, source: u32) -> Option<PlacedSketch<'a>> {
         let context = self.context;
         let (_, feature) = self.preceding(source)?;
         let owner = context.sketch_aliases.get(feature).unwrap_or(feature);
         let sketch = context.sketch_of.get(owner)?;
         let (origin, normal, x_axis) = context.stored.get(sketch)?.frame?;
-        let (normal, x_axis) = (normal.get(), x_axis.get());
-        let [x, y, z] = point_m.map(|value| value * NATIVE_TO_IR);
-        let from = Point3::new(x, y, z).vector_from(origin.get());
-        if from.dot(normal).abs() > EPS_SKETCH_POINT {
-            return None;
-        }
-        let at = [from.dot(x_axis), from.dot(normal.cross(x_axis))];
+        Some(PlacedSketch {
+            sketch,
+            origin: origin.get(),
+            normal: normal.get(),
+            x_axis: x_axis.get(),
+        })
+    }
+
+    /// The pick of the one line of its sketch that has the ends of the line
+    /// that the reference `line` holds.
+    pub(super) fn sketch_line(&self, line: &WalkedLine) -> Option<Picked> {
+        let placed = self.placed_sketch(line.sketch)?;
+        let [length, x, y, z, along @ ..] = line.held;
+        let start = placed.at([x, y, z])?;
+        let end = placed.at([
+            x + length * along[0],
+            y + length * along[1],
+            z + length * along[2],
+        ])?;
+        let mut lines = self.context.entities.iter().filter(|entity| {
+            &entity.sketch == placed.sketch
+                && matches!(
+                    &entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Line { start: one, end: other })
+                        if same_ends([start, end], [one.get(), other.get()])
+                )
+        });
+        let line = lines.next().filter(|_| lines.next().is_none())?;
+        Some(pick(PickTarget::SketchEntity(line.id.clone())))
+    }
+
+    /// The pick of the one point of the sketch whose feature has the number
+    /// `source` that lies at `point_m` in the model, in metres.
+    fn sketch_point(&self, source: u32, point_m: [f64; 3]) -> Option<Picked> {
+        let context = self.context;
+        let placed = self.placed_sketch(source)?;
+        let at = placed.at(point_m)?;
         let mut points = context.entities.iter().filter(|entity| {
-            &entity.sketch == sketch
+            &entity.sketch == placed.sketch
                 && matches!(
                     &entity.definition,
                     EntityDefinition::Free(PlanarCurve::Point(point))
@@ -582,9 +614,53 @@ fn bounded_edge(
     })
 }
 
+/// A sketch with its stored frame, in millimetres.
+struct PlacedSketch<'a> {
+    sketch: &'a SketchId,
+    origin: Point3,
+    normal: Vector3,
+    x_axis: Vector3,
+}
+
+impl PlacedSketch<'_> {
+    /// The sketch coordinates of the model point `point_m`, in metres, where
+    /// it lies on the plane of the sketch.
+    fn at(&self, point_m: [f64; 3]) -> Option<[f64; 2]> {
+        let [x, y, z] = point_m.map(|value| value * NATIVE_TO_IR);
+        let from = Point3::new(x, y, z).vector_from(self.origin);
+        (from.dot(self.normal).abs() <= EPS_SKETCH_POINT).then(|| {
+            [
+                from.dot(self.x_axis),
+                from.dot(self.normal.cross(self.x_axis)),
+            ]
+        })
+    }
+}
+
+/// Whether the ends `held` of a line, in sketch coordinates, are the ends
+/// `stated`, in either order.
+fn same_ends(held: [[f64; 2]; 2], stated: [Point2; 2]) -> bool {
+    let near = |one: [f64; 2], other: Point2| {
+        (one[0] - other.u).hypot(one[1] - other.v) <= EPS_SKETCH_POINT
+    };
+    let [start, end] = held;
+    let [one, other] = stated;
+    near(start, one) && near(end, other) || near(end, one) && near(start, other)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_line_has_the_ends_of_a_sketch_line_in_either_order() {
+        let held = [[0.0, 0.0], [0.0, 5.0]];
+        let ends = [Point2::new(0.0, 0.0), Point2::new(0.0, 5.0)];
+        assert!(same_ends(held, ends));
+        assert!(same_ends(held, [ends[1], ends[0]]));
+        assert!(!same_ends(held, [ends[0], ends[0]]));
+        assert!(!same_ends(held, [ends[0], Point2::new(0.0, 6.0)]));
+    }
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::names::NameKind;
 

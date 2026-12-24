@@ -710,6 +710,19 @@ const ENTITY_CLASSES: &[&str] = &[
     "moCompSolidBody_c",
     "moCompSurfaceBody_c",
 ];
+/// The three i32 `-12345` of a handle block.
+const HANDLE_RUN: [u8; 12] = [
+    0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
+];
+/// How far after the handle of a sketch line the handle block of its reference can start.
+const HELD_LINE_REACH: usize = 64;
+/// The bytes from that block's run to the seven f64 of the line.
+const HELD_LINE_LEAD: usize = 32;
+/// Those bytes where no i32 `-1` follows the version.
+const HELD_LINE_SHORT_LEAD: usize = 28;
+/// How far the squared length of the line's direction can lie from one.
+const EPS_HELD_DIRECTION: f64 = 1.0e-9;
+
 /// The classes of a component that names a body.
 const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
 /// The class of a component that names a sketch or another curve feature.
@@ -732,6 +745,20 @@ pub(crate) struct WalkedMirror {
     pub(crate) name: String,
     /// The face or the reference plane that the mirror names.
     pub(crate) plane: WalkedEntity,
+}
+
+/// A line of a sketch that a reference names.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WalkedLine {
+    /// Where the component of the reference starts.
+    pub(crate) at: usize,
+    /// The number of the sketch's feature.
+    pub(crate) sketch: u32,
+    /// The position of the line among the line records of the sketch.
+    pub(crate) slot: u16,
+    /// The seven f64 after the handle block of the component: the length of the line, its start
+    /// and its direction, in metres and model coordinates.
+    pub(crate) held: [f64; 7],
 }
 
 /// What a `Chamfer_c` that the walk read selects.
@@ -872,6 +899,8 @@ pub(crate) struct Reader<'b> {
     /// The name of each flat pattern read and the list of its fixed face, in
     /// stream order.
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    /// The sketch lines that references name and whose geometry they hold, in stream order.
+    pub(crate) lines: Vec<WalkedLine>,
     /// Where the body of each `moThinSpec_c` object read starts, and its wall type, in stream
     /// order.
     pub(crate) thin_walls: Vec<(usize, u32)>,
@@ -1087,6 +1116,7 @@ pub(crate) struct Snapshot {
     edge_refs: usize,
     threads: usize,
     flat_faces: usize,
+    lines: usize,
     thin_walls: usize,
     chamfers: usize,
     mesh_sources: usize,
@@ -1164,6 +1194,7 @@ impl<'b> Reader<'b> {
             edge_refs: Vec::new(),
             threads: Vec::new(),
             flat_faces: Vec::new(),
+            lines: Vec::new(),
             thin_walls: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
@@ -1290,6 +1321,7 @@ impl<'b> Reader<'b> {
             edge_refs: self.edge_refs.len(),
             threads: self.threads.len(),
             flat_faces: self.flat_faces.len(),
+            lines: self.lines.len(),
             thin_walls: self.thin_walls.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
@@ -1356,6 +1388,7 @@ impl<'b> Reader<'b> {
         self.edge_refs.truncate(snapshot.edge_refs);
         self.threads.truncate(snapshot.threads);
         self.flat_faces.truncate(snapshot.flat_faces);
+        self.lines.truncate(snapshot.lines);
         self.thin_walls.truncate(snapshot.thin_walls);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
@@ -2320,6 +2353,49 @@ impl<'b> Reader<'b> {
             };
             self.entities.insert(at, Some(point));
         }
+    }
+
+    /// Keep the line `slot` of the sketch `sketch` that the component being read names, where its
+    /// reference holds the line after the handle block: three i32 `-12345`, u32 `0`, the version,
+    /// twelve zero bytes, i32 `-1`, eight zero bytes and seven f64; or twenty zero bytes after the
+    /// version.
+    pub(crate) fn note_sketch_line(&mut self, sketch: u32, slot: u16) {
+        let Some(&(_, at)) = self.open.last() else {
+            return;
+        };
+        if let Some(held) = self.held_line(self.p) {
+            self.lines.push(WalkedLine {
+                at,
+                sketch,
+                slot,
+                held,
+            });
+        }
+    }
+
+    fn held_line(&self, from: usize) -> Option<[f64; 7]> {
+        let run = self.find(&HANDLE_RUN, from, from + HELD_LINE_REACH)?;
+        let tail = run + HANDLE_RUN.len();
+        if !self.zeros(tail, 4) || !self.zeros(tail + 8, 12) {
+            return None;
+        }
+        let values = if self.eq(tail + 20, &[0xff; 4]) && self.zeros(tail + 24, 8) {
+            tail + HELD_LINE_LEAD
+        } else if self.zeros(tail + 20, 8) {
+            tail + HELD_LINE_SHORT_LEAD
+        } else {
+            return None;
+        };
+        let mut held = [0.0; 7];
+        for (index, value) in held.iter_mut().enumerate() {
+            *value = self
+                .pf64(values + 8 * index)
+                .ok()
+                .filter(|value| value.is_finite())?;
+        }
+        let [length, .., x, y, z] = held;
+        let unit = (x * x + y * y + z * z - 1.0).abs() <= EPS_HELD_DIRECTION;
+        (unit && length > 0.0).then_some(held)
     }
 
     /// What each component that the objects read from `start` on hold names, in stream order.
