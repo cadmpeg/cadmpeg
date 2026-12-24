@@ -1080,9 +1080,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeStartFaceAbsentAssumed,
     /// An Extrude states the offset of a start face that is not a plane across
     /// the travel as a distance along the travel, or the offset of a start plane
-    /// that does not face along the travel along the normal of the plane, or
-    /// states no travel direction for a start offset, or starts at a face or a
-    /// plane that does not have the frame of its profile sketch.
+    /// that is not known to be parallel to the profile plane along the normal of
+    /// the plane, or states no travel direction for the offset of a start face, or
+    /// starts at a face that does not have the frame of its profile sketch.
     FeatureExtrudeStartOffsetDirectionAssumed,
     /// An Extrude reads the offset of a target plane that is not known to face along
     /// the profile normal along the normal of the plane, or states the offset of a
