@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
 
-use super::blend_patches::{build_surface, BlendPatch, SectionPoles, SpineExtent};
+use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
 use super::replay_solves::{CompactInputKey, KeySink};
 use crate::xt::flight::{lock, Claim, Flights, Landing};
 
@@ -165,6 +165,8 @@ pub(crate) struct BlendGeometry<'a, 'ctx> {
     solved_spines: &'a SolvedSpines,
     /// The stored spine's points and parameters when it is a polyline.
     polyline: Option<SpinePolyline>,
+    /// Whether the spine is a spline that ends where it starts.
+    closed_spline: bool,
     /// The first failure of the current fit.
     failure: Cell<Option<FitFailure>>,
     /// The side whose foot the last centre solve did not find.
@@ -294,6 +296,23 @@ impl SpinePolyline {
         self.nearest_parameter_in(point, None)
             .map(|(param, _)| param)
     }
+}
+
+/// One of the points at equal steps on a knot span of a spline spine.
+struct SplineSample {
+    parameter: f64,
+    /// The parameter step to the samples beside it.
+    step: f64,
+    point: Point3,
+}
+
+/// The squared distance of two points in plain floating-point steps, for the
+/// comparisons of a search.
+fn gap_squared(first: Point3, second: Point3) -> f64 {
+    let dx = first.x - second.x;
+    let dy = first.y - second.y;
+    let dz = first.z - second.z;
+    dx * dx + dy * dy + dz * dz
 }
 
 /// One exact ball center at a spine parameter, with the derivative of the
@@ -568,8 +587,9 @@ pub(crate) struct Wedge<'a> {
 
 impl<'a> Wedge<'a> {
     /// The wedge of `members`, its outside per member taken from the side of
-    /// the spine farthest from it over the face's spine interval. `None` when
-    /// a member is not analytic or the spine touches it.
+    /// the spine farthest from it over the stretch of spine that the face with
+    /// `points` covers. `None` when a member is not analytic or the spine
+    /// touches it.
     ///
     /// # Errors
     ///
@@ -578,7 +598,7 @@ impl<'a> Wedge<'a> {
         ctx: &DecodeContext<'_>,
         spine: &CurveGeometry,
         members: [&'a SurfaceGeometry; 2],
-        vertices: &[Point3],
+        points: FacePoints<'_>,
     ) -> Result<Option<Self>, CodecError> {
         if !members.iter().all(|member| analytic(member)) {
             return Ok(None);
@@ -587,7 +607,7 @@ impl<'a> Wedge<'a> {
             super::evaluate::HoistedFoot::new(members[0]),
             super::evaluate::HoistedFoot::new(members[1]),
         ];
-        let samples = spine_samples(ctx, spine, face_interval(ctx, spine, vertices)?)?;
+        let samples = spine_samples(ctx, spine, face_interval(ctx, spine, points)?)?;
         let mut outside = [0.0; 2];
         for (slot, hoisted) in feet.iter().enumerate() {
             let mut farthest: f64 = 0.0;
@@ -616,32 +636,18 @@ impl<'a> Wedge<'a> {
     }
 }
 
-/// Whether a NURBS curve ends where it starts, so that its seam has two
-/// parameters.
-fn closed_nurbs(nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve) -> bool {
-    nurbs.periodic()
-        || matches!(
-            nurbs.pole_rows(),
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points }
-                if points.first() == points.last()
-        )
-}
-
-/// The spine interval spanned by a blend face's `vertices`, or `None` when
-/// there are none or they do not invert onto the spine.
+/// The interval of `spine` that a blend face with `points` covers, or `None`
+/// when it has no points or they do not invert onto the spine.
 fn face_interval(
     ctx: &DecodeContext<'_>,
     spine: &CurveGeometry,
-    vertices: &[Point3],
+    points: FacePoints<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
-    if vertices.is_empty() {
-        return Ok(None);
-    }
     let solved_spines = SolvedSpines::default();
     let fitter =
         BlendGeometry::with_sides(ctx, spine, [Vec::new(), Vec::new()], 0.0, &solved_spines);
-    let range = fitter.range(vertices);
-    fitter.finish(range)
+    let interval = fitter.interval(points);
+    fitter.finish(interval)
 }
 
 /// Stored-spine points: over `interval`, its ends, midpoint and inner knots;
@@ -788,8 +794,9 @@ const PAIR_STATIONS: usize = 5;
 
 /// The member of a support pair that a blend payload names as its one
 /// support: the one whose distance from the spine, at every station of the
-/// face's spine interval, is within a quarter of the radius of it while the
-/// other member's is beyond half of it. `None` when no member qualifies.
+/// stretch of spine that the face with `points` covers, is within a quarter of
+/// the radius of it while the other member's is beyond half of it. `None` when
+/// no member qualifies.
 ///
 /// # Errors
 ///
@@ -799,7 +806,7 @@ pub(crate) fn pair_member(
     spine: &CurveGeometry,
     members: [&SurfaceGeometry; 2],
     signed_radius: f64,
-    vertices: &[Point3],
+    points: FacePoints<'_>,
 ) -> Result<Option<usize>, CodecError> {
     let solved_spines = SolvedSpines::default();
     let fitter = BlendGeometry::with_sides(
@@ -812,7 +819,7 @@ pub(crate) fn pair_member(
         signed_radius.abs(),
         &solved_spines,
     );
-    let member = fitter.pair_member(vertices);
+    let member = fitter.pair_member(points);
     fitter.finish(member)
 }
 
@@ -838,6 +845,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             // A shared spine is the spine this blend would solve.
             solved_spines: _,
             polyline: _,
+            closed_spline: _,
             failure,
             foot_miss,
         } = self;
@@ -904,13 +912,24 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 .collect::<Vec<_>>()
         };
         let surface_feet = [hoist_side(&sides[0]), hoist_side(&sides[1])];
+        let closed = match spine {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
+                    .map(|domain| spline_closes(ctx, spine, nurbs, domain.endpoints()))
+            }
+            _ => None,
+        };
+        let (closed_spline, refusal) = match closed.transpose() {
+            Ok(closed) => (closed.flatten() == Some(true), None),
+            Err(error) => (false, Some(error)),
+        };
         Self {
             ctx,
             spine,
             sides,
             surface_feet,
             radius,
-            refusal: RefCell::new(None),
+            refusal: RefCell::new(refusal),
             center_solves: Cell::new(0),
             fallback_solves: Cell::new(0),
             last_parameter: RefCell::new(None),
@@ -919,6 +938,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             exact_tracks: RefCell::new(Vec::new()),
             solved_spines,
             polyline: SpinePolyline::of(spine),
+            closed_spline,
             failure: Cell::new(None),
             foot_miss: Cell::new(None),
         }
@@ -1037,7 +1057,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 let w_lo = (seed - window).max(lower);
                 let w_hi = (seed + window).min(upper);
                 let beyond = (seed + window - upper, lower + window - seed);
-                let wrapped = if !closed_nurbs(nurbs) {
+                let wrapped = if !self.closed_spline {
                     None
                 } else if beyond.0 > 0.0 {
                     Some([lower, lower + beyond.0])
@@ -1109,11 +1129,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     #[inline]
     fn spine_dist_sq(&self, param: f64, point: Point3) -> Option<f64> {
-        let on_spine = self.spine_point(param)?;
-        let dx = on_spine.x - point.x;
-        let dy = on_spine.y - point.y;
-        let dz = on_spine.z - point.z;
-        Some(dx * dx + dy * dy + dz * dz)
+        Some(gap_squared(self.spine_point(param)?, point))
     }
 
     /// The spine parameter in `[low, high]` nearest `point` by golden-section
@@ -1414,8 +1430,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         Some([self.member(0, point)?, self.member(1, point)?])
     }
 
-    fn pair_member(&self, vertices: &[Point3]) -> Option<usize> {
-        let [low, high] = self.range(vertices)?;
+    fn pair_member(&self, points: FacePoints<'_>) -> Option<usize> {
+        let [low, high] = self.interval(points)?;
         let mut qualifies = [true, true];
         for index in 0..PAIR_STATIONS {
             let s =
@@ -1727,22 +1743,45 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         (low.is_finite() && high.is_finite()).then_some([low, high])
     }
 
+    /// The interval of spine that the face covers, a single parameter where it
+    /// lies across an open spine.
+    fn interval(&self, points: FacePoints<'_>) -> Option<[f64; 2]> {
+        match self.turn() {
+            Some(_) => Some(self.extent(points)?.range),
+            None => self.range(points.vertices),
+        }
+    }
+
+    /// One turn of the parameters of a closed spine.
+    fn turn(&self) -> Option<[f64; 2]> {
+        match self.spine {
+            CurveGeometry::Solved(
+                SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_),
+            ) => Some(ANGLE_TURN),
+            _ if self.closed_spline => self.spline_domain(),
+            _ => None,
+        }
+    }
+
     /// The stretch of spine that the face covers. Its vertices bound it on an
     /// open spine. On a closed one they do not state which side of them the
     /// face covers, so the points of the whole boundary give the stretch.
     fn extent(&self, points: FacePoints<'_>) -> Option<SpineExtent> {
-        let (turn, is_spline) = match self.spine {
-            CurveGeometry::Solved(
-                SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_),
-            ) => (ANGLE_TURN, false),
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) if closed_nurbs(nurbs) => {
-                (self.spline_domain()?, true)
+        let Some(turn) = self.turn() else {
+            return SpineExtent::spanned(&self.range(points.vertices)?, None);
+        };
+        let samples = match self.spine {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) if self.polyline.is_none() => {
+                Some(self.spline_samples(nurbs, turn)?)
             }
-            _ => return SpineExtent::spanned(&self.range(points.vertices)?, None),
+            _ => None,
         };
         let mut parameters = Vec::with_capacity(points.boundary.len());
         for point in points.boundary {
-            parameters.push(self.spine_parameter(*point, None)?);
+            parameters.push(match &samples {
+                Some(samples) => self.nearest_of_samples(samples, turn, *point)?,
+                None => self.spine_parameter(*point, None)?,
+            });
         }
         let [first, last] = turn;
         let in_turn = SpineExtent::spanned(&parameters, None)?;
@@ -1752,7 +1791,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             return Some(in_turn);
         }
         // A spline has no parameters past its seam.
-        Some(if extent.full_period || is_spline {
+        Some(if extent.full_period || self.closed_spline {
             SpineExtent {
                 range: turn,
                 full_period: true,
@@ -1819,32 +1858,57 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 if let Some(polyline) = &self.polyline {
                     return polyline.nearest_parameter(point);
                 }
-                let [lower, upper] =
-                    cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
-                let mut breaks: Vec<f64> = nurbs.knots().as_slice().to_vec();
-                breaks.dedup();
-                breaks.retain(|knot| (lower..=upper).contains(knot));
-                let mut best = (f64::INFINITY, lower, lower, upper);
-                for pair in breaks.windows(2) {
-                    let step = (pair[1] - pair[0]) / f64_from_index(SPINE_SAMPLES)?;
-                    for index in 0..=SPINE_SAMPLES {
-                        let param = pair[0] + step * f64_from_index(index)?;
-                        let gap_sq = self.spine_dist_sq(param, point)?;
-                        if gap_sq < best.0 {
-                            best = (
-                                gap_sq,
-                                param,
-                                (param - step).max(lower),
-                                (param + step).min(upper),
-                            );
-                        }
-                    }
-                }
-                let (_, _, low, high) = best;
-                self.refine_nearest([low, high], point)
+                let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
+                self.nearest_of_samples(&self.spline_samples(nurbs, domain)?, domain, point)
             }
             _ => None,
         }
+    }
+
+    /// The samples of each knot span of a spline spine over its `domain`.
+    fn spline_samples(
+        &self,
+        nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+        [lower, upper]: [f64; 2],
+    ) -> Option<Vec<SplineSample>> {
+        let mut breaks: Vec<f64> = nurbs.knots().as_slice().to_vec();
+        breaks.dedup();
+        breaks.retain(|knot| (lower..=upper).contains(knot));
+        let mut samples = Vec::new();
+        for pair in breaks.windows(2) {
+            let step = (pair[1] - pair[0]) / f64_from_index(SPINE_SAMPLES)?;
+            for index in 0..=SPINE_SAMPLES {
+                let parameter = pair[0] + step * f64_from_index(index)?;
+                samples.push(SplineSample {
+                    parameter,
+                    step,
+                    point: self.spine_point(parameter)?,
+                });
+            }
+        }
+        Some(samples)
+    }
+
+    /// The parameter nearest `point` on a spline spine over its `domain`,
+    /// refined around the nearest of its `samples`.
+    fn nearest_of_samples(
+        &self,
+        samples: &[SplineSample],
+        [lower, upper]: [f64; 2],
+        point: Point3,
+    ) -> Option<f64> {
+        let mut nearest = (f64::INFINITY, [lower, upper]);
+        for sample in samples {
+            let gap = gap_squared(sample.point, point);
+            if gap < nearest.0 {
+                let (before, after) = (
+                    sample.parameter - sample.step,
+                    sample.parameter + sample.step,
+                );
+                nearest = (gap, [before.max(lower), after.min(upper)]);
+            }
+        }
+        self.refine_nearest(nearest.1, point)
     }
 
     /// The ball center at spine parameter `s`: the stored spine point moved
@@ -2695,9 +2759,57 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let first = super::pair_member(&ctx, &spine, [&floor, &wall], 1.0, &vertices).unwrap();
-        let second = super::pair_member(&ctx, &spine, [&wall, &floor], 1.0, &vertices).unwrap();
+        let first =
+            super::pair_member(&ctx, &spine, [&floor, &wall], 1.0, ends(&vertices)).unwrap();
+        let second =
+            super::pair_member(&ctx, &spine, [&wall, &floor], 1.0, ends(&vertices)).unwrap();
         assert_eq!((first, second), (Some(0), Some(1)));
+    }
+
+    /// The boundary of the face covers a circular spine from 60 to 300
+    /// degrees. The short way between its two vertices is the other part of
+    /// the spine, which is on the other side of the plane x = 0 and touches
+    /// the plane x = 10.
+    #[test]
+    fn a_support_pair_on_a_closed_spine_is_tested_where_the_face_lies() {
+        let spine = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        ));
+        let boundary: Vec<Point3> = (60..=300)
+            .step_by(5)
+            .map(|degrees| {
+                let (sine, cosine) = f64::from(degrees).to_radians().sin_cos();
+                Point3::new(10.0 * cosine, 10.0 * sine, 0.0)
+            })
+            .collect();
+        let vertices = [boundary[0], boundary[boundary.len() - 1]];
+        let points = super::FacePoints {
+            vertices: &vertices,
+            boundary: &boundary,
+        };
+        let across = |x: f64| {
+            plane(
+                Point3::new(x, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+            )
+        };
+        let (floor, middle, wall) = (floor_plane(), across(0.0), across(10.0));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let member = super::pair_member(&ctx, &spine, [&floor, &wall], 1.0, points).unwrap();
+        assert_eq!(member, Some(0));
+        let wedge = super::Wedge::new(&ctx, &spine, [&floor, &middle], points)
+            .unwrap()
+            .expect("wedge");
+        assert_eq!(wedge.outside, [1.0, -1.0]);
     }
 
     #[test]
@@ -2932,7 +3044,7 @@ mod tests {
         )
         .unwrap();
         let wedge = Side::Wedge(Box::new(
-            super::Wedge::new(&ctx, &spine, [&floor, &wall], &[])
+            super::Wedge::new(&ctx, &spine, [&floor, &wall], ends(&[]))
                 .unwrap()
                 .unwrap(),
         ));
@@ -3205,7 +3317,7 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let wedge = super::Wedge::new(&ctx, &spine, [&floor, &wall], &vertices)
+        let wedge = super::Wedge::new(&ctx, &spine, [&floor, &wall], ends(&vertices))
             .unwrap()
             .unwrap();
         assert_eq!(wedge.outside, [1.0, 1.0]);
@@ -3792,8 +3904,9 @@ mod tests {
     }
 
     /// A ball of radius 2 between the floor and a boss of radius 10 about z
-    /// covers the boundary from angle 0 to `sweep`, on a circular spine and on
-    /// its polyline chart. The vertices are the ends of that boundary.
+    /// covers the boundary from angle 0 to `sweep`, on a circular spine, on its
+    /// polyline charts whose ends meet exactly and within rounding, and on its
+    /// rational spline. The vertices are the ends of that boundary.
     #[test]
     fn a_blend_on_a_closed_spine_covers_the_side_of_its_boundary() {
         use std::f64::consts::TAU;
@@ -3823,12 +3936,27 @@ mod tests {
         // The seam of the chart lies half a turn from that of the circle.
         let angles: Vec<f64> = (0..=48).map(|step| f64::from(step) * TAU / 48.0).collect();
         let mut points: Vec<Point3> = angles.iter().map(|&angle| at(12.0, angle, 2.0)).collect();
+        assert_ne!(points[48], points[0]);
+        let rounded_chart = polyline(&angles, &points);
         points[48] = points[0];
         let chart = polyline(&angles, &points);
+        let (degree, knots, poles, _) =
+            cadmpeg_ir::geometry::nurbs::arc::RationalArc::circular([0.0, TAU], [0.0, TAU])
+                .unwrap()
+                .curve(
+                    Point3::new(0.0, 0.0, 2.0),
+                    Vector3::new(12.0, 0.0, 0.0),
+                    Vector3::new(0.0, 12.0, 0.0),
+                )
+                .unwrap()
+                .into_parts();
+        let rational = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::new(degree, knots, poles, false).unwrap(),
+        ));
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        for spine in [&circle, &chart] {
+        for spine in [&circle, &chart, &rounded_chart, &rational] {
             for sweep in [0.75 * TAU, TAU] {
                 let rails = |angle: f64| [at(12.0, angle, 0.0), at(10.0, angle, 2.0)];
                 let boundary: Vec<Point3> = (0..=36)

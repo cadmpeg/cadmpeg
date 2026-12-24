@@ -2,30 +2,10 @@
 //! Bézier segments and patches through points at equal parameter steps.
 
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_ir::geometry::nurbs::bezier::value;
+use cadmpeg_ir::geometry::nurbs::bezier::{cubic_through, value};
 use cadmpeg_ir::math::Point3;
 
 use super::interval_parameter;
-
-/// The poles of the cubic segment that has `points` at 0, 1/3, 2/3 and 1.
-pub(super) fn cubic_poles<const L: usize>(points: [[f64; L]; 4]) -> [[f64; L]; 4] {
-    let [first, _, _, last] = points;
-    let inner: [[f64; 2]; L] = std::array::from_fn(|lane| {
-        let [a, b, c, d] = points.map(|point| point[lane]);
-        let first_residual = 27.0 * (b - a) - (d - a);
-        let second_residual = 27.0 * (c - a) - 8.0 * (d - a);
-        [
-            a + (2.0 * first_residual - second_residual) / 18.0,
-            a + (2.0 * second_residual - first_residual) / 18.0,
-        ]
-    });
-    [
-        first,
-        inner.map(|[pole, _]| pole),
-        inner.map(|[_, pole]| pole),
-        last,
-    ]
-}
 
 /// The poles of the quintic segment that has `points` at the fifths of its
 /// span.
@@ -99,7 +79,7 @@ impl<const V: usize> BezierPatch<V> {
             *row = poles(*row);
         }
         for column in 0..V {
-            let along_u = cubic_poles(grid.map(|row| row[column]));
+            let along_u = cubic_through(grid.map(|row| row[column]));
             for (row, pole) in grid.iter_mut().zip(along_u) {
                 row[column] = pole;
             }
@@ -115,29 +95,19 @@ impl<const V: usize> BezierPatch<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cubic_poles, quintic_poles, segment_knots, value};
+    use super::{quintic_poles, segment_knots, value};
 
     #[test]
-    fn segments_pass_through_their_points() {
-        let points = |count: u8| {
-            (0..count).map(|step| {
-                let t = f64::from(step);
-                [t * t - 3.0, 100.0 + (1.3 * t).sin()]
-            })
-        };
-        let check = |poles: &[[f64; 2]]| {
-            let last = u8::try_from(poles.len() - 1).expect("few poles");
-            for (step, expected) in (0..=last).zip(points(last + 1)) {
-                let at = value(poles, f64::from(step) / f64::from(last));
-                for (at, expected) in at.into_iter().zip(expected) {
-                    assert!((at - expected).abs() < 1.0e-12);
-                }
+    fn a_quintic_segment_passes_through_its_points() {
+        let points: [[f64; 2]; 6] =
+            [0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|t: f64| [t * t - 3.0, 100.0 + (1.3 * t).sin()]);
+        let poles = quintic_poles(points);
+        for (step, expected) in (0_u8..).zip(points) {
+            let at = value(&poles, f64::from(step) / 5.0);
+            for (at, expected) in at.into_iter().zip(expected) {
+                assert!((at - expected).abs() < 1.0e-12);
             }
-        };
-        let cubic: Vec<_> = points(4).collect();
-        check(&cubic_poles(cubic.try_into().expect("four points")));
-        let quintic: Vec<_> = points(6).collect();
-        check(&quintic_poles(quintic.try_into().expect("six points")));
+        }
     }
 
     #[test]

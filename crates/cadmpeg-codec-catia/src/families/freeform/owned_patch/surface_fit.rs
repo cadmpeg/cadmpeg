@@ -5,12 +5,13 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_ir::eval::jet_section::RollingBallJetSection;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::super::bezier::{cubic_poles, quintic_poles, segment_knots, BezierPatch};
+use super::super::bezier::{quintic_poles, segment_knots, BezierPatch};
 use super::interval_parameter as parameter;
 
 const U_DEGREE: usize = 3;
@@ -57,7 +58,7 @@ struct Division<const V: usize> {
 }
 
 const BICUBIC: Division<4> = Division {
-    v_poles: cubic_poles,
+    v_poles: cubic_through,
     first_spans: usize::MAX,
     cells: MAX_CELLS,
     refinements: MAX_REFINEMENTS,

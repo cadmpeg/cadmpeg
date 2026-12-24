@@ -16,13 +16,14 @@ use std::f64::consts::{PI, TAU};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3};
 
-use super::blend_patches::{build_surface, BlendPatch, SectionPoles, SpineExtent};
+use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
 use crate::xt::emitted::evaluate;
 
 /// Patches a cache may hold along its spine.
@@ -40,9 +41,6 @@ const EDGE_SAMPLES: usize = 32;
 const CONTACT_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 /// Contact-distance error, as a share of the radius, at which a centre is solved.
 const CENTER_RELATIVE_TOLERANCE: f64 = 1.0e-10;
-/// Largest endpoint gap for spine closure, as a share of the start point's
-/// norm, at least 1.
-const CLOSURE_RELATIVE_TOLERANCE: f64 = f64::EPSILON * 1024.0;
 /// Newton steps that move a stored spine point to the ball centre.
 const CENTER_STEPS: usize = 16;
 /// Section angle, in radians, short of a half turn at which an arc is refused.
@@ -528,19 +526,10 @@ impl<'a> Spine<'a> {
                     .copied()
                     .filter(|knot| *knot > first && *knot < last)
                     .collect::<Vec<_>>();
-                let ends = (
-                    evaluate::curve_point(ctx, curve, first)?,
-                    evaluate::curve_point(ctx, curve, last)?,
-                );
-                let (Some(start), Some(end)) = ends else {
-                    return Ok(None);
-                };
-                let gap = norm(sub(to3(start.get()), to3(end.get())));
-                let scale = norm(to3(start.get())).max(1.0);
-                let domain = if nurbs.periodic() || gap <= scale * CLOSURE_RELATIVE_TOLERANCE {
-                    SpineDomain::Periodic([first, last])
-                } else {
-                    SpineDomain::Bounded([first, last])
+                let domain = match spline_closes(ctx, curve, nurbs, [first, last])? {
+                    Some(true) => SpineDomain::Periodic([first, last]),
+                    Some(false) => SpineDomain::Bounded([first, last]),
+                    None => return Ok(None),
                 };
                 (domain, interior)
             }
@@ -906,7 +895,7 @@ impl Solver<'_, '_> {
                 nodes[2][column],
                 nodes[3][column],
             ];
-            let bezier = interpolating_bezier(lane);
+            let bezier = cubic_through(lane);
             for (row, pole) in bezier.into_iter().enumerate() {
                 if pole[3] <= 0.0 {
                     return Ok(None);
@@ -1057,26 +1046,6 @@ fn section_poles(section: &Section) -> Option<SectionPoles> {
         homogeneous(middle, weight),
         homogeneous(end, 1.0),
     ])
-}
-
-/// Bézier poles of the cubic through four values at fractions 0, 1/3, 2/3
-/// and 1.
-fn interpolating_bezier(values: [Homogeneous; 4]) -> [Homogeneous; 4] {
-    let combine = |weights: [f64; 4]| {
-        let mut pole = [0.0; 4];
-        for (value, weight) in values.iter().zip(weights) {
-            for (lane, component) in pole.iter_mut().zip(value) {
-                *lane += weight * component;
-            }
-        }
-        pole
-    };
-    [
-        values[0],
-        combine([-5.0 / 6.0, 3.0, -1.5, 1.0 / 3.0]),
-        combine([1.0 / 3.0, -1.5, 3.0, -5.0 / 6.0]),
-        values[3],
-    ]
 }
 
 /// Distance from `point` to a section's arc.

@@ -4,10 +4,21 @@
 //! quadratic arc from the contact on the first support to the contact on the
 //! second.
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::bezier::value;
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3};
+use cadmpeg_ir::geometry::nurbs::{
+    NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
+};
+use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroReal;
+
+use super::evaluate;
+
+/// Largest gap between the ends of a closed spline spine, as a share of the
+/// distance of its start from the origin, at least 1.
+const CLOSURE_RELATIVE_TOLERANCE: f64 = f64::EPSILON * 1024.0;
 
 /// Largest gap between boundary parameters, as a share of a closed spine's
 /// period, that leaves the whole period covered.
@@ -18,6 +29,30 @@ const EXTENT_MARGIN: f64 = 0.05;
 /// One homogeneous section: the three weighted poles of its arc as
 /// `[x·w, y·w, z·w, w]`.
 pub(super) type SectionPoles = [[f64; 4]; 3];
+
+/// Whether the spline `nurbs` of a `spine` is closed over its `domain`: it is
+/// periodic, or its ends meet within rounding. `None` where an end has no
+/// point.
+///
+/// # Errors
+///
+/// Propagates an evaluator's resource refusal.
+pub(super) fn spline_closes(
+    ctx: &DecodeContext<'_>,
+    spine: &CurveGeometry,
+    nurbs: &NurbsCurve,
+    domain: [f64; 2],
+) -> Result<Option<bool>, CodecError> {
+    let [start, end] = domain.map(|parameter| evaluate::curve_point(ctx, spine, parameter));
+    let (Some(start), Some(end)) = (start?, end?) else {
+        return Ok(None);
+    };
+    let gap = start.get().distance(end.get());
+    let scale = start.get().distance(Point3::new(0.0, 0.0, 0.0)).max(1.0);
+    Ok(Some(
+        nurbs.periodic() || gap <= scale * CLOSURE_RELATIVE_TOLERANCE,
+    ))
+}
 
 /// A stretch of spine.
 #[derive(Clone, Copy, PartialEq)]
