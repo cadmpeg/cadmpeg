@@ -966,7 +966,7 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction = exact_direct_face_operation(bytes, records, &scope, losses);
+            let construction = exact_direct_face_operation(bytes, records, &scope);
             let scope_offset = scope.byte_offset();
             match (scope.payload_mut(), construction) {
                 (

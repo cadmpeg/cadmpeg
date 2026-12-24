@@ -86,11 +86,7 @@ pub(super) fn joint_origin(
         })
         .collect::<NativeOptions>();
     let picks = if scope.datum_inputs.is_empty() {
-        let construction = stored
-            .reference
-            .as_ref()
-            .map(|reference| source.read.pick(scope, reference.joint_origin_reference));
-        vec![construction]
+        vec![None]
     } else {
         scope
             .datum_inputs
@@ -706,6 +702,51 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
     )))
 }
 
+/// The pick of the one selection of a compact angle plane, by the identity
+/// that the selection stores: an origin axis, the record of a sketch curve, or
+/// a sketch with the persistent id of its curve. The curve's sketch precedes
+/// the plane.
+fn compact_angle_axis(
+    source: &Source<'_>,
+    record: u32,
+) -> Option<cadmpeg_ir::design::selection::Picked> {
+    use crate::design::decode::meta::OriginEntity;
+    use crate::records::feature::scope::DesignWorkPlaneInput;
+    let mut named = source
+        .scope
+        .work_plane_frame()?
+        .input_selections
+        .as_deref()?
+        .iter()
+        .filter(|selection| selection.record_index() == record);
+    let selection = named.next().filter(|_| named.next().is_none())?;
+    let target = match selection {
+        DesignWorkPlaneInput::Entity(selection) => {
+            if let Some(entity @ OriginEntity::Axis(_)) = source
+                .read
+                .origin_entity(source.scope, selection.primary_identity)
+            {
+                return Some(read::origin_pick(record, entity));
+            }
+            source.read.sketch_curve_record_target(
+                source.scope,
+                selection.primary_identity,
+                source.feature,
+            )?
+        }
+        DesignWorkPlaneInput::SketchCurve(curve) => source.read.sketch_curve_target(
+            source.scope,
+            curve.sketch_placement_record,
+            curve.curve_identity,
+            source.feature,
+        )?,
+        DesignWorkPlaneInput::Recipe(_) | DesignWorkPlaneInput::SketchProfile(_) => return None,
+    };
+    Some(read::named(target, record))
+}
+
+/// The inputs of a `refType` 3 work plane whose reference table is its
+/// `RotateAngle` owner, one entity selection, and the placement.
 fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
@@ -768,7 +809,11 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?
             .id
             .clone();
-        Ok((ANGLE_REF_TYPE, vec![body::input(source.records([*axis], "the axis of the plane"), Some((Subject::Whole, Relation::Coincident))), ConstructionInput {
+        let axis = match compact_angle_axis(source, *axis) {
+            Some(pick) => source.selection(vec![pick], "the axis of the plane"),
+            None => source.records([*axis], "the axis of the plane"),
+        };
+        Ok((ANGLE_REF_TYPE, vec![body::input(axis, Some((Subject::Whole, Relation::Coincident))), ConstructionInput {
             value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
             ..body::input(selections::unread(), Some((Subject::Whole, Relation::Angle)))
         }], Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame".to_owned())))

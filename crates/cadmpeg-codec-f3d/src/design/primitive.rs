@@ -106,6 +106,7 @@ pub(crate) fn read(
                 frame,
                 placement: stored
                     .construction
+                    .as_ref()
                     .map(|construction| construction.placement_record_index),
                 operation: stored.operation,
             }

@@ -705,8 +705,70 @@ fn empty_combined_profile_side_keeps_the_stored_depth() {
         panic!("expected finite extent");
     };
     assert!((mm(end) - 7.0).abs() < EPS_VALUE);
-    assert!(codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
     assert!(design_errors(&result).is_empty());
+
+    let xy = || ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let open = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Line([0.0, 0.0, 0.01, 0.0])]),
+            (xy(), vec![Member2d::Line([0.0, 0.005, 0.01, 0.005])]),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&open).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let unclamped_spline = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (
+                xy(),
+                vec![Member2d::Spline(
+                    &[[0.0, 0.0], [0.01, 0.01], [0.02, 0.01], [0.03, 0.0]],
+                    &[(3, 0.0), (2, 1.0), (2, 2.0)],
+                )],
+            ),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&unclamped_spline).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let empty_profile = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (xy(), vec![]),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&empty_profile).contains(&"feature.profile-side-assumed".to_owned()));
+
+    let repeated_member = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
+            (
+                xy(),
+                vec![Member2d::Circle([0.0, 0.0, 0.004]), Member2d::Repeat(0)],
+            ),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&repeated_member).contains(&"feature.profile-side-assumed".to_owned()));
 }
 
 #[test]
@@ -1748,5 +1810,154 @@ fn a_sheet_metal_cutout_reads_as_a_cutout_by_assumption() {
         assert_eq!(extrude_of(&sheet), extrude_of(&cut));
         assert_eq!((assumed(&sheet), assumed(&cut)), (1, 0));
         assert!(design_errors(&sheet).is_empty());
+    }
+}
+
+#[test]
+fn embassy_limiting_vertex_reads_key_point_and_refuses_other_class() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, Object,
+        EXTENT_CLASSES, EXTENT_SET,
+    };
+    let build = |vertex_class: &str, with_guid: bool| {
+        let mut classes = EXTENT_CLASSES.to_vec();
+        let vertex_form = u16::try_from(classes.len()).unwrap();
+        classes.push(vertex_class);
+        let mut body = part_body_with_profile("JMProtrusionFunction", 72, EXTENT_SET + 1);
+        let end = body.len() - 72 - 4;
+        body.resize(end + 200, 0);
+        let mut extra = profile_group(EXTENT_SET, &XY, 1, 200, &square());
+        for (idx, (after, val)) in [(100, 72.0), (128, 2.0)].into_iter().enumerate() {
+            let id = 400 + u32::try_from(idx).unwrap();
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(slot_object(id, Slot::Double(val)).unwrap());
+        }
+        let mut kp = vec![0_u8; 360 - 8];
+        kp[200 - 8..204 - 8].copy_from_slice(&411_u32.to_le_bytes());
+        body[end + 184..end + 188].copy_from_slice(&410_u32.to_le_bytes());
+        extra.push(Object {
+            id: 410,
+            form: 17,
+            flags: 0,
+            body: kp,
+        });
+        let mut vtx = vec![0_u8; 80];
+        if with_guid {
+            vtx[16..32].copy_from_slice(&[
+                0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a, 0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b,
+                0x41, 0x02,
+            ]);
+            vtx[32..40].copy_from_slice(&0.0_f64.to_le_bytes());
+            vtx[40..48].copy_from_slice(&0.0_f64.to_le_bytes());
+            vtx[48..56].copy_from_slice(&0.015_f64.to_le_bytes());
+        }
+        extra.push(Object {
+            id: 411,
+            form: vertex_form,
+            flags: 0,
+            body: vtx,
+        });
+        decode(feature_with_groups(body, extra, &classes))
+    };
+    let ok = build("CLSID_JMembassy", true);
+    assert!(matches!(
+        extrude_of(&ok).span,
+        Some(cadmpeg_ir::design::ops::shared::Span::Between { ref end, .. })
+            if matches!(end.as_ref(), cadmpeg_ir::design::ops::shared::Limit::ToPoint(_))
+    ));
+    assert!(codes(&ok).contains(&"feature.key-point-pick-assumed".to_owned()));
+    let refused = build("CLSID_JMPart", true);
+    assert!(matches!(
+        &refused.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn extrude_draft_treatment_reports_unread_draft_angle() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, EXTENT_CLASSES,
+        EXTENT_SET,
+    };
+    let build = |with_draft: bool| {
+        let mut body = part_body_with_profile("JMProtrusionFunction", 72, EXTENT_SET + 1);
+        let end = body.len() - 72 - 4;
+        body.resize(end + 500, 0);
+        let mut extra = profile_group(EXTENT_SET, &XY, 1, 200, &square());
+        for (id, after, slot) in [
+            (400_u32, 100_usize, Slot::Double(13.0)),
+            (401, 128, Slot::Double(2.0)),
+            (402, 184, Slot::Dim(0.01)),
+        ] {
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(slot_object(id, slot).unwrap());
+        }
+        if with_draft {
+            body[end + 448..end + 452].copy_from_slice(&3_u32.to_le_bytes());
+            body[end + 452..end + 456].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+            body[end + 456..end + 460].copy_from_slice(&410_u32.to_le_bytes());
+            body[end + 476..end + 480].copy_from_slice(&411_u32.to_le_bytes());
+            extra.push(slot_object(410, Slot::Double(173.0)).unwrap());
+            extra.push(slot_object(411, Slot::Dim(15.0_f64.to_radians())).unwrap());
+        }
+        decode(feature_with_groups(body, extra, &EXTENT_CLASSES))
+    };
+
+    let drafted = build(true);
+    assert!(extrude_of(&drafted).draft.is_none());
+    assert_eq!(
+        drafted.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &drafted.report().losses,
+        "feature.extent-unread",
+    );
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("draft angle"), "{}", notes[0]);
+
+    let plain = build(false);
+    assert!(plain.ir().design.features[0].unstated.is_none());
+    assert!(cadmpeg_test_support::losses::charged_local(
+        &plain.report().losses,
+        "feature.extent-unread"
+    )
+    .is_empty());
+}
+
+#[test]
+fn optional_double_slot_propagates_truncated_slot_error() {
+    let types = crate::psm::TypeTable::parse(&crate::test_support::type_table(&[], &[])).unwrap();
+    let (cluster_bytes, map_bytes) = crate::test_support::cluster_and_map(&[]);
+    let map = crate::psm::SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, map)];
+    let cluster = crate::psm::Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+
+    for len in [4_usize, 8] {
+        let bytes = vec![0_u8; len];
+        let object = crate::psm::Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            bytes: &bytes,
+        };
+        assert_eq!(
+            crate::extents::optional_double_slot(&cluster, &types, &object, 0, 8, "side"),
+            Ok(None)
+        );
+    }
+
+    for len in [9_usize, 10, 11] {
+        let bytes = vec![0_u8; len];
+        let object = crate::psm::Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            bytes: &bytes,
+        };
+        assert!(
+            crate::extents::optional_double_slot(&cluster, &types, &object, 0, 8, "side").is_err()
+        );
     }
 }

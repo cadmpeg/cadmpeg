@@ -16,7 +16,7 @@ use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::design_record_id;
-use crate::design::{design_feature_family, DesignFeatureFamily};
+use crate::design::{design_feature_family, is_solid_primitive, DesignFeatureFamily};
 use crate::ids::native_stream;
 use crate::layout::{
     construction_operand_affine_transform_frame as trailing_affine,
@@ -122,6 +122,7 @@ pub(crate) fn decode_construction_operand_groups(
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::RectangularPattern)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Mirror)
+            || is_solid_primitive(&scope.kind())
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::RemoveBody
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReverseNormal
             || scope.rib_operation().is_some()

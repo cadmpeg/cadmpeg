@@ -736,7 +736,8 @@ Spec §3.1 · layout: byte offsets · size: 57 B
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | stores ten zero bytes at offsets 11 through 20, u32 three at offset 21 |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | stores nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 |
 | 21 | 4 | `form` | `u32` | little | spec | u32 three at offset 21 · value `3` |
 | 25 | 4 | `anchor_kind` | `u32` | little | spec | the anchor-kind u32 at offset 25 |
 | 29 | 1 | `flipped` | `u8` | little | spec | the flipped Boolean at offset 29 |
@@ -745,27 +746,11 @@ Spec §3.1 · layout: byte offsets · size: 57 B
 | 35 | 11 | `angle_reference` | `bytes[11]` | little | spec | a marked reference to the first angle lane at offset 35 |
 | 46 | 11 | `opposite_angle_reference` | `bytes[11]` | little | spec | a marked reference to the second angle lane at offset 46 |
 
-## `shell_wall_slot_scope_prefix`
+## `shell_scope_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 23 B
+Spec §3.1 · layout: byte offsets · size: 21 B
 
-Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 23.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thicken_shell.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the primary indexed header |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | In the cornered prefix, offsets 11 through 20 are zero |
-| 21 | 1 | `tangent_chain` | `u8` | little | spec | offset 21 is the tangent-chain Boolean |
-| 22 | 1 | `rounded_corners` | `u8` | little | spec | offset 22 is the corner Boolean |
-
-## `shell_compact_slot_scope_prefix`
-
-Spec §3.1 · layout: byte offsets · size: 22 B
-
-Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 22.
+Offsets are relative to the primary indexed scope header. An empty property block can follow the presence byte.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thicken_shell.rs`
@@ -773,45 +758,22 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the primary indexed header |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | In the compact prefix, offsets 11 through 20 are zero |
-| 21 | 1 | `flag` | `u8` | little | spec | In the compact prefix, offsets 11 through 20 are zero and offset 21 is a Boolean |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | Offsets 11 through 19 of a `Shell` scope are zero |
+| 20 | 1 | `property_presence` | `u8` | little | spec | offset 20 is the property-block presence byte |
 
-## `shell_marked_slot_scope_prefix`
+## `shell_scope_options`
 
-Spec §3.1 · layout: byte offsets · size: 26 B
+Spec §3.1 · layout: byte offsets · size: 2 B
 
-Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 26.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thicken_shell.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the primary indexed header |
-| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | In the marked prefix, offsets 11 through 19 are zero |
-| 20 | 1 | `feature_form` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean · value `1` |
-| 21 | 1 | `flag` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean |
-| 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | offsets 22 through 24 are zero, and offset 25 is `0` or `1` |
-| 25 | 1 | `slot_marker` | `u8` | little | spec | offsets 22 through 24 are zero, and offset 25 is `0` or `1` |
-
-## `shell_counted_slot_scope_prefix`
-
-Spec §3.1 · layout: byte offsets · size: 27 B
-
-Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27.
+Offsets are relative to the first option of a version-3 Shell scope. The optional wall slots follow. A version-2 scope stores only the first option.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thicken_shell.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the primary indexed header |
-| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix |
-| 20 | 1 | `feature_form` | `u8` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix · value `1` |
-| 21 | 1 | `flag` | `u8` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix |
-| 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix |
-| 25 | 1 | `slot_marker` | `u8` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix |
-| 26 | 1 | `prefix_byte` | `u8` | little | spec | The counted prefix stores one prefix byte at offset 26 |
+| 0 | 1 | `tangent_chain` | `u8` | little | spec | Scope version 2 stores one option, the tangent-chain Boolean |
+| 1 | 1 | `rounded_corners` | `u8` | little | spec | Scope version 3 stores the tangent-chain Boolean and then the corner Boolean |
 
 ## `copy_paste_bodies_scope_prefix`
 
@@ -3427,15 +3389,6 @@ Spec §3.1 · layout: byte offsets · size: 26 B
 | 20 | 4 | `prefix_word` | `u32` | little | spec | u32 `1` at offset 20 |
 | 24 | 1 | `zero_flag` | `u8` | little | spec | zero at offset 24 |
 | 25 | 1 | `form_marker` | `u8` | little | spec | `0x01` at offset 25 |
-
-## `counted_cylinder_reference`
-
-Spec §3.1 · layout: byte offsets · size: 15 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `count` | `u32` | little | spec | The count is u32 `1` |
-| 4 | 11 | `reference` | `bytes[11]` | little | spec | followed by one marked reference |
 
 ## `typed_cylinder_prefix`
 
@@ -15068,6 +15021,19 @@ Parsed by:
 | 0 | 1 | `suppressed` | `u8` | little | spec | State offset 0 stores the |
 | 1 | 4 | `ordinal` | `u32` | little | spec | stores the u32 joint ordinal |
 | 5 | 1 | `light_bulb` | `u8` | little | spec | Offset 5 stores the light-bulb byte |
+
+## `assembly_motion_v2_state`
+
+Spec §Assembly operands · layout: byte offsets · size: 6 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion/entries.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `light_bulb` | `u8` | little | spec | its state offset 0 stores the light-bulb byte |
+| 1 | 1 | `suppressed` | `u8` | little | spec | its state offset 1 stores the suppression byte |
+| 2 | 4 | `zero_run_4` | `bytes[4]` | little | spec | four zero bytes close that state |
 
 ## `motion_link_rotation_scope`
 
