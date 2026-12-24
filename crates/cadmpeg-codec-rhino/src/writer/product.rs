@@ -6,6 +6,7 @@ use std::io::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -119,7 +120,10 @@ pub(super) struct ProductPlan<'a> {
     occ_to_def: HashMap<&'a str, &'a str>,
     idef_members: HashMap<&'a str, Vec<[u8; 16]>>,
     idef_boxes: HashMap<&'a str, BBox>,
+    /// Occurrences whose creating feature is after the rollback.
+    absent_occurrences: BTreeSet<&'a OccurrenceId>,
     suppressed_occurrences: Vec<String>,
+    rolled_back_occurrences: Vec<String>,
     external_occurrences: Vec<String>,
     cyclic_occurrences: Vec<String>,
     omitted_occurrence_values: Vec<(String, String)>,
@@ -247,7 +251,9 @@ impl<'a> ProductPlan<'a> {
             occ_to_def,
             idef_members,
             idef_boxes,
+            absent_occurrences: ir.rolled_back_occurrences(),
             suppressed_occurrences: Vec::new(),
+            rolled_back_occurrences: Vec::new(),
             external_occurrences: Vec::new(),
             cyclic_occurrences: Vec::new(),
             omitted_occurrence_values: Vec::new(),
@@ -497,6 +503,10 @@ impl<'a> ProductPlan<'a> {
                 ));
                 continue;
             };
+            if self.absent_occurrences.contains(&occ.id) {
+                self.rolled_back_occurrences.push(occ_key.to_owned());
+                continue;
+            }
             if occ.suppressed == Some(true)
                 || (prototype.active == Some(false) && !prototype.is_root())
             {
@@ -584,6 +594,10 @@ impl<'a> ProductPlan<'a> {
         losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
             "these suppressed occurrences are not written because 3DM instance references hold no suppression state",
             self.suppressed_occurrences,
+        ));
+        losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
+            "these occurrences do not exist at the rollback of their history and are not written",
+            self.rolled_back_occurrences,
         ));
         losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
             "these occurrences place an external or unrepresentable definition without local geometry and are not written",

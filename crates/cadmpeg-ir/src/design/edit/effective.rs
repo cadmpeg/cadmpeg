@@ -220,6 +220,9 @@ impl CadIr {
     }
 
     /// Whether the instance is suppressed or a definition it uses is inactive.
+    /// An instance of an occurrence that does not exist in the current state
+    /// ([`CadIr::rolled_back_occurrences`]) is suppressed where `target`
+    /// states no state.
     ///
     /// # Errors
     ///
@@ -238,6 +241,12 @@ impl CadIr {
                 }
             }
             if let Some((levels, ids)) = resolver.levels(path)? {
+                if target.state.is_none() {
+                    let absent = self.rolled_back_occurrences();
+                    if ids.iter().any(|id| absent.contains(id)) {
+                        return Ok(true);
+                    }
+                }
                 for (at, level) in levels.iter().enumerate() {
                     if resolver.resolve_level(&levels, &ids, at)?.suppressed == Some(true)
                         || self.definition_inactive(level.prototype)

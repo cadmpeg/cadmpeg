@@ -2797,6 +2797,12 @@ impl<'a> Builder<'a> {
                 format!("suppressed occurrence '{occurrence}' was not written to STEP"),
             );
         }
+        for occurrence in &graph.rolled_back {
+            self.loss(
+                StepLossCode::OccurrenceRolledBackOmitted,
+                format!("occurrence '{occurrence}' does not exist at the rollback of its history and was not written to STEP"),
+            );
+        }
         for occurrence in &graph.occurrences {
             if occurrence.visible == Some(false) {
                 self.hidden_occurrences.push(occurrence.id.clone());

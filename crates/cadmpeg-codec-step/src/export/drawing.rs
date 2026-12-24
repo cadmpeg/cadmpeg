@@ -513,7 +513,7 @@ impl<'a> Builder<'a> {
                 .collect(),
             areas: HashMap::new(),
             cameras: BTreeMap::new(),
-            extents: Extents::new(&ir.model.product_definitions, &ir.model.occurrences),
+            extents: Extents::new(ir),
             root: ir
                 .model
                 .product_definitions

@@ -6,7 +6,9 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
-use cadmpeg_test_support::assembly::{part_definition, resolved_transform, translation};
+use cadmpeg_test_support::assembly::{
+    part_definition, push_placing_timeline, resolved_transform, translation,
+};
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
@@ -860,6 +862,27 @@ fn writer_omits_a_suppressed_occurrence_and_reports_it() {
         .message
         .contains("test:model:occurrence#first-assembly"));
     assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn writer_omits_an_occurrence_placed_after_the_rollback() {
+    let placed = placed_subassembly();
+    let first = OccurrenceId::mint("test:model:occurrence#first-assembly").unwrap();
+    let written = |built| {
+        let mut ir = placed.clone();
+        push_placing_timeline(&mut ir, &first, built);
+        let (report, translations) = written_body_translations(&ir);
+        assert_eq!(
+            losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+            0
+        );
+        let omitted = losses(&report, StepLossCode::OccurrenceRolledBackOmitted);
+        (translations, omitted)
+    };
+    assert_eq!(written(false), (vec![[1.0, 22.0, 3.0]], 1));
+    let (_, translations) = written_body_translations(&placed);
+    assert_eq!(translations.len(), 2);
+    assert_eq!(written(true), (translations, 0));
 }
 
 #[test]
