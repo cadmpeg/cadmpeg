@@ -441,17 +441,14 @@ pub(crate) fn edge_curve(curve: &CurveGeometry<3>) -> Result<CurveChart, Carrier
                 "ellipse X and Y are not perpendicular",
             )?;
             let normal = unit(cross(conic.x, conic.y))?;
-            let (major, minor, shift) = if norm(conic.x) >= norm(conic.y) {
-                (conic.x, conic.y, 0.0)
-            } else {
-                (conic.y, conic.x, -PI / 2.0)
-            };
-            let ellipse = EllipseCurve::try_new(
+            let (ellipse, shift) = EllipseCurve::try_from_semiaxes(
                 point3(conic.center),
                 vector3(normal),
-                vector3(unit_across(major, normal)?),
-                norm(major) * MILLIMETRES_PER_METRE,
-                norm(minor) * MILLIMETRES_PER_METRE,
+                vector3(unit_across(conic.x, normal)?),
+                [
+                    norm(conic.x) * MILLIMETRES_PER_METRE,
+                    norm(conic.y) * MILLIMETRES_PER_METRE,
+                ],
             )
             .map_err(CarrierRefusal::Admission)?;
             Ok(chart(SolvedCurveGeometry::Ellipse(ellipse), [1.0, shift]))

@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+use crate::eval::admission::EvaluationAdmission::Standard;
+use crate::eval::decode::{nurbs_curve_point_at, nurbs_surface_point};
+use crate::geometry::nurbs::arc::RationalArc;
+use crate::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use crate::math::{Point3, Vector3};
+use crate::units::UnitVector3;
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU};
+
+const AGREEMENT: f64 = 1.0e-12;
+
+fn profile(first: Point3, weights: Option<Vec<f64>>, periodic: bool) -> NurbsCurve {
+    NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            first,
+            Point3::new(3.0, 2.0, 1.0),
+            Point3::new(4.0, 2.0, 5.0),
+        ],
+        weights,
+        periodic,
+    )
+    .expect("the profile is a curve")
+}
+
+#[test]
+fn a_revolved_point_is_the_profile_point_turned_by_the_stated_angle() {
+    let origin = Point3::new(1.0, 2.0, 0.0);
+    for weights in [None, Some(vec![1.0, 0.5, 2.0])] {
+        let profile = profile(Point3::new(2.0, 2.0, 0.0), weights, false);
+        let turn = RationalArc::circular([0.0, TAU], [0.0, TAU]).expect("a turn");
+        let surface = NurbsSurface::revolved(&profile, origin, UnitVector3::Z_AXIS, turn, true)
+            .expect("the profile turns");
+        assert!(surface.v_periodic() && !surface.u_periodic());
+        for u in [0.0, 0.3, 1.0] {
+            let start = nurbs_curve_point_at(Standard, &profile, u)
+                .expect("a profile point")
+                .get();
+            let (x, y) = (start.x - origin.x, start.y - origin.y);
+            for angle in [0.0, PI / 8.0, 2.0, 6.0] {
+                let point = nurbs_surface_point(Standard, &surface, u, turn.parameter(angle))
+                    .expect("a surface point")
+                    .get();
+                let (sin, cos) = angle.sin_cos();
+                let expected = Point3::new(
+                    origin.x + x * cos - y * sin,
+                    origin.y + x * sin + y * cos,
+                    start.z,
+                );
+                assert!(point.distance(expected) <= AGREEMENT, "{u} {angle}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_profile_pole_on_the_axis_stays_one_point() {
+    let profile = profile(Point3::new(1.0e-13, -1.0e-13, 0.75), None, false);
+    let turn = RationalArc::circular([0.2, 3.0], [0.0, 1.0]).expect("an arc");
+    let surface = NurbsSurface::revolved(
+        &profile,
+        Point3::new(0.0, 0.0, 0.0),
+        UnitVector3::Z_AXIS,
+        turn,
+        false,
+    )
+    .expect("the profile turns");
+    for v in 0..surface.v_count() {
+        let pole = surface.pole(0, v).expect("the row has a pole").get();
+        assert_eq!(pole, Point3::new(0.0, 0.0, 0.75));
+    }
+}
+
+#[test]
+fn an_extruded_point_is_the_profile_point_moved_along_the_direction() {
+    let direction = Vector3::new(0.5, 0.0, 2.0);
+    for weights in [None, Some(vec![1.0, 0.5, 2.0])] {
+        let profile = profile(Point3::new(2.0, 2.0, 0.0), weights.clone(), true);
+        let surface =
+            NurbsSurface::extruded(&profile, direction, [-1.0, 7.0]).expect("the profile moves");
+        assert!(surface.u_periodic() && !surface.v_periodic());
+        assert_eq!(surface.pole_weights().is_some(), weights.is_some());
+        let start = nurbs_curve_point_at(Standard, &profile, 0.4)
+            .expect("a profile point")
+            .get();
+        let point = nurbs_surface_point(Standard, &surface, 0.4, 5.0)
+            .expect("a surface point")
+            .get();
+        assert!(point.distance(start + Vector3::new(2.5, 0.0, 10.0)) <= AGREEMENT);
+        for range in [
+            [1.0, 1.0],
+            [2.0, 1.0],
+            [0.0, f64::INFINITY],
+            [f64::NAN, 1.0],
+        ] {
+            assert!(NurbsSurface::extruded(&profile, direction, range).is_err());
+        }
+    }
+}
+
+fn segment(ends: [Point3; 2]) -> NurbsCurve {
+    NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], ends.to_vec(), None, false)
+        .expect("a segment")
+}
+
+#[test]
+fn an_extruded_segment_is_a_bilinear_surface() {
+    let curve = segment([Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)]);
+    let surface = NurbsSurface::extruded(&curve, Vector3::new(0.0, 0.0, 1.0), [0.0, 5.0])
+        .expect("extruded surface");
+    assert_eq!(surface.u_degree(), 1);
+    assert_eq!(surface.v_degree(), 1);
+    assert_eq!(surface.u_count(), 2);
+    assert_eq!(surface.v_count(), 2);
+}
+
+#[test]
+fn a_revolved_segment_makes_a_quarter_cylinder_over_the_stated_knots() {
+    const TOL: f64 = 1.0e-9;
+    let line = segment([Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 0.0, 10.0)]);
+    let revolved = |domain| {
+        let turn = RationalArc::circular([0.0, FRAC_PI_2], domain).expect("a quarter turn");
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        NurbsSurface::revolved(&line, origin, UnitVector3::Z_AXIS, turn, false)
+            .expect("a quarter cylinder")
+    };
+    let quarter = revolved([0.0, FRAC_PI_2]);
+    assert_eq!(quarter.v_degree(), 2);
+    assert_eq!(quarter.v_count(), 3);
+    let mid = nurbs_surface_point(Standard, &quarter, 0.5, FRAC_PI_4)
+        .expect("midpoint")
+        .get();
+    let expected_xy = 5.0 * FRAC_1_SQRT_2;
+    assert!((mid.x - expected_xy).abs() < TOL);
+    assert!((mid.y - expected_xy).abs() < TOL);
+    assert!((mid.z - 5.0).abs() < TOL);
+
+    let shifted = revolved([1.0, 1.0 + PI]);
+    assert_eq!(shifted.v_knots().first().copied(), Some(1.0));
+    assert_eq!(shifted.v_knots().last().copied(), Some(1.0 + PI));
+    let at_start = nurbs_surface_point(Standard, &shifted, 0.5, 1.0)
+        .expect("start point")
+        .get();
+    assert!((at_start.x - 5.0).abs() < TOL && at_start.y.abs() < TOL);
+}

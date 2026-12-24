@@ -101,20 +101,23 @@ fn a_loft_section_that_names_an_unclosed_member_validates() {
     );
 }
 
+/// The reader takes a Boolean loft without an existing-body group, so an
+/// unclosed group that a list names does not have to be that group too.
 #[test]
-fn a_boolean_loft_needs_a_body_group_beside_its_unclosed_sections() {
+fn only_a_boolean_loft_has_a_body_group_beside_its_unclosed_sections() {
     let join = DesignExtrudeOperation::Join;
     let findings = loft_findings_with_unclosed;
-    assert_eq!(findings(join, vec![99, 101], None, vec![102]), 1);
+    assert_eq!(findings(join, vec![99, 101], None, vec![102]), 0);
     assert_eq!(findings(join, vec![99, 101], None, vec![102, 104]), 0);
-    assert_eq!(findings(join, vec![99, 101], None, vec![102, 102]), 1);
-    assert_eq!(
-        findings(
-            join,
-            vec![99, 103],
-            Some(DesignOperandRole::BODIES_A),
-            vec![104]
-        ),
-        0
-    );
+    for (operation, expected) in [(join, 0), (DesignExtrudeOperation::NewBody, 1)] {
+        assert_eq!(
+            findings(
+                operation,
+                vec![99, 103],
+                Some(DesignOperandRole::BODIES_A),
+                vec![104]
+            ),
+            expected
+        );
+    }
 }

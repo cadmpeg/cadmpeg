@@ -13,7 +13,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 
-use super::parameters::{node_references, references};
 use super::records::DesignRecords;
 use super::records::MemberKey;
 use super::selections::check_path;
@@ -198,7 +197,7 @@ pub(super) fn check_expression(
     expression: &Expression,
     findings: &mut Vec<Finding>,
 ) {
-    for reference in references(expression) {
+    for reference in expression.references() {
         check_reference(index, site, reference, findings);
     }
     if let Expression::Neutral(neutral) = expression {
@@ -223,7 +222,7 @@ fn check_external_place(site: Site<'_>, root: &Node<ParameterRef>, findings: &mu
     let external =
         |reference: &ParameterRef| matches!(reference.target, RefTarget::External { .. });
     let whole = matches!(root, Node::Reference(reference) if external(reference));
-    let placed = node_references(root).into_iter().any(external);
+    let placed = root.references().into_iter().any(external);
     if placed && !(whole && site.parameter_value) {
         super::error(
             findings,
@@ -500,7 +499,7 @@ fn check_neutral(
     root: &Node<ParameterRef>,
     findings: &mut Vec<Finding>,
 ) {
-    for reference in node_references(root) {
+    for reference in root.references() {
         check_reference(index, site, reference, findings);
     }
     check_tree(index, site, root, findings);
@@ -684,7 +683,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
                         ),
                     );
                 }
-                for reference in node_references(&neutral.0) {
+                for reference in neutral.0.references() {
                     if let ParamRef::Design(ParameterRef {
                         target: RefTarget::External { .. },
                         ..
@@ -721,17 +720,11 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
                     parameter_value: false,
                 };
                 check_typed_tree(site, &neutral.0, &type_of, findings);
-                node_references(&neutral.0)
+                neutral.0.references()
             }
             Expression::Source { tokens, .. } => {
                 check_tokens(entity, tokens, findings);
-                tokens
-                    .iter()
-                    .filter_map(|token| match token {
-                        ExpressionToken::Reference(reference) => Some(reference),
-                        ExpressionToken::Text(_) => None,
-                    })
-                    .collect()
+                expression.references()
             }
         };
         for reference in refs {
@@ -810,7 +803,7 @@ fn check_external_kinds(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
 fn check_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let graph = index.parameters.iter().map(|(&id, parameter)| {
         let named = match &parameter.definition {
-            ParameterDefinition::Expression(expression) => references(expression),
+            ParameterDefinition::Expression(expression) => expression.references(),
             _ => Vec::new(),
         };
         let parameters = named

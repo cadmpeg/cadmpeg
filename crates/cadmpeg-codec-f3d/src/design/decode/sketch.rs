@@ -9,9 +9,9 @@ use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm}
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use cadmpeg_core::container::ContainerRole;
 
-use super::property_block::PropertyBlock;
 use super::record::{DesignRecord, GivenUpFrame, RecordFrame};
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::{f64s_at, take_matrix_rows, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::design::decode::entity_offsets::EntityOffsets;

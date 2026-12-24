@@ -6,6 +6,7 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::export::WritePath;
+use cadmpeg_test_support::appearance::{shown_color, stated_color};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
@@ -36,9 +37,11 @@ fn visible(result: &EditableDecodeResult) -> Option<bool> {
 
 /// The colours of the body and of its coloured faces.
 fn colors(result: &EditableDecodeResult) -> Vec<cadmpeg_ir::topology::Color> {
-    let geometry = &result.ir().geometry;
-    let bodies = geometry.bodies.iter().filter_map(|body| body.color);
-    let faces = geometry.faces.iter().filter_map(|face| face.color);
+    let ir = result.ir();
+    let bodies = ir.geometry.bodies.iter();
+    let bodies = bodies.filter_map(|body| shown_color(ir, &body.id));
+    let faces = ir.geometry.faces.iter();
+    let faces = faces.filter_map(|face| stated_color(ir, &face.id));
     bodies.chain(faces).collect()
 }
 

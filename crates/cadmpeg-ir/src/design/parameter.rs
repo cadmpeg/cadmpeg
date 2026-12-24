@@ -252,6 +252,32 @@ pub enum Tolerance {
     SingleLimit(LimitSide),
 }
 
+impl Tolerance {
+    /// The deviations that the tolerance states, its own or those beside its
+    /// fit.
+    #[must_use]
+    pub fn deviations(&self) -> Option<&Deviations> {
+        match self {
+            Self::Deviations(deviations)
+            | Self::Fit {
+                deviations:
+                    Some(
+                        FitDeviations::Cell(deviations)
+                        | FitDeviations::Own(deviations)
+                        | FitDeviations::Unchecked(deviations),
+                    ),
+                ..
+            } => Some(deviations),
+            Self::Fit {
+                deviations: None, ..
+            }
+            | Self::General
+            | Self::Basic
+            | Self::SingleLimit(_) => None,
+        }
+    }
+}
+
 /// Two deviations, each the limit less the nominal.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -264,13 +290,63 @@ pub struct Deviations {
 }
 
 impl Deviations {
-    /// The deviations of the limits `lower` and `upper` about `nominal`.
+    /// Whether the lower deviation is below the upper one, as a tolerance
+    /// needs.
     #[must_use]
-    pub fn from_limits(nominal: f64, lower: f64, upper: f64) -> Option<Self> {
-        Some(Self {
-            lower: FiniteReal::new(lower - nominal)?,
-            upper: FiniteReal::new(upper - nominal)?,
-        })
+    pub fn is_ordered(&self) -> bool {
+        self.lower.get() < self.upper.get()
+    }
+
+    /// The deviation of `limit` from `nominal`: the shortest decimal that
+    /// gives `limit`, or their difference. `None` where it is not finite.
+    #[must_use]
+    pub fn of_limit(nominal: FiniteReal, limit: FiniteReal) -> Option<FiniteReal> {
+        let (nominal, limit) = (nominal.get(), limit.get());
+        let difference = limit - nominal;
+        let shortest = (0..17)
+            .filter_map(|digits| format!("{difference:.digits$e}").parse::<f64>().ok())
+            .find(|deviation| (nominal + deviation).to_bits() == limit.to_bits());
+        FiniteReal::new(shortest.unwrap_or(difference))
+    }
+}
+
+/// The two deviations that a source stores, before one is known to be the
+/// lower one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeviationPair {
+    /// The value in the lower place is below the other one.
+    Ordered(Deviations),
+    /// The value in the lower place is above the other one. The deviations
+    /// are exchanged.
+    Reversed(Deviations),
+    /// Both values are this one, which leaves no tolerance zone.
+    Equal(FiniteReal),
+}
+
+impl DeviationPair {
+    /// The pair of the values in the lower and the upper place.
+    #[must_use]
+    pub fn new(lower: FiniteReal, upper: FiniteReal) -> Self {
+        if lower.get() < upper.get() {
+            Self::Ordered(Deviations { lower, upper })
+        } else if lower.get() > upper.get() {
+            Self::Reversed(Deviations {
+                lower: upper,
+                upper: lower,
+            })
+        } else {
+            Self::Equal(lower)
+        }
+    }
+
+    /// The pair of the limits in the lower and the upper place about
+    /// `nominal`, or `None` where a deviation is not finite.
+    #[must_use]
+    pub fn of_limits(nominal: FiniteReal, lower: FiniteReal, upper: FiniteReal) -> Option<Self> {
+        Some(Self::new(
+            Deviations::of_limit(nominal, lower)?,
+            Deviations::of_limit(nominal, upper)?,
+        ))
     }
 }
 
@@ -315,3 +391,6 @@ cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_tolerance<T>, T, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_unit<T>, T, "unit");
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
+
+#[cfg(test)]
+mod tests;

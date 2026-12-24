@@ -253,7 +253,7 @@ fn rule_thickness_parameters(
                 .values()
                 .map(|entity| (*entity, (row.type_guid.as_str(), row.version)))
         })
-        .collect::<HashMap<_, _>>();
+        .collect::<super::meta::StreamTypes<'_>>();
     let records = scan.design_record_offsets(stream)?;
     Ok(types
         .keys()

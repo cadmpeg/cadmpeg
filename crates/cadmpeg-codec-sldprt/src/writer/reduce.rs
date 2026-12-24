@@ -234,8 +234,8 @@ pub(super) fn unwritable_content(
     }
     losses.extend(note(
         SldprtLossCode::WriterBodyNamesOmitted,
-        "body or bodies have a name and no material, and the SLDPRT writer stores a body name \
-         only as its material's; each is written unnamed",
+        "body or bodies have a name and state no colour themselves, and the SLDPRT writer \
+         stores a body name only as the name of that colour; each is written unnamed",
         &named,
     ));
     let mut named = Vec::new();
