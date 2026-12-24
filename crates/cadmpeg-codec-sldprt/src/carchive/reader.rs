@@ -12,6 +12,7 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
 use super::declaration::declaration_at;
+use super::layered_map::LayeredMap;
 use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
 use crate::layout::stream_end_trailer;
@@ -812,31 +813,7 @@ pub(crate) enum FilletEnd {
     EndBlock,
 }
 
-/// Snapshots share class tables until a speculative write, including writes
-/// to preseeded indices unrelated to the current object counter.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct SharedMap<T>(Arc<T>);
-
-pub(crate) type ClassTable = SharedMap<HashMap<u32, Arc<str>>>;
-
-impl<T> std::ops::Deref for SharedMap<T> {
-    type Target = T;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<T: Clone> std::ops::DerefMut for SharedMap<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(&mut self.0)
-    }
-}
-
-impl<T: Clone> SharedMap<T> {
-    pub(crate) fn into_map(self) -> T {
-        Arc::unwrap_or_clone(self.0)
-    }
-}
+pub(crate) type ClassTable = LayeredMap<u32, Arc<str>>;
 
 /// The reader over one stream.
 pub(crate) struct Reader<'b> {
@@ -874,13 +851,13 @@ pub(crate) struct Reader<'b> {
     /// oldest first.
     pub(crate) checkpoints: Vec<Checkpoint>,
     /// Where each profile-family object read ends, by its tag position.
-    pub(crate) ends: SharedMap<HashMap<usize, usize>>,
+    pub(crate) ends: LayeredMap<usize, usize>,
     /// The sketch profile bodies read.
     pub(crate) profile_bodies: Vec<ProfileBody>,
     /// The plane pointers of the `sgSketch` tails read, in stream order.
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
     /// The `moCompRefPlane_c` objects read, by their tag position.
-    pub(crate) plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
+    pub(crate) plane_objects: LayeredMap<usize, PlaneObject>,
     /// The sweeps read, in stream order.
     pub(crate) sweeps: Vec<WalkedSweep>,
     /// Every `moFaceRef_c` object read, in stream order.
@@ -910,10 +887,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) combine_words: Vec<(usize, u32)>,
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
-    hop_reads: Vec<(usize, WalkedFaceHop)>,
+    hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
     /// What each component names, by the position of its tag. A component whose entity is of
     /// another document or not read has none.
-    entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
+    entities: LayeredMap<usize, Option<WalkedEntity>>,
     /// The components that the objects read name, in stream order, each with the position after
     /// the pointer or the component.
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
@@ -921,27 +898,27 @@ pub(crate) struct Reader<'b> {
     pub(crate) starts: Vec<WalkedStart>,
     /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
     /// position, including targets reached via `Ptr::Ref`.
-    pub(crate) plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
-    scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
-    id_reps: SharedMap<HashMap<usize, WalkedFaceHop>>,
-    fr_ids: SharedMap<HashMap<usize, (u32, u32)>>,
-    active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
+    pub(crate) plane_face_refs: LayeredMap<usize, Vec<usize>>,
+    scoped_face_refs: LayeredMap<usize, Vec<usize>>,
+    id_reps: LayeredMap<usize, Arc<WalkedFaceHop>>,
+    fr_ids: LayeredMap<usize, (u32, u32)>,
+    active_face_refs: Vec<(usize, usize, Vec<Arc<WalkedFaceHop>>)>,
     /// The text of each `moCStringHandle_c` object, by its tag position.
-    strings: SharedMap<HashMap<usize, String>>,
+    strings: LayeredMap<usize, String>,
     /// The component path of each reference chain and of its feature list, by tag position.
-    component_paths: SharedMap<HashMap<usize, Arc<ComponentPath>>>,
+    component_paths: LayeredMap<usize, Arc<ComponentPath>>,
     /// The document path and the instance name of each external feature read, by its tag position.
-    external_features: SharedMap<HashMap<usize, [Option<String>; 2]>>,
+    external_features: LayeredMap<usize, [Option<String>; 2]>,
     /// The `moContextChainComponent_c` objects whose component path was read, in stream order.
     pub(crate) contexts: Vec<WalkedContext>,
     /// The name each named object's header gave, by the object's tag position.
-    pub(crate) names: SharedMap<HashMap<usize, String>>,
+    pub(crate) names: LayeredMap<usize, String>,
     /// The `moPMarkRecord_c` objects read, in stream order.
     pub(crate) marks: Vec<MarkOwner>,
     /// Whether a rule moved the read position over bytes it did not read, so
     /// objects inside those bytes have no record of their own.
     pub(crate) jumped: bool,
-    pub(crate) native_body_lists: SharedMap<Vec<V>>,
+    pub(crate) native_body_lists: Arc<Vec<V>>,
     /// The body identifiers each `moHoleWzd_c` cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
@@ -965,10 +942,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
-    pub(crate) positions: SharedMap<HashMap<u32, usize>>,
+    pub(crate) positions: LayeredMap<u32, usize>,
     /// The opening of the body of each class this stream declared, by the map index its declaration
     /// took.
-    declared_openings: SharedMap<HashMap<u32, [u8; OPENING_BYTES]>>,
+    declared_openings: LayeredMap<u32, [u8; OPENING_BYTES]>,
     /// Whether a class tag above the index its declaration took names that class.
     passed_indices: PassedIndices,
     pub(crate) profile_inputs: Vec<(String, String)>,
@@ -1078,7 +1055,7 @@ pub(crate) struct Checkpoint {
     /// The position.
     pub(crate) at: usize,
     /// Map index to class name.
-    pub(crate) known: HashMap<u32, Arc<str>>,
+    pub(crate) known: ClassTable,
     /// The map counter.
     pub(crate) counter: u32,
 }
@@ -1087,10 +1064,10 @@ pub(crate) struct Checkpoint {
 pub(crate) struct Snapshot {
     p: usize,
     counter: u32,
-    positions: SharedMap<HashMap<u32, usize>>,
+    positions: LayeredMap<u32, usize>,
     objs: ClassTable,
     known: ClassTable,
-    declared_openings: SharedMap<HashMap<u32, [u8; OPENING_BYTES]>>,
+    declared_openings: LayeredMap<u32, [u8; OPENING_BYTES]>,
     trace: usize,
     parameters: usize,
     mates: usize,
@@ -1100,10 +1077,10 @@ pub(crate) struct Snapshot {
     favflag: Option<usize>,
     depth: usize,
     open: Vec<(Arc<str>, usize)>,
-    ends: SharedMap<HashMap<usize, usize>>,
+    ends: LayeredMap<usize, usize>,
     profile_bodies: usize,
     sketch_planes: usize,
-    plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
+    plane_objects: LayeredMap<usize, PlaneObject>,
     sweeps: usize,
     face_refs: usize,
     end_specs: usize,
@@ -1116,22 +1093,22 @@ pub(crate) struct Snapshot {
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
-    entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
+    entities: LayeredMap<usize, Option<WalkedEntity>>,
     entity_reads: usize,
     starts: usize,
-    plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
-    scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
-    strings: SharedMap<HashMap<usize, String>>,
-    component_paths: SharedMap<HashMap<usize, Arc<ComponentPath>>>,
-    external_features: SharedMap<HashMap<usize, [Option<String>; 2]>>,
+    plane_face_refs: LayeredMap<usize, Vec<usize>>,
+    scoped_face_refs: LayeredMap<usize, Vec<usize>>,
+    strings: LayeredMap<usize, String>,
+    component_paths: LayeredMap<usize, Arc<ComponentPath>>,
+    external_features: LayeredMap<usize, [Option<String>; 2]>,
     contexts: usize,
-    id_reps: SharedMap<HashMap<usize, WalkedFaceHop>>,
-    fr_ids: SharedMap<HashMap<usize, (u32, u32)>>,
-    active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
-    names: SharedMap<HashMap<usize, String>>,
+    id_reps: LayeredMap<usize, Arc<WalkedFaceHop>>,
+    fr_ids: LayeredMap<usize, (u32, u32)>,
+    active_face_refs: Vec<(usize, usize, Vec<Arc<WalkedFaceHop>>)>,
+    names: LayeredMap<usize, String>,
     marks: usize,
     jumped: bool,
-    native_body_lists: SharedMap<Vec<V>>,
+    native_body_lists: Arc<Vec<V>>,
     hole_scopes: usize,
     cabinet_tails: usize,
     block_flags: usize,
@@ -1165,7 +1142,7 @@ impl<'b> Reader<'b> {
             ctx,
             depth_stopped: false,
             p: pos,
-            known: SharedMap(Arc::new(known)),
+            known: known.into(),
             counter,
             objs: ClassTable::default(),
             trace: Vec::new(),
@@ -1177,10 +1154,10 @@ impl<'b> Reader<'b> {
             depth: 0,
             favflag: None,
             open: Vec::new(),
-            ends: SharedMap::default(),
+            ends: LayeredMap::default(),
             profile_bodies: Vec::new(),
             sketch_planes: Vec::new(),
-            plane_objects: SharedMap::default(),
+            plane_objects: LayeredMap::default(),
             sweeps: Vec::new(),
             face_refs: Vec::new(),
             end_specs: Vec::new(),
@@ -1193,22 +1170,22 @@ impl<'b> Reader<'b> {
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
-            entities: SharedMap::default(),
+            entities: LayeredMap::default(),
             entity_reads: Vec::new(),
             starts: Vec::new(),
-            plane_face_refs: SharedMap::default(),
-            scoped_face_refs: SharedMap::default(),
-            id_reps: SharedMap::default(),
-            strings: SharedMap::default(),
-            component_paths: SharedMap::default(),
-            external_features: SharedMap::default(),
+            plane_face_refs: LayeredMap::default(),
+            scoped_face_refs: LayeredMap::default(),
+            id_reps: LayeredMap::default(),
+            strings: LayeredMap::default(),
+            component_paths: LayeredMap::default(),
+            external_features: LayeredMap::default(),
             contexts: Vec::new(),
-            fr_ids: SharedMap::default(),
+            fr_ids: LayeredMap::default(),
             active_face_refs: Vec::new(),
-            names: SharedMap::default(),
+            names: LayeredMap::default(),
             marks: Vec::new(),
             jumped: false,
-            native_body_lists: SharedMap::default(),
+            native_body_lists: Arc::default(),
             hole_scopes: Vec::new(),
             cabinet_tails: Vec::new(),
             block_flags: Vec::new(),
@@ -1220,8 +1197,8 @@ impl<'b> Reader<'b> {
             chamfer_identity_tails: Vec::new(),
             fillet_zero_blocks: Vec::new(),
             sheet_allowances: Vec::new(),
-            positions: SharedMap::default(),
-            declared_openings: SharedMap::default(),
+            positions: LayeredMap::default(),
+            declared_openings: LayeredMap::default(),
             passed_indices: PassedIndices::Names,
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
@@ -1280,7 +1257,7 @@ impl<'b> Reader<'b> {
         }
         self.checkpoints.push(Checkpoint {
             at: self.p,
-            known: (*self.known).clone(),
+            known: self.known.clone(),
             counter: self.counter,
         });
     }
@@ -1968,22 +1945,10 @@ impl<'b> Reader<'b> {
             return false;
         };
         let raise = |kept: u32| if kept >= below { kept + shift } else { kept };
-        *self.known = std::mem::take(&mut *self.known)
-            .into_iter()
-            .map(|(kept, name)| (raise(kept), name))
-            .collect();
-        *self.objs = std::mem::take(&mut *self.objs)
-            .into_iter()
-            .map(|(kept, name)| (raise(kept), name))
-            .collect();
-        *self.positions = std::mem::take(&mut *self.positions)
-            .into_iter()
-            .map(|(kept, at)| (raise(kept), at))
-            .collect();
-        *self.declared_openings = std::mem::take(&mut *self.declared_openings)
-            .into_iter()
-            .map(|(kept, opening)| (raise(kept), opening))
-            .collect();
+        self.known.rekey(raise);
+        self.objs.rekey(raise);
+        self.positions.rekey(raise);
+        self.declared_openings.rekey(raise);
         self.counter = counter;
         true
     }
@@ -2487,7 +2452,9 @@ impl<'b> Reader<'b> {
             .map(|word| word.as_int().and_then(|word| u32::try_from(word).ok()))
             .collect::<Option<Vec<_>>>();
         let wraps = match (inner.pop(), words) {
-            (Some((_, hop)), Some(words)) if inner.is_empty() => Some((Box::new(hop), words)),
+            (Some((_, hop)), Some(words)) if inner.is_empty() => {
+                Some((Box::new(Arc::unwrap_or_clone(hop)), words))
+            }
             _ => None,
         };
         let (fid, ts) = ids.unwrap_or_default();
@@ -2501,6 +2468,7 @@ impl<'b> Reader<'b> {
     }
 
     fn keep_hop(&mut self, hop: WalkedFaceHop) {
+        let hop = Arc::new(hop);
         if let Some((_, at)) = self.open.last() {
             self.id_reps.insert(*at, hop.clone());
         }
@@ -2636,12 +2604,12 @@ impl<'b> Reader<'b> {
             start,
             end: self.p,
             marker,
-            hops,
+            hops: hops.into_iter().map(Arc::unwrap_or_clone).collect(),
         });
         self.attach_face_ref_to_open_scopes(start, &[idx]);
     }
 
-    fn push_active_face_hop(&mut self, hop: WalkedFaceHop) {
+    fn push_active_face_hop(&mut self, hop: Arc<WalkedFaceHop>) {
         let innermost_face_ref = self
             .open
             .iter()
@@ -2678,26 +2646,19 @@ impl<'b> Reader<'b> {
             "moCompFace_c",
             "moFaceRef_c",
         ];
-        let push_unique = |slot: &mut Vec<usize>, idx: usize| {
-            if !slot.contains(&idx) {
-                slot.push(idx);
+        let add = |slot: &mut Vec<usize>| {
+            for &idx in indices {
+                if !slot.contains(&idx) {
+                    slot.push(idx);
+                }
             }
         };
-        let origin_slot = self.scoped_face_refs.entry(origin_at).or_default();
-        for &idx in indices {
-            push_unique(origin_slot, idx);
-        }
+        self.scoped_face_refs.update(origin_at, add);
         for (class, at) in &self.open {
             if FACE_SCOPES.contains(&&**class) {
-                let slot = self.scoped_face_refs.entry(*at).or_default();
-                for &idx in indices {
-                    push_unique(slot, idx);
-                }
+                self.scoped_face_refs.update(*at, add);
                 if &**class == PLANE_CLASS {
-                    let plane_slot = self.plane_face_refs.entry(*at).or_default();
-                    for &idx in indices {
-                        push_unique(plane_slot, idx);
-                    }
+                    self.plane_face_refs.update(*at, add);
                 }
             }
         }
