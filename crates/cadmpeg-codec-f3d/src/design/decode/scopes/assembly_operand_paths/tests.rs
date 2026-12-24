@@ -628,7 +628,7 @@ fn as_built_reads_one_typed_path_before_a_wrapper_with_an_index_gap() {
     }
 
     let mut unregistered = types.clone();
-    unregistered.remove(&67);
+    unregistered.remove(67);
     assert!(read(&bytes, &unregistered).is_none());
     unregistered.insert(67, types[&67]);
     unregistered.insert(65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 3));
@@ -713,7 +713,7 @@ fn assemble_reads_one_path_record_before_a_wrapper_that_skips_an_index() {
         assert!(read(&envelope(version, 3, 67, 1, 65), &occupied).is_none());
         // Another wrapper type.
         let mut untyped = registered.clone();
-        untyped.remove(&67);
+        untyped.remove(67);
         assert!(read(&envelope(version, 3, 67, 1, 65), &untyped).is_none());
         // Later scope versions.
         for scope_version in [4, 5] {

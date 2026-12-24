@@ -73,7 +73,7 @@ fn face_transition_requires_one_changed_surface_geometry() {
         normal,
     };
     let preceding = AsmHistoricalTopology {
-        faces: vec![10, 11],
+        faces: vec![10, 11].into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -93,7 +93,7 @@ fn face_transition_requires_one_changed_surface_geometry() {
         ..AsmHistoricalTopology::default()
     };
     let result = AsmHistoricalTopology {
-        faces: vec![10, 11],
+        faces: vec![10, 11].into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,

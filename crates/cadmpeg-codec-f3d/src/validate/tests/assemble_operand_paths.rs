@@ -161,7 +161,7 @@ fn a_registered_assemble_path_has_its_wrapper_after_its_last_path_record() {
 
     let two_records = path(&scope, 2, 67);
     let mut continuation_untyped = types(2, 67);
-    continuation_untyped.remove(&66);
+    continuation_untyped.remove(66);
     assert!(!link(&two_records, &continuation_untyped));
     for record in [65, 66] {
         let mut wrong_version = types(2, 67);
@@ -169,7 +169,7 @@ fn a_registered_assemble_path_has_its_wrapper_after_its_last_path_record() {
         assert!(!link(&two_records, &wrong_version), "record {record}");
     }
     let mut first_unregistered = types(1, 66);
-    first_unregistered.remove(&65);
+    first_unregistered.remove(65);
     assert!(link(&path(&scope, 1, 66), &first_unregistered));
 }
 
@@ -189,7 +189,7 @@ fn an_unregistered_assemble_path_keeps_its_wrapper_after_one_path_record() {
     let scope = registered_scope();
     let link = |path: &DesignAssemblyOperandPath, records: u32, wrapper: u32| {
         let mut types = types(records, wrapper);
-        types.remove(&3);
+        types.remove(3);
         valid_assembly_operand_path_link(&scope, path, LOCATOR_MARKER, &types)
     };
     assert!(link(&path(&scope, 1, 66), 1, 66));
@@ -263,11 +263,11 @@ fn a_registered_assemble_wrapper_can_skip_an_index_after_one_path_record() {
         assert!(!link(&two_keys, &types(2, 67)), "a registered record");
         for version in [4, 5] {
             let mut later = types(1, 67);
-            later.get_mut(&3).unwrap().1 = version;
+            later.get_mut(3).unwrap().1 = version;
             assert!(!link(&two_keys, &later), "scope version {version}");
         }
         let mut other_wrapper = types(1, 67);
-        other_wrapper.remove(&67);
+        other_wrapper.remove(67);
         assert!(!link(&two_keys, &other_wrapper));
     }
 }

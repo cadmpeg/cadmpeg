@@ -37,9 +37,9 @@ pub(super) fn registered(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
 ) -> Option<DesignPositionVersion> {
-    let (guid, version) = types.get(&u64::from(scope.record_index))?;
+    let (guid, version) = types.get(u64::from(scope.record_index))?;
     guid.eq_ignore_ascii_case(TYPE_GUID)
-        .then(|| DesignPositionVersion::try_from(*version).ok())
+        .then(|| DesignPositionVersion::try_from(version).ok())
         .flatten()
 }
 
@@ -86,7 +86,7 @@ fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
 fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamTypes<'_>) -> bool {
     let is = |record: u64, expected: &str| {
         types
-            .get(&record)
+            .get(record)
             .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(expected))
     };
     let joints = positions.prefix.iter().flat_map(|prefix| &prefix.joints);

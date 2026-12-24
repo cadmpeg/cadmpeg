@@ -411,24 +411,26 @@ fn an_extrude_consumes_the_hidden_bodies_of_its_consumed_run() {
 }
 
 #[test]
-fn a_cylinder_consumes_the_hidden_bodies_of_its_consumed_run() {
-    for typed in [false, true] {
-        for (consumed, expected) in [
-            (&[30][..], HashMap::from([(50, BTreeSet::from([40]))])),
-            (&[31][..], HashMap::new()),
-            (&[][..], HashMap::new()),
-        ] {
-            let runs = Runs {
-                prologue: PROLOGUE,
-                created: &[],
-                consumed,
-                typed,
-            };
-            let (bytes, mut meta) = extrude_source(7, &runs, false);
-            meta.types[1] = design_type(CYLINDER_TYPE_GUID, None, 0, "Fusion", vec![40]);
-            let bodies =
-                consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
-            assert_eq!(bodies, expected, "typed {typed} consumed {consumed:?}");
+fn a_primitive_consumes_the_hidden_bodies_of_its_consumed_run() {
+    for guid in RUN_CONSUMER_TYPE_GUIDS {
+        for typed in [false, true] {
+            for (consumed, expected) in [
+                (&[30][..], HashMap::from([(50, BTreeSet::from([40]))])),
+                (&[31][..], HashMap::new()),
+                (&[][..], HashMap::new()),
+            ] {
+                let runs = Runs {
+                    prologue: PROLOGUE,
+                    created: &[],
+                    consumed,
+                    typed,
+                };
+                let (bytes, mut meta) = extrude_source(7, &runs, false);
+                meta.types[1] = design_type(guid, None, 0, "Fusion", vec![40]);
+                let bodies =
+                    consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
+                assert_eq!(bodies, expected, "{guid} typed {typed} {consumed:?}");
+            }
         }
     }
 }

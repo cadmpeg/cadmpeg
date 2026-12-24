@@ -1824,15 +1824,39 @@ fn unique_state_pair_with_envelopes(
     after_history.topology_pair_with_envelopes(before_state, after_state)
 }
 
+enum CoedgeRefs<'a> {
+    One(&'a AsmHistoricalCoedge),
+    Two([&'a AsmHistoricalCoedge; 2]),
+    Many(Vec<&'a AsmHistoricalCoedge>),
+}
+
+impl<'a> CoedgeRefs<'a> {
+    #[inline]
+    fn as_slice(&self) -> &[&'a AsmHistoricalCoedge] {
+        match self {
+            Self::One(row) => std::slice::from_ref(row),
+            Self::Two(pair) => pair.as_slice(),
+            Self::Many(rows) => rows.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, row: &'a AsmHistoricalCoedge) {
+        match self {
+            Self::One(first) => *self = Self::Two([*first, row]),
+            Self::Two([a, b]) => *self = Self::Many(vec![*a, *b, row]),
+            Self::Many(rows) => rows.push(row),
+        }
+    }
+}
+
 struct CoedgesByEdge<'a> {
-    coedges: Vec<&'a AsmHistoricalCoedge>,
-    ranges: FastMap<i64, std::ops::Range<usize>>,
+    by_edge: FastMap<i64, CoedgeRefs<'a>>,
 }
 
 impl<'a> CoedgesByEdge<'a> {
     fn get(&self, edge: i64) -> Option<&[&'a AsmHistoricalCoedge]> {
-        let range = self.ranges.get(&edge)?;
-        self.coedges.get(range.clone())
+        self.by_edge.get(&edge).map(CoedgeRefs::as_slice)
     }
 }
 
@@ -1945,34 +1969,17 @@ impl<'a> HistoricalTopologyIndex<'a> {
     fn coedges_by_edge(&self) -> &CoedgesByEdge<'a> {
         self.coedges_by_edge.get_or_init(|| {
             use std::hash::BuildHasherDefault;
-            let mut counts: FastMap<i64, usize> = FastMap::with_capacity_and_hasher(
+            let mut by_edge: FastMap<i64, CoedgeRefs<'a>> = FastMap::with_capacity_and_hasher(
                 self.topology.edge_vertices.len(),
                 BuildHasherDefault::default(),
             );
             for row in &self.topology.coedge_topology {
-                *counts.entry(row.edge).or_insert(0) += 1;
+                by_edge
+                    .entry(row.edge)
+                    .and_modify(|refs| refs.push(row))
+                    .or_insert(CoedgeRefs::One(row));
             }
-            let mut ranges: FastMap<i64, std::ops::Range<usize>> =
-                FastMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
-            let mut cursors: FastMap<i64, usize> =
-                FastMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
-            let mut offset = 0_usize;
-            for (edge, count) in counts {
-                ranges.insert(edge, offset..offset + count);
-                cursors.insert(edge, offset);
-                offset += count;
-            }
-            let mut coedges = Vec::with_capacity(offset);
-            if let Some(first) = self.topology.coedge_topology.first() {
-                coedges.resize(offset, first);
-                for row in &self.topology.coedge_topology {
-                    if let Some(slot) = cursors.get_mut(&row.edge) {
-                        coedges[*slot] = row;
-                        *slot += 1;
-                    }
-                }
-            }
-            CoedgesByEdge { coedges, ranges }
+            CoedgesByEdge { by_edge }
         })
     }
 }

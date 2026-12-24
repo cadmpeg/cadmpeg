@@ -22,13 +22,13 @@ use membership::Memberships;
 /// Membership in one topology family. Replayed families are in slot order and
 /// are searched in place; any other family is hashed.
 pub(crate) enum FamilySlots<'a> {
-    Sorted(&'a [i64]),
+    Sorted(&'a crate::history_records::PagedSlots),
     Hashed(HashSet<i64, cadmpeg_ir::index::FastBuildHasher>),
 }
 
 impl<'a> FamilySlots<'a> {
-    pub(crate) fn new(family: &'a [i64]) -> Self {
-        if family.is_sorted() {
+    pub(crate) fn new(family: &'a crate::history_records::PagedSlots) -> Self {
+        if family.in_key_order() {
             Self::Sorted(family)
         } else {
             Self::Hashed(family.iter().copied().collect())
@@ -108,14 +108,14 @@ const RECENT_TOPOLOGIES: usize = 8;
 /// A long history keeps every state it materializes whose position in the
 /// chain, counted from the oldest state, is a multiple of its adaptive spacing,
 /// up to [`MAX_CHECKPOINTS`] checkpoints.
-const CHECKPOINT_SPACING: usize = 32;
-const RETAINED_CHECKPOINTS: usize = 8;
+const CHECKPOINT_SPACING: usize = 16;
+const RETAINED_CHECKPOINTS: usize = 32;
 const RETAINED_ENVELOPE_CHECKPOINTS: usize = 8;
 
 pub(crate) fn checkpoint_spacing(states_len: usize) -> usize {
     states_len
         .div_ceil(RETAINED_CHECKPOINTS)
-        .clamp(CHECKPOINT_SPACING, 128)
+        .clamp(CHECKPOINT_SPACING, 32)
 }
 
 /// The materialized member states. A state stays materialized while a caller
@@ -584,7 +584,7 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
         }
         if !ordered_keys(&self.set)
             || !strictly_sorted(self.removed.iter().copied())
-            || (!trusted_sorted && !ordered_keys(family.as_slice()))
+            || (!trusted_sorted && !family.is_sorted_by_key(R::key))
         {
             return Err(AsmTransitionError::UnsortedFamily);
         }
@@ -598,6 +598,7 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
         )
     }
 
+    #[cfg(test)]
     fn apply_inner(
         &self,
         family: &mut Vec<R>,
@@ -642,6 +643,7 @@ pub(crate) fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) ->
 /// Replace the run of rows with each set key by that key's rows and drop the
 /// run of each removed key, in a family sorted by key. Rows before the first
 /// run whose length changes stay in place.
+#[cfg(test)]
 fn replace_key_runs<'a, R: Clone + 'a>(
     family: &mut Vec<R>,
     key: impl Fn(&R) -> i64,
@@ -725,57 +727,36 @@ fn replace_key_runs<'a, R: Clone + 'a>(
         family.truncate(write);
         return Ok(());
     }
-    let mut tail = family.split_off(first).into_iter();
-    let mut position = first;
+    let out_len = family
+        .len()
+        .checked_sub(kept)
+        .and_then(|len| len.checked_add(replacing))
+        .ok_or(AsmTransitionError::Allocation)?;
+    let mut next = Vec::new();
+    next.try_reserve_exact(out_len)
+        .map_err(|_| AsmTransitionError::Allocation)?;
+    let mut position = 0usize;
     for (run, rows) in resized {
-        let keep = run.start - position;
-        if keep > 0 {
-            family.extend(tail.by_ref().take(keep));
-        }
-        family.extend_from_slice(rows);
-        let drop_count = run.end - run.start;
-        for _ in 0..drop_count {
-            drop(tail.next());
-        }
+        next.extend_from_slice(&family[position..run.start]);
+        next.extend_from_slice(rows);
         position = run.end;
     }
-    family.extend(tail);
+    next.extend_from_slice(&family[position..]);
+    *family = next;
     Ok(())
 }
 
-/// Apply sorted key-run replacements to a [`SharedVec`]. When uniquely owned,
-/// mutates in place; when shared, builds the replacement vector in one pass
-/// instead of cloning the old buffer before mutating it.
-fn replace_key_runs_shared<'a, R: Clone + 'a>(
-    family: &mut crate::history_records::SharedVec<R>,
-    key: impl Fn(&R) -> i64,
-    set: impl IntoIterator<Item = (i64, &'a [R])>,
-    removed: &[i64],
-) -> Result<(), AsmTransitionError> {
-    if let Some(vec) = family.get_mut_unique() {
-        return replace_key_runs(vec, key, set, removed);
-    }
-    let source = family.as_slice();
-    let mut cursor = 0;
-    let mut set = set.into_iter().peekable();
-    let mut removed = removed.iter().copied().peekable();
-    let mut edits = Vec::new();
+/// Replace sorted key runs directly from `source` into a newly built `Vec`.
+fn replace_key_runs_into<'a, R: Clone + 'a>(
+    source: &[R],
+    key: &impl Fn(&R) -> i64,
+    edits: &[(i64, &'a [R], bool)],
+) -> Result<Vec<R>, AsmTransitionError> {
+    let mut cursor = 0usize;
     let mut out_len = source.len();
-    loop {
-        let next_removed = removed.peek().copied();
-        let (target, rows, remove) = match set.peek() {
-            Some(&(target, rows)) if next_removed.is_none_or(|removed| target <= removed) => {
-                set.next();
-                (target, rows, next_removed == Some(target))
-            }
-            _ => match next_removed {
-                Some(target) => (target, &[][..], true),
-                None => break,
-            },
-        };
-        if remove {
-            removed.next();
-        }
+    let mut ranges = Vec::new();
+    drop(ranges.try_reserve(edits.len()));
+    for &(target, rows, remove) in edits {
         let start = cursor + gallop_partition_point(&source[cursor..], |row| key(row) < target);
         cursor = start;
         while cursor < source.len() && key(&source[cursor]) == target {
@@ -789,20 +770,506 @@ fn replace_key_runs_shared<'a, R: Clone + 'a>(
             .checked_sub(run.len())
             .and_then(|len| len.checked_add(rows.len()))
             .ok_or(AsmTransitionError::Allocation)?;
-        edits.push((run, rows));
+        ranges.push((run, rows));
     }
     let mut next = Vec::new();
     next.try_reserve_exact(out_len)
         .map_err(|_| AsmTransitionError::Allocation)?;
     let mut position = 0usize;
-    for (run, rows) in edits {
+    for (run, rows) in ranges {
         next.extend_from_slice(&source[position..run.start]);
         next.extend_from_slice(rows);
         position = run.end;
     }
     next.extend_from_slice(&source[position..]);
-    family.replace_vec(next);
+    Ok(next)
+}
+
+/// Apply sorted edits to a single uniquely owned page buffer in place without
+/// double-`memmove`.
+fn replace_key_runs_edits_in_place<'a, R: Clone + 'a>(
+    family: &mut Vec<R>,
+    key: &impl Fn(&R) -> i64,
+    edits: &[(i64, &'a [R], bool)],
+) -> Result<(), AsmTransitionError> {
+    let mut cursor = 0usize;
+    let mut resized = Vec::new();
+    for &(target, rows, remove) in edits {
+        let start = cursor + gallop_partition_point(&family[cursor..], |row| key(row) < target);
+        cursor = start;
+        while cursor < family.len() && key(&family[cursor]) == target {
+            cursor += 1;
+        }
+        let run = start..cursor;
+        if remove && run.is_empty() {
+            return Err(AsmTransitionError::RemovedRowAbsent);
+        }
+        if run.len() == rows.len() {
+            family[run].clone_from_slice(rows);
+        } else {
+            resized.push((run, rows));
+        }
+    }
+    let Some(first) = resized.first().map(|(run, _)| run.start) else {
+        return Ok(());
+    };
+    let (kept, replacing) = resized
+        .iter()
+        .fold((0, 0), |(kept, replacing), (run, rows)| {
+            (kept + run.len(), replacing + rows.len())
+        });
+    if let Some(growth) = replacing.checked_sub(kept).filter(|&g| g > 0) {
+        family
+            .try_reserve_exact(growth)
+            .map_err(|_| AsmTransitionError::Allocation)?;
+    }
+    if let [(run, rows)] = resized.as_slice() {
+        family.splice(run.clone(), rows.iter().cloned());
+        return Ok(());
+    }
+    if replacing == 0 {
+        let mut write = first;
+        let mut read = first;
+        for (run, _) in resized {
+            let keep = run.start - read;
+            if write == read {
+                write += keep;
+            } else {
+                for _ in 0..keep {
+                    family.swap(write, read);
+                    write += 1;
+                    read += 1;
+                }
+            }
+            read = run.end;
+        }
+        if write != read {
+            while read < family.len() {
+                family.swap(write, read);
+                write += 1;
+                read += 1;
+            }
+        }
+        family.truncate(write);
+        return Ok(());
+    }
+    let out_len = family
+        .len()
+        .checked_sub(kept)
+        .and_then(|len| len.checked_add(replacing))
+        .ok_or(AsmTransitionError::Allocation)?;
+    let mut next = Vec::new();
+    next.try_reserve_exact(out_len)
+        .map_err(|_| AsmTransitionError::Allocation)?;
+    let mut position = 0usize;
+    for (run, rows) in resized {
+        next.extend_from_slice(&family[position..run.start]);
+        next.extend_from_slice(rows);
+        position = run.end;
+    }
+    next.extend_from_slice(&family[position..]);
+    *family = next;
     Ok(())
+}
+
+/// Coalesce adjacent underfilled pages produced by edits when their combined
+/// length fits within `PAGE_TARGET`.
+fn coalesce_neighbor_pages<R: Clone>(pages: &mut Vec<Arc<Vec<R>>>) {
+    let mut i = 0usize;
+    while i + 1 < pages.len() {
+        let left_len = pages[i].len();
+        let right_len = pages[i + 1].len();
+        if (left_len < crate::history_records::PAGE_MIN
+            || right_len < crate::history_records::PAGE_MIN)
+            && left_len + right_len <= crate::history_records::PAGE_TARGET
+        {
+            let right = pages.remove(i + 1);
+            if let Some(left_vec) = Arc::get_mut(&mut pages[i]) {
+                left_vec.extend_from_slice(&right);
+            } else {
+                let mut merged = Vec::new();
+                drop(merged.try_reserve(left_len + right_len));
+                merged.extend_from_slice(&pages[i]);
+                match Arc::try_unwrap(right) {
+                    Ok(mut right_vec) => merged.append(&mut right_vec),
+                    Err(shared) => merged.extend_from_slice(&shared),
+                }
+                pages[i] = Arc::new(merged);
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Apply sorted key-run replacements to a block-chunked [`SharedVec`]. Only
+/// touched pages are mutated or rebuilt; untouched pages are shared by `Arc`.
+fn replace_key_runs_shared<'a, R: Clone + 'a>(
+    family: &mut crate::history_records::SharedVec<R>,
+    key: impl Fn(&R) -> i64,
+    set: impl IntoIterator<Item = (i64, &'a [R])>,
+    removed: &[i64],
+) -> Result<(), AsmTransitionError> {
+    let mut set = set.into_iter().peekable();
+    let mut removed = removed.iter().copied().peekable();
+    let mut edits: Vec<(i64, &'a [R], bool)> = Vec::new();
+    loop {
+        let next_removed = removed.peek().copied();
+        let (target, rows, remove) = match set.peek() {
+            Some(&(target, rows)) if next_removed.is_none_or(|r| target <= r) => {
+                set.next();
+                (target, rows, next_removed == Some(target))
+            }
+            _ => match next_removed {
+                Some(target) => (target, &[][..], true),
+                None => break,
+            },
+        };
+        if remove {
+            removed.next();
+        }
+        edits.push((target, rows, remove));
+    }
+    if edits.is_empty() {
+        return Ok(());
+    }
+    if family.is_empty() {
+        if edits.iter().any(|&(_, _, remove)| remove) {
+            return Err(AsmTransitionError::RemovedRowAbsent);
+        }
+        let mut out_len = 0usize;
+        for &(_, rows, _) in &edits {
+            out_len = out_len
+                .checked_add(rows.len())
+                .ok_or(AsmTransitionError::Allocation)?;
+        }
+        let mut next = Vec::new();
+        next.try_reserve_exact(out_len)
+            .map_err(|_| AsmTransitionError::Allocation)?;
+        for &(_, rows, _) in &edits {
+            next.extend_from_slice(rows);
+        }
+        family.commit_pages(crate::history_records::chunk_vec_into_pages(next));
+        return Ok(());
+    }
+
+    // Pass 1: locate touched page range per edit and validate all `remove`
+    // targets BEFORE mutating any page so errors leave `family` untouched.
+    let mut windows: Vec<(usize, usize, usize, usize)> = Vec::new();
+    {
+        let pages = family.pages();
+        let mut page_cursor = 0usize;
+        for (edit_idx, &(target, _, remove)) in edits.iter().enumerate() {
+            let first_ge = page_cursor
+                + gallop_partition_point(&pages[page_cursor..], |page| {
+                    key(&page[page.len() - 1]) < target
+                });
+            let (p_start, p_end) = if first_ge == pages.len() {
+                if remove {
+                    return Err(AsmTransitionError::RemovedRowAbsent);
+                }
+                (pages.len() - 1, pages.len())
+            } else {
+                let mut end = first_ge;
+                while end < pages.len() && key(&pages[end][0]) <= target {
+                    end += 1;
+                }
+                if end == first_ge {
+                    if remove {
+                        return Err(AsmTransitionError::RemovedRowAbsent);
+                    }
+                    (first_ge, first_ge + 1)
+                } else {
+                    if remove {
+                        let found = pages[first_ge..end].iter().any(|page| {
+                            let idx = page.partition_point(|row| key(row) < target);
+                            idx < page.len() && key(&page[idx]) == target
+                        });
+                        if !found {
+                            return Err(AsmTransitionError::RemovedRowAbsent);
+                        }
+                    }
+                    (first_ge, end)
+                }
+            };
+            page_cursor = p_start;
+            if let Some(last) = windows.last_mut().filter(|last| p_start < last.1) {
+                last.1 = last.1.max(p_end);
+                last.3 = edit_idx + 1;
+            } else {
+                windows.push((p_start, p_end, edit_idx, edit_idx + 1));
+            }
+        }
+    }
+
+    // Pass 2: apply each window; untouched pages move or Arc::clone with zero element copy.
+    let mut old_pages = family.take_pages_for_edit().into_iter();
+    let mut old_pos = 0usize;
+    let mut new_pages: Vec<Arc<Vec<R>>> = Vec::new();
+    drop(new_pages.try_reserve(old_pages.len() + windows.len()));
+    for (w_start, w_end, e_start, e_end) in windows {
+        while old_pos < w_start {
+            if let Some(page) = old_pages.next() {
+                new_pages.push(page);
+            }
+            old_pos += 1;
+        }
+        let window_edits = &edits[e_start..e_end];
+        if w_end - w_start == 1 {
+            let Some(mut page) = old_pages.next() else {
+                return Err(AsmTransitionError::Allocation);
+            };
+            old_pos += 1;
+            if let Some(vec) = Arc::get_mut(&mut page) {
+                replace_key_runs_edits_in_place(vec, &key, window_edits)?;
+                if !vec.is_empty() {
+                    if vec.len() > crate::history_records::PAGE_MAX {
+                        let taken = std::mem::take(vec);
+                        new_pages.extend(crate::history_records::chunk_vec_into_pages(taken));
+                    } else {
+                        new_pages.push(page);
+                    }
+                }
+            } else {
+                let rebuilt = replace_key_runs_into(&page, &key, window_edits)?;
+                if !rebuilt.is_empty() {
+                    new_pages.extend(crate::history_records::chunk_vec_into_pages(rebuilt));
+                }
+            }
+        } else {
+            let mut combined = Vec::new();
+            for _ in w_start..w_end {
+                if let Some(page) = old_pages.next() {
+                    combined.extend_from_slice(&page);
+                }
+                old_pos += 1;
+            }
+            replace_key_runs_edits_in_place(&mut combined, &key, window_edits)?;
+            if !combined.is_empty() {
+                new_pages.extend(crate::history_records::chunk_vec_into_pages(combined));
+            }
+        }
+    }
+    new_pages.extend(old_pages);
+    coalesce_neighbor_pages(&mut new_pages);
+    family.commit_pages(new_pages);
+    Ok(())
+}
+
+fn rebuild_slots(
+    source: &[i64],
+    window_edits: &[(i64, usize)],
+) -> Result<Vec<i64>, AsmTransitionError> {
+    let mut cursor = 0usize;
+    let mut out_len = source.len();
+    let mut ranges = Vec::new();
+    drop(ranges.try_reserve(window_edits.len()));
+    for &(target, count) in window_edits {
+        let start = cursor + gallop_partition_point(&source[cursor..], |&slot| slot < target);
+        cursor = start;
+        while cursor < source.len() && source[cursor] == target {
+            cursor += 1;
+        }
+        out_len = out_len
+            .checked_sub(cursor - start)
+            .and_then(|len| len.checked_add(count))
+            .ok_or(AsmTransitionError::MembershipCoverage)?;
+        ranges.push((start..cursor, target, count));
+    }
+    let mut next = Vec::new();
+    next.try_reserve_exact(out_len)
+        .map_err(|_| AsmTransitionError::MembershipCoverage)?;
+    let mut pos = 0usize;
+    for (run, slot, count) in ranges {
+        next.extend_from_slice(&source[pos..run.start]);
+        for _ in 0..count {
+            next.push(slot);
+        }
+        pos = run.end;
+    }
+    next.extend_from_slice(&source[pos..]);
+    Ok(next)
+}
+
+/// Apply `(slot, count)` edits to a paged slot family without allocating
+/// temporary repeated-slot slices.
+fn replace_slot_counts_paged(
+    family: &mut crate::history_records::PagedSlots,
+    edits: &[(i64, usize)],
+) -> Result<(), AsmTransitionError> {
+    if edits.is_empty() {
+        return Ok(());
+    }
+    if family.is_empty() {
+        let total = edits
+            .iter()
+            .try_fold(0usize, |acc, &(_, c)| acc.checked_add(c))
+            .ok_or(AsmTransitionError::MembershipCoverage)?;
+        let mut next = Vec::new();
+        next.try_reserve_exact(total)
+            .map_err(|_| AsmTransitionError::MembershipCoverage)?;
+        for &(slot, count) in edits {
+            for _ in 0..count {
+                next.push(slot);
+            }
+        }
+        family.commit_pages(crate::history_records::chunk_vec_into_pages(next));
+        return Ok(());
+    }
+    let mut windows: Vec<(usize, usize, usize, usize)> = Vec::new();
+    {
+        let pages = family.pages();
+        let mut page_cursor = 0usize;
+        for (edit_idx, &(target, _)) in edits.iter().enumerate() {
+            let first_ge = page_cursor
+                + gallop_partition_point(&pages[page_cursor..], |page| {
+                    page[page.len() - 1] < target
+                });
+            let (p_start, p_end) = if first_ge == pages.len() {
+                (pages.len() - 1, pages.len())
+            } else {
+                let mut end = first_ge;
+                while end < pages.len() && pages[end][0] <= target {
+                    end += 1;
+                }
+                if end == first_ge {
+                    (first_ge, first_ge + 1)
+                } else {
+                    (first_ge, end)
+                }
+            };
+            page_cursor = p_start;
+            if let Some(last) = windows.last_mut().filter(|last| p_start < last.1) {
+                last.1 = last.1.max(p_end);
+                last.3 = edit_idx + 1;
+            } else {
+                windows.push((p_start, p_end, edit_idx, edit_idx + 1));
+            }
+        }
+    }
+    let mut old_pages = family.take_pages_for_edit().into_iter();
+    let mut old_pos = 0usize;
+    let mut new_pages: Vec<Arc<Vec<i64>>> = Vec::new();
+    drop(new_pages.try_reserve(old_pages.len() + windows.len()));
+    for (w_start, w_end, e_start, e_end) in windows {
+        while old_pos < w_start {
+            if let Some(page) = old_pages.next() {
+                new_pages.push(page);
+            }
+            old_pos += 1;
+        }
+        let window_edits = &edits[e_start..e_end];
+        if w_end - w_start == 1 {
+            let Some(mut page) = old_pages.next() else {
+                return Err(AsmTransitionError::MembershipCoverage);
+            };
+            old_pos += 1;
+            if let Some(vec) = Arc::get_mut(&mut page) {
+                let rebuilt = rebuild_slots(vec, window_edits)?;
+                if !rebuilt.is_empty() {
+                    if rebuilt.len() > crate::history_records::PAGE_MAX {
+                        new_pages.extend(crate::history_records::chunk_vec_into_pages(rebuilt));
+                    } else {
+                        *vec = rebuilt;
+                        new_pages.push(page);
+                    }
+                }
+            } else {
+                let rebuilt = rebuild_slots(&page, window_edits)?;
+                if !rebuilt.is_empty() {
+                    new_pages.extend(crate::history_records::chunk_vec_into_pages(rebuilt));
+                }
+            }
+        } else {
+            let mut combined = Vec::new();
+            for _ in w_start..w_end {
+                if let Some(page) = old_pages.next() {
+                    combined.extend_from_slice(&page);
+                }
+                old_pos += 1;
+            }
+            let rebuilt = rebuild_slots(&combined, window_edits)?;
+            if !rebuilt.is_empty() {
+                new_pages.extend(crate::history_records::chunk_vec_into_pages(rebuilt));
+            }
+        }
+    }
+    new_pages.extend(old_pages);
+    coalesce_neighbor_pages(&mut new_pages);
+    family.commit_pages(new_pages);
+    Ok(())
+}
+
+/// 2-level paged cursor lookup for sorted `PagedSlots`.
+struct PagedSlotCursor<'a> {
+    pages: &'a [Arc<Vec<i64>>],
+    page: usize,
+    offset: usize,
+}
+
+impl<'a> PagedSlotCursor<'a> {
+    fn new(family: &'a crate::history_records::PagedSlots) -> Self {
+        Self {
+            pages: family.pages(),
+            page: 0,
+            offset: 0,
+        }
+    }
+
+    /// Advance to the first slot `>= target` and return whether `target` is present.
+    fn contains_from(&mut self, target: i64) -> bool {
+        if self.page >= self.pages.len() {
+            return false;
+        }
+        let cur = &self.pages[self.page];
+        if self.offset < cur.len() && cur[cur.len() - 1] >= target {
+            self.offset += gallop_partition_point(&cur[self.offset..], |&slot| slot < target);
+            return self.offset < cur.len() && cur[self.offset] == target;
+        }
+        let next_start = self.page + 1;
+        if next_start >= self.pages.len() {
+            self.page = self.pages.len();
+            self.offset = 0;
+            return false;
+        }
+        let page_idx = next_start
+            + gallop_partition_point(&self.pages[next_start..], |p| p[p.len() - 1] < target);
+        if page_idx >= self.pages.len() {
+            self.page = self.pages.len();
+            self.offset = 0;
+            return false;
+        }
+        self.page = page_idx;
+        let page = &self.pages[page_idx];
+        self.offset = gallop_partition_point(page, |&slot| slot < target);
+        self.offset < page.len() && page[self.offset] == target
+    }
+
+    /// Advance past all occurrences of `target`, returning how many matched.
+    fn count_run(&mut self, target: i64) -> usize {
+        if !self.contains_from(target) {
+            return 0;
+        }
+        let mut count = 0usize;
+        while self.page < self.pages.len() {
+            let page = &self.pages[self.page];
+            while self.offset < page.len() && page[self.offset] == target {
+                count += 1;
+                self.offset += 1;
+            }
+            if self.offset < page.len() {
+                break;
+            }
+            self.page += 1;
+            self.offset = 0;
+        }
+        count
+    }
+}
+
+fn paged_follows(family: &crate::history_records::PagedSlots, low: i64, high: i64) -> bool {
+    let idx = family.partition_point(|&key| key <= low);
+    family.get(idx).is_some_and(|&key| key < high)
 }
 
 fn entity_tags(topology: &AsmHistoricalTopology) -> Vec<AsmHistoricalEntityTags> {
@@ -829,7 +1296,9 @@ fn group_entity_tags(
     groups
 }
 
-fn slot_repeats(family: &[i64]) -> Option<Vec<AsmHistoricalSlotRepeat>> {
+fn slot_repeats(
+    family: &crate::history_records::PagedSlots,
+) -> Option<Vec<AsmHistoricalSlotRepeat>> {
     let mut groups: Vec<AsmHistoricalSlotRepeat> = Vec::new();
     let mut previous = None;
     let mut count = 0_u32;
@@ -853,16 +1322,36 @@ fn slot_repeats(family: &[i64]) -> Option<Vec<AsmHistoricalSlotRepeat>> {
     Some(groups)
 }
 
-fn distinct_slots(family: &[i64]) -> Vec<i64> {
+fn distinct_slots(family: &crate::history_records::PagedSlots) -> Vec<i64> {
     let mut slots = family.to_vec();
     slots.dedup();
     slots
 }
 
+#[cfg(test)]
 fn apply_slot_repeats_inner(
     membership: &AsmHistoricalEntityDelta,
     rows: &AsmHistoricalRowDelta<AsmHistoricalSlotRepeat>,
     family: &mut Vec<i64>,
+    updated_records: &[i64],
+    trusted_sorted: bool,
+) -> Result<(), AsmTransitionError> {
+    let mut paged = crate::history_records::PagedSlots::from(std::mem::take(family));
+    let res = apply_slot_repeats_paged(
+        membership,
+        rows,
+        &mut paged,
+        updated_records,
+        trusted_sorted,
+    );
+    *family = paged.to_vec();
+    res
+}
+
+fn apply_slot_repeats_paged(
+    membership: &AsmHistoricalEntityDelta,
+    rows: &AsmHistoricalRowDelta<AsmHistoricalSlotRepeat>,
+    family: &mut crate::history_records::PagedSlots,
     updated_records: &[i64],
     trusted_sorted: bool,
 ) -> Result<(), AsmTransitionError> {
@@ -873,10 +1362,10 @@ fn apply_slot_repeats_inner(
     {
         return Ok(());
     }
-    if rows.is_empty() && !family.windows(2).any(|pair| pair[0] == pair[1]) {
-        return apply_membership_inner(membership, family, updated_records, trusted_sorted);
+    if rows.is_empty() && !family.has_adjacent_equal() {
+        return apply_membership_paged(membership, family, updated_records, trusted_sorted);
     }
-    if !trusted_sorted && family.windows(2).any(|pair| pair[0] > pair[1]) {
+    if !trusted_sorted && family.has_descending_adjacent() {
         return Err(AsmTransitionError::UnsortedFamily);
     }
     check_delta_order(membership)?;
@@ -886,7 +1375,7 @@ fn apply_slot_repeats_inner(
         && strictly_sorted(updated_records.iter().copied())
     {
         let mut deleted = membership.deleted.iter().peekable();
-        let mut cursor = 0usize;
+        let mut cursor = PagedSlotCursor::new(family);
         let expected_updates = updated_records.iter().copied().filter(|slot| {
             while deleted.peek().is_some_and(|&&key| key < *slot) {
                 deleted.next();
@@ -894,8 +1383,7 @@ fn apply_slot_repeats_inner(
             if deleted.peek().is_some_and(|&&key| key == *slot) {
                 return false;
             }
-            cursor += gallop_partition_point(&family[cursor..], |&key| key < *slot);
-            family.get(cursor) == Some(slot)
+            cursor.contains_from(*slot)
         });
         expected_updates.eq(membership.updated.iter().copied())
     } else {
@@ -925,20 +1413,18 @@ fn apply_slot_repeats_inner(
         if intersects(&membership.inserted, &membership.deleted) {
             return Err(AsmTransitionError::InsertedPresent);
         }
-        let mut ins_cursor = 0usize;
+        let mut ins_cursor = PagedSlotCursor::new(family);
         let mut first_inserted_present = None;
         for &slot in &membership.inserted {
-            ins_cursor += gallop_partition_point(&family[ins_cursor..], |&key| key < slot);
-            if family.get(ins_cursor) == Some(&slot) {
+            if ins_cursor.contains_from(slot) {
                 first_inserted_present = Some(slot);
                 break;
             }
         }
-        let mut del_cursor = 0usize;
+        let mut del_cursor = PagedSlotCursor::new(family);
         let mut first_deleted_absent = None;
         for &slot in &membership.deleted {
-            del_cursor += gallop_partition_point(&family[del_cursor..], |&key| key < slot);
-            if family.get(del_cursor) != Some(&slot) {
+            if !del_cursor.contains_from(slot) {
                 first_deleted_absent = Some(slot);
                 break;
             }
@@ -950,7 +1436,7 @@ fn apply_slot_repeats_inner(
         match (first_inserted_present, first_deleted_absent) {
             (Some(inserted), Some(absent))
                 if absent < inserted
-                    && (follows(family, absent, inserted)
+                    && (paged_follows(family, absent, inserted)
                         || follows(&membership.inserted, absent, inserted)) =>
             {
                 return Err(AsmTransitionError::DeletedAbsent);
@@ -965,12 +1451,12 @@ fn apply_slot_repeats_inner(
     {
         return Err(AsmTransitionError::UnsortedFamily);
     }
-    let mut cursor = 0usize;
+    let mut cursor = PagedSlotCursor::new(family);
     let mut ins = membership.inserted.iter().copied().peekable();
     let mut del = membership.deleted.iter().copied().peekable();
     let mut set = rows.set.iter().peekable();
     let mut rem = rows.removed.iter().copied().peekable();
-    let mut resized: Vec<(std::ops::Range<usize>, i64, usize)> = Vec::new();
+    let mut edits: Vec<(i64, usize)> = Vec::new();
     let mut deferred_coverage_err = false;
     loop {
         let mut next: Option<i64> = None;
@@ -994,12 +1480,7 @@ fn apply_slot_repeats_inner(
         let set_count = set.next_if(|row| row.slot == target).map(|row| row.count);
         let is_rem = rem.next_if_eq(&target).is_some();
 
-        let start = cursor + gallop_partition_point(&family[cursor..], |&key| key < target);
-        cursor = start;
-        while cursor < family.len() && family[cursor] == target {
-            cursor += 1;
-        }
-        let old_count = cursor - start;
+        let old_count = cursor.count_run(target);
         if u32::try_from(old_count).is_err() {
             return Err(AsmTransitionError::UnsortedFamily);
         }
@@ -1035,91 +1516,13 @@ fn apply_slot_repeats_inner(
             1
         };
         if old_count != new_count {
-            resized.push((start..cursor, target, new_count));
+            edits.push((target, new_count));
         }
     }
     if deferred_coverage_err {
         return Err(AsmTransitionError::MembershipCoverage);
     }
-    let Some(first) = resized.first().map(|(run, _, _)| run.start) else {
-        return Ok(());
-    };
-    let (total_old, total_new) = resized
-        .iter()
-        .try_fold((0usize, 0usize), |(old, new), (run, _, count)| {
-            Some((old.checked_add(run.len())?, new.checked_add(*count)?))
-        })
-        .ok_or(AsmTransitionError::MembershipCoverage)?;
-    if let Some(growth) = total_new.checked_sub(total_old).filter(|&g| g > 0) {
-        family
-            .try_reserve_exact(growth)
-            .map_err(|_| AsmTransitionError::MembershipCoverage)?;
-    }
-    if let [(run, slot, count)] = resized.as_slice() {
-        family.splice(run.clone(), (0..*count).map(|_| *slot));
-        return Ok(());
-    }
-    if resized.iter().all(|(run, _, count)| *count <= run.len()) {
-        let mut write = first;
-        let mut read = first;
-        for (run, slot, count) in resized {
-            let keep = run.start - read;
-            if write != read && keep > 0 {
-                family.copy_within(read..run.start, write);
-            }
-            write += keep;
-            if count > 0 {
-                family[write..write + count].fill(slot);
-                write += count;
-            }
-            read = run.end;
-        }
-        if write != read && read < family.len() {
-            let old_len = family.len();
-            let tail = old_len - read;
-            family.copy_within(read..old_len, write);
-            write += tail;
-        } else if write == read {
-            write = family.len();
-        }
-        family.truncate(write);
-        return Ok(());
-    }
-    if resized.iter().all(|(run, _, count)| *count >= run.len()) {
-        let old_len = family.len();
-        let growth = total_new - total_old;
-        let mut write = old_len + growth;
-        for _ in 0..growth {
-            family.push(0);
-        }
-        let mut read = old_len;
-        for (run, slot, count) in resized.into_iter().rev() {
-            let keep = read - run.end;
-            if keep > 0 {
-                write -= keep;
-                family.copy_within(run.end..read, write);
-            }
-            if count > 0 {
-                write -= count;
-                family[write..write + count].fill(slot);
-            }
-            read = run.start;
-        }
-        return Ok(());
-    }
-    let tail = family.split_off(first);
-    let mut position = 0usize;
-    for (run, slot, count) in resized {
-        let rel_start = run.start - first;
-        let rel_end = run.end - first;
-        family.extend_from_slice(&tail[position..rel_start]);
-        for _ in 0..count {
-            family.push(slot);
-        }
-        position = rel_end;
-    }
-    family.extend_from_slice(&tail[position..]);
-    Ok(())
+    replace_slot_counts_paged(family, &edits)
 }
 
 impl AsmHistoricalTransition {
@@ -1139,6 +1542,10 @@ impl AsmHistoricalTransition {
         let old_curves = slot_repeats(&old_topology.curves)?;
         let new_curves = slot_repeats(&new.curves)?;
         let delta = |n: &[i64], o: &[i64]| entity_delta_sorted(n, o, new_versions, old_versions);
+        let delta_paged = |n: &crate::history_records::PagedSlots,
+                           o: &crate::history_records::PagedSlots| {
+            entity_delta_sorted(&n.to_vec(), &o.to_vec(), new_versions, old_versions)
+        };
         let new_keys: Vec<i64> = new_versions.iter().map(|&(k, _)| k).collect();
         let old_keys: Vec<i64> = old_versions.iter().map(|&(k, _)| k).collect();
         let records = delta(&new_keys, &old_keys)?;
@@ -1164,7 +1571,7 @@ impl AsmHistoricalTransition {
             old_topology,
             new,
             (old_surfaces, new_surfaces, old_curves, new_curves),
-            delta,
+            (delta_paged, delta),
         )
     }
 
@@ -1180,7 +1587,13 @@ impl AsmHistoricalTransition {
             Vec<AsmHistoricalSlotRepeat>,
             Vec<AsmHistoricalSlotRepeat>,
         ),
-        delta: impl Fn(&[i64], &[i64]) -> Option<AsmHistoricalEntityDelta>,
+        (delta_paged, delta): (
+            impl Fn(
+                &crate::history_records::PagedSlots,
+                &crate::history_records::PagedSlots,
+            ) -> Option<AsmHistoricalEntityDelta>,
+            impl Fn(&[i64], &[i64]) -> Option<AsmHistoricalEntityDelta>,
+        ),
     ) -> Option<Self> {
         Some(Self {
             geometry_unchanged: false,
@@ -1188,15 +1601,15 @@ impl AsmHistoricalTransition {
             records,
             record_revisions,
             topology: AsmHistoricalTopologyDelta {
-                bodies: delta(&new.bodies, &old_topology.bodies)?,
-                regions: delta(&new.regions, &old_topology.regions)?,
-                shells: delta(&new.shells, &old_topology.shells)?,
-                faces: delta(&new.faces, &old_topology.faces)?,
-                loops: delta(&new.loops, &old_topology.loops)?,
-                coedges: delta(&new.coedges, &old_topology.coedges)?,
-                edges: delta(&new.edges, &old_topology.edges)?,
-                vertices: delta(&new.vertices, &old_topology.vertices)?,
-                points: delta(&new.points, &old_topology.points)?,
+                bodies: delta_paged(&new.bodies, &old_topology.bodies)?,
+                regions: delta_paged(&new.regions, &old_topology.regions)?,
+                shells: delta_paged(&new.shells, &old_topology.shells)?,
+                faces: delta_paged(&new.faces, &old_topology.faces)?,
+                loops: delta_paged(&new.loops, &old_topology.loops)?,
+                coedges: delta_paged(&new.coedges, &old_topology.coedges)?,
+                edges: delta_paged(&new.edges, &old_topology.edges)?,
+                vertices: delta_paged(&new.vertices, &old_topology.vertices)?,
+                points: delta_paged(&new.points, &old_topology.points)?,
                 surfaces: delta(
                     &distinct_slots(&new.surfaces),
                     &distinct_slots(&old_topology.surfaces),
@@ -1205,120 +1618,120 @@ impl AsmHistoricalTransition {
                     &distinct_slots(&new.curves),
                     &distinct_slots(&old_topology.curves),
                 )?,
-                pcurves: delta(&new.pcurves, &old_topology.pcurves)?,
+                pcurves: delta_paged(&new.pcurves, &old_topology.pcurves)?,
             },
             rows: AsmHistoricalRowsDelta {
                 face_envelopes: AsmHistoricalRowDelta::between(
-                    &old_topology.face_envelopes,
-                    &new.face_envelopes,
+                    &old_topology.face_envelopes.to_vec(),
+                    &new.face_envelopes.to_vec(),
                 )?
                 .into(),
                 edge_envelopes: AsmHistoricalRowDelta::between(
-                    &old_topology.edge_envelopes,
-                    &new.edge_envelopes,
+                    &old_topology.edge_envelopes.to_vec(),
+                    &new.edge_envelopes.to_vec(),
                 )?
                 .into(),
                 surface_repeats: AsmHistoricalRowDelta::between(&old_surfaces, &new_surfaces)?,
                 curve_repeats: AsmHistoricalRowDelta::between(&old_curves, &new_curves)?,
                 surface_radii: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_radii,
-                    &new.surface_radii,
+                    &old_topology.surface_radii.to_vec(),
+                    &new.surface_radii.to_vec(),
                 )?,
                 surface_cylinders: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_cylinders,
-                    &new.surface_cylinders,
+                    &old_topology.surface_cylinders.to_vec(),
+                    &new.surface_cylinders.to_vec(),
                 )?,
                 surface_planes: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_planes,
-                    &new.surface_planes,
+                    &old_topology.surface_planes.to_vec(),
+                    &new.surface_planes.to_vec(),
                 )?,
                 surface_cones: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_cones,
-                    &new.surface_cones,
+                    &old_topology.surface_cones.to_vec(),
+                    &new.surface_cones.to_vec(),
                 )?,
                 surface_axes: AsmHistoricalRowDelta::between(
-                    &old_topology.surface_axes,
-                    &new.surface_axes,
+                    &old_topology.surface_axes.to_vec(),
+                    &new.surface_axes.to_vec(),
                 )?,
                 curve_axes: AsmHistoricalRowDelta::between(
-                    &old_topology.curve_axes,
-                    &new.curve_axes,
+                    &old_topology.curve_axes.to_vec(),
+                    &new.curve_axes.to_vec(),
                 )?,
                 persistent_subentity_tags: AsmHistoricalRowDelta::between(
                     &entity_tags(old_topology),
                     &entity_tags(new),
                 )?,
                 body_regions: AsmHistoricalRowDelta::between(
-                    &old_topology.body_regions,
-                    &new.body_regions,
+                    &old_topology.body_regions.to_vec(),
+                    &new.body_regions.to_vec(),
                 )?,
                 region_shells: AsmHistoricalRowDelta::between(
-                    &old_topology.region_shells,
-                    &new.region_shells,
+                    &old_topology.region_shells.to_vec(),
+                    &new.region_shells.to_vec(),
                 )?,
                 shell_faces: AsmHistoricalRowDelta::between(
-                    &old_topology.shell_faces,
-                    &new.shell_faces,
+                    &old_topology.shell_faces.to_vec(),
+                    &new.shell_faces.to_vec(),
                 )?,
                 shell_wire_edges: AsmHistoricalRowDelta::between(
-                    &old_topology.shell_wire_edges,
-                    &new.shell_wire_edges,
+                    &old_topology.shell_wire_edges.to_vec(),
+                    &new.shell_wire_edges.to_vec(),
                 )?,
                 shell_free_vertices: AsmHistoricalRowDelta::between(
-                    &old_topology.shell_free_vertices,
-                    &new.shell_free_vertices,
+                    &old_topology.shell_free_vertices.to_vec(),
+                    &new.shell_free_vertices.to_vec(),
                 )?,
                 body_design_links: AsmHistoricalRowDelta::between(
-                    &old_topology.body_design_links,
-                    &new.body_design_links,
+                    &old_topology.body_design_links.to_vec(),
+                    &new.body_design_links.to_vec(),
                 )?,
                 face_loops: AsmHistoricalRowDelta::between(
-                    &old_topology.face_loops,
-                    &new.face_loops,
+                    &old_topology.face_loops.to_vec(),
+                    &new.face_loops.to_vec(),
                 )?,
                 loop_coedges: AsmHistoricalRowDelta::between(
-                    &old_topology.loop_coedges,
-                    &new.loop_coedges,
+                    &old_topology.loop_coedges.to_vec(),
+                    &new.loop_coedges.to_vec(),
                 )?,
                 coedge_topology: AsmHistoricalRowDelta::between(
-                    &old_topology.coedge_topology,
-                    &new.coedge_topology,
+                    &old_topology.coedge_topology.to_vec(),
+                    &new.coedge_topology.to_vec(),
                 )?,
                 edge_vertices: AsmHistoricalRowDelta::between(
-                    &old_topology.edge_vertices,
-                    &new.edge_vertices,
+                    &old_topology.edge_vertices.to_vec(),
+                    &new.edge_vertices.to_vec(),
                 )?,
                 face_surfaces: AsmHistoricalRowDelta::between(
-                    &old_topology.face_surfaces,
-                    &new.face_surfaces,
+                    &old_topology.face_surfaces.to_vec(),
+                    &new.face_surfaces.to_vec(),
                 )?,
                 vertex_points: AsmHistoricalRowDelta::between(
-                    &old_topology.vertex_points,
-                    &new.vertex_points,
+                    &old_topology.vertex_points.to_vec(),
+                    &new.vertex_points.to_vec(),
                 )?,
                 face_senses: AsmHistoricalRowDelta::between(
-                    &old_topology.face_senses,
-                    &new.face_senses,
+                    &old_topology.face_senses.to_vec(),
+                    &new.face_senses.to_vec(),
                 )?,
                 edge_curves: AsmHistoricalRowDelta::between(
-                    &old_topology.edge_curves,
-                    &new.edge_curves,
+                    &old_topology.edge_curves.to_vec(),
+                    &new.edge_curves.to_vec(),
                 )?,
                 coedge_pcurves: AsmHistoricalRowDelta::between(
-                    &old_topology.coedge_pcurves,
-                    &new.coedge_pcurves,
+                    &old_topology.coedge_pcurves.to_vec(),
+                    &new.coedge_pcurves.to_vec(),
                 )?,
                 point_positions: AsmHistoricalRowDelta::between(
-                    &old_topology.point_positions,
-                    &new.point_positions,
+                    &old_topology.point_positions.to_vec(),
+                    &new.point_positions.to_vec(),
                 )?,
                 edge_samples: AsmHistoricalRowDelta::between(
-                    &old_topology.edge_samples,
-                    &new.edge_samples,
+                    &old_topology.edge_samples.to_vec(),
+                    &new.edge_samples.to_vec(),
                 )?,
                 face_samples: AsmHistoricalRowDelta::between(
-                    &old_topology.face_samples,
-                    &new.face_samples,
+                    &old_topology.face_samples.to_vec(),
+                    &new.face_samples.to_vec(),
                 )?,
             },
         })
@@ -1343,6 +1756,10 @@ impl AsmHistoricalTransition {
         let old_curves = slot_repeats(&old_topology.curves)?;
         let new_curves = slot_repeats(&new.curves)?;
         let delta = |new: &[i64], old: &[i64]| entity_delta(new, old, newer.versions, old_versions);
+        let delta_paged = |n: &crate::history_records::PagedSlots,
+                           o: &crate::history_records::PagedSlots| {
+            entity_delta(&n.to_vec(), &o.to_vec(), newer.versions, old_versions)
+        };
         let records = delta(
             &newer.versions.keys().copied().collect::<Vec<_>>(),
             &old_versions.keys().copied().collect::<Vec<_>>(),
@@ -1369,7 +1786,7 @@ impl AsmHistoricalTransition {
             old_topology,
             new,
             (old_surfaces, new_surfaces, old_curves, new_curves),
-            delta,
+            (delta_paged, delta),
         )
     }
 
@@ -1403,7 +1820,7 @@ impl AsmHistoricalTransition {
         topology: &mut AsmHistoricalTopology,
         include_retained_markers: bool,
     ) -> Result<(), AsmTransitionError> {
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.bodies,
             &mut topology.bodies,
             &self.records.updated,
@@ -1468,10 +1885,14 @@ impl AsmHistoricalTransition {
         edge_envelopes: &mut AsmHistoricalEnvelopeCache,
     ) -> Result<(), AsmTransitionError> {
         if !self.rows.face_envelopes.is_empty() {
-            self.rows.face_envelopes.apply_inner(face_envelopes, true)?;
+            self.rows
+                .face_envelopes
+                .apply_inner_shared(face_envelopes, true)?;
         }
         if !self.rows.edge_envelopes.is_empty() {
-            self.rows.edge_envelopes.apply_inner(edge_envelopes, true)?;
+            self.rows
+                .edge_envelopes
+                .apply_inner_shared(edge_envelopes, true)?;
         }
         Ok(())
     }
@@ -1482,75 +1903,75 @@ impl AsmHistoricalTransition {
         trusted_sorted: bool,
         include_envelopes: bool,
     ) -> Result<(), AsmTransitionError> {
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.bodies,
             &mut topology.bodies,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.regions,
             &mut topology.regions,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.shells,
             &mut topology.shells,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.faces,
             &mut topology.faces,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.loops,
             &mut topology.loops,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.coedges,
             &mut topology.coedges,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.edges,
             &mut topology.edges,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.vertices,
             &mut topology.vertices,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.points,
             &mut topology.points,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_slot_repeats_inner(
+        apply_slot_repeats_paged(
             &self.topology.surfaces,
             &self.rows.surface_repeats,
             &mut topology.surfaces,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_slot_repeats_inner(
+        apply_slot_repeats_paged(
             &self.topology.curves,
             &self.rows.curve_repeats,
             &mut topology.curves,
             &self.records.updated,
             trusted_sorted,
         )?;
-        apply_membership_inner(
+        apply_membership_paged(
             &self.topology.pcurves,
             &mut topology.pcurves,
             &self.records.updated,
@@ -1596,12 +2017,12 @@ impl AsmHistoricalTransition {
             if !self.rows.face_envelopes.is_empty() {
                 self.rows
                     .face_envelopes
-                    .apply_inner(&mut topology.face_envelopes, trusted_sorted)?;
+                    .apply_inner_shared(&mut topology.face_envelopes, trusted_sorted)?;
             }
             if !self.rows.edge_envelopes.is_empty() {
                 self.rows
                     .edge_envelopes
-                    .apply_inner(&mut topology.edge_envelopes, trusted_sorted)?;
+                    .apply_inner_shared(&mut topology.edge_envelopes, trusted_sorted)?;
             }
         }
         self.rows
@@ -1766,12 +2187,15 @@ fn apply_membership(
     family: &mut Vec<i64>,
     updated_records: &[i64],
 ) -> Result<(), AsmTransitionError> {
-    apply_membership_inner(delta, family, updated_records, false)
+    let mut paged = crate::history_records::PagedSlots::from(std::mem::take(family));
+    let res = apply_membership_paged(delta, &mut paged, updated_records, false);
+    *family = paged.to_vec();
+    res
 }
 
-fn apply_membership_inner(
+fn apply_membership_paged(
     delta: &AsmHistoricalEntityDelta,
-    family: &mut Vec<i64>,
+    family: &mut crate::history_records::PagedSlots,
     updated_records: &[i64],
     trusted_sorted: bool,
 ) -> Result<(), AsmTransitionError> {
@@ -1779,7 +2203,7 @@ fn apply_membership_inner(
         return Ok(());
     }
     check_delta_order(delta)?;
-    if !trusted_sorted && !strictly_sorted(family.iter().copied()) {
+    if !trusted_sorted && !family.is_strictly_sorted() {
         return Err(AsmTransitionError::UnsortedFamily);
     }
     let updates_match = if updated_records.is_empty() {
@@ -1788,7 +2212,7 @@ fn apply_membership_inner(
         && strictly_sorted(updated_records.iter().copied())
     {
         let mut deleted = delta.deleted.iter().peekable();
-        let mut cursor = 0usize;
+        let mut cursor = PagedSlotCursor::new(family);
         let expected_updates = updated_records.iter().copied().filter(|slot| {
             while deleted.peek().is_some_and(|&&key| key < *slot) {
                 deleted.next();
@@ -1796,8 +2220,7 @@ fn apply_membership_inner(
             if deleted.peek().is_some_and(|&&key| key == *slot) {
                 return false;
             }
-            cursor += gallop_partition_point(&family[cursor..], |&key| key < *slot);
-            family.get(cursor) == Some(slot)
+            cursor.contains_from(*slot)
         });
         expected_updates.eq(delta.updated.iter().copied())
     } else {
@@ -1824,27 +2247,22 @@ fn apply_membership_inner(
     if intersects(&delta.inserted, &delta.deleted) {
         return Err(AsmTransitionError::InsertedPresent);
     }
-    let mut ins_cursor = 0usize;
+    let mut ins_cursor = PagedSlotCursor::new(family);
     let mut first_inserted_present = None;
     for &slot in &delta.inserted {
-        ins_cursor += gallop_partition_point(&family[ins_cursor..], |&key| key < slot);
-        if family.get(ins_cursor) == Some(&slot) {
+        if ins_cursor.contains_from(slot) {
             first_inserted_present = Some(slot);
             break;
         }
     }
-    let mut del_cursor = 0usize;
+    let mut del_cursor = PagedSlotCursor::new(family);
     let mut first_deleted_absent = None;
     for &slot in &delta.deleted {
-        del_cursor += gallop_partition_point(&family[del_cursor..], |&key| key < slot);
-        if family.get(del_cursor) != Some(&slot) {
+        if !del_cursor.contains_from(slot) {
             first_deleted_absent = Some(slot);
             break;
         }
     }
-    // A key-order merge of the family and the insertions meets an inserted
-    // slot already present at that slot, and an absent deletion only at the
-    // next merged slot above it.
     let follows = |keys: &[i64], low: i64, high: i64| {
         keys.get(keys.partition_point(|&key| key <= low))
             .is_some_and(|&key| key < high)
@@ -1852,7 +2270,7 @@ fn apply_membership_inner(
     match (first_inserted_present, first_deleted_absent) {
         (Some(inserted), Some(absent))
             if absent < inserted
-                && (follows(family, absent, inserted)
+                && (paged_follows(family, absent, inserted)
                     || follows(&delta.inserted, absent, inserted)) =>
         {
             return Err(AsmTransitionError::DeletedAbsent);
@@ -1861,7 +2279,7 @@ fn apply_membership_inner(
         (None, Some(_)) => return Err(AsmTransitionError::DeletedAbsent),
         (None, None) => {}
     }
-    replace_key_runs(
+    replace_key_runs_shared(
         family,
         |slot| *slot,
         delta
@@ -1908,7 +2326,7 @@ impl AsmHistoricalTopology {
             || !self.curve_axes.is_empty()
     }
     /// The slot families, each sorted.
-    pub(crate) fn families(&self) -> [&Vec<i64>; 12] {
+    pub(crate) fn families(&self) -> [&crate::history_records::PagedSlots; 12] {
         [
             &self.bodies,
             &self.regions,
@@ -2237,12 +2655,8 @@ fn reserve_topology_prefix(
 
     macro_rules! finish_reserve {
         ($field:ident, $idx:expr) => {
-            if peak[$idx] > start[$idx] && peak[$idx] > topology.$field.capacity() {
-                if let Some(extra) = peak[$idx].checked_sub(topology.$field.len()) {
-                    if extra > 0 {
-                        drop(topology.$field.try_reserve(extra));
-                    }
-                }
+            if peak[$idx] > start[$idx] && topology.$field.is_unique() {
+                topology.$field.reserve_total(peak[$idx]);
             }
         };
     }
@@ -2793,10 +3207,10 @@ impl AsmHistory {
             return None;
         }
         let position = order.iter().position(|&ordinal| ordinal == index)?;
-        let mut bodies = Vec::new();
+        let mut bodies = crate::history_records::PagedSlots::default();
         for &ordinal in order.get(position..)?.iter().rev() {
             let transition = self.states.get(ordinal)?.transition.as_ref()?;
-            apply_membership_inner(
+            apply_membership_paged(
                 &transition.topology.bodies,
                 &mut bodies,
                 &transition.records.updated,
@@ -2804,7 +3218,7 @@ impl AsmHistory {
             )
             .ok()?;
         }
-        Some(bodies)
+        Some(bodies.to_vec())
     }
 
     /// Return the materialized topologies for adjacent `(before, after)` states

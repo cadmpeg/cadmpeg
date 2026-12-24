@@ -13,6 +13,7 @@ mod pattern;
 mod picks;
 pub(super) mod revolve;
 mod sizes;
+mod sketch_chain;
 pub(super) mod source;
 mod surface;
 mod sweep_witness;
@@ -62,6 +63,8 @@ pub(super) struct Out {
     /// The body splits taken to keep every piece.
     split_pieces: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
+    /// The sweeps whose path runs against some of its curves.
+    sweep_paths: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
@@ -102,6 +105,9 @@ pub(super) struct Out {
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
+    /// The holes whose own faces pass through every point of their position
+    /// sketch that no curve uses, and through no other point.
+    free_positions: Vec<FeatureId>,
     /// The patterns whose seeds the hops of their copy faces name.
     face_named_seeds: Vec<FeatureId>,
     /// The linear and mirror patterns whose seeds no copy face names, so the
@@ -186,6 +192,13 @@ impl Out {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
                 "{feature}: no face that the hole made passes through some points of its \
                  position sketch; every point stays a position (EV-252)"
+            )));
+        }
+        for feature in &self.free_positions {
+            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
+                "{feature}: the faces that the hole made pass through each point of its position \
+                 sketch that no curve uses, and through no other point. Assumed: those points are \
+                 its positions (EV-252)"
             )));
         }
         if !self.fillet_radii.is_empty() {
@@ -286,6 +299,17 @@ impl Out {
                 self.split_pieces.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
+        }
+        if !self.sweep_paths.is_empty() {
+            let features = self.sweep_paths.iter();
+            notes.push(
+                SldprtLossCode::FeatureSweepPathOrientationAssumed.note(format!(
+                "{} sweeps read a path of a sketch whose curves do not all run one way, or close; the \
+                 path runs the way of most of them, and a closed path starts at its first curve: {}",
+                self.sweep_paths.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )),
+            );
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(

@@ -738,6 +738,8 @@ enum Kind {
     Extrusion,
     /// Shell; the removed faces are the native selection.
     Shell,
+    /// Face Draft; the drafted faces are the native selection.
+    Draft,
     /// Thread annotation; the single threaded face is the native selection.
     Thread,
     /// Thicken without the face-offset form; the selection list is the native selection.
@@ -753,6 +755,7 @@ impl Kind {
         match operation {
             Operation::MoveFaces { .. } => Some(Self::MoveFace),
             Operation::Shell { .. } => Some(Self::Shell),
+            Operation::Draft { .. } => Some(Self::Draft),
             Operation::Thread { .. } => Some(Self::Thread),
             Operation::Thicken { .. } => Some(Self::Thicken),
             Operation::OffsetFaces { .. } => Some(Self::ThickenOffset),

@@ -2,9 +2,11 @@
 //! Bodies of a history's head that the current geometry omits and that no
 //! timeline item consumes.
 
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::StateContent;
+use cadmpeg_ir::design::options::NativeOption;
 
-use super::super::{evaluation_id, omitted, unheld, unresolved_consumers};
+use super::super::{design_null_keys, evaluation_id, omitted, unheld, unresolved_consumers};
 use super::*;
 
 fn with_bodies(names: &[&str]) -> Topology {
@@ -187,6 +189,121 @@ fn a_head_state_with_unnamed_bodies_that_is_not_read_keeps_the_current_state_and
         "{}",
         loss.message
     );
+}
+
+#[test]
+fn a_working_body_charges_one_loss_with_and_without_an_owner() {
+    let definition =
+        ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
+    let consumed = Consumed::default();
+    let mut head = read(3, Topology::default(), Vec::new());
+    let null = BTreeSet::from([body("null", None).id]);
+    for (owner, key_lost, code) in [
+        (None, false, F3dLossCode::HistoryKernelWorkingBodyOmitted),
+        (
+            Some(&definition),
+            false,
+            F3dLossCode::HistoryKernelWorkingBodyOmitted,
+        ),
+        (None, true, F3dLossCode::HistoryStateBodyOmitted),
+        (
+            Some(&definition),
+            true,
+            F3dLossCode::HistoryStateBodyOmitted,
+        ),
+    ] {
+        head.read.head_working = null.iter().filter(|_| !key_lost).cloned().collect();
+        head.read.head_key_lost = null.iter().filter(|_| key_lost).cloned().collect();
+        let mut losses = omitted(&definition, "BREP.x", &consumed, &head.read, owner);
+        losses.extend(unheld(
+            &definition,
+            "BREP.x",
+            &consumed,
+            &head.read,
+            owner,
+            &[],
+        ));
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:#?}");
+        };
+        assert_eq!(loss.code, code.kind());
+        assert!(
+            loss.message.contains("f3d:brep:entity#null"),
+            "{}",
+            loss.message
+        );
+    }
+}
+
+/// Whether a null key can be that of a body of the Design in the histories
+/// `BREP.x` and `BREP.y`. The state of a Base Feature with the one body
+/// entity suffix 50 lies in `BREP.y`, whose body map holds `binding`.
+fn null_keys_beside_a_base_feature(binding: Option<(u64, bool)>) -> Vec<bool> {
+    let mut design = design(&["a"], "a", Vec::new());
+    let suffix = NativeOption::Integer(Dimension::Literal(50));
+    design.ir.design.features[0].definition.operation = FeatureOperation::Native {
+        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Base Feature").expect("a codec name"),
+        marker: None,
+        native_options: BTreeMap::from([(
+            cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
+            NativeOption::List(vec![suffix]),
+        )]),
+        source_settings: BTreeMap::new(),
+    };
+    let feature = feature_id("a");
+    let entry = Entry {
+        feature: &feature,
+        stream: PAIR_STREAM,
+        record: 10,
+        position: 0,
+        stateless: false,
+        moves: Moves::No,
+        role: Role::Geometry,
+        current: false,
+        deleted_in: None,
+        open: None,
+        kind: bound(1, 2, Some(1)),
+        state_of: StateOf::Item,
+        creates: false,
+    };
+    let bindings = binding
+        .map(|(entity_suffix, ordinal)| {
+            let wire = cadmpeg_core::json!({
+                "id": format!("{PAIR_STREAM}:design-body-binding#100"),
+                "stream": PAIR_STREAM.strip_prefix("f3d:").expect("an F3D stream"),
+                "pair_count": 1,
+                "pair_ordinal": 0,
+                "asm_body_key": 7,
+                "asm_body_key_offset": 100,
+                "entity_suffix": entity_suffix,
+                "entity_suffix_offset": 108,
+                "blob_name": "BREP.y",
+                "blob_name_offset": 132,
+                "history_only": true,
+                "selector_ordinal": ordinal,
+            });
+            cadmpeg_core::serde_erase::json::from_value(wire).expect("a wire-valid pair")
+        })
+        .into_iter()
+        .collect::<Vec<crate::records::bodies::DesignBodyBinding>>();
+    design_null_keys(
+        &design.ir,
+        &bindings,
+        crate::ids::document_prefix(PAIR_STREAM),
+        &["BREP.x", "BREP.y"],
+        &[entry],
+    )
+}
+
+#[test]
+fn a_null_key_can_be_that_of_a_base_feature_result_without_a_pair() {
+    assert_eq!(null_keys_beside_a_base_feature(None), [false, true]);
+    let other = Some((51, false));
+    assert_eq!(null_keys_beside_a_base_feature(other), [false, true]);
+    let named = Some((50, false));
+    assert_eq!(null_keys_beside_a_base_feature(named), [false, false]);
+    let ordinal = Some((50, true));
+    assert_eq!(null_keys_beside_a_base_feature(ordinal), [false, true]);
 }
 
 #[test]

@@ -203,7 +203,7 @@ pub(crate) fn box_topology() -> AsmHistoricalTopology {
     ];
     let mut topology = AsmHistoricalTopology {
         vertices: (1..=12).collect(),
-        faces: vec![10, 20, 30, 40, 50, 60],
+        faces: vec![10, 20, 30, 40, 50, 60].into(),
         ..AsmHistoricalTopology::default()
     };
     for (face, vertices) in faces {
@@ -552,9 +552,9 @@ pub(crate) fn face_name_tag(
 /// `cap` and edge 20 bounds `opposite`.
 pub(crate) fn cylinder_topology(cap: i64, wall: i64, opposite: i64) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
-        faces: vec![wall, opposite, cap],
-        edges: vec![10, 20],
-        vertices: vec![1, 2],
+        faces: vec![wall, opposite, cap].into(),
+        edges: vec![10, 20].into(),
+        vertices: vec![1, 2].into(),
         edge_vertices: [(10, 1), (20, 2)]
             .into_iter()
             .map(|(edge, vertex)| AsmHistoricalEdge {
@@ -769,7 +769,7 @@ pub(crate) fn triangle_face_topology(
     let mut topology = AsmHistoricalTopology {
         faces: (100..).take(faces.len()).collect(),
         edges: edge_vertices.iter().map(|&(edge, _, _)| edge).collect(),
-        vertices: vec![1, 2, 3, 4],
+        vertices: vec![1, 2, 3, 4].into(),
         edge_vertices: edge_vertices
             .iter()
             .map(|&(edge, start_vertex, end_vertex)| AsmHistoricalEdge {
@@ -878,12 +878,12 @@ pub(crate) fn three_faces_at_one_vertex() -> AsmHistoricalTopology {
         end_vertex,
     };
     AsmHistoricalTopology {
-        faces: vec![10, 11, 12],
-        loops: vec![110, 111, 112],
+        faces: vec![10, 11, 12].into(),
+        loops: vec![110, 111, 112].into(),
         coedges: (1000..1009).collect(),
         edges: (2000..2009).collect(),
-        vertices: vec![40, 41, 42, 43, 44, 45, 46],
-        points: vec![50],
+        vertices: vec![40, 41, 42, 43, 44, 45, 46].into(),
+        points: vec![50].into(),
         face_loops: vec![
             relation(10, vec![110]),
             relation(11, vec![111]),
@@ -976,7 +976,7 @@ pub(crate) fn two_scope_timeline(
 /// A topology that holds `bodies`, each with no region.
 pub(crate) fn bodies_topology(bodies: &[i64]) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        bodies: bodies.to_vec(),
+        bodies: bodies.to_vec().into(),
         body_regions: bodies
             .iter()
             .map(|&owner_ref| AsmHistoricalRelation {
