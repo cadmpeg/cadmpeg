@@ -29,7 +29,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
@@ -623,6 +623,32 @@ fn an_arc_about_the_axis_sweeps_a_sphere_and_one_off_it_a_torus() {
     );
     let ir = design(faces_only(vec![torus]), ring, revolve(Some(axis("axis"))));
     assert_eq!(decided(&ir), Ok(1));
+}
+
+#[test]
+fn each_line_of_a_double_cone_finds_its_own_cone() {
+    // The triangle (0, -3), (3, 0), (0, 3): two cones with one base circle,
+    // where the radius of the one falls along the axis and the other rises.
+    let corners = [(0.0, -3.0), (3.0, 0.0), (0.0, 3.0)];
+    let cone = |half_angle: f64| {
+        SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                3.0,
+                1.0,
+                half_angle,
+            )
+            .expect("cone"),
+        )
+    };
+    let ir = design(
+        faces_only(vec![cone(TAU / 8.0), cone(-TAU / 8.0)]),
+        profile(&corners, None),
+        revolve(Some(axis("l2"))),
+    );
+    assert_eq!(decided(&ir), Ok(2));
 }
 
 #[test]

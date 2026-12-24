@@ -35,8 +35,8 @@ use super::{FastMap, FastSet};
 
 use super::attributes::unknown_record_id;
 use super::geometry::{
-    analytic_procedural_surface, coedge_pcurve_ref, decode_curve, decode_surface,
-    pcurve_ranges_on_domain, procedural_surface_definition_is_exact_carrier, record_reversed,
+    analytic_procedural_surface, coedge_pcurve_interval, coedge_pcurve_ref, decode_curve,
+    decode_surface, procedural_surface_definition_is_exact_carrier, record_reversed,
     reverse_procedural_curve_definition, sense_at, vertex_point_ref,
 };
 use super::{count_kind, AsmBrep, Carriers, DecodePurpose, WireShellTopology};
@@ -519,9 +519,13 @@ fn walk_single_face(
                                     else {
                                         return Ok(None);
                                     };
-                                    Ok(pcurve_ranges_on_domain(&decoded, edge)
-                                        .and_then(|ranges| ranges.into_iter().next())
-                                        .map(|range| (decoded, range)))
+                                    Ok(coedge_pcurve_interval(
+                                        &decoded,
+                                        edge,
+                                        view.sense_at(ce_pos, ce, 7),
+                                        matches!(view.chunk(pc_pos, prec, 4), Some(Token::True)),
+                                    )
+                                    .map(|interval| (decoded, interval)))
                                 })
                                 .transpose()?
                                 .flatten();

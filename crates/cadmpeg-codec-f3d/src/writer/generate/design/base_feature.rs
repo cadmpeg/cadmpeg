@@ -37,6 +37,8 @@ use crate::writer::generate::records::ParameterRecords;
 pub(super) const FIRST_IDENTITY: u64 = 300;
 /// The feature-family name of the scope.
 const FAMILY: &str = "Base Feature";
+/// The display name of the one item of the family.
+pub(super) const ITEM_NAME: &str = "Base Feature1";
 /// The GUID the scope frame stores before its scope-reference count.
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// The counter the timeline context keeps for the `Base Feature` family.

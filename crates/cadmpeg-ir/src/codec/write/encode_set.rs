@@ -8,12 +8,11 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::OutputNames;
-use crate::design::edit::history::History;
 use crate::design::feature::FeatureOperation;
-use crate::design::ids::FeatureId;
 use crate::design::ids::SpreadsheetId;
+use crate::design::ids::{ContainerId, FeatureId};
 use crate::design::ids::{SketchId, SpatialSketchId};
-use crate::design::refs::Member;
+use crate::design::timeline::Timelines;
 use crate::document::{CadIr, Design};
 use crate::give_up::{Arena, Released, Seed};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -416,17 +415,23 @@ fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
         evaluations,
         names: _,
     } = design;
-    let history = History::new(design);
-    let mut placed: BTreeMap<Member, &ProductDefinitionId> = BTreeMap::new();
+    let timelines = Timelines::new(design);
+    let mut feature_scopes: BTreeMap<&FeatureId, &ProductDefinitionId> = BTreeMap::new();
+    let mut container_scopes: BTreeMap<&ContainerId, &ProductDefinitionId> = BTreeMap::new();
     for scope in scopes {
-        for root in &scope.roots {
-            for member in history.members_under(&Member::Container(root.clone())) {
-                placed.entry(member).or_insert(&scope.definition);
-            }
+        let timeline = timelines.of(scope);
+        for held in &timeline.containers {
+            container_scopes
+                .entry(held.container.id())
+                .or_insert(&scope.definition);
+        }
+        for entry in &timeline.features {
+            feature_scopes
+                .entry(entry.feature)
+                .or_insert(&scope.definition);
         }
     }
-    let member = |member: Member| placed.get(&member).copied();
-    let feature = |id: &FeatureId| member(Member::Feature(id.clone()));
+    let feature = |id: &FeatureId| feature_scopes.get(id).copied();
     let planar: BTreeMap<&SketchId, _> = sketches
         .iter()
         .map(|sketch| (&sketch.id, feature(&sketch.owner)))
@@ -469,7 +474,7 @@ fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
                 .iter()
                 .map(|container| {
                     let id = container.id();
-                    (id.as_str(), member(Member::Container(id.clone())))
+                    (id.as_str(), container_scopes.get(id).copied())
                 })
                 .collect(),
         ),

@@ -869,6 +869,9 @@ impl TryFrom<OffsetSurfaceConstructionWire> for OffsetSurfaceConstruction {
 }
 
 /// Admitted subset surface parameters.
+///
+/// Each parameter of the subset runs from zero. The solved form of the subset
+/// is the solved form of its whole support, in the parameters of the support.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SubsetSurfaceConstructionWire"))]

@@ -6,10 +6,13 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::psb;
 use crate::scalar;
 
+use super::corner::{corner, Carrier};
 use super::entity::{generated_class_200_source_entity_ids, FeatureEntityTable};
 use super::helpers::find_bytes;
 use super::operations::FeatureOperation;
@@ -3461,7 +3464,7 @@ fn trim_vertex_table(
             let mut position = label + b"vertex_id\0".len();
             let vertex_id = next_segment_int(payload, &mut position)?;
             rows.push(FeatureTrimVertex {
-                section_coordinates: trim_vertex_intersection(&entities, segments, variables),
+                section_coordinates: trim_vertex_corner(&entities, segments, variables),
                 vertex_id,
                 entities,
                 offset: array,
@@ -3481,9 +3484,7 @@ fn trim_vertex_table(
                     trim_vertex_entry(payload, cursor, region_end)
                 {
                     rows.push(FeatureTrimVertex {
-                        section_coordinates: trim_vertex_intersection(
-                            &entities, segments, variables,
-                        ),
+                        section_coordinates: trim_vertex_corner(&entities, segments, variables),
                         vertex_id,
                         entities,
                         offset: cursor,
@@ -3505,9 +3506,7 @@ fn trim_vertex_table(
                         trim_vertex_entry(payload, next, region_end)
                     {
                         rows.push(FeatureTrimVertex {
-                            section_coordinates: trim_vertex_intersection(
-                                &entities, segments, variables,
-                            ),
+                            section_coordinates: trim_vertex_corner(&entities, segments, variables),
                             vertex_id,
                             entities,
                             offset: next,
@@ -3532,7 +3531,7 @@ fn trim_vertex_table(
             continue;
         };
         rows.push(FeatureTrimVertex {
-            section_coordinates: trim_vertex_intersection(&entities, segments, variables),
+            section_coordinates: trim_vertex_corner(&entities, segments, variables),
             vertex_id,
             entities,
             offset: row_offset,
@@ -3590,7 +3589,7 @@ fn positional_trim_vertex_table(
             continue;
         };
         rows.push(FeatureTrimVertex {
-            section_coordinates: trim_vertex_intersection(&entities, segments, variables),
+            section_coordinates: trim_vertex_corner(&entities, segments, variables),
             vertex_id,
             entities,
             offset: row_offset,
@@ -3619,28 +3618,6 @@ fn positional_trim_vertex_table(
 
 const TRIM_COORDINATE_EPS: f64 = 1.0e-9;
 const TRIM_INTERSECTION_EPS: f64 = 1.0e-12;
-
-#[derive(Clone, Copy)]
-enum TrimCarrier {
-    Line {
-        start: [f64; 2],
-        end: [f64; 2],
-    },
-    Circle {
-        center: [f64; 2],
-        radius: cadmpeg_ir::scalar::PositiveReal,
-    },
-}
-
-fn trim_vertex_intersection(
-    entities: &[u32],
-    segments: Option<&FeatureSegmentTable>,
-    variables: Option<&FeatureVariableTable>,
-) -> Option<cadmpeg_ir::units::FinitePoint2> {
-    entity_intersection(entities, segments, variables).and_then(|[u, v]| {
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v))
-    })
-}
 
 fn resolved_trim_scalar(
     variables: &FeatureVariableTable,
@@ -3727,158 +3704,39 @@ fn trim_carrier(
     segment: &FeatureSegment,
     points: &BTreeMap<u32, [Option<f64>; 2]>,
     variables: &FeatureVariableTable,
-) -> Option<TrimCarrier> {
-    let point = |point_id| {
-        let coordinates = points.get(&point_id).copied()?;
-        let [Some(u), Some(v)] = coordinates else {
-            return None;
-        };
-        (u.is_finite() && v.is_finite()).then_some([u, v])
-    };
+) -> Option<Carrier> {
+    let point = |point_id| finite_point(points.get(&point_id).copied()?);
     match segment.kind {
         FeatureSegmentKind::Line(_) => {
-            let start = point(segment.point_ids()[0])?;
-            let end = point(segment.point_ids()[1])?;
-            let scale = start
-                .into_iter()
-                .chain(end)
+            let [start, end] = segment.point_ids().map(point);
+            let (start, end) = (start?, end?);
+            let scale = [start.u, start.v, end.u, end.v]
                 .map(f64::abs)
+                .into_iter()
                 .fold(1.0, f64::max);
-            ((end[0] - start[0]).hypot(end[1] - start[1]) > TRIM_INTERSECTION_EPS * scale)
-                .then_some(TrimCarrier::Line { start, end })
+            ((end.u - start.u).hypot(end.v - start.v) > TRIM_INTERSECTION_EPS * scale)
+                .then_some(Carrier::Segment([start, end]))
         }
         FeatureSegmentKind::Arc(_) => {
             let center = point(segment.center_id?)?;
-            let radius = trim_radius(segment, center, points, variables)?;
-            Some(TrimCarrier::Circle { center, radius })
+            let radius = trim_radius(segment, [center.u, center.v], points, variables)?.get();
+            Some(Carrier::Circle { center, radius })
         }
         FeatureSegmentKind::Point(_) => None,
     }
 }
 
-fn trim_line_line_intersection(
-    first_start: [f64; 2],
-    first_end: [f64; 2],
-    second_start: [f64; 2],
-    second_end: [f64; 2],
-) -> Option<[f64; 2]> {
-    use cadmpeg_ir::math::Vector3;
-    let first = Vector3::new(
-        first_end[0] - first_start[0],
-        first_end[1] - first_start[1],
-        0.0,
-    );
-    let second = Vector3::new(
-        second_end[0] - second_start[0],
-        second_end[1] - second_start[1],
-        0.0,
-    );
-    let first_unit = cadmpeg_ir::units::FiniteVector3::new(first)?.unit_nonzero()?;
-    let second_unit = cadmpeg_ir::units::FiniteVector3::new(second)?.unit_nonzero()?;
-    if first_unit.cross(second_unit).z.abs() <= TRIM_INTERSECTION_EPS {
-        return None;
-    }
-    // Solve in component-scaled directions. Unit directions are for the
-    // angular gate; their square roots need not perturb exact junctions.
-    let first_scale = first.x.abs().max(first.y.abs());
-    let second_scale = second.x.abs().max(second.y.abs());
-    let first = [first.x / first_scale, first.y / first_scale];
-    let second = [second.x / second_scale, second.y / second_scale];
-    let determinant = first[0].mul_add(second[1], -first[1] * second[0]);
-    let relative = [
-        second_start[0] - first_start[0],
-        second_start[1] - first_start[1],
-    ];
-    let parameter = relative[0].mul_add(second[1], -relative[1] * second[0]) / determinant;
-    let point = [
-        parameter.mul_add(first[0], first_start[0]),
-        parameter.mul_add(first[1], first_start[1]),
-    ];
-    point.iter().all(|value| value.is_finite()).then_some(point)
+fn finite_point([u, v]: [Option<f64>; 2]) -> Option<FinitePoint2> {
+    FinitePoint2::new(Point2::new(u?, v?))
 }
 
-fn trim_line_circle_intersection(
-    start: [f64; 2],
-    end: [f64; 2],
-    center: [f64; 2],
-    radius: f64,
-) -> Option<[f64; 2]> {
-    let intersections = cadmpeg_ir::math::planar::line_circle_intersections(
-        cadmpeg_ir::math::Point2::new(start[0], start[1]),
-        cadmpeg_ir::math::Point2::new(end[0], end[1]),
-        cadmpeg_ir::math::Point2::new(center[0], center[1]),
-        radius,
-    )?;
-    let endpoint_tolerance = TRIM_COORDINATE_EPS * radius;
-    // A segment end that is not finite has no distance to measure.
-    let segment =
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(start[0], start[1]))
-            .zip(cadmpeg_ir::units::FinitePoint2::new(
-                cadmpeg_ir::math::Point2::new(end[0], end[1]),
-            ));
-    let mut inside = intersections.into_iter().filter(|(_, point)| {
-        segment.is_some_and(|(start, end)| {
-            cadmpeg_ir::math::planar::point_segment_distance(*point, start, end)
-                <= endpoint_tolerance
-        })
-    });
-    let (_, point) = inside.next()?;
-    if inside.next().is_some_and(|(_, other)| other != point) {
-        return None;
-    }
-    let radial = (point.u - center[0]).hypot(point.v - center[1]);
-    ((radial - radius).abs() <= endpoint_tolerance).then_some([point.u, point.v])
-}
-
-fn trim_circle_circle_intersection(
-    first_center: [f64; 2],
-    first_radius: f64,
-    second_center: [f64; 2],
-    second_radius: f64,
-) -> Option<[f64; 2]> {
-    let delta = [
-        second_center[0] - first_center[0],
-        second_center[1] - first_center[1],
-    ];
-    let distance = delta[0].hypot(delta[1]);
-    let scale = distance.max(first_radius).max(second_radius);
-    if !distance.is_finite() || distance <= TRIM_INTERSECTION_EPS * scale {
-        return None;
-    }
-    let distance_scaled = distance / scale;
-    let first = first_radius / scale;
-    let second = second_radius / scale;
-    if !first.is_finite() || !second.is_finite() || first <= 0.0 || second <= 0.0 {
-        return None;
-    }
-    let axial_scaled = (first * first - second * second + distance_scaled * distance_scaled)
-        / (2.0 * distance_scaled);
-    let height_squared = first.mul_add(first, -(axial_scaled * axial_scaled));
-    let tolerance = TRIM_INTERSECTION_EPS * (first * first + axial_scaled * axial_scaled);
-    if !height_squared.is_finite()
-        || height_squared.abs() > tolerance
-        || (axial_scaled.abs() - first).abs() > TRIM_COORDINATE_EPS
-        || ((distance_scaled - axial_scaled).abs() - second).abs() > TRIM_COORDINATE_EPS
-    {
-        return None;
-    }
-    let axial = axial_scaled * scale;
-    let direction = [delta[0] / distance, delta[1] / distance];
-    let coordinate = [
-        first_center[0] + axial * direction[0],
-        first_center[1] + axial * direction[1],
-    ];
-    coordinate
-        .into_iter()
-        .all(f64::is_finite)
-        .then_some(coordinate)
-}
-
-fn entity_intersection(
+/// The corner at which the segments `entity_ids` meet: the point that the two
+/// segments of a pair both name, or else the corner of their carriers.
+fn trim_vertex_corner(
     entity_ids: &[u32],
     segments: Option<&FeatureSegmentTable>,
     variables: Option<&FeatureVariableTable>,
-) -> Option<[f64; 2]> {
+) -> Option<FinitePoint2> {
     let (Some(segments), Some(variables)) = (segments, variables) else {
         return None;
     };
@@ -3896,78 +3754,28 @@ fn entity_intersection(
         points,
         ambiguous: ambiguous_points,
     } = variables.reconciled_points();
-    let mut segments_for_intersection = Vec::new();
+    let mut incident = Vec::new();
     for entity_id in entity_ids {
         let segment = segments.unique_segment(*entity_id)?;
-        segments_for_intersection.push(segment);
+        incident.push(segment);
     }
-    if entity_ids.len() == 2 {
-        let first_ids = segments_for_intersection[0].point_ids();
-        let second_ids = segments_for_intersection[1].point_ids();
+    if let [first, second] = incident.as_slice() {
+        let (first_ids, second_ids) = (first.point_ids(), second.point_ids());
         let mut common = first_ids.into_iter().filter(|id| second_ids.contains(id));
         let point_id = common.next();
-        if let Some(point_id) = point_id.filter(|id| common.all(|other| other == *id)) {
-            if !ambiguous_points.contains(&point_id) {
-                if let Some([Some(u), Some(v)]) = points.get(&point_id).copied() {
-                    if u.is_finite() && v.is_finite() {
-                        return Some([u, v]);
-                    }
-                }
-            }
+        let stored = point_id
+            .filter(|id| common.all(|other| other == *id) && !ambiguous_points.contains(id))
+            .and_then(|id| finite_point(points.get(&id).copied()?));
+        if stored.is_some() {
+            return stored;
         }
     }
     let mut carriers = Vec::new();
-    for segment in &segments_for_intersection {
+    for segment in incident {
         let carrier = trim_carrier(segment, &points, variables)?;
         carriers.push(carrier);
     }
-    let mut intersections = Vec::new();
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
-            let coordinate = (match (carriers[first], carriers[second]) {
-                (
-                    TrimCarrier::Line { start, end },
-                    TrimCarrier::Line {
-                        start: second_start,
-                        end: second_end,
-                    },
-                ) => trim_line_line_intersection(start, end, second_start, second_end),
-                (TrimCarrier::Line { start, end }, TrimCarrier::Circle { center, radius })
-                | (TrimCarrier::Circle { center, radius }, TrimCarrier::Line { start, end }) => {
-                    trim_line_circle_intersection(start, end, center, radius.get())
-                }
-                (
-                    TrimCarrier::Circle { center, radius },
-                    TrimCarrier::Circle {
-                        center: second_center,
-                        radius: second_radius,
-                    },
-                ) => trim_circle_circle_intersection(
-                    center,
-                    radius.get(),
-                    second_center,
-                    second_radius.get(),
-                ),
-            })?;
-            intersections.push(coordinate);
-        }
-    }
-    let first = intersections.first().copied()?;
-    let rest = &intersections[1..];
-    let scale = first
-        .into_iter()
-        .chain(
-            rest.iter()
-                .flat_map(|coordinate| coordinate.iter().copied()),
-        )
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    rest.iter()
-        .all(|coordinate| {
-            (coordinate[0] - first[0]).hypot(coordinate[1] - first[1])
-                <= TRIM_COORDINATE_EPS * scale
-        })
-        .then_some(first)
+    corner(&carriers)
 }
 
 /// The identifier pairs of the order rows read so far. One pair can recur
@@ -8200,72 +8008,6 @@ mod tests {
         assert_eq!(resolve(vec![row(ScalarLane::Value(f64::NAN))]), Err(()));
     }
 
-    #[test]
-    fn numerical_ranges_trim_line_intersection_is_scale_independent() {
-        for length in [1e-7, 1.0, 1e150] {
-            assert_eq!(
-                super::trim_line_line_intersection(
-                    [-length, 0.],
-                    [length, 0.],
-                    [0., -length],
-                    [0., length]
-                ),
-                Some([0., 0.])
-            );
-            assert_eq!(
-                super::trim_line_line_intersection(
-                    [-length, 0.],
-                    [length, 0.],
-                    [-length, length],
-                    [length, length]
-                ),
-                None
-            );
-        }
-    }
-
-    #[test]
-    fn numerical_followup_circle_intersection_requires_a_unique_tangent() {
-        for r in [1.0, 1e-6, 1e-150, 1e150] {
-            assert_eq!(
-                super::trim_circle_circle_intersection([0., 0.], r, [r, 0.], r),
-                None
-            );
-            assert_eq!(
-                super::trim_circle_circle_intersection([0., 0.], r, [2. * r, 0.], r),
-                Some([r, 0.])
-            );
-            assert_eq!(
-                super::trim_circle_circle_intersection([0., 0.], r, [3. * r, 0.], r),
-                None
-            );
-        }
-    }
-
-    #[test]
-    fn numerical_audit_trim_line_circle_rejects_disjoint_small_carriers() {
-        for radius in [1.0e-150, 1.0e-4, 1.0, 1.0e150] {
-            assert_eq!(
-                super::trim_line_circle_intersection(
-                    [-radius, 2.0 * radius],
-                    [radius, 2.0 * radius],
-                    [0.0; 2],
-                    radius
-                ),
-                None
-            );
-            assert_eq!(
-                super::trim_line_circle_intersection(
-                    [-radius, radius],
-                    [radius, radius],
-                    [0.0; 2],
-                    radius
-                ),
-                Some([0.0, radius])
-            );
-        }
-    }
-
     use super::{
         order_table, positional_order_table, segment_table_body, PrototypeRow, RelationBodyRows,
         VariableType,
@@ -8523,6 +8265,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(test)]
-mod numerical_range_tests;

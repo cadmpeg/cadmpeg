@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{solve, BlendCache, BlendInputs, Spine, SpineDomain};
+use super::{solve, BlendCache, BlendInputs, Spine, SpineDomain, SpineExtent};
 use crate::xt::emitted::evaluate::nurbs_surface_point;
 use cadmpeg_core::CodecError;
 
@@ -267,7 +267,7 @@ fn whole_period_extent_is_marked_where_its_width_rounds() {
         .map(|step| 16383.0 + f64::from(step) / 16.0)
         .collect::<Vec<_>>();
     parameters[8] = start;
-    let extent = spine.extent(&parameters).expect("a whole-period extent");
+    let extent = SpineExtent::spanned(&parameters, spine.period()).expect("a whole-period extent");
     assert!(extent.full_period);
     assert_eq!(extent.range[0].to_bits(), start.to_bits());
     assert_ne!(

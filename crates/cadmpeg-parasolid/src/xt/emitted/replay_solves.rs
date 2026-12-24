@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 #[cfg(test)]
 use cadmpeg_ir::eval::nurbs_projection::SurfaceKey;
@@ -32,7 +33,10 @@ use cadmpeg_ir::units::OrthonormalFrame3;
 use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::carrier::intersection::SupportUv;
 use crate::xt::carrier::nurbs::Parsed as ParsedNurbs;
-use crate::xt::emitted::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
+use crate::xt::emitted::blend_fit::{
+    self, BlendFit, FacePoints, FitFailure, KeyAliases, Side, SolvedSpines,
+};
+use crate::xt::emitted::blend_patches::SpineExtent;
 use crate::xt::emitted::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
 use crate::xt::emitted::carrier::{self};
 use crate::xt::emitted::chart_refine::RefinedChart;
@@ -1069,23 +1073,17 @@ impl ReplaySolves {
         let permit = solves.map(|shared| shared.blend_workers(leased));
         let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count);
         let shared_projections = solves.map(|site| &site.shared.projections);
-        let mut starts = if fork_workers > 1 {
-            ctx.fork_prefix(fork_workers, &items[..speculative], |ctx, item| {
-                Projections::scoped(shared_projections, || read(ctx, item)).ok()
-            })
-        } else {
-            Vec::new()
+        let read = |ctx: &DecodeContext<'_>, item: &I| {
+            Projections::scoped(shared_projections, || read(ctx, item))
         };
+        let (speculated, rest) = items.split_at(speculative);
+        let mut starts =
+            ctx.try_map_ordered_with(Schedule::at_once(fork_workers), speculated, read)?;
         drop(permit);
-        if starts.len() == items.len() {
-            return Ok(starts);
+        for item in rest {
+            starts.push(read(ctx, item)?);
         }
-        Projections::scoped(shared_projections, || {
-            for item in items.iter().skip(starts.len()) {
-                starts.push(read(ctx, item)?);
-            }
-            Ok(starts)
-        })
+        Ok(starts)
     }
 
     /// Start the next state. The entries the earlier states used stay until
@@ -1312,7 +1310,7 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         inputs: &BlendInputs<'_>,
-        stretch: blend_surface::SpineExtent,
+        stretch: SpineExtent,
         fit: &dyn Fn() -> StretchFit,
     ) -> Result<Option<Arc<BlendCache>>, CodecError> {
         let Some(solves) = solves else {
@@ -1350,11 +1348,11 @@ impl ReplaySolves {
         spine: &CurveGeometry,
         sides: [Side<'_, '_>; 2],
         signed_radius: f64,
-        vertices: &[Point3],
+        points: FacePoints<'_>,
         solved_spines: &SolvedSpines,
     ) -> Result<Result<BlendFit, FitFailure>, CodecError> {
         let Some(solves) = solves else {
-            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines);
+            return blend_fit::fit(ctx, spine, sides, signed_radius, points, solved_spines);
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
@@ -1364,14 +1362,15 @@ impl ReplaySolves {
                 side.write_key(&mut key, &mut aliases)?;
             }
             key.numbers(&[signed_radius])?;
-            key.points(vertices)?;
+            key.points(points.vertices)?;
+            key.points(points.boundary)?;
             Some(key)
         })();
         solves.fit(
             ctx,
             &solves.shared.rolling,
             key,
-            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines),
+            || blend_fit::fit(ctx, spine, sides, signed_radius, points, solved_spines),
             |fit| surface_bytes(fit.as_ref().ok().map(|fit| &fit.surface)),
         )
     }

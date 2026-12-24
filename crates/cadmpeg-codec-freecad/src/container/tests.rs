@@ -780,6 +780,18 @@ fn retains_every_reference_to_a_shared_side_entry() {
 }
 
 #[test]
+fn a_first_document_longer_than_the_detection_head_is_high() {
+    let xml = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"/>{}"#,
+        " ".repeat(256 * 1024)
+    );
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&FcstdCodec, &archive(&xml)),
+        Confidence::High
+    );
+}
+
+#[test]
 fn detects_marker_but_not_arbitrary_zip() {
     assert_eq!(
         cadmpeg_test_support::detection::confidence(

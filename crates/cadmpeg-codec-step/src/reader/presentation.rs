@@ -6,6 +6,7 @@ use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::reference::references;
+use super::source_entities::{first_entities, SourceEntity};
 use super::{named_parameter, RecordExt, ValueExt};
 use crate::reader::instance_is_lost;
 use cadmpeg_core::decode::DecodeContext;
@@ -13,8 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
-    AppearanceId, BodyId, CurveId, EdgeId, FaceId, IdentityKey, LayerId, OccurrenceId, PmiId,
-    PointId, ProductDefinitionId, SurfaceId, VertexId,
+    AppearanceId, BodyId, IdentityKey, LayerId, OccurrenceId, PmiId, ProductDefinitionId,
 };
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
@@ -47,11 +47,9 @@ pub(super) fn decode(
         collect_identity_indices(ir.geometry.faces.iter().map(|face| face.id.as_str()));
     let body_indices =
         collect_identity_indices(ir.geometry.bodies.iter().map(|body| body.id.as_str()));
-    let indices = PresentationIndices {
-        faces: &face_indices,
-        bodies: &body_indices,
-    };
     let entity_ids = EntityIds {
+        bodies: &body_indices,
+        faces: &face_indices,
         edges: ir
             .geometry
             .edges
@@ -291,7 +289,7 @@ pub(super) fn decode(
             .filter(|value| !value.is_empty());
         let mut items = Vec::new();
         for id in assigned_items.iter().filter_map(ValueExt::reference) {
-            append_presentation_items(id, exchange, topology, &entity_ids, indices, &mut items);
+            append_presentation_items(id, exchange, topology, &entity_ids, &mut items);
         }
         ir.model.presentation_layers.push(PresentationLayer {
             id: LayerId::from(ids::presentation(kind!("layer"), layer_id)),
@@ -476,7 +474,7 @@ pub(super) fn decode(
         let mut style_hidden_cached: Option<Option<bool>> =
             hidden_style_ids.is_empty().then_some(None);
         for (ordinal, target_step) in target_steps.into_iter().enumerate() {
-            let targets = appearance_targets(target_step, exchange, topology, &entity_ids, indices);
+            let targets = appearance_targets(target_step, exchange, topology, &entity_ids);
             if targets
                 .iter()
                 .all(|target| matches!(target, AppearanceTarget::Unresolved))
@@ -814,80 +812,51 @@ fn expand_style_targets(
     Ok(targets)
 }
 
+impl From<SourceEntity> for AppearanceTarget {
+    fn from(entity: SourceEntity) -> Self {
+        match entity {
+            SourceEntity::Body(body) => Self::Body(body),
+            SourceEntity::Face(face) => Self::Face(face),
+            SourceEntity::Edge(edge) => Self::Edge(edge),
+            SourceEntity::Vertex(vertex) => Self::Vertex(vertex),
+            SourceEntity::Point(point) => Self::Point(point),
+            SourceEntity::Curve(curve) => Self::Curve(curve),
+            SourceEntity::Surface(surface) => Self::Surface(surface),
+            SourceEntity::Mesh(mesh) => Self::Tessellation(mesh),
+        }
+    }
+}
+
+impl From<SourceEntity> for PresentationItem {
+    fn from(entity: SourceEntity) -> Self {
+        match entity {
+            SourceEntity::Body(body) => Self::Body { body },
+            SourceEntity::Face(face) => Self::Face { face },
+            SourceEntity::Edge(edge) => Self::Edge { edge },
+            SourceEntity::Vertex(vertex) => Self::Vertex { vertex },
+            SourceEntity::Point(point) => Self::Point { point },
+            SourceEntity::Curve(curve) => Self::Curve { curve },
+            SourceEntity::Surface(surface) => Self::Surface { surface },
+            SourceEntity::Mesh(tessellation) => Self::Tessellation { tessellation },
+        }
+    }
+}
+
 fn appearance_targets(
     id: u64,
     exchange: &Exchange,
     topology: &TopologyData,
     entity_ids: &EntityIds<'_>,
-    indices: PresentationIndices<'_>,
 ) -> std::vec::Vec<cadmpeg_ir::appearance::AppearanceTarget> {
     let mut targets = Vec::new();
-    if let Some(bodies) = topology.body_by_root.get(&id) {
-        for body in bodies {
-            if indices.bodies.contains_key(body.as_str()) {
-                let body = body.clone();
-                targets.push(AppearanceTarget::Body(body));
-            }
-        }
-        return targets;
-    }
-    if let Some(faces) = topology.faces_by_source.get(&id) {
-        for face in faces {
-            if indices.faces.contains_key(face.as_str()) {
-                let face = face.clone();
-                targets.push(AppearanceTarget::Face(face));
-            }
-        }
-        return targets;
-    }
-    if let Some(edges) = topology.edges_by_source.get(&id) {
-        for edge in edges {
-            if entity_ids.edges.contains(edge.as_str()) {
-                let edge = edge.clone();
-                targets.push(AppearanceTarget::Edge(edge));
-            }
-        }
-        return targets;
-    }
-    if let Some(vertices) = topology.vertices_by_source.get(&id) {
-        for vertex in vertices {
-            if entity_ids.vertices.contains(vertex.as_str()) {
-                let vertex = vertex.clone();
-                targets.push(AppearanceTarget::Vertex(vertex));
-            }
-        }
-        return targets;
-    }
-    let face_id = ids::data(kind!("face"), id);
-    let body_id = ids::data(kind!("body"), id);
-    let edge_id = ids::data(kind!("edge"), id);
-    let surface_id = ids::data(kind!("surface"), id);
-    let curve_id = ids::data(kind!("curve"), id);
-    let point_id = ids::data(kind!("point"), id);
-    let tessellation_id = ids::tessellation(kind!("mesh"), id);
-    let target = if indices.faces.contains_key(face_id.as_str()) {
-        Some(AppearanceTarget::Face(FaceId::from(face_id)))
-    } else if indices.bodies.contains_key(body_id.as_str()) {
-        Some(AppearanceTarget::Body(BodyId::from(body_id)))
-    } else if entity_ids.edges.contains(edge_id.as_str()) {
-        Some(AppearanceTarget::Edge(EdgeId::from(edge_id)))
-    } else if entity_ids.surfaces.contains(surface_id.as_str()) {
-        Some(AppearanceTarget::Surface(SurfaceId::from(surface_id)))
-    } else if entity_ids.curves.contains(curve_id.as_str()) {
-        Some(AppearanceTarget::Curve(CurveId::from(curve_id)))
-    } else if entity_ids.points.contains(point_id.as_str()) {
-        Some(AppearanceTarget::Point(PointId::from(point_id)))
-    } else if entity_ids.tessellations.contains(tessellation_id.as_str()) {
-        Some(AppearanceTarget::Tessellation(TessellationId::from(
-            tessellation_id,
-        )))
-    } else if exchange.records().contains_key(id) {
-        Some(AppearanceTarget::Unresolved)
-    } else {
-        None
-    };
-    if let Some(target) = target {
-        targets.push(target);
+    let found = first_entities(
+        id,
+        topology,
+        |entity| entity_ids.contains(entity),
+        |entity| targets.push(entity.into()),
+    );
+    if !found && exchange.records().contains_key(id) {
+        targets.push(AppearanceTarget::Unresolved);
     }
     targets
 }
@@ -897,151 +866,62 @@ fn append_presentation_items(
     exchange: &Exchange,
     topology: &TopologyData,
     entity_ids: &EntityIds<'_>,
-    indices: PresentationIndices<'_>,
     items: &mut Vec<PresentationItem>,
 ) {
-    if let Some(bodies) = topology.body_by_root.get(&id) {
-        for body in bodies {
-            if indices.bodies.contains_key(body.as_str()) {
-                let body = body.clone();
-                items.push(PresentationItem::Body { body });
-            }
-        }
-        return;
-    }
-    if let Some(faces) = topology.faces_by_source.get(&id) {
-        for face in faces {
-            if indices.faces.contains_key(face.as_str()) {
-                let face = face.clone();
-                items.push(PresentationItem::Face { face });
-            }
-        }
-        return;
-    }
-    if let Some(edges) = topology.edges_by_source.get(&id) {
-        for edge in edges {
-            if entity_ids.edges.contains(edge.as_str()) {
-                let edge = edge.clone();
-                items.push(PresentationItem::Edge { edge });
-            }
-        }
-        return;
-    }
-    if let Some(vertices) = topology.vertices_by_source.get(&id) {
-        for vertex in vertices {
-            if entity_ids.vertices.contains(vertex.as_str()) {
-                let vertex = vertex.clone();
-                items.push(PresentationItem::Vertex { vertex });
-            }
-        }
+    if first_entities(
+        id,
+        topology,
+        |entity| entity_ids.contains(entity),
+        |entity| items.push(entity.into()),
+    ) {
         return;
     }
     if let Some(products) = entity_ids.products.get(&id) {
-        for product in products {
-            let product = product.clone();
-            items.push(PresentationItem::Product { product });
-        }
+        items.extend(products.iter().map(|product| PresentationItem::Product {
+            product: product.clone(),
+        }));
         return;
     }
-    items.push(presentation_item_one(id, exchange, entity_ids, indices));
+    items.push(structure_item(id, exchange, entity_ids));
 }
 
-fn presentation_item_one(
-    id: u64,
-    exchange: &Exchange,
-    entity_ids: &EntityIds<'_>,
-    indices: PresentationIndices<'_>,
-) -> PresentationItem {
-    let candidate = |kind: &crate::ids::IdentityKind| ids::data(kind, id);
-    let body = candidate(kind!("body"));
-    if indices.bodies.contains_key(body.as_str()) {
-        return PresentationItem::Body {
-            body: BodyId::from(body),
-        };
-    }
-    let face = candidate(kind!("face"));
-    if indices.faces.contains_key(face.as_str()) {
-        return PresentationItem::Face {
-            face: FaceId::from(face),
-        };
-    }
-    let edge = candidate(kind!("edge"));
-    if entity_ids.edges.contains(edge.as_str()) {
-        return PresentationItem::Edge {
-            edge: EdgeId::from(edge),
-        };
-    }
-    let vertex = candidate(kind!("vertex"));
-    if entity_ids.vertices.contains(vertex.as_str()) {
-        return PresentationItem::Vertex {
-            vertex: VertexId::from(vertex),
-        };
-    }
-    let point = candidate(kind!("point"));
-    if entity_ids.points.contains(point.as_str()) {
-        return PresentationItem::Point {
-            point: PointId::from(point),
-        };
-    }
-    let curve = candidate(kind!("curve"));
-    if entity_ids.curves.contains(curve.as_str()) {
-        return PresentationItem::Curve {
-            curve: CurveId::from(curve),
-        };
-    }
-    let surface = candidate(kind!("surface"));
-    if entity_ids.surfaces.contains(surface.as_str()) {
-        return PresentationItem::Surface {
-            surface: SurfaceId::from(surface),
-        };
-    }
-    let Some(record) = exchange.records().get(id) else {
-        return PresentationItem::Source {
-            source_id: super::step_source_id(id),
-        };
+/// The occurrence or the annotation that record `id` states, or its number.
+fn structure_item(id: u64, exchange: &Exchange, entity_ids: &EntityIds<'_>) -> PresentationItem {
+    let source = || PresentationItem::Source {
+        source_id: super::step_source_id(id),
     };
-    let has = |name: &str| record.partial(name).is_some();
+    let Some(record) = exchange.records().get(id) else {
+        return source();
+    };
+    let occurrence = ids::product(kind!("occurrence"), id);
+    if record.partial("NEXT_ASSEMBLY_USAGE_OCCURRENCE").is_some()
+        && entity_ids.occurrences.contains(occurrence.as_str())
+    {
+        return PresentationItem::Occurrence {
+            occurrence: OccurrenceId::from(occurrence),
+        };
+    }
     let callout = entity_ids.callouts.get(&id).copied();
     let annotation = ids::presentation(kind!("pmi"), callout.unwrap_or(id));
-    if has("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
-        && entity_ids
-            .occurrences
-            .contains(ids::product(kind!("occurrence"), id).as_str())
-    {
-        PresentationItem::Occurrence {
-            occurrence: OccurrenceId::from(ids::product(kind!("occurrence"), id)),
-        }
-    } else if record.partials.iter().any(|partial| {
-        (partial.name == "DATUM"
+    let annotates = record.partials.iter().any(|partial| {
+        partial.name == "DATUM"
             || partial.name == "DATUM_SYSTEM"
             || partial.name.starts_with("DIMENSIONAL_")
             || partial.name.ends_with("_TOLERANCE")
             || super::pmi::is_presentation_annotation(&partial.name)
-            || super::pmi::is_callout_name(&partial.name))
-            && entity_ids.pmi.contains(annotation.as_str())
-    }) {
-        PresentationItem::Pmi {
+            || super::pmi::is_callout_name(&partial.name)
+    });
+    if annotates && entity_ids.pmi.contains(annotation.as_str()) {
+        return PresentationItem::Pmi {
             annotation: PmiId::from(annotation),
-        }
-    } else if (has("TRIANGULATED_FACE")
-        || has("COMPLEX_TRIANGULATED_FACE")
-        || has("TRIANGULATED_SURFACE_SET")
-        || has("COMPLEX_TRIANGULATED_SURFACE_SET"))
-        && entity_ids
-            .tessellations
-            .contains(ids::tessellation(kind!("mesh"), id).as_str())
-    {
-        PresentationItem::Tessellation {
-            tessellation: TessellationId::from(ids::tessellation(kind!("mesh"), id)),
-        }
-    } else {
-        PresentationItem::Source {
-            source_id: super::step_source_id(id),
-        }
+        };
     }
+    source()
 }
 
 struct EntityIds<'a> {
+    bodies: &'a BTreeMap<String, usize>,
+    faces: &'a BTreeMap<String, usize>,
     edges: BTreeSet<&'a str>,
     vertices: BTreeSet<&'a str>,
     points: BTreeSet<&'a str>,
@@ -1055,10 +935,19 @@ struct EntityIds<'a> {
     tessellations: BTreeSet<String>,
 }
 
-#[derive(Clone, Copy)]
-struct PresentationIndices<'a> {
-    faces: &'a BTreeMap<String, usize>,
-    bodies: &'a BTreeMap<String, usize>,
+impl EntityIds<'_> {
+    fn contains(&self, entity: &SourceEntity) -> bool {
+        match entity {
+            SourceEntity::Body(body) => self.bodies.contains_key(body.as_str()),
+            SourceEntity::Face(face) => self.faces.contains_key(face.as_str()),
+            SourceEntity::Edge(edge) => self.edges.contains(edge.as_str()),
+            SourceEntity::Vertex(vertex) => self.vertices.contains(vertex.as_str()),
+            SourceEntity::Point(point) => self.points.contains(point.as_str()),
+            SourceEntity::Curve(curve) => self.curves.contains(curve.as_str()),
+            SourceEntity::Surface(surface) => self.surfaces.contains(surface.as_str()),
+            SourceEntity::Mesh(mesh) => self.tessellations.contains(mesh.as_str()),
+        }
+    }
 }
 
 fn push_scalar_candidate(

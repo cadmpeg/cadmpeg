@@ -67,7 +67,7 @@ fn fixture(
     (bytes, scope)
 }
 
-fn types() -> Types<'static> {
+fn types() -> StreamTypes<'static> {
     crate::design::decode::meta::StreamTypes::from_iter([
         (10, (CONTOUR_GUID, 4)),
         (30, (SETTINGS_GUID, 3)),

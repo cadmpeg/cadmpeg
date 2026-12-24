@@ -14,14 +14,17 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::topology::loop_order::open_joints;
+use cadmpeg_ir::topology::radial_rings;
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Sense, Vertex};
 
 use crate::loss::RhinoLossCode;
 
+use super::trims::{validate_singular_trim, validate_trim};
 use super::{
     admit_pcurve, check_frame, check_nurbs_curve, check_nurbs_surface, close_point,
-    generated_projected_brep_c2_curve, planar_trim_within, singular_trim_iso,
-    stated_write_tolerance, validate_nurbs_trim, validate_singular_trim, EPS_WRITE_DEGENERATE,
+    generated_projected_brep_c2_curve, singular_trim_iso, stated_write_tolerance,
+    EPS_WRITE_DEGENERATE,
 };
 
 pub(super) struct WritableModel<'a> {
@@ -870,8 +873,7 @@ impl<'a> WritableModel<'a> {
                         coedge.id.as_str()
                     )));
                 }
-                let face_reversed =
-                    faces[loops[owner_loop].face].source.sense == Sense::Reversed;
+                let face_reversed = faces[loops[owner_loop].face].source.sense == Sense::Reversed;
                 let reversed = (coedge.sense == Sense::Reversed) != face_reversed;
                 let pcurve = match coedge.pcurves.as_slice() {
                     [] => None,
@@ -958,66 +960,51 @@ impl<'a> WritableModel<'a> {
                     }
                     TrimEdge::Edge(position) => position,
                 };
-                let (c2, domain) = match surfaces[face.surface] {
-                    WritableFaceSurface::Plane { origin, normal, u_axis } => {
-                        let generated = generated_projected_brep_c2_curve(
-                            &vertices, &edges[edge], reversed, origin, normal, u_axis,
-                        )?;
-                        match pcurve {
-                            None => (generated, FiniteReal::raw_array(edges[edge].domain)),
-                            Some(pcurve) => {
-                                if pcurve.payload != generated {
-                                    let finding = format!(
-                                        "pcurve {} does not exactly match its directed planar C3 projection",
-                                        pcurve.source.id.as_str(),
-                                    );
-                                    let (from, to) = if reversed {
-                                        (edges[edge].end, edges[edge].start)
-                                    } else {
-                                        (edges[edge].start, edges[edge].end)
-                                    };
-                                    if measured.contains(face.source.id.as_str())
-                                        && !planar_trim_within(
-                                            ctx,
-                                            (origin, normal, u_axis),
-                                            face_tolerance,
-                                            &edges[edge],
-                                            &edge_samples[edge],
-                                            [vertices[from].point, vertices[to].point],
-                                            &pcurve,
-                                        )?
-                                    {
-                                        trim_misses.push(TrimMiss {
-                                            face: face.source.id.as_str().to_owned(),
-                                            reason: format!(
-                                                "edge {}: pcurve {} does not lie within the trim tolerance of its edge curve and of its coedge's vertices",
-                                                coedge.edge.as_str(),
-                                                pcurve.source.id.as_str(),
-                                            ),
-                                        });
-                                    }
-                                    findings.push(record_invalid(EntityKind::Pcurve, finding));
-                                }
-                                (pcurve.payload, pcurve.domain)
-                            }
-                        }
+                let projected = match surfaces[face.surface] {
+                    WritableFaceSurface::Plane {
+                        origin,
+                        normal,
+                        u_axis,
+                    } => Some(generated_projected_brep_c2_curve(
+                        &vertices,
+                        &edges[edge],
+                        reversed,
+                        origin,
+                        normal,
+                        u_axis,
+                    )?),
+                    WritableFaceSurface::Nurbs { .. } => None,
+                };
+                let (c2, domain) = match (pcurve, projected) {
+                    (None, Some(projected)) => {
+                        (projected, FiniteReal::raw_array(edges[edge].domain))
                     }
-                    WritableFaceSurface::Nurbs { surface, .. } => {
-                        let pcurve = pcurve.ok_or_else(|| {
-                            CodecError::NotImplemented(format!(
-                                "coedge {} has no explicit pcurve", coedge.id.as_str(),
-                            ))
-                        })?;
+                    (None, None) => {
+                        return Err(CodecError::NotImplemented(format!(
+                            "coedge {} has no explicit pcurve",
+                            coedge.id.as_str(),
+                        )))
+                    }
+                    (Some(pcurve), projected) => {
                         let (from, to) = if reversed {
                             (edges[edge].end, edges[edge].start)
                         } else {
                             (edges[edge].start, edges[edge].end)
                         };
-                        let ends = [vertices[from].point, vertices[to].point];
-                        if let Some(finding) = validate_nurbs_trim(
-                            ctx, surface, face_tolerance, &edges[edge], &edge_samples[edge],
-                            ends, &pcurve,
-                        )? {
+                        let finding = if projected.as_ref() == Some(&pcurve.payload) {
+                            None
+                        } else {
+                            validate_trim(
+                                ctx,
+                                surfaces[face.surface],
+                                face_tolerance,
+                                &edges[edge],
+                                &edge_samples[edge],
+                                [vertices[from].point, vertices[to].point],
+                                &pcurve,
+                            )?
+                        };
+                        if let Some(finding) = finding {
                             if measured.contains(face.source.id.as_str()) {
                                 trim_misses.push(TrimMiss {
                                     face: face.source.id.as_str().to_owned(),
@@ -1059,14 +1046,12 @@ impl<'a> WritableModel<'a> {
             trim_misses,
         };
         for loop_ in &result.loops {
-            for (index, position) in loop_.coedges.iter().copied().enumerate() {
-                let next = loop_.coedges[(index + 1) % loop_.coedges.len()];
-                if result.endpoints(position).1 != result.endpoints(next).0 {
-                    return Err(CodecError::malformed(format_args!(
-                        "loop {} coedge traversal does not close",
-                        loop_.source.id.as_str()
-                    )));
-                }
+            let ends = loop_.coedges.iter().map(|&at| result.endpoints(at));
+            if open_joints(ends).next().is_some() {
+                return Err(CodecError::malformed(format_args!(
+                    "loop {} coedge traversal does not close",
+                    loop_.source.id.as_str()
+                )));
             }
         }
         let mut open_solid_edges = Vec::new();
@@ -1093,26 +1078,16 @@ impl<'a> WritableModel<'a> {
             if body.kind == BodyKind::Solid && uses.len() == 1 {
                 open_solid_edges.push(edge.source.id.as_str().to_owned());
             }
-            let start = uses[0];
-            let mut current = start;
-            let mut ordered = vec![start];
-            while ordered.len() < uses.len() {
-                let next = result.coedges[current].radial_next;
-                if !uses.contains(&next) || ordered.contains(&next) {
-                    return Err(CodecError::malformed(format_args!(
-                        "edge {} radial ring is inconsistent",
-                        edge.source.id.as_str()
-                    )));
-                }
-                ordered.push(next);
-                current = next;
-            }
-            if result.coedges[current].radial_next != start {
+            let next = |at: usize| {
+                let next = result.coedges[at].radial_next;
+                uses.contains(&next).then_some(next)
+            };
+            let Some(ordered) = radial_rings::ring(uses[0], uses.len(), next) else {
                 return Err(CodecError::malformed(format_args!(
-                    "edge {} radial ring does not close",
+                    "edge {} radial ring does not close over its uses",
                     edge.source.id.as_str()
                 )));
-            }
+            };
             if ordered.len() == 2
                 && result.coedges[ordered[0]].source.sense
                     == result.coedges[ordered[1]].source.sense

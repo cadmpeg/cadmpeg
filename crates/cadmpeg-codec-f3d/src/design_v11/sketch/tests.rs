@@ -19,15 +19,15 @@ use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
-    RadialMeasure, SketchConstraint as Stated, SketchOffset, SketchPattern, SketchPatternAxis,
-    SketchPatternDirection as PatternDirection, SketchPatternInstance, SketchPatternLayout,
-    SketchPlane, SketchPolygon, SketchRelation, TextAlign, TextLayout,
+    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand,
+    Planar, RadialMeasure, SketchConstraint as Stated, SketchOffset, SketchPattern,
+    SketchPatternAxis, SketchPatternDirection as PatternDirection, SketchPatternInstance,
+    SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation, TextAlign, TextLayout,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle};
@@ -40,7 +40,7 @@ use crate::design::parameters::Parameter;
 use crate::design::sketches::{
     NativeOperandField, OffsetParameter, Sketch, SketchAxis, SketchCircularPattern,
     SketchCircularPatternInstance, SketchConstraint, SketchConstraintDefinition, SketchEntity,
-    SketchGeometry, SketchLocus, SketchNativeOperand, SketchOffsetPair, SketchPatternDirection,
+    SketchGeometry, SketchNativeOperand, SketchOffsetPair, SketchPatternDirection,
     SketchPatternDistance, SketchRectangularPattern, Sketches, SpatialSketch,
     SpatialSketchConstraint, SpatialSketchConstraintDefinition, SpatialSketchEntity,
     SpatialSketchGeometry,
@@ -48,6 +48,7 @@ use crate::design::sketches::{
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchTextLayout};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 mod derivations;
 mod loci;

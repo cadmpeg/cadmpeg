@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::cell_content::formula::{Origin, Path};
+use super::is_spreadsheet;
 use crate::native::{ObjectRecord, PropertyRecord};
 
 /// The objects of a document and their properties, by the names that a formula
@@ -74,8 +75,10 @@ impl<'a> Names<'a> {
     /// outside the document. A path of one component, or one
     /// that starts with `.`, names a property of `own`; a longer path names a
     /// property of the object its first component names, by name and then by
-    /// label, and of `own` where no object has the name. A component after a
-    /// link names a property of the object that the link names.
+    /// label. It names a property of `own` where no object has the name, or
+    /// where that object has no such property and `own` has the first component
+    /// as one. A component after a link names a property of the object that the
+    /// link names.
     pub(crate) fn resolve<'p>(
         &self,
         own: &'a ObjectRecord,
@@ -87,10 +90,18 @@ impl<'a> Names<'a> {
         let components = path.components.as_slice();
         let (mut object, mut rest) = match components.split_first() {
             Some((first, rest)) if path.origin != Origin::Own && !rest.is_empty() => {
-                let named = self.named(first).filter(|_| path.origin != Origin::Label);
-                match named.or_else(|| self.by_label.get(first.as_str()).copied().flatten()) {
-                    Some(object) => (object, rest),
-                    None => (own, components),
+                let label = path.origin == Origin::Label;
+                let named = self.named(first).filter(|_| !label);
+                let named = named.or_else(|| self.by_label.get(first.as_str()).copied().flatten());
+                match named {
+                    Some(object)
+                        if label
+                            || self.may_have(object, &rest[0])
+                            || self.property(own, first).is_none() =>
+                    {
+                        (object, rest)
+                    }
+                    _ => (own, components),
                 }
             }
             _ => (own, components),
@@ -114,6 +125,16 @@ impl<'a> Names<'a> {
             rest,
             links,
         })
+    }
+
+    /// Whether `object` can have the property `name`. The document does not
+    /// store the cells of a sheet, the properties that a link takes from its
+    /// object, and the pseudo properties of `FreeCAD` as properties.
+    fn may_have(&self, object: &ObjectRecord, name: &str) -> bool {
+        name.starts_with('_')
+            || is_spreadsheet(&object.type_name)
+            || object.type_name.starts_with("App::Link")
+            || self.property(object, name).is_some()
     }
 
     /// The link property `name` of `object` and the other object that it names

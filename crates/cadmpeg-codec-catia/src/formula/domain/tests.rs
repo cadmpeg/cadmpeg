@@ -6,7 +6,7 @@ use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::super::value::ValueType;
-use super::super::{native_flag, native_option, native_text, text_value};
+use super::super::{native_flag, native_option, native_text};
 use super::{number, options, tolerance, ToleranceReading, TOLERANCE_OPTION};
 use crate::native::properties::Properties;
 use crate::native::CatiaCatalog;
@@ -78,7 +78,7 @@ fn a_list_of_texts_keeps_its_empty_text() {
     let list = [
         LIST, 0x81, 0xe8, 0xe0, 0x12, CLASS, 0x83, 0x81, WORD, 0xfe, 0xfe,
     ];
-    let texts = ["word", ""].map(|text| text_value(text).expect("a text"));
+    let texts = ["word", ""].map(NativeOption::text);
     assert_eq!(
         read(&list, ValueType::Text),
         native_option("permitted_values", NativeOption::List(texts.into()))

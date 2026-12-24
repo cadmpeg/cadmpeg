@@ -11,14 +11,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::options::{BodyForm, NativeOption, NativeOptions};
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -591,7 +593,19 @@ pub(super) fn project<'a>(
             &format!("{reason}; the design states the constraint native"),
         );
     }
-    let definition = owner(ctx, ir)?;
+    // The STEP export states the root definition, or none.
+    let part_studio = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("part-studio"),
+    );
+    let definition = ir
+        .root_definition(
+            ctx,
+            part_studio,
+            cadmpeg_ir::products::ExternalDocument::default(),
+        )?
+        .id
+        .clone();
     for source in &sources.features {
         if source.kind() == Some("sheetMetalStart") {
             ir.design.sheet_metal_rules.push(
@@ -1022,15 +1036,13 @@ fn install_scope(
     bar: &RollbackBar,
     definition: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> Result<usize, String> {
-    let container = id("container", "Part Studio");
-    let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
+    let timeline = ContainerId::mint(id("container", "Part Studio")).map_err(|e| e.to_string())?;
     let members: Vec<_> = ir
         .design
         .features
         .iter()
-        .map(|feature| json!({"kind":"feature","value":feature.id}))
+        .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    let count = members.len();
     // The bar stands before the first kept member at or after the stored
     // rollback feature. The current state is the state before the bar.
     let barred = bar.0.iter().find_map(|native| {
@@ -1040,71 +1052,35 @@ fn install_scope(
             .iter()
             .position(|feature| feature.id.as_str() == member)
     });
-    let (rollback, at) = match barred {
-        Some(0) => (
-            json!({"kind":"before","value":members[0]}),
-            json!({"kind":"start","value":container}),
-        ),
-        Some(index) => (
-            json!({"kind":"before","value":members[index]}),
-            json!({"kind":"after","value":members[index - 1]}),
-        ),
-        None => (
-            json!({"kind":"end"}),
-            json!({"kind":"after","value":members[members.len() - 1]}),
-        ),
+    let built = barred.unwrap_or(members.len());
+    let (rollback, at) = Rollback::built_through(&timeline, &members, Some(built));
+    let current = CurrentState {
+        at,
+        bodies: ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
     };
-    push(
-        &mut ir.design.containers,
-        json!({"kind":"ordered","value":{"id":container,"kind":"timeline","members":members,"folders":[],"rollback":rollback}}),
-    )?;
-    push(
-        &mut ir.design.scopes,
-        json!({"definition":definition,"roots":[container],"active_arrangements":[],"occurrences":{},"unproduced":[],
-        "current":[{"at":at,"bodies":bodies,"poses":[],"status":"current"}]}),
-    )?;
-    Ok(barred.unwrap_or(count))
-}
-
-/// Adds the record that `row` states.
-fn push<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, row: Value) -> Result<(), String> {
-    arena.push(
-        json::from_value(row)
-            .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?,
-    );
-    Ok(())
-}
-
-/// The Part Studio's root definition, stated where the STEP export states
-/// none.
-fn owner(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-) -> Result<cadmpeg_ir::ids::ProductDefinitionId, CodecError> {
-    let placed: BTreeSet<_> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| occurrence.prototype.clone())
-        .collect();
-    if let Some(root) = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root() && !placed.contains(&definition.id))
-    {
-        return Ok(root.id.clone());
-    }
-    let stated = cadmpeg_ir::ids::ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("part-studio"),
-    );
-    ir.state_root_definition(
-        ctx,
-        stated.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
-    )?;
-    Ok(stated)
+    ir.design.containers.push(Container::Ordered {
+        id: timeline.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members,
+        folders: Vec::new(),
+        rollback,
+        placement: None,
+    });
+    ir.design.scopes.push(DesignScope {
+        roots: vec![timeline],
+        current: vec![current],
+        ..DesignScope::new(definition.clone())
+    });
+    Ok(built)
 }
 
 #[cfg(test)]
