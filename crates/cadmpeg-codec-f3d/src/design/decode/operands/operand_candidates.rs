@@ -2,6 +2,7 @@
 //! Face and edge operand candidate binding.
 
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
+use super::tail_marker::sketch_profile_selection_delta;
 use crate::design::decode::dimension_frames::RecipeTags;
 use crate::ids::native_stream;
 use crate::layout::{
@@ -161,30 +162,27 @@ pub(crate) fn bind_edge_operand_candidates(
     }
 }
 
-/// The Sketch text record index named by the text selection `N+3` of the
-/// sketch-profile operand with record index `N`.
+/// The Sketch text record index named by the text selection of the
+/// sketch-profile operand with record index `N`: record `N+3`, or `N+2` when
+/// the tail marker is a separate record.
 pub(super) fn sketch_profile_text_target(
     bytes: &[u8],
     profile_record_index: u32,
     paired_byte_offset: u64,
+    selection_delta: u32,
 ) -> Option<u32> {
     let paired_at = usize::try_from(paired_byte_offset).ok()?;
     let next_header = |position: usize, expected: u32| {
         let at = next_indexed_record_offset(bytes, position)?;
         (indexed_record_header_at(bytes, at)?.record_index == expected).then_some(at)
     };
-    let nested_one_at = next_header(
-        paired_at.checked_add(indexed_header::LEN)?,
-        profile_record_index.checked_add(1)?,
-    )?;
-    let nested_two_at = next_header(
-        nested_one_at.checked_add(indexed_header::LEN)?,
-        profile_record_index.checked_add(2)?,
-    )?;
-    let selection_at = next_header(
-        nested_two_at.checked_add(indexed_header::LEN)?,
-        profile_record_index.checked_add(3)?,
-    )?;
+    let mut selection_at = paired_at;
+    for delta in 1..=selection_delta {
+        selection_at = next_header(
+            selection_at.checked_add(indexed_header::LEN)?,
+            profile_record_index.checked_add(delta)?,
+        )?;
+    }
     let zeros_at = selection_at.checked_add(text_selection::ZERO_RUN_10)?;
     let text_at = selection_at.checked_add(text_selection::TEXT_RECORD_INDEX)?;
     let end = selection_at.checked_add(text_selection::LEN)?;
@@ -215,6 +213,11 @@ pub(super) fn sketch_profile_text_picks(
                     bytes,
                     profile.record_index,
                     profile.paired_byte_offset(),
+                    sketch_profile_selection_delta(
+                        bytes,
+                        usize::try_from(profile.byte_offset()).ok()?,
+                        profile.record_index,
+                    )?,
                 )?,
             })
         })
