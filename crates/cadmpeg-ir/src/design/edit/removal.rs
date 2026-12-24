@@ -30,7 +30,7 @@ use crate::design::feature::FeatureOperation;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::names::TopoName;
-use crate::design::ops::assembly::{named_occurrences, Namer};
+use crate::design::ops::assembly::{creating_features, Namer};
 use crate::design::parameter::ParameterOwner;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -227,34 +227,16 @@ impl CadIr {
         member: &Member,
         removal: &Removal,
     ) -> Result<(), EditError> {
-        let mut named: BTreeMap<&OccurrenceId, Vec<(Namer, &FeatureId)>> = BTreeMap::new();
-        for feature in &self.design.features {
-            let Some((namer, occurrences)) = named_occurrences(&feature.definition.operation)
-            else {
-                continue;
-            };
-            for occurrence in occurrences {
-                named
-                    .entry(occurrence)
-                    .or_default()
-                    .push((namer, &feature.id));
-            }
-        }
         let not_before: BTreeSet<FeatureId> = history.features_from(member).into_iter().collect();
         let mut created: BTreeMap<&FeatureId, Vec<OccurrenceId>> = BTreeMap::new();
-        for (occurrence, namers) in named {
-            let Some(creating) = namers.iter().map(|(namer, _)| *namer).min() else {
-                continue;
-            };
-            let mut features = namers
-                .iter()
-                .filter(|(namer, _)| *namer == creating)
-                .map(|(_, feature)| *feature);
-            let kept_before = creating == Namer::Placement
-                && features
-                    .clone()
-                    .any(|feature| !not_before.contains(feature));
-            let deleted = features.find(|feature| removal.features.contains(*feature));
+        for (occurrence, (namer, creating)) in creating_features(&self.design.features) {
+            let kept_before = namer == Namer::Placement
+                && creating
+                    .iter()
+                    .any(|feature| !not_before.contains(*feature));
+            let deleted = creating
+                .into_iter()
+                .find(|feature| removal.features.contains(*feature));
             if let (Some(feature), false) = (deleted, kept_before) {
                 created.entry(feature).or_default().push(occurrence.clone());
             }
