@@ -4764,23 +4764,17 @@ pub(super) fn unique_arc_center_marker(
     if start == end {
         return None;
     }
-    let eligible = candidates.iter().copied().filter_map(|center| {
+    let eligible = candidates.iter().copied().filter(|center| {
         let radius = (start.u - center.u).hypot(start.v - center.v);
         let end_radius = (end.u - center.u).hypot(end.v - center.v);
-        if radius <= tolerance
-            || (radius - end_radius).abs() > tolerance * radius.abs().max(end_radius.abs()).max(1.0)
-        {
-            return None;
+        let largest = radius.abs().max(end_radius.abs()).max(1.0);
+        if radius <= tolerance || (radius - end_radius).abs() > tolerance * largest {
+            return false;
         }
         let start_angle = (start.v - center.v).atan2(start.u - center.u);
         let end_angle = (end.v - center.v).atan2(end.u - center.u);
         let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
-        if sweep <= SKETCH_ANGLE_TOLERANCE
-            || (std::f64::consts::TAU - sweep) <= SKETCH_ANGLE_TOLERANCE
-        {
-            return None;
-        }
-        Some(center)
+        sweep > SKETCH_ANGLE_TOLERANCE && std::f64::consts::TAU - sweep > SKETCH_ANGLE_TOLERANCE
     });
     unanimous_by(eligible, |left, right| {
         (left.u - right.u).abs() <= tolerance && (left.v - right.v).abs() <= tolerance

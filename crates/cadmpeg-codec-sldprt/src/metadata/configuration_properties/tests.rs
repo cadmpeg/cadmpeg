@@ -429,19 +429,19 @@ fn history(stated: &[(&str, Option<&str>)]) -> FeatureHistory {
         .iter()
         .enumerate()
         .map(|(ordinal, (name, id))| {
-            serde_json::json!({
+            cadmpeg_core::json!({
                 "id": format!("sldprt:history:configuration#0:{ordinal}"),
                 "parent": "sldprt:history:feature-history#0",
                 "ordinal": ordinal,
                 "name": name,
                 "properties": id.map_or_else(
-                    || serde_json::json!({}),
-                    |id| serde_json::json!({ "id": id }),
+                    || cadmpeg_core::json!({}),
+                    |id| cadmpeg_core::json!({ "id": id }),
                 ),
             })
         })
         .collect::<Vec<_>>();
-    cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "id": "sldprt:history:feature-history#0",
         "configurations": configurations,
     }))

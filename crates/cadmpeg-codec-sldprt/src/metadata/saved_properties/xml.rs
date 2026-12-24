@@ -84,12 +84,14 @@ pub(super) fn table(
                 };
             }
         }
-        if let (Some(name), Some(slot)) = (alias(node), aliases.next()) {
+        if let Some(name) = alias(node) {
             ctx.retain_bytes(u64_from_index(name.len()), "retain saved XML alias")?;
-            *slot = Alias {
-                name: name.to_owned(),
-                pid,
-            };
+            if let Some(slot) = aliases.next() {
+                *slot = Alias {
+                    name: name.to_owned(),
+                    pid,
+                };
+            }
         }
     }
     Ok(table)
