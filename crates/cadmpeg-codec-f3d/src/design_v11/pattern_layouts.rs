@@ -450,6 +450,12 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     direction: Some(plane.normal()),
                     ..Witness::default()
                 });
+                if source.read.is_foreign_origin_plane(source.scope, record) {
+                    source.assume(
+                        F3dLossCode::FeatureMirrorOriginPlaneFrameAssumed,
+                        "the mirror's origin plane is not found as an origin of the mirror's own component; its plane is read in the frame of that component",
+                    );
+                }
             }
             (Some(pick), stored.plane.and_then(solved_plane))
         }
