@@ -21,9 +21,8 @@ use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveReal;
-use std::collections::HashMap;
 
-type Types<'a> = HashMap<u64, (&'a str, u32)>;
+type Types<'a> = crate::design::decode::meta::StreamTypes<'a>;
 /// The zero u32 that extension byte `1` inserts before the miter flag.
 const EXTENSION_LEN: usize = 4;
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";

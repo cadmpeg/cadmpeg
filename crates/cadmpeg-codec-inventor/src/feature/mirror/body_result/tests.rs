@@ -197,8 +197,6 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
         .expect("replacement");
     let Operation::MirrorBodies {
         source: selected,
-        origin,
-        normal,
         plane,
     } = resolved.operation
     else {
@@ -208,13 +206,16 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
         matches!(selected.decision, BodyDecision::Local { native, names }
         if native == fixture.properties[2].id() && names == vec![fixture.properties[3].id()])
     );
-    assert_eq!(origin.get(), cadmpeg_ir::math::Point3::new(20.0, 0.0, 0.0));
     assert_eq!(
-        normal,
+        plane.origin.get(),
+        cadmpeg_ir::math::Point3::new(20.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        plane.normal,
         cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
             .expect("normal")
     );
-    assert_eq!(plane, Some(fixture.planes[0].id()));
+    assert_eq!(plane.record, fixture.planes[0].id());
     assert_eq!(resolved.bodies[0].as_str(), fixture.properties[3].id());
 }
 

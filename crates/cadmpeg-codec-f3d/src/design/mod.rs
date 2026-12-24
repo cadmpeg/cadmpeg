@@ -179,6 +179,17 @@ pub(crate) fn design_feature_family(
     }
 }
 
+/// Whether a feature of `kind` makes a box, a cylinder, a sphere, or a torus.
+pub(crate) const fn is_solid_primitive(
+    kind: &crate::records::feature::scope::DesignFeatureKind,
+) -> bool {
+    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    matches!(
+        kind,
+        Kind::BoxPrimitive | Kind::CylinderPrimitive | Kind::SpherePrimitive | Kind::TorusPrimitive
+    )
+}
+
 /// Return whether `group` is the face seed group of a rectangular, circular,
 /// or Mirror pattern scope: role `0x0000001000000000` at scope-reference
 /// ordinal one.

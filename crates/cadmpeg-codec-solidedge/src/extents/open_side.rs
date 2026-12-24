@@ -66,7 +66,7 @@ fn chain_side(
     let mut unread = unread;
     let mut nodes: Vec<(f64, f64)> = Vec::new();
     let mut edges = Vec::new();
-    for (key, curve) in curves {
+    for (curve_index, (key, curve)) in curves.iter().enumerate() {
         let ends = match curve_ends(curve) {
             Ok(Some(ends)) => ends,
             Ok(None) => continue,
@@ -85,10 +85,10 @@ fn chain_side(
                     nodes.len() - 1
                 });
         }
-        edges.push((*key, edge));
+        edges.push((*key, curve_index, edge));
     }
     let mut degree = vec![0; nodes.len()];
-    for (_, edge) in &edges {
+    for (_, _, edge) in &edges {
         degree[edge[0]] += 1;
         degree[edge[1]] += 1;
     }
@@ -110,8 +110,8 @@ fn chain_side(
         visited[seed] = true;
         let mut cursor = 0;
         while cursor < component.len() {
-            let edge = edges[component[cursor]].1;
-            for (i, (_, other)) in edges.iter().enumerate() {
+            let edge = edges[component[cursor]].2;
+            for (i, (_, _, other)) in edges.iter().enumerate() {
                 if !visited[i] && other.iter().any(|n| edge.contains(n)) {
                     visited[i] = true;
                     component.push(i);
@@ -122,7 +122,7 @@ fn chain_side(
         let meets = |test: fn(usize) -> bool| {
             component
                 .iter()
-                .any(|i| edges[*i].1.iter().any(|n| test(degree[*n])))
+                .any(|i| edges[*i].2.iter().any(|n| test(degree[*n])))
         };
         if !meets(|d| d % 2 == 1) {
             continue;
@@ -136,17 +136,17 @@ fn chain_side(
             .find_map(|key| component.iter().copied().find(|i| edges[*i].0 == *key))
             .ok_or("the sketch states no curve of an open chain")?;
         let mut reversed = vec![None; edges.len()];
-        reversed[anchor] = Some(degree[edges[anchor].1[0]] == 2);
+        reversed[anchor] = Some(degree[edges[anchor].2[0]] == 2);
         let mut pending = vec![anchor];
         while let Some(i) = pending.pop() {
-            let edge = edges[i].1;
+            let edge = edges[i].2;
             let flip = reversed[i].ok_or("missing chain direction")?;
             for j in &component {
                 if reversed[*j].is_some() {
                     continue;
                 }
                 for (a, node) in edge.iter().enumerate() {
-                    if let Some(b) = edges[*j].1.iter().position(|n| n == node) {
+                    if let Some(b) = edges[*j].2.iter().position(|n| n == node) {
                         reversed[*j] = Some(flip ^ (a == b));
                         pending.push(*j);
                     }
@@ -156,15 +156,12 @@ fn chain_side(
         let side = reversed[first].ok_or("chain direction does not read")?
             ^ clockwise.contains(&edges[first].0);
         let settled = component.iter().all(|i| {
-            curves.iter().any(|(key, curve)| {
-                *key == edges[*i].0
-                    && matches!(
-                        curve,
-                        PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Nurbs(_)
-                    )
-            })
+            matches!(
+                curves[edges[*i].1].1,
+                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Nurbs(_)
+            )
         });
-        let free_end = edges[anchor].1.iter().any(|n| degree[*n] == 1);
+        let free_end = edges[anchor].2.iter().any(|n| degree[*n] == 1);
         let side = OpenSide {
             reverse: side,
             assumed: Assumed {
@@ -187,22 +184,58 @@ fn open_chain(
     types: &TypeTable,
     profiles: &[u32],
 ) -> Result<Option<OpenSide>, String> {
+    let mut order = Vec::new();
+    let mut grouped = BTreeMap::<cadmpeg_ir::design::ids::SketchId, Vec<u32>>::new();
+    let mut ungrouped = Vec::new();
+    for &profile in profiles {
+        if let Some(sketch) = crate::sketches::sketch_of_profile(ir, profile) {
+            let entry = grouped.entry(sketch.id.clone()).or_insert_with(|| {
+                order.push(sketch.id.clone());
+                Vec::new()
+            });
+            if !entry.contains(&profile) {
+                entry.push(profile);
+            }
+        } else {
+            ungrouped.push(profile);
+        }
+    }
     let mut result = None;
-    for profile in profiles {
-        let Ok((curves, unread)) = crate::sketches::profile_side_curves(cluster, types, *profile)
-        else {
-            continue;
+    let mut merge_profiles = |profiles: &[u32],
+                              sketch: Option<&cadmpeg_ir::design::ids::SketchId>|
+     -> Result<(), String> {
+        let mut curves = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut unread = false;
+        let mut clockwise = BTreeSet::new();
+        let mut pairs = Vec::new();
+        for profile in profiles {
+            let Ok(crate::sketches::ProfileSideCurves {
+                curves: profile_curves,
+                unread: profile_unread,
+                clockwise: profile_cw,
+            }) = crate::sketches::profile_side_curves(cluster, types, *profile)
+            else {
+                continue;
+            };
+            unread |= profile_unread;
+            for (key, curve) in profile_curves {
+                if !seen.insert(key) {
+                    continue;
+                }
+                if profile_cw.contains(&key) {
+                    clockwise.insert(key);
+                }
+                pairs.push((*profile, key));
+                curves.push((key, curve));
+            }
+        }
+        let written = match sketch {
+            Some(sketch) => crate::sketches::written_in_sketch(ir, sketch, &pairs),
+            None => {
+                crate::sketches::written_members(ir, profiles[0], curves.iter().map(|(k, _)| *k))
+            }
         };
-        let clockwise = curves
-            .iter()
-            .filter(|(key, curve)| {
-                matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
-                    && crate::sketches::clockwise_member(cluster, types, *key)
-            })
-            .map(|(key, _)| *key)
-            .collect();
-        let keys = curves.iter().map(|(key, _)| *key);
-        let written = crate::sketches::written_members(ir, *profile, keys);
         if let Some(mut side) = chain_side(&curves, unread, &clockwise, &written)? {
             side.assumed.separate = result.is_some();
             result = Some(
@@ -210,6 +243,13 @@ fn open_chain(
                     .ok_or("open profiles select different sides")?,
             );
         }
+        Ok(())
+    };
+    for sketch in order {
+        merge_profiles(&grouped[&sketch], Some(&sketch))?;
+    }
+    for profile in ungrouped {
+        merge_profiles(&[profile], None)?;
     }
     Ok(result)
 }
@@ -261,13 +301,10 @@ pub(super) fn read(
     let Some(open) = open_chain(ir, cluster, types, profiles)? else {
         return Ok((options, Assumed::default()));
     };
-    if run.stored != run.sketches.len() {
+    if run.stored != run.profiles_read {
         return Err("not every profile reads".into());
     }
-    let shift = run
-        .stored
-        .checked_sub(1)
-        .and_then(|n| n.checked_mul(crate::sketches::LOFT_SECTION_STRIDE))
+    let shift = super::extrude_profile_shift(run.stored)
         .and_then(|n| end.checked_add(n))
         .ok_or("profile-side offset overflows")?;
     let value = double_slot(

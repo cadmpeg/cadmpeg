@@ -1171,32 +1171,20 @@ fn axis_construction(axis: &Axis) -> Reading<Construction<kinds::Axis>> {
     let direction = FiniteVector3::new(axis.direction.into())
         .and_then(UnitVector3::normalized_nonzero)
         .ok_or("the revolve axis is degenerate")?;
-    let mut construction = Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: Some(AxisValue {
+    let mut inputs = Vec::new();
+    if let Some((_, line)) = &axis.line {
+        inputs.push(ConstructionInput::coincident(selection(vec![pick(
+            PickTarget::SketchEntity(line.clone()),
+        )])?));
+    }
+    Ok(Construction::new(
+        inputs,
+        Some(AxisValue {
             origin: FinitePoint3::new(axis.origin.into())
                 .ok_or("the revolve axis origin is not finite")?,
             direction,
         }),
-        resolved_in: std::collections::BTreeMap::new(),
-    };
-    if let Some((_, line)) = &axis.line {
-        construction.inputs.push(ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(selection(vec![pick(
-                PickTarget::SketchEntity(line.clone()),
-            )])?)),
-            value: None,
-            reversed: None,
-        });
-    }
-    Ok(construction)
+    ))
 }
 
 /// An offset input on the resolved support plane (§6.2).

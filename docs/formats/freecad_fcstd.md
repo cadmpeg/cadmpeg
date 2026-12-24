@@ -1532,7 +1532,9 @@ against current geometry for `Anchor::Current` selections whose referenced
 sub-elements all exist in the scope's current or unproduced bodies. Reference
 links to `App::Origin` entities, `PartDesign::CoordinateSystem` axes or planes,
 and sketch frame axes (`H_Axis`, `V_Axis`, `N_Axis`) project as `Principal`,
-`Datum` part, and `SketchFrame` picks when dependency order permits. When no
+`Datum` part, and `SketchFrame` picks when dependency order permits. A
+`MirrorPlane` that names a whole sketch, its `N_Axis`, or a whole
+`PartDesign::CoordinateSystem` projects as the XY plane of that frame. When no
 stored state holds a native edge or face pick, the selection keeps its anchor
 and carries fallback `Witness` geometry from the referenced shape payload when
 available. The witness is in the coordinates of that shape: the locations of the
@@ -1642,9 +1644,9 @@ indices for its second direction. Extent divides the total `Length` or `Angle` a
 Spacing uses each explicit per-gap value, then a repeating multi-value `SpacingPattern`, then
 the `Offset` fallback. The suffixed properties provide the same rules for the second linear
 direction. A PolarPattern in Extent mode whose `Angle` is 360 degrees divides the turn into
-`Occurrences` gaps, so no instance repeats the first; it projects as a fit of the count into
-the whole turn, and the native option `fcstd:Angle` holds the angle. Below 360 degrees the angle is the span from the first instance to the last,
-divided into `Occurrences` minus one gaps. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
+`Occurrences` gaps, so no instance repeats the first. Below 360 degrees the angle is the span
+from the first instance to the last, divided into `Occurrences` minus one gaps. Both project as
+a `Span` of `Angle`, whose full turn is periodic. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
 greater than one; a persisted Mode2 has no effect when that occurrence count is one. Linear and
 polar `Occurrences` use an `App::PropertyIntegerConstraint` carrier with direct `Integer` values
 and absent defaults `2` and `3`, respectively. Their `Reversed` carrier is an
@@ -2374,8 +2376,10 @@ FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
-A primitive with `MapMode` can use `Support` in place of `AttachmentSupport`, with the same
-carrier grammar. Simultaneous support names retain the primitive natively in the feature arena and
+FreeCAD before 1.0 names the property `Support`. An object with `MapMode` can use that name in
+place of `AttachmentSupport`, with the same carrier grammar or as an `App::PropertyLinkSub`
+with one `LinkSub` value, which is a list of one link. An object that has both keeps
+`AttachmentSupport`; both names on a primitive retain it natively in the feature arena and
 emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `MapMode` is an
 `App::PropertyEnumeration` with one `Integer` value; its zero-based index selects, in order,
