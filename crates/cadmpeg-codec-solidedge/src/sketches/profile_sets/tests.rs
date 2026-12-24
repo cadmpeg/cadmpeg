@@ -15,7 +15,8 @@ use cadmpeg_ir::report::Severity;
 
 use crate::test_support::{
     cluster_and_map, cluster_table, decode, document, messages, navigator_body, profile_2d_body,
-    profile_body, second_member_table, type_table, HoleProps, Object, ProfileFrame,
+    profile_body, profile_set_body, second_member_table, type_table, HoleProps, Object,
+    ProfileFrame,
 };
 
 const CLASSES: &[&str] = &[
@@ -44,15 +45,6 @@ const XY: ProfileFrame = ProfileFrame {
     x_axis: [1.0, 0.0, 0.0],
 };
 
-const T2_MARKER: [u8; 17] = [
-    0x01, 0x50, 0x6d, 0xf6, 0x44, 0xd1, 0x4d, 0xce, 0x11, 0xbf, 0x4e, 0x08, 0x00, 0x36, 0x01, 0xc7,
-    0x2a,
-];
-const TRAILER: [u8; 20] = [
-    0x01, 0x00, 0x00, 0x00, 0x40, 0x11, 0x7d, 0xba, 0x44, 0x76, 0x1b, 0x10, 0xac, 0x07, 0x08, 0x00,
-    0x36, 0x01, 0xb1, 0x4e,
-];
-
 fn form(name: &str) -> u16 {
     u16::try_from(CLASSES.iter().position(|c| *c == name).unwrap()).unwrap()
 }
@@ -64,24 +56,6 @@ fn obj(id: u32, class: &str, body: Vec<u8>) -> Object {
         flags: 0,
         body,
     }
-}
-
-fn profile_set_body(first: &[u32], second: &[u32], with_zero: bool) -> Vec<u8> {
-    let mut b = Vec::new();
-    b.extend_from_slice(&T2_MARKER);
-    b.extend_from_slice(&u32::try_from(first.len()).unwrap().to_le_bytes());
-    for id in first {
-        b.extend_from_slice(&id.to_le_bytes());
-    }
-    b.extend_from_slice(&u32::try_from(second.len()).unwrap().to_le_bytes());
-    for id in second {
-        b.extend_from_slice(&id.to_le_bytes());
-    }
-    if with_zero {
-        b.extend_from_slice(&0_u32.to_le_bytes());
-    }
-    b.extend_from_slice(&TRAILER);
-    b
 }
 
 fn profile_2d(members: &[u32]) -> Vec<u8> {

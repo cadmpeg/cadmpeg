@@ -9,7 +9,7 @@ use cadmpeg_ir::report::Severity;
 
 use crate::test_support::{
     cluster_and_map, cluster_table, decode, document, messages, profile_2d_body, profile_body,
-    second_member_table, type_table, Object, ProfileFrame,
+    profile_set_body, second_member_table, type_table, Object, ProfileFrame,
 };
 
 const CLASSES: &[&str] = &[
@@ -108,7 +108,11 @@ fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
         (4, "FeatureNavigatorObject", nav),
         (5, "CLSID_JMPartOwner", owner),
         (10, "CLSID_JMPart", part),
-        (100, "CLSID_JProfileSet", vec![0_u8; 16]),
+        (
+            100,
+            "CLSID_JProfileSet",
+            profile_set_body(&[101], &[], true),
+        ),
         (101, "CLSID_JProfile", profile_body(&frame, 102, 1)),
         (102, "CLSID_JProfile2d", list_body),
     ];
