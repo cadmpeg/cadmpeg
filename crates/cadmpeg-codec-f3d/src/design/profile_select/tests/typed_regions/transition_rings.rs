@@ -717,6 +717,67 @@ fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
+/// One stored region lost a curve and the transition shows it. The other one
+/// is not shown, and a longer line runs along one side of its ring. Its ring
+/// closes when the traversal flags of the coincident curves are assumed, so
+/// it joins the open region, and the assumption is noted.
+#[test]
+fn a_region_of_coincident_curves_that_is_not_shown_joins_an_open_one() {
+    let right = |(u, v): (f64, f64)| (u + 30.0, v);
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend(SQUARE.map(|(id, start, end)| (id, right(start), right(end))));
+    // A line along the bottom side of the square, beyond both of its ends.
+    segments.push((205, right((6.0, 3.0)), right((14.0, 3.0))));
+    let mut square = SQUARE.map(|(id, ..)| (id, [1, 1])).to_vec();
+    square.push((205, [2, 3]));
+    for form in [Form::Counted, Form::Group] {
+        let bound = bind_form(
+            form,
+            &segments,
+            &[&RECTANGLE],
+            &[(0, false, &LEFT_PART), (1, false, &square)],
+            &[],
+        );
+        let [SketchProfileRegion::Loops { .. }, SketchProfileRegion::Trimmed { .. }] =
+            bound.regions()
+        else {
+            panic!("the loop and the square: {:?}", bound.profile);
+        };
+        assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+        assert!(bound.holds(F3dLossCode::FeatureProfileCoincidentDirectionAssumed));
+    }
+}
+
+/// The same square beside a part whose ring closes. Every ring closes, the
+/// square only when the flags of its coincident curves are assumed. The
+/// comparison takes no such region then, and the rings state the profile by
+/// themselves.
+#[test]
+fn rings_that_all_close_with_coincident_curves_state_the_profile() {
+    let right = |(u, v): (f64, f64)| (u + 30.0, v);
+    let mut segments = RECTANGLE.to_vec();
+    segments.push(DIVIDED);
+    segments.extend(SQUARE.map(|(id, start, end)| (id, right(start), right(end))));
+    segments.push((205, right((6.0, 3.0)), right((14.0, 3.0))));
+    let mut square = SQUARE.map(|(id, ..)| (id, [1, 1])).to_vec();
+    square.push((205, [2, 3]));
+    for form in [Form::Counted, Form::Group] {
+        let bound = bind_form(
+            form,
+            &segments,
+            &[&RECTANGLE],
+            &[(0, false, &LEFT_PART), (1, false, &square)],
+            &[],
+        );
+        let [SketchProfileRegion::Trimmed { .. }, SketchProfileRegion::Trimmed { .. }] =
+            bound.regions()
+        else {
+            panic!("the part and the square: {:?}", bound.profile);
+        };
+        assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    }
+}
+
 #[test]
 fn an_unlisted_loop_is_the_hole_of_an_open_ring_that_lost_its_hole() {
     let mut segments = RECTANGLE.to_vec();
