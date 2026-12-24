@@ -2112,3 +2112,6 @@ fn assemble_component_draft(
     draft.model_mut().finalize();
     Ok(draft)
 }
+
+#[cfg(test)]
+mod tests;
