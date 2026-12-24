@@ -31,6 +31,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::declared_measures::DeclaredQuantity;
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::topology::loop_order::LoopOrderError;
 use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
 use super::{
@@ -45,7 +46,7 @@ use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
 use crate::failure::Outcome;
 use crate::reason::CaveatCode;
 use crate::report::{BodyMeasures, ListedOrder, NormalReading, RegionRule, WitnessKind};
-use crate::traversal::{traverse_counted, TraversalError};
+use crate::traversal::traverse_counted;
 use crate::witness::WitnessInput;
 
 /// The serialized name of a normal reading.
@@ -944,14 +945,14 @@ impl<'ir> Measurer<'ir> {
                         }
                         ListedOrder::Other => "the ring lists its coedges out of traversal order",
                     },
-                    Err(TraversalError::Failed) => {
+                    Err(LoopOrderError::Failed) => {
                         "the ring's coedges form no closed traversal by vertex identity"
                     }
-                    Err(TraversalError::Ambiguous) => {
+                    Err(LoopOrderError::Ambiguous) => {
                         "the ring's coedges are not listed in traversal order and form several \
                          closed traversals"
                     }
-                    Err(TraversalError::Exhausted) => {
+                    Err(LoopOrderError::Exhausted) => {
                         unchecked.insert(face.id.as_str());
                         continue;
                     }

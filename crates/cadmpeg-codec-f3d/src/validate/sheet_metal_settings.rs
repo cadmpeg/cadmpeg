@@ -65,6 +65,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             let delta = header_width
                 + cadmpeg_core::decode::u64_from_index(settings_prefix::LEN)
                 + settings.inputs.optional_width()
+                + settings.inputs.inline_type_width()
                 + 33
                 + version_flags
                 + 1;

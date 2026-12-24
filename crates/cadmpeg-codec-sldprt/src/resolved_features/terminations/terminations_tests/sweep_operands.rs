@@ -224,9 +224,8 @@ fn self_and_future_sources_do_not_bind_a_producer() {
     }
 }
 
-#[test]
-fn configuration_native_paths_do_not_become_a_global_choice() {
-    let input = input(false, false, true);
+/// The lane of `input` as another configuration states it.
+fn other_configuration(input: &Input) -> FeatureInputLane {
     let mut other = input.lane.clone();
     other.id = "lane#8".into();
     for name in &mut other.names {
@@ -235,14 +234,42 @@ fn configuration_native_paths_do_not_become_a_global_choice() {
     for class in &mut other.classes {
         class.parent = other.id.clone();
     }
-    let mut missing = other.clone();
+    other
+}
+
+#[test]
+fn a_configuration_without_the_sweep_does_not_withdraw_its_section() {
+    let mut input = input(false, false, true);
+    let mut missing = other_configuration(&input);
     missing.names.retain(|name| name.value != "sweep");
-    let mut history = input.history.clone();
     enrich_history_sweep_profiles(
-        std::slice::from_mut(&mut history),
+        std::slice::from_mut(&mut input.history),
         &[input.lane.clone(), missing],
     );
-    assert!(!history.features[2].properties.contains_key("Profile"));
+    assert_eq!(profile(&input), Some("section"));
+}
+
+#[test]
+fn configurations_state_a_path_where_they_name_the_same_curves() {
+    let input = input(false, false, true);
+    let histories = std::slice::from_ref(&input.history);
+    let mut other = other_configuration(&input);
+    let agreed = sweep_reference_paths(histories, &[input.lane.clone(), other.clone()]);
+    assert_eq!(agreed["sweep"].records, ["prior"]);
+    let last_curve = 1048 + 18 + 3 * 20;
+    other.native_payload[last_curve + 16..last_curve + 20].copy_from_slice(&8u32.to_le_bytes());
+    let paths = sweep_reference_paths(histories, &[input.lane.clone(), other]);
+    assert!(!paths.contains_key("sweep"));
+}
+
+#[test]
+fn configuration_native_paths_do_not_become_a_global_choice() {
+    let mut input = input(false, false, true);
+    input
+        .history
+        .features
+        .retain(|feature| feature.id != "prior");
+    let other = other_configuration(&input);
     assert!(!sweep_reference_paths(
         std::slice::from_ref(&input.history),
         &[input.lane.clone(), other]

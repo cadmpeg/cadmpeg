@@ -294,7 +294,7 @@ fn project_read_with_loss(
             &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             super::objects(&native.feature_histories, &native.feature_input_lanes),
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         ),
         &mut timeline,
         &entries,

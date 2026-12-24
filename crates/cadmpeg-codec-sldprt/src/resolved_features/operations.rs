@@ -1,7 +1,7 @@
 //! Boolean operation codes for extrusion, revolution and sweep.
 
 use super::is_class_token;
-use super::scalars::FeatureObjectNames;
+use super::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::{extrude_feature_op, joins_by_default};
 use crate::layout::extrusion_boundary_operation_trailer as boundary_tr;
@@ -508,29 +508,19 @@ pub(crate) fn split_line_projections(
 ) -> HashMap<String, Option<String>> {
     let mut observations = HashMap::<String, (bool, bool)>::new();
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut objects = Vec::new();
+        let objects = FeatureObjects::new(histories, lane);
         for feature in histories.iter().flat_map(|history| &history.features) {
-            if let Some(name) = names.of(feature) {
-                objects.push((name.offset, feature));
-            }
-        }
-        objects.sort_unstable_by_key(|(left, _)| *left);
-        for (index, (start, feature)) in objects.iter().enumerate() {
             if feature.input_class.as_deref() != Some("moPLine_c") {
                 continue;
             }
-            let end = objects
-                .get(index + 1)
-                .map_or(u64_from_index(lane.native_payload.len()), |(offset, _)| {
-                    *offset
-                });
+            let Some(span) = objects.span(feature) else {
+                continue;
+            };
+            let span = u64_from_index(span.start)..u64_from_index(span.end);
             let project_classes = lane
                 .classes
                 .iter()
-                .filter(|class| {
-                    class.name == "moPLineProject_c" && class.offset >= *start && class.offset < end
-                })
+                .filter(|class| class.name == "moPLineProject_c" && span.contains(&class.offset))
                 .count();
             if let Some(observation) = observations.get_mut(&feature.id) {
                 if project_classes == 1 {

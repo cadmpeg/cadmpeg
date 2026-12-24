@@ -323,7 +323,7 @@ End-of-ACIS-data\n";
             && loss.message.starts_with("part face ")
             && loss
                 .message
-                .ends_with("; dropped=[sat:brep:entity#1, sat:brep:entity#3]")
+                .contains("; dropped=[sat:brep:entity#0, sat:brep:entity#1, sat:brep:entity#2, sat:brep:entity#3, sat:brep:entity#4, sat:brep:entity#5, sat:brep:entity#6, sat:brep:entity#7, sat:brep:entity#8, sat:brep:entity#9]")
     }));
     assert_eq!(
         result

@@ -19,6 +19,7 @@ use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::planar::polygon_area_twice;
 use cadmpeg_ir::math::Point2;
@@ -85,7 +86,6 @@ struct StoredRing<Id> {
 /// ring, a curve that meets none of the others was moved away from it.
 fn current_curves<'a>(
     ring: impl Iterator<Item = Option<&'a SketchEntityId>>,
-    sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> (HashSet<SketchEntityId>, bool) {
     let mut whole = true;
@@ -104,7 +104,6 @@ fn current_curves<'a>(
     let detached = whole
         .then(|| {
             detached_curves(
-                sketch,
                 &curves,
                 resolution.linear_tolerance,
                 resolution.profile_work,
@@ -276,8 +275,7 @@ fn of_operand(
                     (curve, member.incidence_flag)
                 })
                 .collect::<Vec<_>>();
-            let (held, whole) =
-                current_curves(named.iter().map(|(curve, _)| *curve), sketch, resolution);
+            let (held, whole) = current_curves(named.iter().map(|(curve, _)| *curve), resolution);
             if first && !ring.hole {
                 for (curve, reversed) in &named {
                     if let Some(curve) = curve.filter(|curve| held.contains(*curve)) {
@@ -463,7 +461,6 @@ fn of_open_group(
                                 .map(Some)
                                 .chain(curves.is_empty().then_some(None))
                         }),
-                        sketch,
                         resolution,
                     );
                     for (entry, mut curves) in stored_loop.entries.iter().zip(named) {
@@ -686,7 +683,7 @@ fn shown_regions(
     }
     let regions = given
         .iter()
-        .map(|region| with_stored_holes(region, &given, nesting.as_deref(), stored, sketch))
+        .map(|region| with_stored_holes(region, &given, nesting.as_ref(), stored, sketch))
         .collect::<Option<Vec<_>>>();
     let Some(mut regions) = regions else {
         return Ok(None);
@@ -697,7 +694,7 @@ fn shown_regions(
             let picked = SketchProfileRegion::loops(index, Vec::new())
                 .ok()
                 .and_then(|picked| {
-                    with_stored_holes(&picked, &given, nesting.as_deref(), stored, sketch)
+                    with_stored_holes(&picked, &given, nesting.as_ref(), stored, sketch)
                 });
             regions.extend(picked);
         }
@@ -750,7 +747,7 @@ fn picked_loops(
 fn with_stored_holes(
     region: &SketchProfileRegion,
     shown: &[SketchProfileRegion],
-    nesting: Option<&[Vec<usize>]>,
+    nesting: Option<&Nesting>,
     stored: &Stored,
     sketch: &Sketch,
 ) -> Option<SketchProfileRegion> {
@@ -759,7 +756,7 @@ fn with_stored_holes(
     };
     let around = exterior_curves(region, sketch)?;
     let mut holes = loops.holes().to_vec();
-    for index in nesting.get(usize::try_from(loops.outer()).ok()?)? {
+    for index in nesting.inside(usize::try_from(loops.outer()).ok()?) {
         let curves = sketch.profiles.get(*index)?.iter().map(|use_| &use_.entity);
         let index = u32::try_from(*index).ok()?;
         let is_shown = shown.iter().any(

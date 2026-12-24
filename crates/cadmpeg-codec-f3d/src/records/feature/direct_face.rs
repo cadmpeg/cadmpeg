@@ -440,6 +440,7 @@ pub(crate) struct DesignDraftFlags {
     pub(crate) parting: Option<DesignDraftParting>,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_draft_moving_direction, u32, "moving_direction");
 cadmpeg_core::named_optional_field!(deserialize_draft_parting, DesignDraftParting, "parting");
 cadmpeg_core::named_optional_field!(
     deserialize_draft_fixed_edges,
@@ -450,6 +451,13 @@ cadmpeg_core::named_optional_field!(
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignDraftParting {
     pub(crate) form: u32,
+    /// The side of a moving parting line that takes the angle.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_draft_moving_direction"
+    )]
+    pub(crate) moving_direction: Option<u32>,
     pub(crate) mode: u32,
     pub(crate) prefix_scalars: [FiniteReal; 2],
     pub(crate) boundary_flag: bool,
@@ -462,6 +470,21 @@ pub(crate) struct DesignDraftParting {
     pub(crate) pull: crate::records::identity::Located<u32>,
     pub(crate) tool: crate::records::identity::Located<u32>,
     pub(crate) faces: crate::records::identity::Located<u32>,
+}
+
+impl DesignDraftParting {
+    /// Anchor kind of a parting line that stays fixed.
+    const FIXED_LINE: u32 = 2;
+    /// Anchor kind of a parting line that moves.
+    pub(crate) const MOVING_LINE: u32 = 3;
+
+    /// The two-sided mode of a fixed parting line. The mode of a moving
+    /// parting line is not known.
+    pub(crate) fn two_sided(&self) -> Option<DesignDraftTwoSided> {
+        (self.form == Self::FIXED_LINE)
+            .then(|| DesignDraftTwoSided::try_from(self.mode).ok())
+            .flatten()
+    }
 }
 
 /// Source mode code of a two-sided `Draft`.
