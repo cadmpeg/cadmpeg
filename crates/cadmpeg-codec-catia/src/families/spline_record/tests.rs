@@ -3,7 +3,9 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 
-use super::{space_spline, space_splines_from_records, ChartSpline, SpaceSplineRecord};
+use super::{
+    space_spline, space_splines_from_records, ChartSpline, SpaceSpline, SpaceSplineRecord,
+};
 use crate::nurbs::LaneRefusals;
 use crate::wire::records::{consolidated_records, ConsolidatedFamily};
 
@@ -23,7 +25,7 @@ fn spline(payload: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     Some((PcurveGeometry::Nurbs { nurbs }, range))
 }
 
-fn space(payload: &[u8]) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
+fn space(payload: &[u8]) -> SpaceSpline {
     space_spline(payload)
         .expect("a class-16 payload")
         .expect("lanes of a curve")
@@ -81,13 +83,14 @@ fn b2_nurbs_curve_parser_preserves_asymmetric_weights_in_source_order() {
     let [curve] = curves.as_slice() else {
         panic!("one rational curve");
     };
-    assert_eq!(curve.nurbs.degree(), 3);
-    assert_eq!(curve.nurbs.control_points().len(), 4);
-    let weights = curve.nurbs.pole_rows().weights();
+    assert_eq!(curve.spline.nurbs.degree(), 3);
+    assert_eq!(curve.spline.nurbs.control_points().len(), 4);
+    let weights = curve.spline.nurbs.pole_rows().weights();
     assert_eq!(weights, Some(vec![1.0, 0.72, 1.31, 0.93]));
-    assert_eq!(curve.nurbs.knots().len(), 8);
-    assert_eq!(curve.nurbs.knots()[..4], [0.0; 4]);
-    assert_eq!(curve.nurbs.knots()[4..], [41.693_759_535_8; 4]);
+    assert_eq!(curve.spline.nurbs.knots().len(), 8);
+    assert_eq!(curve.spline.nurbs.knots()[..4], [0.0; 4]);
+    assert_eq!(curve.spline.nurbs.knots()[4..], [41.693_759_535_8; 4]);
+    assert_eq!(curve.spline.range, Some([0.0, 41.693_759_535_8]));
 }
 
 #[test]
@@ -176,7 +179,7 @@ fn a5_nurbs_curve_stream_with_knot_count(knot_count: usize) -> Vec<u8> {
     payload.extend_from_slice(&[0x05, 0x09]);
     for value in [
         0.0,
-        f64::from(u32::try_from(knot_count - 1).unwrap()),
+        f64::from(u32::try_from(knot_count - 2).unwrap()),
         1.0,
         0.0,
     ] {
@@ -198,13 +201,17 @@ fn a5_nurbs_curve_parser_expands_the_degree_five_knot_multiplicities() {
     let [curve] = curves.as_slice() else {
         panic!("one degree-five curve");
     };
-    assert_eq!(curve.nurbs.degree(), 5);
-    assert_eq!(curve.nurbs.control_points().len(), 9);
-    assert_eq!(curve.nurbs.knots().len(), 15);
-    assert_eq!(curve.nurbs.knots()[..6], [-2.220_264_955_47; 6]);
-    assert_eq!(curve.nurbs.knots()[6..9], [0.0; 3]);
-    assert_eq!(curve.nurbs.knots()[9..], [2.220_264_955_47; 6]);
-    assert!(curve.nurbs.weights().is_none());
+    assert_eq!(curve.spline.nurbs.degree(), 5);
+    assert_eq!(curve.spline.nurbs.control_points().len(), 9);
+    assert_eq!(curve.spline.nurbs.knots().len(), 15);
+    assert_eq!(curve.spline.nurbs.knots()[..6], [-2.220_264_955_47; 6]);
+    assert_eq!(curve.spline.nurbs.knots()[6..9], [0.0; 3]);
+    assert_eq!(curve.spline.nurbs.knots()[9..], [2.220_264_955_47; 6]);
+    assert!(curve.spline.nurbs.weights().is_none());
+    assert_eq!(
+        curve.spline.range,
+        Some([-2.220_264_955_47, 2.220_264_955_47])
+    );
 }
 
 #[test]
@@ -214,8 +221,9 @@ fn a5_nurbs_curve_parser_accepts_frame_bounded_knot_count() {
         &a5_nurbs_curve_stream_with_knot_count(8193),
     );
     assert_eq!(curves.len(), 1);
-    assert_eq!(curves[0].nurbs.control_points().len(), 24_579);
-    assert_eq!(curves[0].nurbs.knots().len(), 24_585);
+    assert_eq!(curves[0].spline.nurbs.control_points().len(), 24_579);
+    assert_eq!(curves[0].spline.nurbs.knots().len(), 24_585);
+    assert_eq!(curves[0].spline.range, Some([0.0, 8192.0]));
 }
 
 #[test]
@@ -259,6 +267,10 @@ fn explicit_domain_cubic_uses_the_stored_interval() {
         .get();
     assert!((midpoint.u - 1.5).abs() < TOLERANCE);
     assert!((midpoint.v - 2.0).abs() < TOLERANCE);
+
+    let mut wrong_span = bytes.clone();
+    wrong_span[2..10].copy_from_slice(&2.5_f64.to_le_bytes());
+    assert!(spline(&wrong_span).is_none());
 
     bytes.push(0);
     assert!(spline(&bytes).is_none());
@@ -304,6 +316,9 @@ fn extended_spline_keeps_poles_outside_the_active_trim() {
         bytes.extend(suffix);
         let (curve, range) = spline(&bytes).expect("extended trim");
         assert_eq!(range, active);
+        let mut wrong_span = bytes.clone();
+        wrong_span[1 + header.len()..][..8].copy_from_slice(&1.25_f64.to_le_bytes());
+        assert!(spline(&wrong_span).is_none());
         for endpoint in [knots[0], knots[knots.len() - 1]] {
             assert!(pcurve_uv(EvaluationAdmission::Standard, &curve, endpoint).is_ok());
         }
@@ -531,8 +546,9 @@ fn compact_space_spline_reads_one_and_several_spans() {
     }
     payload.extend_from_slice(&[0x00, 0x07]);
     let curve = space(&payload);
-    assert_eq!(curve.degree(), 5);
-    assert_eq!(curve.control_points().len(), 6);
+    assert_eq!(curve.nurbs.degree(), 5);
+    assert_eq!(curve.nurbs.control_points().len(), 6);
+    assert_eq!(curve.range, Some([10.0, 25.0]));
 
     // Multi-span degree-5 A_16 curve with 4 knots [0, 10, 20, 22] and terminal-span tail [0.0, 2.0].
     let mut a_payload = vec![0x15, 0x11, 0x0c];
@@ -551,8 +567,9 @@ fn compact_space_spline_reads_one_and_several_spans() {
     }
     a_payload.extend_from_slice(&[0x00, 0x07]);
     let a_curve = space(&a_payload);
-    assert_eq!(a_curve.degree(), 5);
-    assert_eq!(a_curve.control_points().len(), 12);
+    assert_eq!(a_curve.nurbs.degree(), 5);
+    assert_eq!(a_curve.nurbs.control_points().len(), 12);
+    assert_eq!(a_curve.range, Some([0.0, 22.0]));
 }
 
 #[test]
@@ -632,7 +649,7 @@ fn compact_chart_spline_reads_forms_1a_3a_and_1e() {
 
     // 0x1a form with explicit multiplicities (0x04): degree 5, 4 knots, mults [6, 2, 3, 6] -> 11 poles
     let mut p1a_explicit = vec![0x05, 0x1a, 0x0d];
-    p1a_explicit.extend_from_slice(&3.0_f64.to_le_bytes());
+    p1a_explicit.extend_from_slice(&1.0_f64.to_le_bytes());
     p1a_explicit.extend_from_slice(&[0x15, 0x11, 0x04]);
     for k in [0.0_f64, 1.0, 2.0, 3.0] {
         p1a_explicit.extend_from_slice(&k.to_le_bytes());
@@ -733,7 +750,12 @@ fn build_spline_payload(
     }
     pl.push(0x05);
     pl.push(u8::try_from(knots.len() - 1).expect("spans") * 4 + 1);
-    for v in [0.0_f64, knots[knots.len() - 1] - knots[0], 1.0, 0.0] {
+    for v in [
+        0.0_f64,
+        knots[knots.len() - 1] - knots[knots.len() - 2],
+        1.0,
+        0.0,
+    ] {
         pl.extend(v.to_le_bytes());
     }
     pl.extend([0x00, 0x07]);
@@ -749,9 +771,9 @@ fn decodes_clamped_and_multispan_nonrational_wire_splines() {
         &[[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [2.0, 0.0, 0.0]],
     );
     let curve = space(&single);
-    assert_eq!(curve.degree(), 2);
-    assert_eq!(curve.full_knot_endpoints().endpoints(), [1.0, 4.0]);
-    assert_eq!(curve.control_points().len(), 3);
+    assert_eq!(curve.nurbs.degree(), 2);
+    assert_eq!(curve.range, Some([1.0, 4.0]));
+    assert_eq!(curve.nurbs.control_points().len(), 3);
 
     let hostile = [0x05, 0x08, 0x00, 0x00, 0x00, 0x40, 0x04, 0, 0, 0, 0, 0];
     assert!(space_spline(&hostile).is_none());
@@ -768,9 +790,9 @@ fn decodes_clamped_and_multispan_nonrational_wire_splines() {
         ],
     );
     let multi_curve = space(&multi);
-    assert_eq!(multi_curve.degree(), 2);
-    assert_eq!(multi_curve.full_knot_endpoints().endpoints(), [0.0, 5.0]);
-    assert_eq!(multi_curve.control_points().len(), 4);
+    assert_eq!(multi_curve.nurbs.degree(), 2);
+    assert_eq!(multi_curve.range, Some([0.0, 5.0]));
+    assert_eq!(multi_curve.nurbs.control_points().len(), 4);
 }
 
 #[test]
@@ -795,8 +817,72 @@ fn u32_space_spline_reads_one_span() {
     }
     curve.extend([0x00, 0xfe, 0xff]);
     let decoded = space(&curve);
-    assert_eq!(decoded.degree(), 5);
-    assert_eq!(decoded.pole_count(), 6);
+    assert_eq!(decoded.nurbs.degree(), 5);
+    assert_eq!(decoded.nurbs.pole_count(), 6);
+    assert_eq!(decoded.range, Some([0.0, 10.0]));
+}
+
+/// A degree-1 class-`16` payload over the knots 0, 1, 3, and 6.
+fn polyline(marker: &[u8], multiplicities: &[u8], ordinals: [u8; 2], limits: [f64; 2]) -> Vec<u8> {
+    let mut payload = [&[0x05, 0x11][..], marker].concat();
+    payload.extend([0.0_f64, 1.0, 3.0, 6.0].map(f64::to_le_bytes).concat());
+    payload.extend(multiplicities);
+    payload.push(0x01);
+    for pole in 0..4 {
+        payload.extend([f64::from(pole), 0.0, 0.0].map(f64::to_le_bytes).concat());
+    }
+    payload.extend(ordinals.map(|ordinal| 4 * ordinal + 1));
+    payload.extend(
+        [limits[0], limits[1], 1.0, 0.0]
+            .map(f64::to_le_bytes)
+            .concat(),
+    );
+    payload.extend([0x00, 0x07]);
+    payload
+}
+
+#[test]
+fn a_space_spline_is_active_between_its_stored_limits() {
+    let stored = &[0x09, 0x05, 0x05, 0x09][..];
+    for (marker, multiplicities, ordinals, limits, range) in [
+        (&[0x0c][..], &[][..], [1, 3], [0.0, 3.0], Some([0.0, 6.0])),
+        (&[0x0c], &[], [1, 2], [0.25, 0.5], Some([0.25, 1.5])),
+        (&[0x04], stored, [2, 3], [0.0, 1.0], Some([1.0, 4.0])),
+        // One leading knot: ordinal 1 selects the second knot.
+        (&[0x08, 0x05], &[], [1, 1], [0.0, 2.0], Some([1.0, 3.0])),
+        (&[0x00, 0x05], stored, [1, 2], [0.0, 1.0], Some([1.0, 4.0])),
+        // The limits pass the last knot, name no knot, or do not increase.
+        (&[0x0c], &[], [1, 3], [0.0, 6.0], None),
+        (&[0x08, 0x05], &[], [1, 4], [0.0, 0.0], None),
+        (&[0x0c], &[], [2, 1], [0.0, 0.0], None),
+    ] {
+        let spline = space(&polyline(marker, multiplicities, ordinals, limits));
+        assert_eq!(spline.range, range, "{marker:?} {ordinals:?} {limits:?}");
+        assert_eq!(
+            spline.nurbs.knots()[..],
+            [0.0, 0.0, 1.0, 3.0, 6.0, 6.0],
+            "the curve keeps the knots outside its limits"
+        );
+    }
+}
+
+#[test]
+fn a_space_spline_with_unclamped_ends_is_given_up() {
+    for multiplicities in [[0x05, 0x09, 0x05, 0x09], [0x09, 0x05, 0x09, 0x05]] {
+        let payload = polyline(&[0x04], &multiplicities, [1, 3], [0.0, 3.0]);
+        assert!(space_spline(&payload).expect("a class-16 payload").is_err());
+        let length = u8::try_from(payload.len()).expect("a short record");
+        let record = [&[0xb2, 0x03, 0x16, length, 0x05][..], &payload].concat();
+        let mut refusal = LaneRefusals::new();
+        let curves = space_splines_from_records(
+            &record,
+            &consolidated_records(&record),
+            ConsolidatedFamily::B,
+            &mut refusal,
+        );
+        assert!(curves.is_empty());
+        assert!(refusal.holds("b2-nurbs-curve", 0));
+    }
 }
 
 #[test]

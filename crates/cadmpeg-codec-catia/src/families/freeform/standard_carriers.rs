@@ -41,6 +41,7 @@ use crate::families::chart_curve::ChartCurve;
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::owner_closure::{counted_face_references, surface_carrier};
 use crate::families::knot_lane::{limit_ordinals, HeaderWidth, KnotLane, SplineAxis};
+use crate::families::offset_record::{OffsetRecord, OffsetScalars};
 use crate::families::spline_record::{space_spline_from_record, ChartSpline};
 use crate::families::standard::records::{
     standard_face_bounds, AnalyticSurfaceKind, StandardSurfaceRecord,
@@ -64,18 +65,6 @@ const PLANE_BOUNDS_TOLERANCE_MM: f64 = 0.05;
 const ZERO_EXTENT_TOLERANCE_MM: f64 = 1.0e-5;
 const NONZERO_EXTENT_MIN_MM: f64 = 1.0e-3;
 const DIRECTRIX_FIT_TOLERANCE_MM: f64 = 0.0005;
-/// The class of the result record for each result kind of a class-`30` record.
-const OFFSET_RESULTS: [(ConsolidatedFamily, u8); 9] = [
-    (ConsolidatedFamily::B, 0x31),
-    (ConsolidatedFamily::B, 0x28),
-    (ConsolidatedFamily::B, 0x2a),
-    (ConsolidatedFamily::B, 0x2b),
-    (ConsolidatedFamily::B, 0x29),
-    (ConsolidatedFamily::B, 0x27),
-    (ConsolidatedFamily::A, 0x32),
-    (ConsolidatedFamily::B, 0x2d),
-    (ConsolidatedFamily::B, 0x2c),
-];
 const IDENTITY_AFFINE_SCALE_TOLERANCE: f64 = 1.0e-12;
 const MIN_REVOLUTION_SPAN_RAD: f64 = 1.0e-9;
 const REVOLUTION_FULL_TURN_TOLERANCE_RAD: f64 = 1.0e-6;
@@ -748,17 +737,15 @@ pub(super) fn unwrap_surface_alias_record<'a>(
     }
 }
 
-/// A class-`30` construction use or a class-`31` offset of a surface.
-struct OffsetRecord<'a> {
+/// The records that an offset record names, and its scalars.
+struct ResolvedOffset<'a> {
     /// The record that states the offset surface itself.
     result: Option<&'a ConsolidatedRecord>,
     support: Option<&'a ConsolidatedRecord>,
-    /// The distance from the support, and the U and V limits in its chart. The
-    /// result does not need them.
-    offset: Option<(f64, [[f64; 2]; 2])>,
+    scalars: Option<OffsetScalars>,
 }
 
-impl<'a> OffsetRecord<'a> {
+impl<'a> ResolvedOffset<'a> {
     /// Read the class-`30` or class-`31` `record` at the journal `index`.
     fn read(
         data: &[u8],
@@ -767,18 +754,11 @@ impl<'a> OffsetRecord<'a> {
         index: usize,
         record: &ConsolidatedRecord,
     ) -> Option<Self> {
-        let payload = record.payload_bytes(data, sources)?;
-        let mut at = 0;
-        let result = if record.class() == 0x30 {
-            Some(allocation_reference(&payload, &mut at)?)
-        } else {
-            None
-        };
-        let support = allocation_reference(&payload, &mut at)?;
-        let support = journal.resolve_reference(index, support);
-        let tail = parse_offset_tail(payload.get(at..)?);
-        let stated_class = tail.and_then(|(_, class, _)| class);
-        let result = result
+        let offset = OffsetRecord::read(record.class(), &record.payload_bytes(data, sources)?)?;
+        let support = journal.resolve_reference(index, offset.support);
+        let stated_class = offset.scalars.and_then(|scalars| scalars.result_class);
+        let result = offset
+            .result
             .and_then(|reference| journal.resolve_reference(index, reference))
             .filter(|record| {
                 support.is_none_or(|support| !std::ptr::eq(support, *record))
@@ -787,7 +767,7 @@ impl<'a> OffsetRecord<'a> {
         Some(Self {
             result,
             support,
-            offset: tail.map(|(distance, _, limits)| (distance, limits)),
+            scalars: offset.scalars,
         })
     }
 }
@@ -808,8 +788,12 @@ pub(super) struct CarrierResolver<'a> {
 }
 
 impl<'a> CarrierResolver<'a> {
-    fn offset_record(&self, index: usize, record: &ConsolidatedRecord) -> Option<OffsetRecord<'a>> {
-        OffsetRecord::read(self.data, self.sources, self.journal, index, record)
+    fn resolved_offset(
+        &self,
+        index: usize,
+        record: &ConsolidatedRecord,
+    ) -> Option<ResolvedOffset<'a>> {
+        ResolvedOffset::read(self.data, self.sources, self.journal, index, record)
     }
 
     /// The class-`2d` record whose chart a carrier keeps, through the aliases
@@ -838,7 +822,7 @@ impl<'a> CarrierResolver<'a> {
             match (record.family(), record.class()) {
                 (ConsolidatedFamily::B, 0x2d) => return Some(record),
                 (ConsolidatedFamily::B, 0x30 | 0x31) => {
-                    record = self.offset_record(index, record)?.result?;
+                    record = self.resolved_offset(index, record)?.result?;
                     depth += 1;
                 }
                 _ => return None,
@@ -888,7 +872,7 @@ impl<'a> CarrierResolver<'a> {
                 ResolvedJournalSurface::Solved(SolvedSurfaceGeometry::Nurbs(surface))
             })),
             (ConsolidatedFamily::B, 0x30 | 0x31) => {
-                let Some(offset) = self.offset_record(carrier_index, carrier) else {
+                let Some(offset) = self.resolved_offset(carrier_index, carrier) else {
                     return Ok(None);
                 };
                 if let Some(result) = offset.result {
@@ -1080,7 +1064,7 @@ impl<'a> CarrierResolver<'a> {
                     )
                 })),
             (ConsolidatedFamily::B, 0x30 | 0x31) => {
-                let Some(offset) = self.offset_record(carrier_index, carrier) else {
+                let Some(offset) = self.resolved_offset(carrier_index, carrier) else {
                     return Ok(None);
                 };
                 if let Some(result) = offset.result {
@@ -1126,16 +1110,18 @@ impl<'a> CarrierResolver<'a> {
     fn decode_offset(
         &self,
         carrier: &ConsolidatedRecord,
-        &OffsetRecord {
-            support, offset, ..
-        }: &OffsetRecord<'a>,
+        &ResolvedOffset {
+            support, scalars, ..
+        }: &ResolvedOffset<'a>,
         chart: Option<&LoopChart>,
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
     ) -> Result<Option<(OffsetSurface, ConsolidatedCarrierChart<'a>)>, CodecError> {
-        let (Some(base_record), Some((distance, [u_range, v_range]))) = (support, offset) else {
+        let (Some(base_record), Some(scalars)) = (support, scalars) else {
             return Ok(None);
         };
+        let distance = scalars.distance.get();
+        let [u_range, v_range] = scalars.bounds();
         let base_index = self
             .journal
             .index(base_record.source_index(), base_record.source_range().start);
@@ -1644,12 +1630,15 @@ impl<'a> CarrierResolver<'a> {
                     .map(|curve| (curve, None)))
             }
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x16) => {
-                let Some(curve) =
+                let Some(spline) =
                     space_spline_from_record(self.data, self.sources, record, refusal)
                 else {
                     return Ok(None);
                 };
-                Ok(apply_explicit_range_to_3d_curve(curve, explicit_range))
+                Ok(apply_explicit_range_to_3d_curve(
+                    spline.nurbs,
+                    explicit_range,
+                ))
             }
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x21) => {
                 let Some(payload) = record.payload_bytes(self.data, self.sources) else {
@@ -1664,9 +1653,6 @@ impl<'a> CarrierResolver<'a> {
                 else {
                     return Ok(None);
                 };
-                if terminal_inferred {
-                    refusal.push_pcurve_terminal_reading(record.byte_offset(), 2);
-                }
                 let Some(support_record) = self.journal.resolve_reference(curve_index, support)
                 else {
                     return Ok(None);
@@ -1676,14 +1662,18 @@ impl<'a> CarrierResolver<'a> {
                 else {
                     return Ok(None);
                 };
-                lift_pcurve_to_3d(
+                let lifted = lift_pcurve_to_3d(
                     self.ctx,
                     &PcurveGeometry::Nurbs { nurbs },
                     &support_geom,
                     &support_chart,
                     explicit_range.unwrap_or(range),
                     refusal,
-                )
+                )?;
+                if terminal_inferred && lifted.is_some() {
+                    refusal.push_pcurve_terminal_reading(record.byte_offset(), 2);
+                }
+                Ok(lifted)
             }
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x20) => {
                 if let Some(jet) = self.compact_jets.get(&record.byte_offset()) {
@@ -2887,9 +2877,9 @@ fn resolve_b2_plane<'a>(
             decode_b2_plane_in_sources(data, sources, carrier, b2_planes)
         }
         (ConsolidatedFamily::B, 0x30 | 0x31) => {
-            let offset = OffsetRecord::read(data, sources, journal, index, carrier)?;
+            let offset = ResolvedOffset::read(data, sources, journal, index, carrier)?;
             offset.result.and_then(plane).or_else(|| {
-                let (distance, _) = offset.offset?;
+                let distance = offset.scalars?.distance.get();
                 let support = plane(offset.support?)?;
                 let axis = *support.frame().axis().as_raw();
                 let origin = support.origin().get().translated(axis, distance);
@@ -3452,39 +3442,6 @@ fn decode_uncompressed_axis_mask_plane(bytes: &[u8]) -> Option<PlaneSurface> {
         origin,
         OrthonormalFrame3::completing(u, v)?,
     ))
-}
-
-/// The scalars of an offset record after its references: the distance, the
-/// class of the result record, and the U and V limits. Class `31` stores
-/// `<distance> <u0> <v0> <u1> <v1>` and no result. Class `30` stores
-/// `<distance> <result kind> <u0> <u1> <v0> <v1>`.
-fn parse_offset_tail(
-    tail: &[u8],
-) -> Option<(f64, Option<(ConsolidatedFamily, u8)>, [[f64; 2]; 2])> {
-    let mut at = 8;
-    let kind = match tail.len() {
-        40 => None,
-        41 => Some(compact_int(tail, &mut at)?),
-        42 => {
-            at += 2;
-            Some(u32::from(View::u16_le_at(tail, 8)?))
-        }
-        _ => return None,
-    };
-    let distance = f64_le(tail, 0)?.get();
-    let [a, b, c, d] = read_f64_array::<4>(tail, at)?.map(FiniteReal::get);
-    let (result, [u, v]) = match kind {
-        None => (None, [[a, c], [b, d]]),
-        Some(kind) => {
-            let result = OFFSET_RESULTS.get(usize::try_from(kind).ok()?)?;
-            (Some(*result), [[a, b], [c, d]])
-        }
-    };
-    let limits = [
-        IncreasingParameterInterval::new(u)?.endpoints(),
-        IncreasingParameterInterval::new(v)?.endpoints(),
-    ];
-    (at + 32 == tail.len()).then_some((distance, result, limits))
 }
 
 /// Decode a consolidated `b2 03 28` cylinder carrier storing a 24-byte `f64le`

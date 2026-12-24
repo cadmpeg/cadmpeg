@@ -30,12 +30,13 @@ use crate::checked::{
 };
 use crate::families::a5a8::records::FreeformSurface;
 use crate::families::chart_curve::LineRecord;
+use crate::families::offset_record::OffsetRecord;
 use crate::native::owner_chart::{CatiaOwnerChartMiddleControl, CatiaOwnerChartTerminalControl};
 use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::wire::bytes::persistent_ref;
 use crate::wire::bytes::{
     allocation_reference, compact_int, f64_le, f64_point, finite_f64_lane, read_f64_array,
-    u32_le_24, AllocationReferenceEncoding,
+    AllocationReference, AllocationReferenceEncoding,
 };
 use crate::wire::compact_unsigned::CompactUnsigned;
 #[cfg(test)]
@@ -2415,62 +2416,6 @@ pub(crate) struct B2Torus {
     pub(crate) minor_scale: PositiveReal,
 }
 
-fn b2_construction_offset_supports_from_records(
-    data: &[u8],
-    records: &[ConsolidatedRecord],
-) -> Vec<B2OffsetSupport> {
-    let mut out = Vec::new();
-    for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x30) {
-        let pos = frame.pos;
-        let payload = frame.payload;
-        if frame.header_token != 5 || data.get(payload) != Some(&0x05) {
-            continue;
-        }
-        let (support_id, at) = match data.get(payload + 1) {
-            Some(0x08) => {
-                let Some(value) = View::u16_le_at(data, payload + 2) else {
-                    continue;
-                };
-                (u32::from(value), payload + 4)
-            }
-            Some(0x0c) => {
-                let Some(value) = u32_le_24(data, payload + 2) else {
-                    continue;
-                };
-                (value, payload + 5)
-            }
-            _ => continue,
-        };
-        let Some(distance) = f64_le(data, at) else {
-            continue;
-        };
-        let Some(&kind) = data.get(at + 8) else {
-            continue;
-        };
-        let Some(fields) = read_f64_array::<4>(data, at + 9) else {
-            continue;
-        };
-        if kind != 0x01 || at + 41 != frame.end {
-            continue;
-        }
-        let fields = fields.map(FiniteReal::get);
-        let (Some(u_range), Some(v_range)) = (
-            IncreasingParameterInterval::new([fields[0], fields[1]]),
-            IncreasingParameterInterval::new([fields[2], fields[3]]),
-        ) else {
-            continue;
-        };
-        out.push(B2OffsetSupport {
-            pos,
-            support_id,
-            distance,
-            u_range,
-            v_range,
-        });
-    }
-    out
-}
-
 /// Decode `b2 03 29` analytic cone charts.
 #[must_use]
 #[cfg(test)]
@@ -3202,7 +3147,8 @@ pub(in crate::families) fn b2_edge_parameters_from_records<'a>(
     })
 }
 
-/// Decode `b2 03 31` offset-surface constructors.
+/// Decode the offset-surface constructors of `b2 03 31` records and of
+/// `b2 03 30` records that name the preceding class-`31` record as their result.
 #[must_use]
 #[cfg(test)]
 fn b2_offset_supports(data: &[u8]) -> Vec<B2OffsetSupport> {
@@ -3214,36 +3160,37 @@ pub(in crate::families) fn b2_offset_supports_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2OffsetSupport> {
-    let mut offsets = family_frames_from_records(records, ConsolidatedFamily::B, 0x31)
-        .filter_map(|frame| {
-            if frame.header_token != 5 {
+    const PRECEDING_RECORD: AllocationReference = AllocationReference {
+        value: 1,
+        encoding: AllocationReferenceEncoding::BackwardDistance,
+    };
+    let mut offsets = records
+        .iter()
+        .filter(|record| record.family() == ConsolidatedFamily::B && record.header_token() == 5)
+        .filter_map(|record| {
+            let offset = OffsetRecord::read(record.class(), data.get(record.payload()?)?)?;
+            let scalars = offset.scalars?;
+            if offset.support.encoding != AllocationReferenceEncoding::WidthCoded
+                || offset
+                    .result
+                    .is_some_and(|result| result != PRECEDING_RECORD)
+                || scalars
+                    .result_class
+                    .is_some_and(|class| class != (ConsolidatedFamily::B, 0x31))
+            {
                 return None;
             }
-            let length = frame.end - frame.payload;
-            let (support_id, at) = match data.get(frame.payload) {
-                Some(0x08) if length == 0x2b => (
-                    u32::from(View::u16_le_at(data, frame.payload + 1)?),
-                    frame.payload + 3,
-                ),
-                Some(0x0c) if length == 0x2c => {
-                    (u32_le_24(data, frame.payload + 1)?, frame.payload + 4)
-                }
-                _ => return None,
-            };
-            let [distance, u0, v0, u1, v1] = read_f64_array::<5>(data, at)?;
+            let [u_range, v_range] = scalars.limits;
             Some(B2OffsetSupport {
-                pos: frame.pos,
-                support_id,
-                distance,
-                u_range: IncreasingParameterInterval::new([u0.get(), u1.get()])?,
-                v_range: IncreasingParameterInterval::new([v0.get(), v1.get()])?,
+                pos: record.byte_offset(),
+                support_id: offset.support.value,
+                distance: scalars.distance,
+                u_range,
+                v_range,
             })
         })
         .collect::<Vec<_>>();
-    let extra = b2_construction_offset_supports_from_records(data, records);
-
-    offsets.extend(extra);
-    offsets.sort_unstable_by_key(|left| left.pos);
+    offsets.sort_unstable_by_key(|offset| offset.pos);
     offsets
 }
 

@@ -46,17 +46,20 @@ const PARAMETER_TOLERANCE: f64 = 1.0e-9;
 const PLANE_NORMAL_TOLERANCE: f64 = 8.0 / 8_388_608.0;
 const REVOLUTION_PCURVE_FIT_TOLERANCE: f64 = 1.0e-6;
 
+struct FacePcurve {
+    coedge: usize,
+    geometry: PcurveGeometry,
+    range: ParameterInterval,
+    source_pos: usize,
+    isoparametric: Option<bool>,
+    terminal_inferred: bool,
+}
+
 struct Plan {
     edge: usize,
     curve: usize,
     procedure: usize,
-    face_pcurves: Vec<(
-        usize,
-        PcurveGeometry,
-        ParameterInterval,
-        usize,
-        Option<bool>,
-    )>,
+    face_pcurves: Vec<FacePcurve>,
     curve_cache: NurbsCurve,
     curve_range: ParameterInterval,
     plane_pcurve: Option<(usize, PcurveGeometry, ParameterInterval, usize)>,
@@ -222,6 +225,14 @@ fn parse_four_ref_edge_node(payload: &[u8]) -> Option<CompactEdgeEndpoints> {
     })
 }
 
+/// One reading of a representation record, before its end-point test.
+struct RepresentationCandidate {
+    pcurve: PcurveGeometry,
+    range: [f64; 2],
+    support: Option<AllocationReference>,
+    terminal_inferred: bool,
+}
+
 fn decode_representation_candidates(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
@@ -229,7 +240,7 @@ fn decode_representation_candidates(
     opt_range: Option<[f64; 2]>,
     jets: &HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Vec<(PcurveGeometry, [f64; 2], Option<AllocationReference>)> {
+) -> Vec<RepresentationCandidate> {
     let mut out = Vec::new();
     match (record.family(), record.class()) {
         (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x20) => {
@@ -243,18 +254,24 @@ fn decode_representation_candidates(
                         let mut at = 0;
                         allocation_reference(&payload, &mut at)
                     });
-                    out.push((
+                    out.push(RepresentationCandidate {
                         pcurve,
-                        opt_range.unwrap_or_else(|| jet.range.endpoints()),
-                        support_ref,
-                    ));
+                        range: opt_range.unwrap_or_else(|| jet.range.endpoints()),
+                        support: support_ref,
+                        terminal_inferred: false,
+                    });
                 }
             } else if let Some((support_ref, pcurve, range)) =
                 super::standard_carriers::decode_u32_jet_pcurve_in_sources(
                     data, sources, record, refusal,
                 )
             {
-                out.push((pcurve, opt_range.unwrap_or(range), Some(support_ref)));
+                out.push(RepresentationCandidate {
+                    pcurve,
+                    range: opt_range.unwrap_or(range),
+                    support: Some(support_ref),
+                    terminal_inferred: false,
+                });
             }
         }
         (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x21) => {
@@ -262,16 +279,14 @@ fn decode_representation_candidates(
                 .payload_bytes(data, sources)
                 .and_then(|payload| ChartSpline::read(&payload))
             {
-                if spline.terminal_inferred {
-                    refusal.push_pcurve_terminal_reading(record.byte_offset(), 2);
-                }
-                out.push((
-                    PcurveGeometry::Nurbs {
+                out.push(RepresentationCandidate {
+                    pcurve: PcurveGeometry::Nurbs {
                         nurbs: spline.nurbs,
                     },
-                    opt_range.unwrap_or(spline.range),
-                    Some(spline.support),
-                ));
+                    range: opt_range.unwrap_or(spline.range),
+                    support: Some(spline.support),
+                    terminal_inferred: spline.terminal_inferred,
+                });
             }
         }
         (ConsolidatedFamily::B, 0x18) => {
@@ -296,7 +311,12 @@ fn decode_representation_candidates(
                     Point2::new(origin[0], origin[1]),
                     Point2::new(direction[0], direction[1]),
                 ) {
-                    out.push((PcurveGeometry::Line(line), range, Some(support_ref)));
+                    out.push(RepresentationCandidate {
+                        pcurve: PcurveGeometry::Line(line),
+                        range,
+                        support: Some(support_ref),
+                        terminal_inferred: false,
+                    });
                 }
             }
         }
@@ -652,9 +672,7 @@ fn build_general_lifted_plan(
             && coedge_index.is_none_or(|ci| {
                 !ir.geometry.coedges[ci].pcurves.is_empty()
                     || chosen.as_ref().is_some_and(|plan| {
-                        plan.face_pcurves
-                            .iter()
-                            .any(|(existing, ..)| *existing == ci)
+                        plan.face_pcurves.iter().any(|pcurve| pcurve.coedge == ci)
                     })
             })
         {
@@ -673,8 +691,12 @@ fn build_general_lifted_plan(
                 _ => None,
             });
 
-        for (pcurve_raw, range, support_ref) in
-            decode_representation_candidates(data, env.sources, rep, opt_range, jets, refusal)
+        for RepresentationCandidate {
+            pcurve: pcurve_raw,
+            range,
+            support: support_ref,
+            terminal_inferred,
+        } in decode_representation_candidates(data, env.sources, rep, opt_range, jets, refusal)
         {
             if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
                 continue;
@@ -796,9 +818,13 @@ fn build_general_lifted_plan(
             }
             let attachable_pcurve = coedge_index
                 .filter(|&ci| attach_nurbs_pcurve && ir.geometry.coedges[ci].pcurves.is_empty())
-                .map(|ci| {
-                    let iso = pcurve_isoparametric(&pcurve_out);
-                    (ci, pcurve_out, curve_range, rep.byte_offset(), iso)
+                .map(|ci| FacePcurve {
+                    coedge: ci,
+                    isoparametric: pcurve_isoparametric(&pcurve_out),
+                    geometry: pcurve_out,
+                    range: curve_range,
+                    source_pos: rep.byte_offset(),
+                    terminal_inferred,
                 });
             match &mut chosen {
                 None => {
@@ -817,7 +843,11 @@ fn build_general_lifted_plan(
                 }
                 Some(plan) => {
                     if let Some(entry) = attachable_pcurve {
-                        if !plan.face_pcurves.iter().any(|(ci, ..)| *ci == entry.0) {
+                        if !plan
+                            .face_pcurves
+                            .iter()
+                            .any(|pcurve| pcurve.coedge == entry.coedge)
+                        {
                             plan.face_pcurves.push(entry);
                         }
                     }
@@ -1529,16 +1559,16 @@ pub(in crate::families) fn attach_with_journal(
                         && !existing
                             .face_pcurves
                             .iter()
-                            .any(|(index, _, _, _, _)| *index == face_coedges[0])
+                            .any(|pcurve| pcurve.coedge == face_coedges[0])
                     {
-                        let iso = pcurve_isoparametric(&line_geometry);
-                        existing.face_pcurves.push((
-                            face_coedges[0],
-                            line_geometry,
-                            interval,
-                            line.byte_offset(),
-                            iso,
-                        ));
+                        existing.face_pcurves.push(FacePcurve {
+                            coedge: face_coedges[0],
+                            isoparametric: pcurve_isoparametric(&line_geometry),
+                            geometry: line_geometry,
+                            range: interval,
+                            source_pos: line.byte_offset(),
+                            terminal_inferred: false,
+                        });
                     }
                     continue;
                 }
@@ -1820,14 +1850,14 @@ pub(in crate::families) fn attach_with_journal(
                     curve: curve_index,
                     procedure: procedure_index,
                     face_pcurves: if add_face_pcurve {
-                        let iso = pcurve_isoparametric(&line_geometry);
-                        vec![(
-                            face_coedges[0],
-                            line_geometry,
-                            interval,
-                            line.byte_offset(),
-                            iso,
-                        )]
+                        vec![FacePcurve {
+                            coedge: face_coedges[0],
+                            isoparametric: pcurve_isoparametric(&line_geometry),
+                            geometry: line_geometry,
+                            range: interval,
+                            source_pos: line.byte_offset(),
+                            terminal_inferred: false,
+                        }]
                     } else {
                         Vec::new()
                     },
@@ -1922,18 +1952,26 @@ pub(in crate::families) fn attach_with_journal(
             cache: *cache,
         });
         annotations.derived(&procedure.id, "definition")?;
-        let face_pcurves = plan.face_pcurves.into_iter().map(
-            |(coedge_index, geometry, range, source_pos, isoparametric)| {
+        for pcurve in &plan.face_pcurves {
+            if pcurve.terminal_inferred {
+                refusal.push_pcurve_terminal_reading(pcurve.source_pos, 2);
+            }
+        }
+        let face_pcurves = plan.face_pcurves.into_iter().map(|pcurve| {
+            (
                 (
-                    (coedge_index, geometry, range, source_pos),
-                    "consolidated_b18",
-                    "weighted_surface_curve",
-                    isoparametric,
-                    None,
-                    None,
-                )
-            },
-        );
+                    pcurve.coedge,
+                    pcurve.geometry,
+                    pcurve.range,
+                    pcurve.source_pos,
+                ),
+                "consolidated_b18",
+                "weighted_surface_curve",
+                pcurve.isoparametric,
+                None,
+                None,
+            )
+        });
         let plane_pcurves = plan.plane_pcurve.into_iter().map(|pcurve| {
             (
                 pcurve,
@@ -2497,7 +2535,7 @@ mod tests {
         assert!(lifted_pt.distance(expected) < 1.0e-4);
 
         assert_eq!(plan.face_pcurves.len(), 1);
-        let attached_pcurve = &plan.face_pcurves[0].1;
+        let attached_pcurve = &plan.face_pcurves[0].geometry;
         let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, attached_pcurve, 0.25)
             .expect("uv")
             .get();

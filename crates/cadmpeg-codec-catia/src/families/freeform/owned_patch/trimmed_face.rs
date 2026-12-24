@@ -29,6 +29,7 @@ use crate::families::b2::records::{
 };
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::families::chart_curve::LineRecord;
+use crate::families::offset_record::OffsetRecord;
 use crate::families::spline_record::{space_spline, ChartSpline};
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::{
@@ -45,8 +46,8 @@ use super::curve_gauge::CurveGauge;
 use super::extrusion::{self, Extrusion};
 use super::ruled::{self, Ruled};
 use super::sheet_carrier::{
-    analytic_bridge, carrier_bridge, offset_bridge, offset_cache, Carrier, SpatialCylinder,
-    SpatialPlane, SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
+    analytic_bridge, carrier_bridge, offset_cache, Carrier, SpatialCylinder, SpatialPlane,
+    SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
 };
 use super::stations;
 use super::trim_curves;
@@ -190,32 +191,36 @@ where
                 self.tensor(ir, target, carriers)
             }
             (Family::B, 0x30) => {
-                let bridge = offset_bridge(bytes)?;
-                let index = (self.resolve)(support, bridge.result)?;
+                let bridge = OffsetRecord::read(0x30, bytes)?;
+                let scalars = bridge.scalars?;
+                let index = (self.resolve)(support, bridge.result?)?;
                 let target = self.records.get(index)?;
                 let bytes = payload(self.bytes, target)?;
-                let bounds = bridge.bounds;
-                match (bridge.kind, target.family(), target.class()) {
-                    (0x15, Family::B, 0x27) => Some(Carrier::Plane(SpatialPlane::from_record(
+                let bounds = scalars.bounds();
+                let bridge_distance = scalars.distance.get();
+                let class = (target.family(), target.class());
+                if scalars.result_class != Some(class) {
+                    return None;
+                }
+                match class {
+                    (Family::B, 0x27) => Some(Carrier::Plane(SpatialPlane::from_record(
                         self.bytes, target,
                     )?)),
-                    (0x05, Family::B, 0x28) => {
-                        Some(Carrier::Cylinder(SpatialCylinder::read(bytes)?))
-                    }
-                    (0x09, Family::B, 0x2a) => Some(Carrier::Sphere(
+                    (Family::B, 0x28) => Some(Carrier::Cylinder(SpatialCylinder::read(bytes)?)),
+                    (Family::B, 0x2a) => Some(Carrier::Sphere(
                         b2_spheres_from_records(self.bytes, std::slice::from_ref(target)).next()?,
                     )),
-                    (0x0d, Family::B, 0x2b) => {
+                    (Family::B, 0x2b) => {
                         let (torus, reversed) =
                             owned_torus_charts(self.bytes, std::slice::from_ref(target)).next()?;
                         Some(Carrier::Torus(torus, reversed))
                     }
-                    (0x11, Family::B, 0x29) => {
+                    (Family::B, 0x29) => {
                         let (cone, reversed) =
                             owned_cone_charts(self.bytes, std::slice::from_ref(target)).next()?;
                         Some(Carrier::Cone(cone, reversed))
                     }
-                    (0x21, Family::B, 0x2c) => {
+                    (Family::B, 0x2c) => {
                         let chart = Extrusion::read(bytes, bounds)?;
                         let mut state = CarrierState {
                             carriers,
@@ -224,7 +229,7 @@ where
                         };
                         self.offset_extrusion(ir, index, &chart, None, &mut state)
                     }
-                    (0x01, Family::B, 0x31) => {
+                    (Family::B, 0x31) => {
                         let (reference, distance) = offset_cache(bytes, bounds)?;
                         let base_index = (self.resolve)(index, reference)?;
                         let base = self.records.get(base_index)?;
@@ -247,7 +252,7 @@ where
                             Carrier::OffsetTensor(surface, bounds, distance)
                         })
                     }
-                    (0x19, Family::A, 0x32) => {
+                    (Family::A, 0x32) => {
                         let basis = (self.resolve)(support, bridge.support)?;
                         let native =
                             a5_owned_rolling_curves(self.bytes, std::slice::from_ref(target))
@@ -277,7 +282,7 @@ where
                                 })
                             }
                         };
-                        let primary = [bridge.distance, -bridge.distance]
+                        let primary = [bridge_distance, -bridge_distance]
                             .into_iter()
                             .filter_map(|distance| self.rolling_support_radius(basis, distance))
                             .find_map(&decode);
@@ -285,7 +290,7 @@ where
                             carrier
                         } else {
                             let radius = self.corroborated_rolling_support_radius(basis)?;
-                            let carrier = [radius + bridge.distance, radius - bridge.distance]
+                            let carrier = [radius + bridge_distance, radius - bridge_distance]
                                 .into_iter()
                                 .filter(|radius| radius.is_finite() && *radius > 0.0)
                                 .find_map(decode)?;
@@ -547,7 +552,7 @@ where
         };
         if curve_rec.class() == 0x16 {
             let raw = payload(self.bytes, curve_rec)?;
-            return Some((space_spline(raw)?.ok()?, false));
+            return Some((space_spline(raw)?.ok()?.nurbs, false));
         }
         if curve_rec.class() == 0x15 {
             let curve = extrusion::uncompressed_3d_jet(payload(self.bytes, curve_rec)?)?;
@@ -565,8 +570,8 @@ where
             return None;
         }
         if support_rec.class() == 0x30 {
-            let bridge = offset_bridge(payload(self.bytes, support_rec)?)?;
-            let bridge_result = (self.resolve)(support_idx, bridge.result)?;
+            let bridge = OffsetRecord::read(0x30, payload(self.bytes, support_rec)?)?;
+            let bridge_result = (self.resolve)(support_idx, bridge.result?)?;
             if matches!(self.records.get(bridge_result)?.class(), 0x2c | 0x2d) {
                 return None;
             }
@@ -913,7 +918,8 @@ where
         }
         let source = payload(self.bytes, self.records.get(first)?)?;
         let base = (self.resolve)(first, allocation_reference(source, &mut 0)?)?;
-        if offset_bridge(payload(self.bytes, record(base, 0x30)?)?)?.kind != 0x01 {
+        let bridge = OffsetRecord::read(0x30, payload(self.bytes, record(base, 0x30)?)?)?;
+        if bridge.scalars?.result_class != Some((Family::B, 0x31)) {
             return None;
         }
         let carrier =
@@ -1069,11 +1075,12 @@ where
                     break Some((radius, 0.0));
                 }
                 (Family::B, 0x30) => {
-                    let bridge = offset_bridge(bytes)?;
-                    if bridge.kind != 0x19 {
+                    let bridge = OffsetRecord::read(0x30, bytes)?;
+                    let scalars = bridge.scalars?;
+                    if scalars.result_class != Some((Family::A, 0x32)) {
                         return None;
                     }
-                    passed.push((current, bridge.distance));
+                    passed.push((current, scalars.distance.get()));
                     current = (self.resolve)(current, bridge.support)?;
                 }
                 _ => return None,
@@ -1116,13 +1123,14 @@ where
                     break radius;
                 }
                 (Family::B, 0x30) => {
-                    let bridge = offset_bridge(bytes)?;
-                    let result = self.records.get((self.resolve)(current, bridge.result)?)?;
-                    if bridge.kind != 0x19 || (result.family(), result.class()) != (Family::A, 0x32)
-                    {
+                    let bridge = OffsetRecord::read(0x30, bytes)?;
+                    let scalars = bridge.scalars?;
+                    let result = self.records.get((self.resolve)(current, bridge.result?)?)?;
+                    let class = (result.family(), result.class());
+                    if scalars.result_class != Some(class) || class != (Family::A, 0x32) {
                         return None;
                     }
-                    passed.push((current, bridge.distance, result));
+                    passed.push((current, scalars.distance.get(), result));
                     current = (self.resolve)(current, bridge.support)?;
                 }
                 _ => return None,
@@ -1632,25 +1640,24 @@ where
                 }
             }
             (Family::B, 0x30) => {
-                if let Some(bridge) = offset_bridge(bytes) {
-                    if let Some(index) = (self.resolve)(support, bridge.result) {
-                        if bridge.kind == 0x01 {
-                            if let Some(target) = self.records.get(index) {
-                                if target.family() == Family::B && target.class() == 0x31 {
-                                    if let Some((base_ref, _)) = payload(self.bytes, target)
-                                        .and_then(|b| offset_cache(b, bridge.bounds))
-                                    {
-                                        if let Some(base_idx) = (self.resolve)(index, base_ref) {
-                                            self.record_support_tensors(base_idx, out, depth + 1);
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                let Some((bridge, scalars)) = OffsetRecord::read(0x30, bytes)
+                    .and_then(|bridge| Some((bridge, bridge.scalars?)))
+                else {
+                    return;
+                };
+                let cached = || {
+                    let index = (self.resolve)(support, bridge.result?)?;
+                    let target = self.records.get(index)?;
+                    let class = (target.family(), target.class());
+                    if scalars.result_class != Some(class) || class != (Family::B, 0x31) {
+                        return None;
                     }
-                    if let Some(base_support) = (self.resolve)(support, bridge.support) {
-                        self.record_support_tensors(base_support, out, depth + 1);
-                    }
+                    let (base, _) = offset_cache(payload(self.bytes, target)?, scalars.bounds())?;
+                    (self.resolve)(index, base)
+                };
+                let bases = [cached(), (self.resolve)(support, bridge.support)];
+                for base in bases.into_iter().flatten() {
+                    self.record_support_tensors(base, out, depth + 1);
                 }
             }
             _ => {}
@@ -1692,16 +1699,17 @@ where
         if (record.family(), record.class()) != (Family::B, 0x30) {
             return None;
         }
-        let bridge = offset_bridge(payload(self.bytes, record)?)?;
-        if bridge.kind != 0x21 {
+        let bridge = OffsetRecord::read(0x30, payload(self.bytes, record)?)?;
+        let scalars = bridge.scalars?;
+        if scalars.result_class != Some((Family::B, 0x2c)) {
             return None;
         }
-        let result = (self.resolve)(support, bridge.result)?;
+        let result = (self.resolve)(support, bridge.result?)?;
         let target = self.records.get(result)?;
         if (target.family(), target.class()) != (Family::B, 0x2c) {
             return None;
         }
-        let chart = Extrusion::read(payload(self.bytes, target)?, bridge.bounds)?;
+        let chart = Extrusion::read(payload(self.bytes, target)?, scalars.bounds())?;
         let mut visiting = BTreeSet::from([support]);
         let mut state = CarrierState {
             carriers,

@@ -21,6 +21,7 @@ pub(crate) mod freeform;
 mod knot_lane;
 pub(crate) mod named_carrier;
 pub(crate) mod object_frames;
+mod offset_record;
 mod spline_record;
 pub(crate) mod standard;
 pub(crate) mod stored_elements;

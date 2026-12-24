@@ -186,7 +186,7 @@ fn decode_edge_curve(
     if curve_frame.class() != 0x16 {
         return None;
     }
-    let curve = space_spline(payload(bytes, curve_frame)?)?.ok()?;
+    let curve = space_spline(payload(bytes, curve_frame)?)?.ok()?.nurbs;
     let [lo, hi] = curve.full_knot_endpoints().endpoints();
     if !near(lo, limit_lo) || !near(hi, limit_hi) {
         return None;

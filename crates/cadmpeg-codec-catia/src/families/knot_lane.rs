@@ -219,6 +219,13 @@ impl SplineAxis {
             pole_count,
         })
     }
+
+    /// Whether each end knot has the multiplicity `degree + 1`.
+    pub(in crate::families) fn is_clamped(&self) -> bool {
+        let degree = index_from_u32(self.degree);
+        let last = self.knots.len() - 1;
+        self.knots[0] == self.knots[degree] && self.knots[last - degree] == self.knots[last]
+    }
 }
 
 /// The two knot ordinals after the limits of a swept surface: two `u32le`

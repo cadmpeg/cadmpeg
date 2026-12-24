@@ -15,9 +15,21 @@ use crate::nurbs::{give_up_refused, note_refusal, LaneRefusals, SourceFrame};
 use crate::wire::bytes::{allocation_reference, compact_uint, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
+/// The largest difference between a stored span length and its knots.
+const SPAN_TOLERANCE: f64 = 1.0e-9;
+
+/// The spline of a class-`16` record.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::families) struct SpaceSpline {
+    pub(in crate::families) nurbs: NurbsCurve,
+    /// The curve between the stored limits. The knots before and after them
+    /// extend the curve. `None` when the limits do not resolve.
+    pub(in crate::families) range: Option<[f64; 2]>,
+}
+
 /// Read the spline of a class-`16` payload. `None` states a payload of another
-/// form, and an error states lanes that no curve admits.
-pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<NurbsCurve, NurbsError>> {
+/// form, and an error states lanes that no curve of the record admits.
+pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<SpaceSpline, NurbsError>> {
     let mut view = View::over_retained(payload);
     let width = HeaderWidth::of(view)?;
     let axis = SplineAxis::read(&mut view, width).filter(|axis| !axis.degree4_inferred)?;
@@ -45,11 +57,11 @@ pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<NurbsCu
     } else {
         None
     };
-    let _ordinals = match width {
+    let ordinals = match width {
         HeaderWidth::Compact => [compact_uint(&mut view)?, compact_uint(&mut view)?],
         HeaderWidth::U32 => [u32::from(view.u16_le()?), u32::from(view.u16_le()?)],
     };
-    let [_lower, _upper, scale, shift] = scalars(&mut view)?;
+    let [lower, upper, scale, shift] = scalars(&mut view)?;
     let end: &[u8] = match width {
         HeaderWidth::Compact => &[0x00, 0x07],
         HeaderWidth::U32 => &[0x00, 0xfe, 0xff],
@@ -57,13 +69,17 @@ pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<NurbsCu
     if scale != 1.0 || shift != 0.0 || view.unread() != end {
         return None;
     }
-    Some(NurbsCurve::from_checked_lanes(
-        axis.degree,
-        axis.knots,
-        poles,
-        weights,
-        false,
-    ))
+    if !axis.is_clamped() {
+        return Some(Err(NurbsError::Structure(format!(
+            "end knots that are not repeated {} times",
+            axis.degree + 1
+        ))));
+    }
+    let range = axis.lane.limits(ordinals, [lower, upper]);
+    Some(
+        NurbsCurve::from_checked_lanes(axis.degree, axis.knots, poles, weights, false)
+            .map(|nurbs| SpaceSpline { nurbs, range }),
+    )
 }
 
 /// Read the spline of a class-`16` record. A record whose lanes no curve
@@ -73,7 +89,7 @@ pub(in crate::families) fn space_spline_from_record(
     sources: &[Vec<SourceExtent>],
     record: &ConsolidatedRecord,
     refusal: &mut LaneRefusals,
-) -> Option<NurbsCurve> {
+) -> Option<SpaceSpline> {
     let curve = space_spline(&record.payload_bytes(data, sources)?)?;
     let (name, kind) = match record.family() {
         ConsolidatedFamily::A => ("a5", "a5-nurbs-curve"),
@@ -101,7 +117,7 @@ pub(in crate::families) struct SpaceSplineRecord {
     pub(in crate::families) pos: usize,
     /// Width-coded record token.
     pub(in crate::families) header_token: u32,
-    pub(in crate::families) nurbs: NurbsCurve,
+    pub(in crate::families) spline: SpaceSpline,
 }
 
 /// The class-`16` records of `family` that have one contiguous frame.
@@ -119,7 +135,7 @@ pub(in crate::families) fn space_splines_from_records(
             Some(SpaceSplineRecord {
                 pos: record.byte_offset(),
                 header_token: record.header_token(),
-                nurbs: space_spline_from_record(data, &[], record, refusal)?,
+                spline: space_spline_from_record(data, &[], record, refusal)?,
             })
         })
         .collect()
@@ -216,7 +232,7 @@ impl ChartSpline {
         let axis = SplineAxis::read(&mut view, width).filter(|axis| !axis.degree4_inferred)?;
         let poles = chart_poles(&mut view, axis.pole_count)?;
         let knots = &axis.lane.knots;
-        let (leading, spans, _last_span, terminal_inferred) = match head {
+        let (leading, spans, last_span, terminal_inferred) = match head {
             ChartSplineHead::Compact {
                 form,
                 spans,
@@ -260,7 +276,8 @@ impl ChartSpline {
         };
         let stop = leading.checked_add(spans)?;
         let range = [*knots.get(leading)?, *knots.get(stop)?];
-        if spans == 0 || !view.is_empty() {
+        let last = [*knots.get(stop.checked_sub(1)?)?, range[1]];
+        if spans == 0 || !has_length(last, last_span) || !view.is_empty() {
             return None;
         }
         let nurbs = PcurveNurbs::from_lanes(axis.degree, axis.knots, poles, None, false).ok()?;
@@ -271,6 +288,10 @@ impl ChartSpline {
             terminal_inferred,
         })
     }
+}
+
+fn has_length([start, end]: [f64; 2], length: f64) -> bool {
+    (end - start - length).abs() <= SPAN_TOLERANCE
 }
 
 fn chart_poles(view: &mut View<'_>, count: usize) -> Option<Vec<Point2>> {
@@ -285,9 +306,9 @@ fn chart_poles(view: &mut View<'_>, count: usize) -> Option<Vec<Point2>> {
 
 /// The class-`21` form `0e`: one cubic span between two stored limits.
 fn explicit_domain_cubic(view: &mut View<'_>) -> Option<(PcurveNurbs, [f64; 2])> {
-    let [_span, upper, lower] = scalars(view)?;
+    let [span, upper, lower] = scalars(view)?;
     let range = IncreasingParameterInterval::new([lower, upper])?.endpoints();
-    if view.take(3)? != [0x0d, 0x09, 0x0e] || scalars(view)? != range {
+    if !has_length(range, span) || view.take(3)? != [0x0d, 0x09, 0x0e] || scalars(view)? != range {
         return None;
     }
     let poles = chart_poles(view, 4)?;

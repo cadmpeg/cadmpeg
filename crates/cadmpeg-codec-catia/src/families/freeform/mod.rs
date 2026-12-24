@@ -1100,7 +1100,7 @@ pub(super) fn try_decode_freeform_surfaces(
             ));
             for profile in &line_profiles {
                 let id = profile.curve.id.clone();
-                standalone_wires.push((id, profile.range, profile.pos));
+                standalone_wires.push((id, Some(profile.range), profile.pos));
             }
             if let Err(error) = append_consolidated_line_profiles(
                 &mut ir,
@@ -1118,7 +1118,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     ir.geometry.curves.len(),
                     CurveId::mint
                 ));
-                let parameter_range = curve.nurbs.full_knot_endpoints();
                 admitted!(annotate(
                     &mut annotations,
                     &id,
@@ -1131,13 +1130,13 @@ pub(super) fn try_decode_freeform_surfaces(
                 ir.geometry.curves.push(Curve {
                     parameter_range: None,
                     id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.nurbs)),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
                     source_object: Some(admitted!(cgm_source_key(
                         "b2-nurbs-curve-frame",
                         format_args!("{:010}", curve.pos)
                     ))),
                 });
-                standalone_wires.push((id, parameter_range.endpoints(), curve.pos));
+                standalone_wires.push((id, curve.spline.range, curve.pos));
             }
             for curve in a5_nurbs_curves {
                 let id = admitted!(crate::resource::compose_index_id(
@@ -1145,7 +1144,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     ir.geometry.curves.len(),
                     CurveId::mint
                 ));
-                let parameter_range = curve.nurbs.full_knot_endpoints();
                 admitted!(annotate(
                     &mut annotations,
                     &id,
@@ -1158,13 +1156,13 @@ pub(super) fn try_decode_freeform_surfaces(
                 ir.geometry.curves.push(Curve {
                     parameter_range: None,
                     id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.nurbs)),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
                     source_object: Some(admitted!(cgm_source_key(
                         "a5-nurbs-curve-frame",
                         format_args!("{:010}", curve.pos)
                     ))),
                 });
-                standalone_wires.push((id, parameter_range.endpoints(), curve.pos));
+                standalone_wires.push((id, curve.spline.range, curve.pos));
             }
             for circle in b2_spatial_circles {
                 let id = admitted!(crate::resource::compose_index_id(
@@ -1205,7 +1203,7 @@ pub(super) fn try_decode_freeform_surfaces(
                         format_args!("{:010}", circle.pos)
                     ))),
                 });
-                standalone_wires.push((id, parameter_range, circle.pos));
+                standalone_wires.push((id, Some(parameter_range), circle.pos));
             }
         }
         let standalone_population = !topology_transferred
@@ -1213,9 +1211,20 @@ pub(super) fn try_decode_freeform_surfaces(
             && standalone_wires.len() == ir.geometry.curves.len()
             && !standalone_wires.is_empty();
         let shown_wires = owned_patch_outcome.shown_wires;
-        if let Some(shown) = &shown_wires {
-            standalone_wires.retain(|(_, _, position)| shown.curves.contains(position));
-        }
+        let standalone_wires = standalone_wires
+            .into_iter()
+            .filter(|(_, _, position)| {
+                shown_wires
+                    .as_ref()
+                    .is_none_or(|shown| shown.curves.contains(position))
+            })
+            .filter_map(|(id, range, position)| {
+                if standalone_population && range.is_none() {
+                    refusal.push_free_curve_limits(position);
+                }
+                Some((id, range?, position))
+            })
+            .collect::<Vec<_>>();
         let wire_topology_transferred = if standalone_population && !standalone_wires.is_empty() {
             match attach_standalone_wires(
                 &mut ir,
@@ -4979,6 +4988,85 @@ mod tests {
                 .count();
             assert_eq!(loss_count, usize::from(expect_face_loss));
         });
+    }
+
+    /// A `b2 03 16` polyline over the knots 0, 1, and 3 with poles at `x`
+    /// equal to the knot.
+    fn free_spline(marker: &[u8], ordinals: [u8; 2], limits: [f64; 2]) -> Vec<u8> {
+        let mut payload = [&[0x05, 0x0d][..], marker].concat();
+        payload.extend([0.0_f64, 1.0, 3.0].map(f64::to_le_bytes).concat());
+        payload.push(0x01);
+        for x in [0.0_f64, 1.0, 3.0] {
+            payload.extend([x, 0.0, 0.0].map(f64::to_le_bytes).concat());
+        }
+        payload.extend(ordinals.map(|ordinal| 4 * ordinal + 1));
+        payload.extend(
+            [limits[0], limits[1], 1.0, 0.0]
+                .map(f64::to_le_bytes)
+                .concat(),
+        );
+        payload.extend([0x00, 0x07]);
+        let length = u8::try_from(payload.len()).expect("a short record");
+        [&[0xb2, 0x03, 0x16, length, 0x05][..], &payload].concat()
+    }
+
+    #[test]
+    fn a_free_spline_becomes_a_wire_between_its_stored_limits() {
+        for (splines, wires, unresolved) in [
+            (
+                vec![free_spline(&[0x0c], [1, 2], [0.25, 0.5])],
+                &[[0.25, 1.5]][..],
+                0,
+            ),
+            (
+                vec![free_spline(&[0x08, 0x05], [1, 1], [0.0, 2.0])],
+                &[[1.0, 3.0]],
+                0,
+            ),
+            (vec![free_spline(&[0x0c], [1, 2], [0.0, 3.0])], &[], 1),
+            (
+                vec![
+                    free_spline(&[0x0c], [1, 2], [0.0, 3.0]),
+                    free_spline(&[0x0c], [1, 2], [0.0, 2.0]),
+                ],
+                &[[0.0, 3.0]],
+                1,
+            ),
+        ] {
+            let bytes = crate::test_support::test_container::standard_catpart_from_streams(
+                &[],
+                &splines.concat(),
+            );
+            crate::test_support::with_service_context(|ctx| {
+                let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+                let mut refusal = crate::nurbs::LaneRefusals::new();
+                let output = super::try_decode_freeform_surfaces(ctx, &scan, &mut refusal)
+                    .expect("freeform transfer")
+                    .expect("standalone wire route");
+                let geometry = &output.ir.geometry;
+                assert_eq!(geometry.curves.len(), splines.len());
+                assert_eq!(geometry.edges.len(), wires.len());
+                for (edge, wire) in geometry.edges.iter().zip(wires) {
+                    let range = edge.param_range().expect("a bounded edge").get();
+                    assert_eq!(range, *wire);
+                    let ends = edge.ends.as_ref().expect("two ends");
+                    for (id, x) in [&ends.start, &ends.end].into_iter().zip(range) {
+                        let vertex = geometry.vertices.iter().find(|vertex| vertex.id == *id);
+                        let point = &vertex.expect("a stored vertex").point;
+                        let point = geometry.points.iter().find(|stored| stored.id == *point);
+                        assert_eq!(
+                            point.expect("a stored point").position().get(),
+                            Point3::new(x, 0.0, 0.0)
+                        );
+                    }
+                }
+                let notes = refusal.take_notes();
+                assert_eq!(notes.len(), unresolved);
+                assert!(notes.iter().all(|note| {
+                    note.code == crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.kind()
+                }));
+            });
+        }
     }
 
     #[test]

@@ -250,7 +250,8 @@ fn direct_extrusion_compact_tail_and_3d_curve_with_explicit_multiplicities() {
     curve_bytes.extend([0x00, 0x07]);
     let curve = space_spline(&curve_bytes)
         .and_then(Result::ok)
-        .expect("explicit-mult 3D curve");
+        .expect("explicit-mult 3D curve")
+        .nurbs;
     let surface = ext
         .nurbs_curve_surface(&curve)
         .expect("extruded NURBS surface");

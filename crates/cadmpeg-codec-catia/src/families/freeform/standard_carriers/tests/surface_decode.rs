@@ -709,7 +709,7 @@ fn revolve_nurbs_curve_produces_exact_rational_quarter_and_full_turns() {
 }
 
 #[test]
-fn decode_axis_mask_cylinder_and_offset_tails() {
+fn an_axis_mask_cylinder_expands_its_stored_components() {
     const TOL: f64 = 1.0e-12;
     // Axis-mask cylinder: mask 0x2e (stored bits 0, 4 => u=(1,0,0), v=(0,1,0), axis=+Z)
     let mut cyl = Vec::new();
@@ -732,30 +732,6 @@ fn decode_axis_mask_cylinder_and_offset_tails() {
     let decoded = super::super::decode_axis_mask_cylinder(&cyl).expect("axis-mask cylinder");
     assert!((decoded.radius().get() - 5.0).abs() < TOL);
     assert!((decoded.frame().axis().as_raw().z - 1.0).abs() < TOL);
-
-    // B_30 offset tail after two references: dist=-2.5, tag=0x15, u=[0,10], v=[-5,5]
-    let mut off = vec![0x09, 0x05];
-    off.extend_from_slice(&(-2.5_f64).to_le_bytes());
-    off.push(0x15);
-    for v in [0.0_f64, 10.0, -5.0, 5.0] {
-        off.extend_from_slice(&v.to_le_bytes());
-    }
-    let (dist, result, [u, v]) = super::super::parse_offset_tail(&off[2..]).expect("offset tail");
-    assert!((dist + 2.5).abs() < TOL);
-    assert_eq!(result, Some((ConsolidatedFamily::B, 0x27)));
-    assert!((u[0] - 0.0).abs() < TOL && (u[1] - 10.0).abs() < TOL);
-    assert!((v[0] + 5.0).abs() < TOL && (v[1] - 5.0).abs() < TOL);
-
-    let with_kind = |kind: &[u8]| {
-        let mut bytes = off[..10].to_vec();
-        bytes.extend_from_slice(kind);
-        bytes.extend_from_slice(&off[11..]);
-        super::super::parse_offset_tail(&bytes[2..]).is_some()
-    };
-    for kind in 0_u8..=8 {
-        assert!(with_kind(&[4 * kind + 1]) && with_kind(&[kind, 0]));
-    }
-    assert!(!with_kind(&[0x25]) && !with_kind(&[9, 0]) && !with_kind(&[0x02]));
 }
 
 #[test]
@@ -779,7 +755,8 @@ fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
     payload.extend_from_slice(&[0x00, 0x07]);
     let curve = space_spline(&payload)
         .and_then(Result::ok)
-        .expect("decoded explicit-multiplicity A_16 curve");
+        .expect("decoded explicit-multiplicity A_16 curve")
+        .nurbs;
     assert_eq!(curve.degree(), 5);
     assert_eq!(curve.control_points().len(), 11);
     assert_eq!(curve.knots().len(), 17);
