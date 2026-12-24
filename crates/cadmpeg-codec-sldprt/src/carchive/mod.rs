@@ -82,7 +82,7 @@ pub(crate) struct Walk {
     /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     /// Where each component in an assembly context stands.
-    pub(crate) contexts: Vec<usize>,
+    pub(crate) contexts: Vec<reader::WalkedContext>,
     /// The modeled threads read.
     pub(crate) threads: Vec<reader::WalkedThread>,
     /// Where each thin wall spec starts, and its wall type.
@@ -460,7 +460,7 @@ fn read<'b>(
         end_specs: r.end_specs,
         edge_refs: r.edge_refs,
         entities: r.entity_reads,
-        contexts: r.contexts.iter().map(|context| context.at).collect(),
+        contexts: r.contexts,
         threads: r.threads,
         reference_lists,
         thin_walls: r.thin_walls,

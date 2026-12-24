@@ -124,6 +124,8 @@ fn circular_pattern_axis_prefers_one_inline_carrier() {
         origin_offset: 29,
         direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
         direction_offset: 53,
+        entity_kind: None,
+        record_length: None,
     };
 
     let historical_only = [CircularPatternAxisCandidate {
@@ -381,7 +383,7 @@ fn run_pattern_constructions_fixture() {
             count: std::num::NonZeroU32::new(25).unwrap(),
             count_record_index,
             count_offset: u64_from_index(count_start + 40),
-            angle: cadmpeg_ir::scalar::PositiveAngle::new(std::f64::consts::TAU)
+            angle: cadmpeg_ir::scalar::NonZeroAngle::new(std::f64::consts::TAU)
                 .expect("checked fixture value"),
             angle_record_index,
             angle_offset: u64_from_index(angle_start + 40),
@@ -393,6 +395,8 @@ fn run_pattern_constructions_fixture() {
                 )
                 .expect("unit axis"),
                 direction_offset: u64_from_index(axis_start + 49),
+                entity_kind: Some(9),
+                record_length: Some(195),
             },
             axis_record_index,
             selection_record_index,
@@ -468,6 +472,19 @@ fn run_pattern_constructions_fixture() {
     assert_eq!(owner_backed.count_offset, 101);
     assert_eq!(owner_backed.angle.get(), std::f64::consts::TAU);
     assert_eq!(owner_backed.angle_offset, 202);
+    for (angle, read) in [(-1.5, Some(-1.5)), (0.0, None)] {
+        let owners = [
+            owner(count_record_index, 0, 25.0, 101),
+            owner(angle_record_index, 1, angle, 202),
+        ];
+        let construction = tested_circular_pattern_construction_with_owners(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &scope,
+            &owners,
+        );
+        assert_eq!(construction.map(|stored| stored.angle.get()), read);
+    }
     bytes[count_start + 4] = b'3';
     bytes[angle_start + 4] = b'3';
 
