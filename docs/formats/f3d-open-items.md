@@ -2844,7 +2844,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** When a consumed body of the same BREP is in every stored state that holds the slot, the decoder leaves the slot out of the pick and reports `feature.consumed-body-slot-assumed`.
+**Note.** When a consumed body is one of the owners that the stored topology gives, or a consumed body of the same BREP is in every stored state that holds the slot, the decoder leaves the slot out of the pick and reports `feature.consumed-body-slot-assumed`.
 
 ### DR-560. Prologue of a Combine with an expanded named tail
 

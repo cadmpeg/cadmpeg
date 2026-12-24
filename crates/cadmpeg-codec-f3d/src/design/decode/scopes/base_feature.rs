@@ -1929,12 +1929,12 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
                 .map(|value| (value, false))
         })
     })
-    .map(|construction| {
-        construction.or_else(|| {
-            usize::try_from(scope.byte_offset())
-                .ok()
-                .and_then(|start| exact_typed_result_bodies(bytes, scope, start))
-        })
+    .and_then(|construction| match construction {
+        Some(construction) => Ok(Some(construction)),
+        None => usize::try_from(scope.byte_offset())
+            .ok()
+            .and_then(|start| exact_typed_result_bodies(bytes, scope, start))
+            .transpose(),
     })
 }
 
@@ -1993,17 +1993,22 @@ fn typed_plain_entry<'a>(
     ))
 }
 
+/// The length of a `TagBodyBasedOnFaces` property block with its marker.
+const BODY_BASED_ON_FACES_PROPERTY_LENGTH: usize =
+    class_377::PARAMETER_REFERENCE_GROUP_MARKER - class_377::TAG_BODY_BASED_ON_FACES_MARKER;
+
 /// The ordinary result-body form whose local references all use the 51-byte
 /// inline-typed spelling: `N` body entries and `N` passive-reference entries
 /// with members, in either order, the count with its flag, `N` references that
 /// repeat the passive run and so tell the two runs apart, the
 /// result-run flag, the typed metadata reference, `u32 N`, and `N` typed
-/// result references.
+/// result references. With one body, a `TagBodyBasedOnFaces` property block
+/// and a marked count can take the place of the count with its flag.
 fn exact_typed_result_bodies(
     bytes: &[u8],
     scope: &DesignParameterScope,
     start: usize,
-) -> Option<(DesignBaseFeatureConstruction, bool)> {
+) -> Option<Result<(DesignBaseFeatureConstruction, bool), CodecError>> {
     use crate::records::feature::base_feature::{
         DesignBaseFeatureResultBody, DesignBaseFeatureResults,
     };
@@ -2037,20 +2042,43 @@ fn exact_typed_result_bodies(
     for _ in 0..body_count {
         second_run.push(typed_body_run_entry(bytes, &mut cursor)?);
     }
-    if bytes.get(cursor + compact_count::COUNT_MARKER) != Some(&1)
-        || bytes.get(cursor + compact_count::ZERO_RUN_5..cursor + compact_count::REPEAT_MARKER)?
-            != [0; 5]
-        || usize::try_from(View::u32_le_at(bytes, cursor + compact_count::BODY_COUNT)?).ok()?
-            != body_count
-    {
-        return None;
+    let property_offset =
+        exact_body_based_on_faces_property(bytes, start, cursor - start).map(|()| {
+            cursor + class_377::TAG_BODY_BASED_ON_FACES_VALUE
+                - class_377::TAG_BODY_BASED_ON_FACES_MARKER
+        });
+    let mut null_reference_flag_offset = None;
+    if property_offset.is_some() {
+        cursor += BODY_BASED_ON_FACES_PROPERTY_LENGTH;
+        if body_count != 1
+            || bytes.get(cursor) != Some(&class_377::PARAMETER_REFERENCE_GROUP_MARKER_VALUE)
+            || View::u32_le_at(bytes, cursor + 1)?
+                != class_377::PARAMETER_REFERENCE_GROUP_COUNT_VALUE
+        {
+            return None;
+        }
+        cursor +=
+            class_377::PARAMETER_REFERENCE_MARKER - class_377::PARAMETER_REFERENCE_GROUP_MARKER;
+    } else {
+        if bytes.get(cursor + compact_count::COUNT_MARKER) != Some(&1)
+            || bytes
+                .get(cursor + compact_count::ZERO_RUN_5..cursor + compact_count::REPEAT_MARKER)?
+                != [0; 5]
+            || usize::try_from(View::u32_le_at(bytes, cursor + compact_count::BODY_COUNT)?).ok()?
+                != body_count
+        {
+            return None;
+        }
+        match bytes.get(cursor + compact_count::REPEAT_MARKER)? {
+            0 => {}
+            1 => {
+                null_reference_flag_offset =
+                    Some(u64::try_from(cursor + compact_count::REPEAT_MARKER).ok()?);
+            }
+            _ => return None,
+        }
+        cursor += compact_count::LEN;
     }
-    let null_reference_flag_offset = match bytes.get(cursor + compact_count::REPEAT_MARKER)? {
-        0 => None,
-        1 => Some(u64::try_from(cursor + compact_count::REPEAT_MARKER).ok()?),
-        _ => return None,
-    };
-    cursor += compact_count::LEN;
     let mut repeated_run = Vec::new();
     for _ in 0..body_count {
         let (repeated, guid) = typed_plain_entry(bytes, &mut cursor)?;
@@ -2128,7 +2156,30 @@ fn exact_typed_result_bodies(
     }
     let mut rows = rows.into_iter();
     let first = rows.next()?;
-    Some((
+    if let Some(property_offset) = property_offset {
+        let (envelope_guid, _) = match fixed_relaxed_guid_text(bytes, uuid_offset) {
+            Ok(guid) => guid?,
+            Err(error) => return Some(Err(error)),
+        };
+        let (row, _) = first;
+        return Some(Ok((
+            DesignBaseFeatureConstruction::BodyBasedOnFaces {
+                body: Located {
+                    value: u32::try_from(row.entity.value).ok()?,
+                    offset: row.entity.offset,
+                },
+                parameter_body_record: row.reference.value,
+                parameter_body_record_offset: row.reference.offset,
+                auxiliary_record: row.result.value,
+                auxiliary_record_offset: row.result.offset,
+                envelope_guid,
+                envelope_guid_offset: u64::try_from(uuid_offset + 4).ok()?,
+                tag_body_based_on_faces_offset: u64::try_from(property_offset).ok()?,
+            },
+            result_run_flag == 1,
+        )));
+    }
+    Some(Ok((
         DesignBaseFeatureConstruction::ResultBodies {
             null_reference_flag_offset,
             repeats_body_suffixes: false,
@@ -2141,7 +2192,7 @@ fn exact_typed_result_bodies(
             metadata_field: metadata_field.into(),
         },
         result_run_flag == 1,
-    ))
+    )))
 }
 
 /// Kind-offset increase per body of a suffix result-body frame: one entity

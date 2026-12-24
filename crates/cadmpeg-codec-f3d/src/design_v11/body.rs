@@ -219,7 +219,7 @@ impl<'a> Source<'a> {
         operation: DesignExtrudeOperation,
         disagreement: Option<String>,
     ) -> Option<BodyForm> {
-        let (form, source) = match self.read.form(self.scope) {
+        let (form, source) = match self.read.form(self.scope, operation) {
             Some(form) => (form, "the bodies that the feature makes"),
             None if operation != DesignExtrudeOperation::NewBody => {
                 (BodyForm::Solid, "the result operation")

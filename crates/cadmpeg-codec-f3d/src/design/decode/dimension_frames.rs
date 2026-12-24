@@ -863,16 +863,23 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
 /// Keep tag order within a Design reference and count a repeated reference
 /// in a single tag only once.
 #[derive(Default)]
-pub(crate) struct RecipeTags<'a>(
-    crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
-);
+pub(crate) struct RecipeTags<'a> {
+    by_reference: crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
+    /// The tags of the bodies outside the current model, if any.
+    past: Option<Box<RecipeTags<'a>>>,
+}
 
 impl<'a> RecipeTags<'a> {
     pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
         let mut index = Self::default();
         for tag in tags {
+            let by_reference = if tag.is_past() {
+                &mut index.past.get_or_insert_default().by_reference
+            } else {
+                &mut index.by_reference
+            };
             for &id in &tag.design_references {
-                let group = index.0.entry(id).or_default();
+                let group = by_reference.entry(id).or_default();
                 if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
                     group.push(tag);
                 }
@@ -885,19 +892,65 @@ impl<'a> RecipeTags<'a> {
         &self,
         id: i64,
     ) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
-        self.0.get(&id).into_iter().flatten().copied()
+        self.by_reference.get(&id).into_iter().flatten().copied()
     }
 
+    /// The tags that answer the recipe operand `owner` with the prefix `names`
+    /// and the recipe reference `recipe`: those of the current bodies, or
+    /// those of the bodies outside the current model where only they answer.
+    /// The names answer before the recipe reference alone does.
+    pub(crate) fn answering<'t>(
+        &'t self,
+        owner: &str,
+        names: &[crate::records::dimensions::DesignRecipeReference],
+        recipe: Option<i64>,
+    ) -> &'t Self {
+        let Some(past) = &self.past else {
+            return self;
+        };
+        let owned =
+            |tag: &PersistentSubentityTag| crate::ids::same_native_occurrence(&tag.id, owner);
+        let named = |tags: &Self| {
+            names.iter().any(|name| {
+                tags.matching(name.design_reference)
+                    .any(|tag| owned(tag) && is_named(tag, name))
+            })
+        };
+        let joined = |tags: &Self| {
+            recipe.is_some_and(|id| {
+                tags.matching(id).any(|tag| {
+                    owned(tag)
+                        && matches!(tag.target, cadmpeg_ir::attributes::AttributeTarget::Face(_))
+                })
+            })
+        };
+        if !named(self) && (named(past) || !joined(self) && joined(past)) {
+            past
+        } else {
+            self
+        }
+    }
+
+    /// Bind `reference` of `owner` to the tags of the current bodies and of
+    /// the bodies outside the current model.
     pub(crate) fn bind(
         &self,
         reference: &mut crate::records::dimensions::DesignRecipeReference,
         owner: &str,
     ) {
-        bind_recipe_reference_candidates(
-            reference,
-            self.matching(reference.design_reference),
-            Some(owner),
-        );
+        let id = reference.design_reference;
+        let past = self.past.iter().flat_map(|past| past.matching(id));
+        bind_recipe_reference_candidates(reference, self.matching(id).chain(past), Some(owner));
+    }
+
+    /// Bind `reference` of `owner` to the tags that [`Self::answering`] gives.
+    pub(crate) fn bind_answer(
+        &self,
+        reference: &mut crate::records::dimensions::DesignRecipeReference,
+        owner: &str,
+    ) {
+        let id = reference.design_reference;
+        bind_recipe_reference_candidates(reference, self.matching(id), Some(owner));
     }
 }
 
@@ -917,6 +970,16 @@ pub(crate) fn bind_dimension_recipe_reference_candidates(
     }
 }
 
+/// Whether `tag` carries the token and the Design reference of `name`.
+fn is_named(
+    tag: &PersistentSubentityTag,
+    name: &crate::records::dimensions::DesignRecipeReference,
+) -> bool {
+    tag.token.as_str() == name.token
+        && tag.token_integer == name.token_integer
+        && tag.design_references.contains(&name.design_reference)
+}
+
 pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference: &mut crate::records::dimensions::DesignRecipeReference,
     tags: impl IntoIterator<Item = &'a PersistentSubentityTag>,
@@ -928,12 +991,13 @@ pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference.candidate_edges.clear();
     reference.alternate_selector_faces.clear();
     reference.alternate_selector_edges.clear();
-    for tag in tags.into_iter().filter(|tag| {
-        tag.token.as_str() == reference.token
-            && tag.token_integer == reference.token_integer
-            && tag.design_references.contains(&reference.design_reference)
-            && owner_id.is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id))
-    }) {
+    for tag in tags {
+        let named = is_named(tag, reference)
+            && owner_id
+                .is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id));
+        if !named {
+            continue;
+        }
         let matching_selector = tag.selector == reference.selector;
         match (&tag.target, matching_selector) {
             (AttributeTarget::Face(face), true) => reference.candidate_faces.push(face.clone()),

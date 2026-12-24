@@ -101,13 +101,21 @@ pub(super) fn validate_face_operands<'a>(
         let scope = scopes_by_index.get(&(native_stream, operand.scope_record_index));
         let header = records_by_index.get(&(native_stream, operand.record_index()));
         let recipe = recipes_by_id.get(operand.recipe_id.as_str());
-        let mut expected_faces = recipe
+        let mut expected_references = design::decode::dimension_frames::decode_recipe_references(
+            &operand.recipe_prefix_bytes,
+            operand.recipe_prefix_offset(),
+        );
+        let recipe_design_reference = recipe
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0)
+            .filter(|value| *value >= 0);
+        let recipe_tags =
+            ctx.recipe_tags
+                .answering(&operand.id, &expected_references, recipe_design_reference);
+        let mut expected_faces = recipe_design_reference
             .into_iter()
             .flat_map(|design_reference| {
-                ctx.recipe_tags
+                recipe_tags
                     .matching(design_reference)
                     .filter(move |tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
                     .filter_map(|tag| match &tag.target {
@@ -118,19 +126,11 @@ pub(super) fn validate_face_operands<'a>(
             .collect::<Vec<_>>();
         expected_faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
         expected_faces.dedup();
-        let mut expected_references = design::decode::dimension_frames::decode_recipe_references(
-            &operand.recipe_prefix_bytes,
-            operand.recipe_prefix_offset(),
-        );
         if !historical_candidates_retained {
             for reference in &mut expected_references {
-                ctx.recipe_tags.bind(reference, &operand.id);
+                recipe_tags.bind_answer(reference, &operand.id);
             }
         }
-        let recipe_design_reference = recipe
-            .and_then(|recipe| recipe.record_index)
-            .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0);
         let referenced_faces = expected_references
             .iter()
             .filter(|reference| Some(reference.design_reference) == recipe_design_reference)

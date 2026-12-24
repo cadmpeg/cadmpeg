@@ -537,6 +537,7 @@ impl<'a> Reduction<'a> {
     pub(super) fn prepare(&mut self) -> Result<(), CodecError> {
         self.omit_partial_bodies()?;
         self.drop_unwritten_native();
+        self.drop_past_tags();
         self.drop_rolled_back_native_design();
         self.write_sketches_beside_empty_native();
         self.drop_native_design_beside_neutral_timeline();
@@ -637,6 +638,27 @@ impl<'a> Reduction<'a> {
                 UNWRITTEN_ARENAS.contains(&arena) && arena.starts_with("cam_") == cam
             });
             self.native.drop_records("f3d", reason, dropped);
+        }
+    }
+
+    /// Remove the tag groups on bodies outside the current model.
+    fn drop_past_tags(&mut self) {
+        let is_past = |record: &cadmpeg_ir::NativeRecord| {
+            crate::records::sketch_links::is_past_tag_id(record.id())
+        };
+        let holds_one = self
+            .ir
+            .native
+            .own(self.token)
+            .and_then(|namespace| namespace.arenas().get("persistent_subentity_tags"))
+            .is_some_and(|tags| tags.iter().any(is_past));
+        if holds_one {
+            let dropped = self.remove_native_records(is_past);
+            self.native.drop_records(
+                "f3d",
+                "that tag a face or an edge of a body outside the current model",
+                dropped,
+            );
         }
     }
 

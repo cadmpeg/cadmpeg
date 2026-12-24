@@ -29,15 +29,16 @@ pub(crate) fn bind_face_operand_candidates(
     let recipes = indexed_operand_recipes(recipes);
     for operand in operands {
         operand.alternate_selector_candidate_faces.clear();
-        for reference in &mut operand.recipe_references {
-            tags.bind(reference, &operand.id);
-        }
-        let Some(design_reference) = recipes
+        let design_reference = recipes
             .get(operand.recipe_id.as_str())
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0)
-        else {
+            .filter(|value| *value >= 0);
+        let tags = tags.answering(&operand.id, &operand.recipe_references, design_reference);
+        for reference in &mut operand.recipe_references {
+            tags.bind_answer(reference, &operand.id);
+        }
+        let Some(design_reference) = design_reference else {
             continue;
         };
         operand.candidate_faces.clear();
@@ -90,15 +91,16 @@ pub(crate) fn bind_edge_operand_candidates(
     let recipes = indexed_operand_recipes(recipes);
     for operand in operands {
         operand.candidate_faces.clear();
-        for reference in &mut operand.recipe_references {
-            tags.bind(reference, &operand.id);
-        }
-        let Some(design_reference) = recipes
+        let design_reference = recipes
             .get(operand.recipe_id.as_str())
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0)
-        else {
+            .filter(|value| *value >= 0);
+        let tags = tags.answering(&operand.id, &operand.recipe_references, design_reference);
+        for reference in &mut operand.recipe_references {
+            tags.bind_answer(reference, &operand.id);
+        }
+        let Some(design_reference) = design_reference else {
             continue;
         };
         for tag in tags
