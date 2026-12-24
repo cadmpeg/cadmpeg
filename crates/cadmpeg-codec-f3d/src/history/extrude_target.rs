@@ -196,7 +196,7 @@ fn reconciled(
                 TravelStart::ProfilePlane => Some(origin.get()),
                 TravelStart::Offset(offset) => Some(origin.get().translated(normal.get(), *offset)),
                 TravelStart::Faces { offset, .. } => start_face.and_then(|slot| {
-                    let offset = super::extrude_start_offset::along_face(
+                    let offset = super::extrude_face_offset::along_face(
                         &before,
                         slot,
                         *offset,
