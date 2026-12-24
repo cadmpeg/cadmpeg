@@ -46,13 +46,11 @@ fn two_along(span_17: [f64; 2], span_18: [f64; 2]) -> AsmHistoricalTopology {
     let mut two = input(z());
     two.edge_samples.retain(|sample| sample.edge != 18);
     two.curve_axes.retain(|axis| axis.curve != 118);
-    two.edge_samples.push(AsmHistoricalEdgeSample {
-        bounds: None,
-        edge: 18,
-        interior: Point3::new(0.0, 0.0, 0.0),
-        tangent: Some(z()),
-        carrier: None,
-    });
+    two.edge_samples.push(AsmHistoricalEdgeSample::compact(
+        18,
+        Point3::new(0.0, 0.0, 0.0),
+        Some(z()),
+    ));
     two.curve_axes.push(AsmHistoricalCurveAxis {
         curve: 118,
         origin: Point3::new(0.0, 0.0, 0.0),
@@ -68,13 +66,11 @@ fn two_along(span_17: [f64; 2], span_18: [f64; 2]) -> AsmHistoricalTopology {
 fn spanned_output() -> AsmHistoricalTopology {
     let mut output = output();
     for (edge, height) in [(30, 0.0), (31, 4.0), (32, 2.0)] {
-        output.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
+        output.edge_samples.push(AsmHistoricalEdgeSample::compact(
             edge,
-            interior: Point3::new(0.0, 0.0, height),
-            tangent: Some(x()),
-            carrier: None,
-        });
+            Point3::new(0.0, 0.0, height),
+            Some(x()),
+        ));
     }
     output
 }
@@ -346,13 +342,11 @@ fn torus(shared_18: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
             origin: Point3::new(0.0, 0.0, 0.0),
             direction: z(),
         });
-        input.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
+        input.edge_samples.push(AsmHistoricalEdgeSample::compact(
             edge,
-            interior: Point3::new(1.0, 0.0, 0.0),
-            tangent: Some(y()),
-            carrier: None,
-        });
+            Point3::new(1.0, 0.0, 0.0),
+            Some(y()),
+        ));
     }
     ends(&mut input, 17, [0.0, 4.0]);
     ends(&mut input, 18, [2.0, 4.0]);
@@ -510,13 +504,11 @@ fn disjoint_blends_on_one_axis_replace_separate_shared_edges() {
         blend_cylinder(&mut output, surface, Point3::new(3.0, 3.0, 0.0), z(), 3.0);
     }
     for (edge, height) in [(30, 0.0), (31, 4.0), (33, 6.0), (34, 10.0)] {
-        output.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
+        output.edge_samples.push(AsmHistoricalEdgeSample::compact(
             edge,
-            interior: Point3::new(0.0, 0.0, height),
-            tangent: Some(x()),
-            carrier: None,
-        });
+            Point3::new(0.0, 0.0, height),
+            Some(x()),
+        ));
     }
     let expected = [17, 18].map(|edge| Blend {
         radius: 3.0,

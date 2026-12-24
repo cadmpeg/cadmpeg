@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod catalog;
+
 fn distance_record(unit: u32, value: f64) -> crate::DecodedRecord {
     crate::DecodedRecord {
         ordinal: 0,
@@ -23,18 +25,6 @@ fn distance_record(unit: u32, value: f64) -> crate::DecodedRecord {
             },
         )]),
     }
-}
-
-fn texture_for_test(
-    record: &crate::DecodedRecord,
-) -> Result<super::TextureAssetResult, cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )?;
-    super::texture_asset(&ctx, record)
 }
 
 /// The three length tags of the Distance quantity class each convert to
@@ -74,7 +64,7 @@ fn unknown_texture_distance_unit_has_no_usable_texture_or_zero_scale() {
             .expect("fixture has a distance"),
     )]);
     assert!(matches!(
-        texture_for_test(&record),
+        super::texture_asset(&record),
         Ok(super::TextureAssetResult::UnknownDistanceUnit { count: 1 })
     ));
 }
@@ -118,7 +108,7 @@ fn numerical_audit_distance_conversion_rejects_nonfinite_results() {
                 .remove("test_Depth")
                 .expect("the synthetic record carries test_Depth");
             record.properties.insert(suffix.into(), property);
-            assert!(texture_for_test(&record).is_err(), "{schema} {suffix}");
+            assert!(super::texture_asset(&record).is_err(), "{schema} {suffix}");
         }
     }
 }
@@ -160,14 +150,14 @@ fn a_non_finite_texture_float_property_is_refused() {
             );
         }
         let finite = float_record("BumpMapSchema", suffix, 0.5);
-        assert!(texture_for_test(&finite).is_ok(), "{suffix}");
+        assert!(super::texture_asset(&finite).is_ok(), "{suffix}");
     }
 }
 
 #[test]
 fn texture_optional_properties_are_present_only_when_stated() {
     let record = float_record("BumpMapSchema", "bumpmap_NormalScale", 0.0);
-    let super::TextureAssetResult::Usable(texture) = texture_for_test(&record).unwrap() else {
+    let super::TextureAssetResult::Usable(texture) = super::texture_asset(&record).unwrap() else {
         panic!("texture is usable");
     };
     assert_eq!(texture.mapping.map_channel, None);
@@ -186,7 +176,7 @@ fn texture_optional_properties_are_present_only_when_stated() {
 #[test]
 fn stated_mapping_values_are_marked_inferred() {
     let record = float_record("UnifiedBitmapSchema", "WAngle", 90.0);
-    let super::TextureAssetResult::Usable(texture) = texture_for_test(&record).unwrap() else {
+    let super::TextureAssetResult::Usable(texture) = super::texture_asset(&record).unwrap() else {
         panic!("texture is usable");
     };
     let mapping = texture.mapping;

@@ -37,19 +37,11 @@ fn admit_offset_controls(controls: Vec<Point3>) -> Option<Vec<FinitePoint3>> {
     Some(admitted)
 }
 
-fn transform_orientation(transform: cadmpeg_ir::transform::Transform) -> Option<f64> {
-    let x = transform.apply_vector(Vector3::new(1.0, 0.0, 0.0))?.get();
-    let y = transform.apply_vector(Vector3::new(0.0, 1.0, 0.0))?.get();
-    let z = transform.apply_vector(Vector3::new(0.0, 0.0, 1.0))?.get();
-    let determinant = x.cross(y).dot(z);
-    (determinant.is_finite() && determinant != 0.0).then_some(determinant.signum())
-}
-
 fn placed_offset_normal(
     normal: UnitVector3,
     transform: cadmpeg_ir::transform::Transform,
 ) -> Option<UnitVector3> {
-    let orientation = transform_orientation(transform)?;
+    let orientation = transform.orientation()?;
     UnitVector3::normalized_by_reciprocal(
         transform.apply_vector(*normal.as_raw())?.scale(orientation),
     )
@@ -59,7 +51,7 @@ fn placed_offset_source(
     geometry: &SolvedCurveGeometry,
     transform: cadmpeg_ir::transform::Transform,
 ) -> Option<SolvedCurveGeometry> {
-    let orientation = transform_orientation(transform)?;
+    let orientation = transform.orientation()?;
     match geometry {
         SolvedCurveGeometry::Line(line_curve) => {
             let direction = *line_curve.direction().as_raw();

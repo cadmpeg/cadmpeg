@@ -8,14 +8,15 @@ fn reference(target: u64) -> Vec<u8> {
     bytes
 }
 
+/// The bytes before the source group reference, with a nonzero last word.
+const SETTINGS: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+
 fn scope() -> Vec<u8> {
     let mut bytes = vec![0; 21];
     bytes.extend_from_slice(&2u32.to_le_bytes());
     bytes.extend(reference(41));
     bytes.extend(reference(42));
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&SETTINGS);
     bytes.extend(reference(57));
     bytes.push(0);
     crate::test_support::lp_utf16(&mut bytes, "12345678-1357-2468-9876-123456789abc");
@@ -29,8 +30,10 @@ fn scope() -> Vec<u8> {
 fn read(bytes: &[u8]) -> SeparateScope<'_> {
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        bytes,
+        std::sync::Arc::new(meta),
+    );
     crate::test_support::with_decode_context(|ctx| {
         read_scope(ctx, &records, View::over_retained(bytes))
     })
@@ -53,8 +56,7 @@ fn separate_preserves_order_and_independent_raw_fields() {
     );
     assert_eq!(parsed.outputs.slots[0].offset, 25);
     assert_eq!(parsed.outputs.slots[1].offset, 36);
-    assert_eq!(parsed.selector, Some(0));
-    assert_eq!(parsed.lane, &[0, 0, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(parsed.settings, SETTINGS);
     assert_eq!(parsed.source.unwrap().target(), Some(57));
     assert_eq!(parsed.common.slots[0].target(), Some(57));
     assert_eq!(parsed.common.slots[1].target(), Some(96));
@@ -73,9 +75,8 @@ fn separate_every_truncated_boundary_retains_the_readable_prefix() {
         if length >= 47 {
             assert_eq!(parsed.outputs.slots[1].target(), Some(42));
         }
-        if length >= 51 {
-            assert_eq!(parsed.selector, Some(0));
-            assert_eq!(parsed.lane.len(), (length - 51).min(8));
+        if length >= 47 {
+            assert_eq!(parsed.settings.len(), (length - 47).min(SETTINGS.len()));
         }
         if length >= 70 {
             assert_eq!(parsed.source.unwrap().target(), Some(57));
@@ -90,7 +91,7 @@ fn separate_null_typed_zero_nonlocal_and_duplicate_slots_keep_positions() {
     let parsed = read(&bytes);
     assert_eq!(parsed.outputs.slots[0].value, SlotValue::Null);
     assert_eq!(parsed.outputs.slots[1].target(), Some(42));
-    assert_eq!(parsed.selector, Some(0));
+    assert_eq!(parsed.settings, SETTINGS);
     let mut bytes = scope();
     bytes[37..45].copy_from_slice(&41u64.to_le_bytes());
     assert_eq!(read(&bytes).outputs.slots[1].target(), Some(41));
@@ -99,7 +100,7 @@ fn separate_null_typed_zero_nonlocal_and_duplicate_slots_keep_positions() {
         read(&bytes).outputs.slots[0].value,
         SlotValue::Invalid(_)
     ));
-    assert_eq!(read(&bytes).selector, Some(0));
+    assert_eq!(read(&bytes).settings, SETTINGS);
     let mut bytes = scope();
     let mut typed = reference(41);
     let mut guid = Vec::new();
@@ -122,7 +123,7 @@ fn separate_null_typed_zero_nonlocal_and_duplicate_slots_keep_positions() {
             ..
         }
     ));
-    assert_eq!(read(&bytes).selector, Some(0));
+    assert_eq!(read(&bytes).settings, SETTINGS);
     let mut invalid_guid = bytes.clone();
     invalid_guid[38] = b'Z';
     assert!(matches!(
@@ -166,7 +167,7 @@ fn separate_unread_and_invalid_envelopes_stop_the_dependent_tail() {
             marker == 9
         );
         assert_eq!(parsed.outputs.unread, Some((1, 36, 1)));
-        assert_eq!(parsed.selector, None);
+        assert!(parsed.settings.is_empty());
     }
 }
 
@@ -187,8 +188,55 @@ fn separate_flagged_prefix_and_impossible_counts_preserve_raw_facts() {
     assert_eq!(parsed.outputs.slots.len(), 3);
     assert_eq!(parsed.outputs.slots[0].target(), Some(41));
     assert_eq!(parsed.outputs.slots[1].target(), Some(42));
-    assert_eq!(parsed.selector, None);
+    assert!(parsed.settings.is_empty());
     assert_eq!(parsed.outputs.unread, Some((2, 47, u32::MAX - 2)));
+}
+
+#[test]
+fn separate_states_its_flags_and_type_where_its_other_settings_are_zero() {
+    let bytes = scope();
+    let mut parsed = read(&bytes);
+    assert!(parsed.operation().is_none());
+    parsed.source = Some(Slot {
+        offset: 0,
+        raw: &[],
+        value: SlotValue::Present {
+            target: 57,
+            inline_type: None,
+            registration: Ok(0),
+        },
+    });
+    // The last word of the fixture's settings is not zero.
+    assert!(parsed.operation().is_none());
+    for (settings, expected) in [
+        (&[0; 12], (0, 0, 0)),
+        (&[1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0], (1, 0, 1)),
+        (&[0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0], (0, 1, 1)),
+        (&[0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0], (0, 0, 0x0002_0001)),
+    ] {
+        parsed.settings = settings;
+        let (source, operation) = parsed.operation().unwrap();
+        assert_eq!(source, 57);
+        assert_eq!(
+            operation.settings,
+            DesignMeshSettings::Separate {
+                multiple_bodies: expected.0,
+                keep_body: expected.1,
+                separation: expected.2,
+            }
+        );
+    }
+    for settings in [
+        &[0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+        &[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+    ] {
+        parsed.settings = settings;
+        assert!(parsed.operation().is_none());
+    }
+    parsed.settings = &[0; 12];
+    assert!(parsed.operation().is_some());
+    parsed.separator = Some(1);
+    assert!(parsed.operation().is_none());
 }
 
 #[test]
@@ -196,8 +244,10 @@ fn separate_temporary_slots_do_not_consume_retained_budget() {
     let bytes = scope();
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        &bytes,
+        std::sync::Arc::new(meta),
+    );
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 0;
     let result = crate::test_support::with_decode_policy(&policy, |ctx| {
@@ -247,8 +297,10 @@ fn separate_admission_checks_identity_registration_bounds_and_pairing() {
             }),
             _ => bytes[7..11].copy_from_slice(&89u32.to_le_bytes()),
         }
-        let records =
-            MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+        let records = crate::design::decode::mesh_operations::tests::index_records(
+            &bytes,
+            std::sync::Arc::new(meta),
+        );
         let admitted =
             crate::test_support::with_decode_context(|ctx| records.separate_scope(ctx, 88))
                 .unwrap()
@@ -269,8 +321,10 @@ fn separate_member_fields_retain_each_complete_value_before_truncation() {
     bytes.extend_from_slice(&29u32.to_le_bytes());
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        &bytes,
+        std::sync::Arc::new(meta),
+    );
     for length in 0..=bytes.len() {
         let details = crate::test_support::with_decode_context(|ctx| {
             records.separate_details(ctx, View::over_retained(&bytes[..length]), true)
@@ -308,8 +362,10 @@ fn separate_malformed_first_slot_keeps_partial_result_without_retained_slot_char
     bytes.extend_from_slice(&[2; 10_000]);
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        &bytes,
+        std::sync::Arc::new(meta),
+    );
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 0;
     policy.limits.max_entities = 1;
@@ -334,8 +390,10 @@ fn separate_actual_slots_obey_entity_budget() {
     bytes.extend_from_slice(&[0, 0]);
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
     let meta = crate::metastream::parse(&metadata, "synthetic metadata").unwrap();
-    let records =
-        MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+    let records = crate::design::decode::mesh_operations::tests::index_records(
+        &bytes,
+        std::sync::Arc::new(meta),
+    );
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_entities = 1;
     let result = crate::test_support::with_decode_policy(&policy, |ctx| {

@@ -2,11 +2,10 @@
 //! Certify the two end sections and changed faces of a two-sided blind Join.
 
 use super::super::{
-    changed_planes, face_cap_indexed, oriented_loops_indexed, outlines_agree,
-    parallel_plane_indexed, sample_regions, unique_state, Agreement, Cap, HistoricalTopologyIndex,
-    ParallelPlane, PlaneFrame, PlaneSides, Sampled, SIDE_OFFSET,
+    changed_planes, face_cap_indexed, oriented_loops_indexed, parallel_plane_indexed,
+    sample_regions, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step,
 };
-use super::{deleted_sides, inserted_sides_agree, split_piece};
+use super::{changed_outline, deleted_sides, inserted_sides_agree};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
@@ -17,7 +16,6 @@ use crate::history_records::AsmHistoricalTopology;
 use crate::history_records::AsmHistoricalTransition;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::Point2;
 
 fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Option<(f64, f64)> {
     if !matches!(
@@ -26,81 +24,31 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
     ) {
         return None;
     }
-    if matches!(sweep.start, TravelStart::Offset(_)) {
-        let (low, high) = super::extent_interval(sweep)?;
-        return (high - low > tolerance
+    let on_planes = |(low, high): &(f64, f64)| {
+        high - low > tolerance
             && [low, high].into_iter().all(|height| {
                 planes
                     .iter()
                     .any(|plane| (plane.offset - height).abs() <= tolerance)
-            }))
-        .then_some((low, high));
-    }
-    if sweep.start != TravelStart::ProfilePlane {
-        return None;
+            })
+    };
+    if matches!(sweep.start, TravelStart::Offset(_)) {
+        return super::extent_interval(sweep).filter(on_planes);
     }
     let TravelSides::Two(first, second) = &sweep.sides else {
         return None;
     };
-    let (first, second) = (first.blind()?, second.blind()?);
-    if first <= 0.0 || second <= 0.0 {
+    if first.blind()? <= 0.0 || second.blind()? <= 0.0 {
         return None;
     }
-    let sign = sweep.sign()?;
-    let first = sign * first;
-    let mut matching = [-sign * second, sign * second]
+    // From the plane of the profile the second side can run either way.
+    let [first, second] = sweep.heights()?;
+    let mut matching = [second, -second]
         .into_iter()
         .map(|second| (first.min(second), first.max(second)))
-        .filter(|(low, high)| {
-            high - low > tolerance
-                && [low, high].into_iter().all(|height| {
-                    planes
-                        .iter()
-                        .any(|plane| (plane.offset - height).abs() <= tolerance)
-                })
-        });
+        .filter(on_planes);
     let interval = matching.next()?;
     matching.next().is_none().then_some(interval)
-}
-
-fn difference(plane: &PlaneSides, point: Point2) -> bool {
-    plane.before.iter().any(|cap| cap.contains(point))
-        != plane.after.iter().any(|cap| cap.contains(point))
-}
-
-fn difference_cap(plane: &PlaneSides, tolerance: f64) -> Option<Cap> {
-    let mut pieces = Vec::new();
-    let sources = || plane.before.iter().chain(&plane.after);
-    let endpoints: Vec<_> = sources()
-        .flat_map(|source| &source.pieces)
-        .flat_map(|piece| {
-            let [start, _, end] = piece.points();
-            [start, end]
-        })
-        .collect();
-    for source in sources() {
-        if source.assumed() {
-            return None;
-        }
-        for piece in &source.pieces {
-            for fragment in split_piece(piece, &endpoints, tolerance) {
-                let (left, right) = fragment.sides_of_middle(SIDE_OFFSET * tolerance)?;
-                if difference(plane, left) != difference(plane, right) {
-                    pieces.push(fragment);
-                }
-            }
-        }
-    }
-    Some(Cap::new(Vec::new(), pieces, Vec::new(), 0.0, Vec::new()))
-}
-
-fn changed_regions(plane: &PlaneSides, sampled: &[Sampled<'_>]) -> Vec<usize> {
-    sampled
-        .iter()
-        .enumerate()
-        .filter(|(_, region)| difference(plane, region.point))
-        .map(|(index, _)| index)
-        .collect()
 }
 
 #[cfg(test)]
@@ -206,21 +154,13 @@ pub(super) fn added_candidate(
     state_ids: (i64, i64),
     sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let after = &*after;
-    let Some(transition) = state
-        .transition
-        .as_ref()
-        .filter(|transition| transition.previous_state_id == Some(state_ids.1))
-    else {
+    let Some(before) = step.before() else {
         return Ok(None);
     };
-    let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
-        return Ok(None);
-    };
-    let before = &*before;
+    let (before, after, transition) = (&*before, &*step.after, step.transition);
     let frame = PlaneFrame::of_sketch(sketch);
     let mut faces = transition.topology.faces.clone();
     let indexes = [
@@ -307,58 +247,37 @@ pub(super) fn added_candidate(
     else {
         return Ok(None);
     };
-    let selected = changed_regions(end, &sampled);
+    let selected = end.changed_regions(&sampled);
     if selected.is_empty() {
         return Ok(None);
     }
     let mut ends = [false; 2];
     let mut outline = Vec::new();
     for plane in &planes {
-        let covered = changed_regions(plane, &sampled);
-        let Some(cap) = difference_cap(plane, tolerance) else {
+        let covered = plane.changed_regions(&sampled);
+        let Some(pieces) = changed_outline(plane, &sampled, &covered, resolution, tolerance)?
+        else {
             return Ok(None);
         };
-        if (!cap.pieces.is_empty() || !covered.is_empty())
-            && !matches!(
-                outlines_agree(
-                    &cap,
-                    &sampled,
-                    &covered,
-                    resolution.entities,
-                    tolerance,
-                    resolution.ctx,
-                )?,
-                Agreement::Exact
-            )
-        {
-            return Ok(None);
-        }
         let endpoint = [travel.0, travel.1]
             .iter()
             .position(|height| (plane.offset - height).abs() <= tolerance);
         if let Some(endpoint) = endpoint {
             if covered != selected
-                || selected.iter().any(|index| {
-                    plane
-                        .before
-                        .iter()
-                        .any(|cap| cap.contains(sampled[*index].point))
-                })
+                || selected
+                    .iter()
+                    .any(|index| plane.held(sampled[*index].point))
             {
                 return Ok(None);
             }
             ends[endpoint] = true;
-            outline.extend(cap.pieces);
+            outline.extend(pieces);
         } else if !covered.is_empty()
             && (plane.offset < travel.0 - tolerance
                 || plane.offset > travel.1 + tolerance
-                || covered.iter().any(|index| {
-                    !selected.contains(index)
-                        || plane
-                            .after
-                            .iter()
-                            .any(|cap| cap.contains(sampled[*index].point))
-                }))
+                || covered
+                    .iter()
+                    .any(|index| !selected.contains(index) || plane.holds(sampled[*index].point)))
         {
             return Ok(None);
         }

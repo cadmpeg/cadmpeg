@@ -101,7 +101,7 @@ impl SceneTree {
 
     /// The symbol of each entity that one symbol displays.
     pub(crate) fn symbols(&self, mds: &[u8]) -> BTreeMap<u32, Symbol> {
-        let symbols = cadmpeg_core::collections::unique_values(
+        let symbols = cadmpeg_core::decode::unique_index(
             self.representations
                 .iter()
                 .filter(|rep| rep.auxiliary)

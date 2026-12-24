@@ -55,7 +55,7 @@ pub(crate) struct CurveChart<'ir> {
     pub(crate) placement: Placement,
     pub(crate) shape: CurveShape,
     nurbs: Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve>,
-    span_power: Option<std::sync::Mutex<Option<super::column::CurveSpanPower>>>,
+    span_epoch: Option<u64>,
 }
 
 impl Clone for CurveChart<'_> {
@@ -67,10 +67,7 @@ impl Clone for CurveChart<'_> {
             placement: self.placement,
             shape: self.shape.clone(),
             nurbs: self.nurbs,
-            span_power: self
-                .nurbs
-                .filter(|n| (1..=3).contains(&n.degree()))
-                .map(|_| std::sync::Mutex::new(None)),
+            span_epoch: self.span_epoch,
         }
     }
 }
@@ -140,9 +137,9 @@ impl<'ir> CurveChart<'ir> {
                 )
             }
         };
-        let span_power = nurbs
+        let span_epoch = nurbs
             .filter(|n| (1..=3).contains(&n.degree()))
-            .map(|_| std::sync::Mutex::new(None));
+            .map(|_| super::column::next_curve_span_epoch());
         Ok(Self {
             curve,
             kind,
@@ -150,7 +147,7 @@ impl<'ir> CurveChart<'ir> {
             placement,
             shape,
             nurbs,
-            span_power,
+            span_epoch,
         })
     }
 
@@ -254,7 +251,7 @@ impl<'ir> CurveChart<'ir> {
             nurbs,
             xs,
             self.placement,
-            self.span_power.as_ref(),
+            self.span_epoch,
         )
     }
 
@@ -412,7 +409,7 @@ impl<'ir> CurveChart<'ir> {
                         nurbs,
                         t,
                         self.placement,
-                        self.span_power.as_ref(),
+                        self.span_epoch,
                     )? {
                         return Ok(evaluated);
                     }
@@ -452,7 +449,7 @@ impl<'ir> CurveChart<'ir> {
                         nurbs,
                         t,
                         self.placement,
-                        self.span_power.as_ref(),
+                        self.span_epoch,
                     )? {
                         return Ok(point);
                     }
@@ -500,7 +497,7 @@ impl<'ir> CurveChart<'ir> {
                         nurbs,
                         t,
                         self.placement,
-                        self.span_power.as_ref(),
+                        self.span_epoch,
                     )? {
                         return Ok(tangent);
                     }
@@ -561,7 +558,7 @@ impl<'ir> CurveChart<'ir> {
                         nurbs,
                         t,
                         self.placement,
-                        self.span_power.as_ref(),
+                        self.span_epoch,
                     )? {
                         return Ok(Some(second));
                     }

@@ -14,6 +14,7 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_core::decode::{extend_unique, unique_index};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const PIPE_GUID: &str = "73615646-8752-4EE6-AD02-0B90804B7CD7";
@@ -73,17 +74,6 @@ pub(crate) enum PipeRoleAssessment {
     UnassignedIntersect,
 }
 
-/// Insert a value under `key`, or mark the key ambiguous when it repeats.
-fn insert_unique<'a, T>(
-    map: &mut HashMap<(&'a str, u32), Option<&'a T>>,
-    key: (&'a str, u32),
-    value: &'a T,
-) {
-    map.entry(key)
-        .and_modify(|slot| *slot = None)
-        .or_insert(Some(value));
-}
-
 /// Native records a Pipe relation joins, keyed by Design segment and record index.
 pub(crate) struct PipeIndex<'a> {
     types: HashMap<(&'a str, u32), Option<&'a SegmentType>>,
@@ -103,8 +93,12 @@ impl<'a> PipeIndex<'a> {
         let mut index = Self {
             types: HashMap::new(),
             classes: HashMap::new(),
-            headers: HashMap::new(),
-            owners: HashMap::new(),
+            headers: unique_index(headers.iter().filter_map(|header| {
+                Some(((design_segment(&header.id)?, header.record_index), header))
+            })),
+            owners: unique_index(owners.iter().filter_map(|owner| {
+                Some(((design_segment(owner.id())?, owner.record_index()), owner))
+            })),
             groups: HashMap::new(),
         };
         // Dynamic class tags number each segment's type rows from 256 in
@@ -127,18 +121,8 @@ impl<'a> PipeIndex<'a> {
             }
             for entity in data.entities.values() {
                 if let Ok(entity) = u32::try_from(*entity) {
-                    insert_unique(&mut index.types, (segment, entity), data);
+                    extend_unique(&mut index.types, [((segment, entity), data)]);
                 }
-            }
-        }
-        for header in headers {
-            if let Some(segment) = design_segment(&header.id) {
-                insert_unique(&mut index.headers, (segment, header.record_index), header);
-            }
-        }
-        for owner in owners {
-            if let Some(segment) = design_segment(owner.id()) {
-                insert_unique(&mut index.owners, (segment, owner.record_index()), owner);
             }
         }
         for group in groups {

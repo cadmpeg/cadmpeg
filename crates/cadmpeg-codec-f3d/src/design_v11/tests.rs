@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};

@@ -1143,3 +1143,300 @@ fn point_relation_with_a_zero_reference_is_not_transferred() {
     assert!(records(&result).is_empty());
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
 }
+
+#[test]
+fn compact_axial_relation_reads_its_fields_and_tail_values() {
+    use crate::layout::assembly_axial_compact as axial;
+    for tail in [0_u32, 1, 3] {
+        let mut bytes = [0_u8; axial::LEN];
+        bytes[axial::OPERAND_FIRST..axial::OPERAND_FIRST + 4]
+            .copy_from_slice(&SECOND.to_le_bytes());
+        bytes[axial::OPERAND_SECOND..axial::OPERAND_SECOND + 4]
+            .copy_from_slice(&FIRST.to_le_bytes());
+        bytes[axial::PICK_FIRST..axial::PICK_FIRST + 4].copy_from_slice(&PICKS[0].to_le_bytes());
+        bytes[axial::PICK_SECOND..axial::PICK_SECOND + 4].copy_from_slice(&PICKS[1].to_le_bytes());
+        bytes[axial::ONE..axial::ONE + 4].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[axial::FLAGS..axial::FLAGS + 4].copy_from_slice(&0x8000_3000_u32.to_le_bytes());
+        bytes[axial::OFFSET..axial::OFFSET + 8].copy_from_slice(&0.012_f64.to_le_bytes());
+        bytes[axial::TAIL..axial::TAIL + 4].copy_from_slice(&tail.to_le_bytes());
+        let result = decode(&[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 32,
+                form: 6,
+                bytes: bytes[8..].to_vec(),
+            },
+        ]);
+        let records = records(&result);
+        let axial_rec = records.iter().find(|r| r["kind"] == "axial").unwrap();
+        assert_eq!(axial_rec["flags"], 0x8000_3000_u32);
+        assert_eq!(axial_rec["suppressed"], false);
+        assert!((axial_rec["offset"].as_f64().unwrap() - 12.0).abs() <= EPS_VALUE);
+        assert_eq!(count(&result, "assembly.relation-unread"), 0);
+    }
+}
+
+#[test]
+fn compact_axial_relation_notes_an_unexpected_tail_value() {
+    use crate::layout::assembly_axial_compact as axial;
+    let mut bytes = [0_u8; axial::LEN];
+    bytes[axial::OPERAND_FIRST..axial::OPERAND_FIRST + 4].copy_from_slice(&SECOND.to_le_bytes());
+    bytes[axial::OPERAND_SECOND..axial::OPERAND_SECOND + 4].copy_from_slice(&FIRST.to_le_bytes());
+    bytes[axial::PICK_FIRST..axial::PICK_FIRST + 4].copy_from_slice(&PICKS[0].to_le_bytes());
+    bytes[axial::PICK_SECOND..axial::PICK_SECOND + 4].copy_from_slice(&PICKS[1].to_le_bytes());
+    bytes[axial::ONE..axial::ONE + 4].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[axial::FLAGS..axial::FLAGS + 4].copy_from_slice(&0x3000_u32.to_le_bytes());
+    bytes[axial::TAIL..axial::TAIL + 4].copy_from_slice(&2_u32.to_le_bytes());
+    let result = decode(&[
+        ground_first(),
+        RelationSpec::Raw {
+            id: 32,
+            form: 6,
+            bytes: bytes[8..].to_vec(),
+        },
+    ]);
+    assert!(records(&result).iter().any(|r| r["kind"] == "axial"));
+    let notes = messages(&result, "assembly.relation-unread");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("offset 52") && notes[0].contains("0x2"));
+}
+
+fn axis_pick_bytes(high_word: u16, tag: u8, point: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
+    use crate::layout::assembly_axis_pick as axis;
+    let mut bytes = [0_u8; axis::LEN];
+    bytes[axis::MARKER..axis::MARKER + 2].copy_from_slice(&axis::MARKER_VALUE.to_le_bytes());
+    bytes[axis::MARKER + 2..axis::MARKER + 4].copy_from_slice(&high_word.to_le_bytes());
+    bytes[axis::TAG] = tag;
+    for (at, values) in [(axis::POINT, point), (axis::DIRECTION, direction)] {
+        for (index, value) in values.into_iter().enumerate() {
+            bytes[at + index * 8..at + (index + 1) * 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes.to_vec()
+}
+
+#[test]
+fn plane_pick_matches_low_marker_with_varying_high_bytes() {
+    let mut bytes = crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    bytes[10..12].copy_from_slice(&0x5102_u16.to_le_bytes());
+    let plane = super::plane_pick(&bytes).unwrap();
+    assert!((plane.point[0] - 10.0).abs() <= EPS_VALUE);
+    assert_eq!(plane.normal, [1.0, 0.0, 0.0]);
+}
+
+fn decode_with_picks(
+    occurrences: &[OccurrenceSpec],
+    listed: &[u32],
+    objects: &[RelationSpec],
+) -> DecodeResult {
+    crate::test_support::decode(assembly_document_with_relations(
+        occurrences,
+        &sites(),
+        listed,
+        objects,
+        &[],
+    ))
+}
+
+#[test]
+fn verified_planar_and_axial_relations_emit_typed_joints() {
+    let mut occ = occurrences();
+    occ[1].translation = [0.01, 0.0, 0.0];
+    let p_first = RelationSpec::Raw {
+        id: PICKS[0],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let p_second = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let result = decode_with_picks(
+        &occ,
+        &[30, 31],
+        &[ground_first(), planar(0x3002, 0.0), p_first, p_second],
+    );
+    let found_joints = joints(&result);
+    assert_eq!(found_joints.len(), 2);
+    let coincident = typed_joint(found_joints[1]);
+    assert_eq!(coincident.kind, JointKind::Coincident { offset: None });
+    assert_eq!(
+        coincident.alignment,
+        Some(cadmpeg_ir::design::ops::shared::Alignment::Opposed)
+    );
+    assert!(matches!(coincident.connectors[0], JointConnector::Plane(_)));
+    assert_eq!(count(&result, "assembly.relation-not-typed"), 0);
+    assert_eq!(records(&result).len(), 2);
+
+    // Axis pick tags 3 and 23 emit a Concentric joint when collinear.
+    let a_first = RelationSpec::Raw {
+        id: PICKS[0],
+        form: 9,
+        bytes: axis_pick_bytes(0x4E28, 3, [0.0, 0.005, 0.0], [1.0, 0.0, 0.0])[8..].to_vec(),
+    };
+    let a_second = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 9,
+        bytes: axis_pick_bytes(0x5109, 23, [0.02, 0.005, 0.0], [-1.0, 0.0, 0.0])[8..].to_vec(),
+    };
+    let mut axial_bytes = [0_u8; 56];
+    axial_bytes[8..12].copy_from_slice(&SECOND.to_le_bytes());
+    axial_bytes[12..16].copy_from_slice(&FIRST.to_le_bytes());
+    axial_bytes[16..20].copy_from_slice(&PICKS[0].to_le_bytes());
+    axial_bytes[20..24].copy_from_slice(&PICKS[1].to_le_bytes());
+    axial_bytes[32..36].copy_from_slice(&1_u32.to_le_bytes());
+    axial_bytes[36..40].copy_from_slice(&0x8000_3000_u32.to_le_bytes());
+    axial_bytes[52..56].copy_from_slice(&1_u32.to_le_bytes());
+    let axial_res = decode_with_picks(
+        &occ,
+        &[30, 32],
+        &[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 32,
+                form: 6,
+                bytes: axial_bytes[8..].to_vec(),
+            },
+            a_first,
+            a_second,
+        ],
+    );
+    let axial_joints = joints(&axial_res);
+    assert_eq!(axial_joints.len(), 2);
+    let concentric = typed_joint(axial_joints[1]);
+    assert_eq!(concentric.kind, JointKind::Concentric);
+    assert_eq!(concentric.alignment, None);
+    assert!(matches!(concentric.connectors[0], JointConnector::Axis(_)));
+    assert_eq!(count(&axial_res, "assembly.relation-not-typed"), 0);
+}
+
+#[test]
+fn unverified_planar_or_offset_relation_remains_native_only() {
+    let mut occ = occurrences();
+    occ[1].translation = [0.025, 0.0, 0.0];
+    let p_first = RelationSpec::Raw {
+        id: PICKS[0],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let p_second = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    // Gap of 15 mm contradicts zero offset.
+    let mismatch = decode_with_picks(
+        &occ,
+        &[30, 31],
+        &[ground_first(), planar(0x3002, 0.0), p_first, p_second],
+    );
+    assert_eq!(joints(&mismatch).len(), 1);
+    let notes = messages(&mismatch, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("failed geometric verification (non-coplanar planes)"),
+        "{notes:?}"
+    );
+
+    // Suppressed planar relation emits no joint and states it is suppressed.
+    let suppressed = decode_with_picks(
+        &occ,
+        &[30, 31],
+        &[
+            ground_first(),
+            RelationSpec::Patched {
+                spec: Box::new(planar(0x3002, 0.0)),
+                at: 40,
+                bytes: 0x8000_0200_u32.to_le_bytes().to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 9,
+                bytes: crate::test_support::plane_pick_bytes([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0])
+                    [8..]
+                    .to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 9,
+                bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])
+                    [8..]
+                    .to_vec(),
+            },
+        ],
+    );
+    assert_eq!(joints(&suppressed).len(), 1);
+    let notes = messages(&suppressed, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("1 suppressed"), "{notes:?}");
+
+    // Non-collinear axial relation emits no joint and names the failed check.
+    let mut axial_bytes = [0_u8; 56];
+    axial_bytes[8..12].copy_from_slice(&SECOND.to_le_bytes());
+    axial_bytes[12..16].copy_from_slice(&FIRST.to_le_bytes());
+    axial_bytes[16..20].copy_from_slice(&PICKS[0].to_le_bytes());
+    axial_bytes[20..24].copy_from_slice(&PICKS[1].to_le_bytes());
+    axial_bytes[32..36].copy_from_slice(&1_u32.to_le_bytes());
+    axial_bytes[36..40].copy_from_slice(&0x8000_3000_u32.to_le_bytes());
+    axial_bytes[52..56].copy_from_slice(&1_u32.to_le_bytes());
+    let non_collinear = decode_with_picks(
+        &occ,
+        &[30, 32],
+        &[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 32,
+                form: 6,
+                bytes: axial_bytes[8..].to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 9,
+                bytes: axis_pick_bytes(0x4E28, 3, [0.0, 0.005, 0.0], [1.0, 0.0, 0.0])[8..].to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 9,
+                bytes: axis_pick_bytes(0x5109, 23, [0.0, 0.025, 0.0], [1.0, 0.0, 0.0])[8..]
+                    .to_vec(),
+            },
+        ],
+    );
+    assert_eq!(joints(&non_collinear).len(), 1);
+    let notes = messages(&non_collinear, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("failed geometric verification (non-collinear axes)"),
+        "{notes:?}"
+    );
+
+    // Non-zero offset stays native-only and states non-zero offset.
+    let mut occ_off = occurrences();
+    occ_off[1].translation = [0.01, 0.0, 0.0];
+    let p_first = RelationSpec::Raw {
+        id: PICKS[0],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.005, 0.0, 0.0], [-1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let p_second = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let offset_res = decode_with_picks(
+        &occ_off,
+        &[30, 31],
+        &[ground_first(), planar(0x3002, 0.005), p_first, p_second],
+    );
+    assert_eq!(joints(&offset_res).len(), 1);
+    let notes = messages(&offset_res, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("1 with non-zero offset"), "{notes:?}");
+}

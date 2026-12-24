@@ -204,13 +204,11 @@ fn square_with_unproven_edge(bulge: Option<f64>) -> AsmHistoricalTopology {
     straight_carriers(&mut topology);
     topology.curve_axes.remove(2);
     if let Some(bulge) = bulge {
-        topology.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
-            edge: 402,
-            interior: Point3::new(0.5, 1.0 + bulge, 2.0),
-            tangent: None,
-            carrier: None,
-        });
+        topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+            402,
+            Point3::new(0.5, 1.0 + bulge, 2.0),
+            None,
+        ));
     }
     topology
 }
@@ -284,13 +282,11 @@ fn rows_that_contradict_an_edge_reading_read_no_cap() {
     // A curve axis along the chord with a sample off it.
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
     straight_carriers(&mut topology);
-    topology.edge_samples.push(AsmHistoricalEdgeSample {
-        bounds: None,
-        edge: 402,
-        interior: Point3::new(0.5, 1.25, 2.0),
-        tangent: None,
-        carrier: None,
-    });
+    topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+        402,
+        Point3::new(0.5, 1.25, 2.0),
+        None,
+    ));
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 
     // A curve axis in the cap plane with a sample off the chord is not a
@@ -357,13 +353,11 @@ fn circle_topology(center: (f64, f64), radius: f64, axis: Vector3) -> AsmHistori
         axis,
         radius,
     });
-    topology.edge_samples.push(AsmHistoricalEdgeSample {
-        bounds: None,
-        edge: 400,
-        interior: Point3::new(center.0 - radius, center.1, 2.0),
-        tangent: None,
-        carrier: None,
-    });
+    topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+        400,
+        Point3::new(center.0 - radius, center.1, 2.0),
+        None,
+    ));
     topology
 }
 
@@ -702,8 +696,7 @@ fn cut_selection(
     super::removed_profile_selection(
         &window.sketch,
         resolution,
-        2,
-        1,
+        (2, 1),
         Some(&super::ResolvedProfileSelection::Loops(vec![0])),
     )
     .unwrap()
@@ -761,6 +754,31 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
     assert!(loss.message.starts_with("1 extrude profile selection(s)"));
 }
 
+/// A reference line has no box, so each opening can hold an island of it.
+#[test]
+fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
+    use crate::loss::F3dLossCode;
+    let mut window = braced_window();
+    window.entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#reference").unwrap(),
+        window.sketch.id.clone(),
+        SketchGeometry::Curve(PlanarCurve::InfiniteLine {
+            through: cadmpeg_ir::units::FinitePoint2::new(Point2::new(100.0, 100.0)).unwrap(),
+            direction: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+        }),
+    ));
+    let work = crate::design::geometry::ProfileGeometryWork::new();
+    assert!(cut_selection(&window, &[0, 1, 2, 3], &work).is_some());
+    work.finish_selection();
+    let codes: Vec<_> = work.losses().into_iter().map(|loss| loss.code).collect();
+    for code in [
+        F3dLossCode::FeatureProfileCutRegionsAssumed,
+        F3dLossCode::FeatureProfileIslandAbsenceAssumed,
+    ] {
+        assert!(codes.contains(&code.kind()), "{codes:?}");
+    }
+}
+
 #[test]
 fn a_cut_that_leaves_stored_profile_curves_unused_selects_no_regions() {
     let window = braced_window();
@@ -801,13 +819,11 @@ fn a_curve_that_is_not_a_line_or_arc_agrees_with_its_cap_at_samples() {
     straight_carriers(&mut topology);
     topology.curve_axes.remove(0);
     topology.edge_curves.remove(0);
-    topology.edge_samples.push(AsmHistoricalEdgeSample {
-        bounds: None,
-        edge: 400,
-        interior: Point3::new(0.0, 1.0, 2.0),
-        tangent: None,
-        carrier: None,
-    });
+    topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+        400,
+        Point3::new(0.0, 1.0, 2.0),
+        None,
+    ));
     let cap = face_cap_reading(&xy_frame(), &topology, CAP, TOLERANCE).unwrap();
     assert!(cap.assumed());
 
@@ -936,7 +952,7 @@ fn a_far_face_over_material_the_plane_already_held_selects_nothing() {
             profile_work: &work,
             ctx: &ctx,
         };
-        super::cap_profile_selection(&window.sketch, resolution, 2, 1, None, None).unwrap()
+        super::cap_profile_selection(&window.sketch, resolution, (2, 1), None, None).unwrap()
     };
     // New material on an empty far plane is the selection.
     assert!(select(plane_faces(&[])).is_some());
@@ -990,17 +1006,17 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
     let current = super::ResolvedProfileSelection::Loops(vec![0]);
     // The reading replaces only a stored profile read as loops.
     assert!(
-        super::removed_regions_beyond_profile(&window.sketch, resolution, 2, 1, None)
+        super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), None)
             .unwrap()
             .is_none()
     );
     assert!(
-        super::removed_profile_selection(&window.sketch, resolution, 2, 1, Some(&current),)
+        super::removed_profile_selection(&window.sketch, resolution, (2, 1), Some(&current),)
             .unwrap()
             .is_none()
     );
     let Some(super::ResolvedProfileSelection::Regions(regions)) =
-        super::removed_regions_beyond_profile(&window.sketch, resolution, 2, 1, Some(&current))
+        super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), Some(&current))
             .unwrap()
     else {
         panic!("the removed opening");
@@ -1012,7 +1028,7 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
         crate::design::profiles::SketchProfileRegion::loops(0, Vec::new()).unwrap(),
     ]);
     let Some(super::ResolvedProfileSelection::Regions(from_region)) =
-        super::removed_regions_beyond_profile(&window.sketch, resolution, 2, 1, Some(&as_region))
+        super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), Some(&as_region))
             .unwrap()
     else {
         panic!("the removed opening from a whole-loop region reading");

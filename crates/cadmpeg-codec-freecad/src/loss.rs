@@ -30,6 +30,8 @@ pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     /// A synthesized document omits a record or a record field.
     WriterRecordOmitted,
+    /// The written document holds the evaluated bodies and no design history.
+    WriterHistoryOmitted,
     /// A closed conic edge has no stated parameter interval.
     WriterIntervalAssumed,
     /// A sketch with unread support uses the origin XY plane.
@@ -85,9 +87,6 @@ pub(crate) enum FreecadLossCode {
     FeatureArrayCopiesUnstated,
     /// The numbers of a `Draft` array do not state the layout of its copies.
     FeatureArrayLayoutUnstated,
-    /// The copies of a polar `Draft` array of 360 degrees are read as equal
-    /// steps of a full turn.
-    FeatureArrayFullTurnAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// A sheet metal object cannot be stated in the design layer.
@@ -99,6 +98,12 @@ pub(crate) enum FreecadLossCode {
     /// A wall of the `SheetMetal` add-on whose shape is absent or does not
     /// follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalWallNotTransferred,
+    /// A corner relief of the `SheetMetal` add-on whose shape is absent or does
+    /// not follow from its properties, or whose options have no neutral form.
+    FeatureSheetMetalCornerReliefNotTransferred,
+    /// A flat pattern of the `SheetMetal` add-on whose shape is absent or does
+    /// not follow from its properties, or whose options have no neutral form.
+    FeatureSheetMetalFlatPatternNotTransferred,
     /// A removal feature starts from an empty body.
     FeatureRemovalWithoutBase,
     /// A primitive has no admitted local-to-model frame.
@@ -248,6 +253,7 @@ impl FreecadLossCode {
         match self {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
+            Self::WriterHistoryOmitted => "writer.history-omitted",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
@@ -285,12 +291,17 @@ impl FreecadLossCode {
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
             Self::FeatureArrayLayoutUnstated => "feature.array-layout-unstated",
-            Self::FeatureArrayFullTurnAssumed => "feature.array-full-turn-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureSheetMetalNotTransferred => "feature.sheet-metal-not-transferred",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureSheetMetalWallNotTransferred => "feature.sheet-metal-wall-not-transferred",
+            Self::FeatureSheetMetalCornerReliefNotTransferred => {
+                "feature.sheet-metal-corner-relief-not-transferred"
+            }
+            Self::FeatureSheetMetalFlatPatternNotTransferred => {
+                "feature.sheet-metal-flat-pattern-not-transferred"
+            }
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
             Self::ParameterKindUnread => "parameter.kind-unread",
@@ -360,6 +371,8 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureSheetMetalCornerReliefNotTransferred
+            | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::SketchNativeGeometry
@@ -370,6 +383,7 @@ impl FreecadLossCode {
             | Self::FeatureSheetMetalNotTransferred
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
+            | Self::WriterHistoryOmitted
             | Self::WriterIntervalAssumed
             | Self::WriterPlaneAssumed
             | Self::DrawingViewAxisNotTransferred
@@ -406,7 +420,6 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
-            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
@@ -452,6 +465,7 @@ impl FreecadLossCode {
                 LossTaxonomy::GeometryNotTransferred
             }
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
+            Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
@@ -473,6 +487,8 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureSheetMetalCornerReliefNotTransferred
+            | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::FeatureLinkPlacementUnresolved
@@ -484,7 +500,6 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
-            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureSheetMetalNotTransferred
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
@@ -586,6 +601,7 @@ mod tests {
             [
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
+                "writer.history-omitted",
                 "writer.interval-assumed",
                 "writer.plane-assumed",
                 "drawing.view-axis-not-transferred",
@@ -612,12 +628,13 @@ mod tests {
                 "feature.operand-not-transferred",
                 "feature.array-copies-unstated",
                 "feature.array-layout-unstated",
-                "feature.array-full-turn-assumed",
                 "feature.native-value-omitted",
                 "feature.sheet-metal-not-transferred",
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.sheet-metal-wall-not-transferred",
+                "feature.sheet-metal-corner-relief-not-transferred",
+                "feature.sheet-metal-flat-pattern-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",

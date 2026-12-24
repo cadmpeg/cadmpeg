@@ -7,14 +7,15 @@ pub(crate) mod geometry;
 pub(crate) mod outer_sheet;
 pub(crate) mod record;
 
-use cadmpeg_core::decode::DecodeContext;
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 
 use crate::decode::ModelingGraphScope;
 use crate::design_feature::DesignFeatureTransfer;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::{CatiaDesignObject, CatiaNative};
-use crate::unique_index::UniqueIndex;
 use record::SketchRecord;
 
 /// Read the placement, the curves, and the constraints of each admitted
@@ -28,7 +29,7 @@ pub(crate) fn transfer<'a>(
 ) -> Result<(), CodecError> {
     let records = SketchRecords {
         named,
-        design_objects: UniqueIndex::collect(
+        design_objects: unique_index(
             native
                 .design_objects
                 .iter()
@@ -44,7 +45,8 @@ pub(crate) fn transfer<'a>(
 /// The records of the modeling graphs.
 struct SketchRecords<'n, 'a> {
     named: &'n NamedRecords<'a>,
-    design_objects: UniqueIndex<&'a str, &'a CatiaDesignObject>,
+    /// `None` marks an identity that two or more objects carry.
+    design_objects: HashMap<&'a str, Option<&'a CatiaDesignObject>>,
     graph_scope: &'n ModelingGraphScope,
 }
 
@@ -52,7 +54,7 @@ impl<'n, 'a> SketchRecords<'n, 'a> {
     fn sketch(&self, sketch: &SketchRecord) -> Option<&'n NamedRecord<'a>> {
         let native_ref = sketch.native_ref.as_str();
         let record = self.named.of_object(native_ref).or_else(|| {
-            let object = self.design_objects.get(native_ref)?;
+            let object = self.design_objects.get(native_ref).copied().flatten()?;
             self.named.of_object(object.owner_record.as_deref()?)
         })?;
         self.graph_scope

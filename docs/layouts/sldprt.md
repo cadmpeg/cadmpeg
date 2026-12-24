@@ -341,42 +341,6 @@ Parsed by:
 | 0 | 4 | `uncompressed_size` | `u32` | little | spec | Each frame inflates to exactly `uncompressed_size` |
 | 4 | 4 | `zlib_member_size` | `u32` | little | spec | the declared member extent is the complete zlib member |
 
-## `entity_common_header`
-
-Spec §5 · layout: byte offsets · size: 12 B
-
-Body-relative, after the two-byte family tag. An optional `ff` byte can occur between the `00 51` tag and `flags`; it shifts every following field by one byte. `disc` points to the ATTRIB_DEF node. Bare ATTRIBUTE slots follow at +12 and total `5 + flo`.
-
-Parsed by:
-- `crates/cadmpeg-parasolid/src/xt/emitted/entity.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `flags` | `u32` | big | spec | `flo` is the low byte of `flags`. |
-| 4 | 2 | `attr` | `u16` | big | spec | `attr u16 BE` |
-| 6 | 4 | `seq` | `u32` | big | spec | `seq u32 BE` |
-| 10 | 2 | `disc` | `u16` | big | spec | `disc u16 BE` |
-
-## `attribute_instance_00_51`
-
-Spec §5 · layout: byte offsets · size: 14 B
-
-Body-relative prefix. `definition_node_id` selects the same-stream ATTRIB_DEF; ATTRIBUTE slots begin at body +14. Bare framing uses `5 + flo` u16 slots; prefixed framing uses terminated `[01][hi][lo]` triples. The +0..+6 region is the common-header `flags` and `attr` of the same record. The offsets are the narrow-pointer form: `attr` and every reference is a §4 pointer that takes four bytes past `0x7fff`, moving each later field by two.
-
-Parsed by:
-- `crates/cadmpeg-parasolid/src/xt/emitted/attribute.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 6 | 2 | `zero_selector` | `u16` | big | spec | the zero u16 at body +6 with narrow pointers |
-| 10 | 2 | `definition_node_id` | `u16` | big | spec | carries its definition node id in `disc` |
-| 12 | 2 | `owner_attribute_id` | `u16` | big | spec | its owner attribute in its first slot |
-
-Unstated regions:
-
-- `0..6` (6 B): Common-header `flags` and `attr`; §5 states no attribute-instance-specific field here.
-- `8..10` (2 B): §5 states no field between the +6 selector and the +10 definition node id.
-
 ## `current_extended_zero_tail_92_profile_curve`
 
 Spec §2 · layout: byte offsets · size: 92 B
@@ -4005,47 +3969,6 @@ Parsed by:
 | 96 | 4 | `trailer` | `u32` | little | derived | sketch_arc_record.trailer at +104 less the eight absent bytes. |
 | 100 | 4 | `record_id` | `u32` | little | derived | sketch_arc_record.record_id at +108 less the eight absent bytes. |
 
-## `attribute_definition_short_refs`
-
-Spec §5 · layout: byte offsets · size: 38 B
-
-Body-relative after the type tag and optional first-of-type ff. Short pointer indexes occupy two bytes. Field types follow the fixed prefix; their count is field_count.
-
-Parsed by:
-- `crates/cadmpeg-parasolid/src/xt/emitted/attribute.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `field_count` | `u32` | big | spec | field_count is the number of trailing field-type bytes. |
-| 4 | 2 | `node_index` | `u16` | big | spec | node_index identifies the definition. |
-| 6 | 2 | `next_definition` | `u16` | big | spec | next_definition links the definition chain. |
-| 8 | 2 | `identifier` | `u16` | big | spec | identifier names the KEY containing the family name. |
-| 10 | 4 | `type_id` | `u32` | big | spec | type_id is the native numeric attribute type. |
-| 14 | 8 | `actions` | `bytes[8]` | big | spec | actions contains eight event-action bytes. |
-| 22 | 2 | `field_names` | `u16` | big | spec | field_names is the field-name reference. |
-| 24 | 14 | `legal_owners` | `bytes[14]` | big | spec | legal_owners contains fourteen Boolean owner-class fields. |
-
-## `attribute_short_references`
-
-Spec §5 · layout: byte offsets · size: 22 B
-
-Body-relative prefix after the tag and optional unchanged-schema marker. Schema-ordered value references follow this prefix.
-
-Parsed by:
-- `crates/cadmpeg-parasolid/src/xt/emitted/attribute.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `value_count` | `u32` | big | spec | value count is u32 BE at `+0` |
-| 4 | 2 | `node_index` | `u16` | big | spec | transmit index is u16 BE at `+4` |
-| 6 | 4 | `sequence` | `u32` | big | spec | sequence is u32 BE at `+6` |
-| 10 | 2 | `definition` | `u16` | big | spec | definition pointer is u16 BE at `+10` |
-| 12 | 2 | `owner` | `u16` | big | spec | owner at `+12` |
-| 14 | 2 | `previous` | `u16` | big | spec | previous at `+14` |
-| 16 | 2 | `next` | `u16` | big | spec | next at `+16` |
-| 18 | 2 | `next_of_type` | `u16` | big | spec | next_of_type at `+18` |
-| 20 | 2 | `previous_of_type` | `u16` | big | spec | previous_of_type at `+20` |
-
 ## `display_lists_extended_metadata`
 
 Spec §8 · layout: byte offsets · size: 128 B
@@ -4172,20 +4095,6 @@ Native ZIP EOCD header, including substituted signature. Its count and both dire
 | 12 | 4 | `central_size` | `u32` | little | spec | \| +12 \| u32 \| central_size \| |
 | 16 | 4 | `central_offset` | `u32` | little | spec | \| +16 \| u32 \| central_offset \| |
 | 20 | 2 | `comment_len` | `u16` | little | spec | \| +20 \| u16 \| comment_len \| |
-
-## `integer_values_header`
-
-Spec §5 · layout: byte offsets · size: 6 B
-
-Body-relative prefix after the type tag and optional unchanged-schema marker. Exactly count u32 values follow the prefix.
-
-Parsed by:
-- `crates/cadmpeg-parasolid/src/xt/emitted/entity.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `count` | `u32` | big | spec | element count is u32 BE at body +0 |
-| 4 | 2 | `node_index` | `u16` | big | spec | transmit index is u16 BE at body +4 |
 
 ## `mfc_new_class_header`
 
@@ -6910,6 +6819,5 @@ Parsed by:
 | ---- | ---- | ------ |
 | ResolvedFeatures sketch and feature-input markers (§2) | §2 | The remaining marker layouts are about 125 distinct records, each one prose paragraph stating marker-relative offsets for a specific record length. The fixed-offset layouts above cover the currently tabulated profile, sketch-input, and reference-plane forms; the remaining paragraphs are transcribable in principle and can be added incrementally. |
 | Body records (§6) | §6 | The typed BODY, SHELL, REGION, and FACE nodes use variable-length pointer fields; no fixed-offset table describes their complete records. |
-| Inline record framing (§10) | §10 | Framing arithmetic rather than a fixed-offset record: the zero byte after a prefixed triple run self-delimits that form, while `end = pos + 14 + 2*(5 + flo)` for a bare ATTRIBUTE. Specification section 5 gives the stored value-count rule. |
 | SWIFT semantic PMI object graph (§2.1) | §2.1 | Token-framed variable-length grammar. Every entity and section is delimited by Pascal-string tokens and counted key/value or relation rosters; no field has a fixed offset from the stream or entity start. |
 | Compound File Binary directory entry (§1) | §1 | The spec states the 128-byte entry size and names the fields but states no offset for any of them; the layout is the external CFB specification, not a cadmpeg finding. |
