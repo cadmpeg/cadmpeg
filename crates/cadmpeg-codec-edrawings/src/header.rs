@@ -47,6 +47,7 @@ const MIN_TAIL_REVISION: u32 = 44;
 /// Size of the fixed tail in revisions 44 and later.
 const REVISION_TAIL_BYTES: usize = 48;
 /// Maximum shortfall allowed between the declared length and the closing `]`.
+// resource-cap: MAX_DECLARED_SHORTFALL = 2
 const MAX_DECLARED_SHORTFALL: usize = 3;
 /// Placeholder emitted by add-in writers for an unset text field.
 const UNSET_TEXT: &str = "<none>";
