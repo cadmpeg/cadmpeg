@@ -598,7 +598,10 @@ pub(crate) enum F3dLossCode {
     FeatureMirrorPlaneWorkPlaneAssumed,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
     /// suppressed full turn with a 130-byte axis record, a separator byte that
-    /// does not reverse the direction of travel.
+    /// does not reverse the direction of travel. It also assumes the order of
+    /// the suppressed keys and the sides of a negative angle of a symmetric
+    /// pattern, and the sense of travel about an axis that no 220-byte or
+    /// 221-byte record stores.
     FeatureCircularPatternControlsAssumed,
     /// A rectangular-pattern payload's seed kind or body references disagree
     /// with its seed group, whose seeds are kept.
