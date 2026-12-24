@@ -12,6 +12,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
 
@@ -29,11 +30,13 @@ pub(crate) struct Mark {
     pub(crate) exactness: Exactness,
 }
 
-/// State `marks` in `annotations`.
+/// State `marks` in `annotations`, and the names of the definitions
+/// `chosen_names` that `ir` still holds as inferred.
 pub(crate) fn annotate(
     ir: &cadmpeg_ir::CadIr,
     annotations: &mut Annotations,
     marks: Vec<Mark>,
+    chosen_names: &BTreeSet<ProductDefinitionId>,
 ) -> Result<(), CodecError> {
     let stated = ir
         .design
@@ -137,6 +140,11 @@ pub(crate) fn annotate(
     }
     for definition in super::derived_context::computed_lineages(ir) {
         builder.derived(definition, "storage.document_id")?;
+    }
+    for definition in &ir.model.product_definitions {
+        if chosen_names.contains(&definition.id) {
+            builder.field_exactness(&definition.id, "source_name", Exactness::Inferred)?;
+        }
     }
     for mark in marks {
         let field = format!("definition.operation.{}", mark.field);

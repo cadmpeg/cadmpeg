@@ -20,7 +20,7 @@ use cadmpeg_ir::{CadIr, Exactness};
 
 use super::super::exactness::Mark;
 use super::super::timeline::Projected;
-use super::{define, definition, definition_id, index, link_items, linked, unite, Linked};
+use super::{define, definition, definition_id, index, link_items, linked, unite, Context, Linked};
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::{DesignDerivedBaseOwner, DesignDerivedBaseSource};
 use crate::records::feature::derived_context::{
@@ -92,14 +92,18 @@ fn link(
         unstated,
         assumed,
         field,
-    } = linked(context, led);
-    let document = "the document `Source v17` that the derive record names is read as the source of the derive";
-    let bodies = if field == "value.origin.source" {
-        ", and the bodies with the source identity of its root component as the source bodies"
+    } = linked(
+        context,
+        &Context::new(context).scopes(led.iter().copied()).unwrap(),
+    );
+    let form = "the derive record is read in the form that the version of its base type selects";
+    let document = "the document `Source v17` that it names as the source of the derive";
+    let read = if field == "value.origin.source" {
+        format!("{form}, {document}, and the bodies with the source identity of its root component as the source bodies")
     } else {
-        ""
+        format!("{form}, and {document}")
     };
-    assert_eq!(assumed, format!("{document}{bodies} (DR-4509)"));
+    assert_eq!(assumed, format!("{read} (DR-4509)"));
     let operation = stored(origin.clone());
     let value = cadmpeg_core::serde_erase::json::to_value(&operation).unwrap();
     let path = format!("/{}", field.replace('.', "/"));
@@ -296,6 +300,20 @@ fn the_sources_of_a_scope_that_the_feature_does_not_hold_are_no_picks() {
     assert_eq!(of(&[43]), (None, vec![NONE]));
 }
 
+#[test]
+fn the_scopes_of_a_feature_stay_in_the_order_of_the_record() {
+    let mut context = context(40, &[&[], &[], &[]]);
+    context.scopes.rotate_left(1);
+    let of = |led: &[u32]| {
+        let scopes = Context::new(&context).scopes(led.iter().copied())?;
+        let records = scopes.iter().map(|scope| scope.scope_record_index);
+        Some(records.collect::<Vec<_>>())
+    };
+    assert_eq!(of(&[41, 42, 43]), Some(vec![42, 43, 41]));
+    assert_eq!(of(&[41, 43, 41]), Some(vec![43, 41]));
+    assert_eq!(of(&[41, 44]), None);
+}
+
 fn derived_scope(stream: &str, record: u32) -> DesignParameterScope {
     DesignParameterScope::empty(
         &format!("{stream}:design-parameter-scope#{record}"),
@@ -405,7 +423,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
     let expected = expected
         .iter()
         .flat_map(|feature| {
-            let assumed = linked(&contexts[0], &BTreeSet::new()).assumed;
+            let assumed = linked(&contexts[0], &[]).assumed;
             [
                 F3dLossCode::FeatureDesignOperandOmitted.note(format!(
                     "feature {feature}: the design operation does not state the source bodies (the derive record names none for the feature), the frame of the derived bodies, the associativity of the link."
@@ -422,7 +440,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
 fn design(contexts: &[DesignDerivedContext]) -> CadIr {
     let mut ir = CadIr::empty();
     for context in contexts {
-        let origin = linked(context, &all(context)).origin;
+        let origin = linked(context, &context.scopes.iter().collect::<Vec<_>>()).origin;
         let feature = feature(context.record_index, stored(origin));
         ir.design.features.push(feature);
     }
@@ -718,7 +736,8 @@ fn the_lineage_that_the_version_gives_is_annotated_as_derived() {
     contexts[1].source_version_urn = None;
     let mut ir = design(&contexts);
     let mut losses = Vec::new();
-    define(&service_decode_context(), &mut ir, &contexts, &mut losses).unwrap();
+    let chosen = define(&service_decode_context(), &mut ir, &contexts, &mut losses).unwrap();
+    assert!(chosen.is_empty());
     let row = &ir.model.product_definitions[0];
     let value = cadmpeg_core::serde_erase::json::to_value(row).unwrap();
     assert_eq!(
@@ -726,7 +745,7 @@ fn the_lineage_that_the_version_gives_is_annotated_as_derived() {
         "urn:adsk.wipprod:dm.lineage:SourceKey"
     );
     let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-    super::super::exactness::annotate(&ir, &mut annotations, Vec::new()).unwrap();
+    super::super::exactness::annotate(&ir, &mut annotations, Vec::new(), &chosen).unwrap();
     let noted = annotations
         .exactness()
         .iter()
@@ -737,6 +756,50 @@ fn the_lineage_that_the_version_gives_is_annotated_as_derived() {
     };
     assert_eq!(*id, row.id.as_str());
     assert_eq!(fields.get("storage.document_id"), Some(&Exactness::Derived));
+}
+
+/// A record without a version URN shares no definition with one of another name.
+#[test]
+fn a_name_that_the_records_of_one_version_do_not_share_is_annotated_as_inferred() {
+    for (name, fields) in [
+        (
+            "Other v17",
+            vec![
+                ("source_name", Exactness::Inferred),
+                ("storage.document_id", Exactness::Derived),
+            ],
+        ),
+        (
+            "Source v17",
+            vec![("storage.document_id", Exactness::Derived)],
+        ),
+    ] {
+        let mut contexts = [40, 50, 60].map(|record| context(record, &[]));
+        contexts[1].source_name = name.to_owned();
+        contexts[2].source_name = "Third v17".to_owned();
+        contexts[2].source_version_urn = None;
+        let mut ir = design(&contexts);
+        let mut losses = Vec::new();
+        let chosen = define(&service_decode_context(), &mut ir, &contexts, &mut losses).unwrap();
+        let rows = &ir.model.product_definitions;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].source_name.as_deref(), Some("Source v17"));
+        let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+        super::super::exactness::annotate(&ir, &mut annotations, Vec::new(), &chosen).unwrap();
+        let noted = annotations
+            .exactness()
+            .iter()
+            .flat_map(|(key, note)| {
+                let fields = note.fields().iter();
+                fields.map(move |(field, exactness)| (key.owner(), field.as_str(), *exactness))
+            })
+            .collect::<Vec<_>>();
+        let expected = fields
+            .into_iter()
+            .map(|(field, exactness)| (rows[0].id.as_str(), field, exactness))
+            .collect::<Vec<_>>();
+        assert_eq!(noted, expected, "{name}");
+    }
 }
 
 /// The name, the document identity, the version, and the mark of the

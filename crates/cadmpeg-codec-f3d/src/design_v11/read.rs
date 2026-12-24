@@ -54,7 +54,7 @@ use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, derived_base_record, partly_captured_owners,
 };
-use crate::records::feature::derived_context::DesignDerivedContext;
+use crate::records::feature::derived_context::{DesignDerivedContext, DesignDerivedContextScope};
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -921,21 +921,16 @@ impl<'a> Read<'a> {
     pub(super) fn derived_context(
         &self,
         scope: &'a DesignParameterScope,
-    ) -> Option<(&'a DesignDerivedContext, BTreeSet<u32>)> {
+    ) -> Option<(&'a DesignDerivedContext, Vec<&'a DesignDerivedContextScope>)> {
         let key = (native_stream(&scope.id)?, derived_base_record(scope)?);
-        let context = *self.index.derived_contexts.get(&key)?;
-        let named = context
-            .scopes
-            .iter()
-            .map(|scope| scope.scope_record_index)
-            .collect::<BTreeSet<_>>();
-        let led = self
-            .derived_bases(scope)
-            .unwrap_or(&[scope])
-            .iter()
-            .map(|scope| scope.record_index)
-            .collect();
-        named.is_superset(&led).then_some((context, led))
+        let context = self.index.derived_contexts.get(&key)?;
+        let led = context.scopes(
+            self.derived_bases(scope)
+                .unwrap_or(&[scope])
+                .iter()
+                .map(|scope| scope.record_index),
+        )?;
+        Some((context.record, led))
     }
 
     /// Whether the owner of the derived base `scope` owns another source-pair

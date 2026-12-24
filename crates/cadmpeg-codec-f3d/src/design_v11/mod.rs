@@ -189,6 +189,8 @@ pub(crate) struct Projected {
     /// not hold.
     pub(crate) carried: Vec<UnknownRecord>,
     pub(crate) marks: Vec<exactness::Mark>,
+    /// The definitions of derive sources whose name is one of several.
+    pub(crate) chosen_names: BTreeSet<cadmpeg_ir::ids::ProductDefinitionId>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
     /// Whether the source holds stored states that the walk skipped because
@@ -857,7 +859,7 @@ pub(crate) fn project_with_states(
         losses,
     );
     ir.design.features.extend(projected_features);
-    derived_context::define(ctx, ir, &records.design_derived_contexts, losses)?;
+    let chosen_names = derived_context::define(ctx, ir, &records.design_derived_contexts, losses)?;
     if !merged_document {
         derived_context::unite(ir, false, losses)?;
     }
@@ -1051,6 +1053,7 @@ pub(crate) fn project_with_states(
         line_endpoints: projected_ends,
         carried,
         marks,
+        chosen_names,
         member_scopes,
         bound_move_faces,
         states_omitted,

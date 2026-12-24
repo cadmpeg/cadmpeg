@@ -26,7 +26,9 @@ use super::timeline::Projected;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::derived_base_owners;
-use crate::records::feature::derived_context::{DesignDerivedContext, DesignDerivedSourceKind};
+use crate::records::feature::derived_context::{
+    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSourceKind,
+};
 use crate::records::feature::scope::DesignParameterScope;
 
 /// The operand that every link of a derive record leaves unread, except where
@@ -36,13 +38,50 @@ pub(super) const UNREAD_FRAME: &str = "the frame of the derived bodies";
 /// The operand that the decoder reads from no field of a derive record.
 pub(super) const UNREAD_ASSOCIATIVITY: &str = "the associativity of the link";
 
+/// The reading of the record itself, on which each link rests.
+const READ_FORM: &str =
+    "the derive record is read in the form that the version of its base type selects";
+
+/// A derive record with the position of each scope that it names.
+pub(super) struct Context<'a> {
+    pub(super) record: &'a DesignDerivedContext,
+    positions: HashMap<u32, usize>,
+}
+
+impl<'a> Context<'a> {
+    pub(super) fn new(record: &'a DesignDerivedContext) -> Self {
+        let scopes = record.scopes.iter().enumerate();
+        Self {
+            record,
+            positions: scopes
+                .map(|(position, scope)| (scope.scope_record_index, position))
+                .collect(),
+        }
+    }
+
+    /// The scopes with the record indices `led`, in stored order. `None` where
+    /// the record leaves out one of them.
+    pub(super) fn scopes(
+        &self,
+        led: impl IntoIterator<Item = u32>,
+    ) -> Option<Vec<&'a DesignDerivedContextScope>> {
+        let positions = led.into_iter().map(|scope| self.positions.get(&scope));
+        let positions = positions.collect::<Option<BTreeSet<_>>>()?;
+        let scopes = positions.into_iter();
+        Some(scopes.map(|at| &self.record.scopes[*at]).collect())
+    }
+}
+
 /// The derive records by stream and record index.
-pub(super) type Contexts<'a> = HashMap<(&'a str, u32), &'a DesignDerivedContext>;
+pub(super) type Contexts<'a> = HashMap<(&'a str, u32), Context<'a>>;
 
 pub(super) fn index(contexts: &[DesignDerivedContext]) -> Contexts<'_> {
     contexts
         .iter()
-        .filter_map(|context| Some(((native_stream(&context.id)?, context.record_index), context)))
+        .filter_map(|context| {
+            let key = (native_stream(&context.id)?, context.record_index);
+            Some((key, Context::new(context)))
+        })
         .collect()
 }
 
@@ -204,13 +243,8 @@ struct Sources {
     absent: Option<&'static str>,
 }
 
-/// The source elements that the derive operation `context` names for its
-/// scopes `led`.
-fn sources(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Sources {
-    let scopes = context
-        .scopes
-        .iter()
-        .filter(|scope| led.contains(&scope.scope_record_index));
+/// The source elements that a derive operation names for its scopes `scopes`.
+fn sources(scopes: &[&DesignDerivedContextScope]) -> Sources {
     let mut sources = Sources::default();
     let mut absent = false;
     for scope in scopes {
@@ -257,23 +291,26 @@ pub(super) struct Linked {
     pub(super) field: &'static str,
 }
 
-/// The link of a feature that holds the scopes `led` of the derive operation
+/// The link of a feature that holds the scopes `scopes` of the derive operation
 /// `context`: it names the document alone where the source bodies are unread.
-pub(super) fn linked(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Linked {
+pub(super) fn linked(
+    context: &DesignDerivedContext,
+    scopes: &[&DesignDerivedContextScope],
+) -> Linked {
     let name = &context.source_name;
     let definition = definition_id(context);
     let Sources {
         bodies,
         held,
         absent,
-    } = sources(context, led);
+    } = sources(scopes);
     let mut unread = absent.into_iter().collect::<Vec<_>>();
     let mut unstated = held.into_iter().collect::<Vec<_>>();
     let (source, assumed, field) = if let Some(picks) = source_selection(&bodies, &[], &definition)
     {
         (
             LinkSource::Elements(picks),
-            format!("the document `{name}` that the derive record names is read as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)"),
+            format!("{READ_FORM}, the document `{name}` that it names as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)"),
             "value.origin.source",
         )
     } else {
@@ -285,7 +322,7 @@ pub(super) fn linked(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Lin
         unread.append(&mut unstated);
         (
             source,
-            format!("the document `{name}` that the derive record names is read as the source of the derive (DR-4509)"),
+            format!("{READ_FORM}, and the document `{name}` that it names as the source of the derive (DR-4509)"),
             "value.origin.document",
         )
     };
@@ -326,11 +363,11 @@ pub(super) fn link_items(
                     let key = (stream.as_str(), u32::try_from(*record).ok()?);
                     contexts.get(&key).filter(|_| !owners.contains(&key))
                 })
-                .filter(|context| context.scopes.is_empty())
+                .filter(|context| context.record.scopes.is_empty())
             else {
                 continue;
             };
-            let link = linked(context, &BTreeSet::new());
+            let link = linked(context.record, &[]);
             feature.definition.operation = FeatureOperation::Stored {
                 bodies: None,
                 tessellations: Vec::new(),
@@ -375,13 +412,14 @@ fn link_record(feature: &Feature) -> Option<&str> {
 /// Add the external definition of the document of each derive record that a
 /// feature of `ir` links to. Of the records that share a definition, the first
 /// gives its name. A loss names each other one with another name or asset GUID,
-/// and each that shares it without a stored version.
+/// and each that shares it without a stored version. Returns the definitions
+/// whose name is one of several.
 pub(super) fn define(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     contexts: &[DesignDerivedContext],
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<ProductDefinitionId>, CodecError> {
     let named = ir
         .design
         .features
@@ -389,6 +427,7 @@ pub(super) fn define(
         .filter_map(link_record)
         .collect::<BTreeSet<_>>();
     let mut known = BTreeMap::new();
+    let mut chosen = BTreeSet::new();
     for context in contexts
         .iter()
         .filter(|context| named.contains(context.id.as_str()))
@@ -416,6 +455,7 @@ pub(super) fn define(
                     (Some(_), asset) => {
                         if first.source_name != context.source_name {
                             assume("another name than", first, version);
+                            chosen.insert(definition_id(context));
                         }
                         match (&stated.source_asset, asset) {
                             (Some(asset), Some(own)) if !asset.eq_ignore_ascii_case(own) => {
@@ -429,7 +469,7 @@ pub(super) fn define(
             }
         }
     }
-    Ok(())
+    Ok(chosen)
 }
 
 /// The identities that `definition` states of its document.
@@ -440,13 +480,12 @@ fn document(definition: &ProductDefinition) -> Option<&ExternalDocument> {
     }
 }
 
-/// Whether `held` states the version of the document `source`. One version URN
-/// names one lineage, so two stated lineages that differ refuse the pair.
-fn same_version(source: &ExternalDocument, held: &ExternalDocument) -> bool {
+/// Whether the document `held` can be `source`, whose version URN it states.
+/// One version URN names one lineage, so two stated lineages that differ refuse
+/// the pair.
+fn same_lineage(source: &ExternalDocument, held: &ExternalDocument) -> bool {
     let lineages = source.document_id.as_ref().zip(held.document_id.as_ref());
-    source.version.is_some()
-        && source.version == held.version
-        && lineages.is_none_or(|(source, held)| source == held)
+    lineages.is_none_or(|(source, held)| source == held)
 }
 
 /// Whether `definition` is the one that [`define`] adds for a derive record.
@@ -471,18 +510,23 @@ pub(crate) fn unite(
         .collect::<Vec<_>>();
     // The documents that the decode read go before the others.
     held.sort_by_key(|row| !matches!(row.storage, Storage::File { .. }));
+    let mut by_version = BTreeMap::<_, Vec<_>>::new();
+    for row in held {
+        if let Some((version, held)) =
+            document(row).and_then(|held| Some((held.version.as_ref()?, held)))
+        {
+            by_version.entry(version).or_default().push((&row.id, held));
+        }
+    }
     let mut united = BTreeMap::new();
     for definition in definitions.iter().filter(|row| is_derive_document(row)) {
         let name = definition.source_name.as_deref().unwrap_or_default();
         let source = document(definition);
-        let same = held
-            .iter()
-            .filter(|row| {
-                source
-                    .zip(document(row))
-                    .is_some_and(|(source, held)| same_version(source, held))
-            })
-            .map(|row| &row.id)
+        let same = source
+            .and_then(|source| Some((source, by_version.get(source.version.as_ref()?)?)))
+            .into_iter()
+            .flat_map(|(source, rows)| rows.iter().filter(|(_, held)| same_lineage(source, held)))
+            .map(|(id, _)| *id)
             .collect::<Vec<_>>();
         let assumed = match same.as_slice() {
             [first, others @ ..] => {

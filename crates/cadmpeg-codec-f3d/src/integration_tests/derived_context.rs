@@ -24,11 +24,10 @@ const NAME: &str = "Source v17";
 
 const ROOT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
-/// A design whose one timeline item is a derive record without a scope of the
-/// document with the asset GUID `asset`. The base type has version 1 where
-/// the record states the version URN `version`, and version 3 where it does
-/// not.
-fn design_of(asset: &str, version: Option<&str>) -> Vec<u8> {
+/// The frame of a derive record without a scope of the document `name` with
+/// the asset GUID `asset`. The base type has version 1 where the record states
+/// the version URN `version`, and version 3 where it does not.
+fn record(name: &str, asset: &str, version: Option<&str>) -> Vec<u8> {
     let mut body = vec![0; 10];
     lp_utf16(&mut body, GUID);
     push_reference_u64(&mut body, 482);
@@ -52,7 +51,7 @@ fn design_of(asset: &str, version: Option<&str>) -> Vec<u8> {
         lp_utf16(&mut body, asset);
         body.push(0);
     }
-    lp_utf16(&mut body, NAME);
+    lp_utf16(&mut body, name);
     if version.is_none() {
         body.push(0);
     }
@@ -75,13 +74,26 @@ fn design_of(asset: &str, version: Option<&str>) -> Vec<u8> {
     body.extend_from_slice(&[0; 2]);
     push_reference_u64(&mut body, 476);
     body.extend_from_slice(&[0; 2]);
+    body
+}
 
+/// A design whose timeline items are one derive record for each document of
+/// `names`, all with the asset GUID `asset` and the version URN `version`.
+fn design_of_names(names: &[&str], asset: &str, version: Option<&str>) -> Vec<u8> {
     let mut records = RecordArchive::new();
     records.derive(CONTEXT_TYPE, EXTERNAL_DERIVE_TYPE);
     let base = if version.is_some() { 1 } else { 3 };
     records.class(EXTERNAL_DERIVE_TYPE, base, &[]);
-    records.append_unpaired((CONTEXT_TYPE, 2), RECORD, &body);
-    records.finish(&super::synthetic_geometry_smbh(), RECORD)
+    let mut items = Vec::new();
+    for (index, name) in (RECORD..).zip(names) {
+        records.append_unpaired((CONTEXT_TYPE, 2), index, &record(name, asset, version));
+        items.push(index);
+    }
+    records.finish_items(&super::synthetic_geometry_smbh(), &items)
+}
+
+fn design_of(asset: &str, version: Option<&str>) -> Vec<u8> {
+    design_of_names(&[NAME], asset, version)
 }
 
 fn design() -> Vec<u8> {
@@ -180,18 +192,54 @@ fn a_decode_without_the_modeling_history_reports_no_derive_source() {
     }
 }
 
+/// `design` with the reference table `table`.
+fn with_references(design: Vec<u8>, table: &str) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(design)).unwrap();
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    zip.start_file("RedirectionsStream.dat", stored).unwrap();
+    zip.write_all(table.as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+/// The definition that a design references at the version keeps its own name.
+#[test]
+fn one_of_several_names_of_a_derive_source_is_marked_as_inferred() {
+    let version = "urn:adsk.wipprod:fs.file:vf.Key0?version=1";
+    let table = redirections_json("root.f3d", &[("child.f3d", "child-role")]);
+    let several = design_of_names(&[NAME, "Renamed v17"], GUID, Some(version));
+    let equal = design_of_names(&[NAME, NAME], GUID, Some(version));
+    let referenced = with_references(several.clone(), &table);
+    for (design, expected) in [(several, 1), (equal, 0), (referenced, 0)] {
+        let archive = f3z_archive("root.f3d", &[("root.f3d", &design)]);
+        for bytes in [&design, &archive] {
+            let result = decode(bytes, DecodeDemand::everything());
+            assert_eq!(assumed(&result).0, 2);
+            let annotations = &result.source_fidelity().annotations;
+            let marked = annotations
+                .exactness()
+                .iter()
+                .filter(|(_, note)| note.fields().contains_key("source_name"))
+                .map(|(key, note)| (key.owner(), note.fields()["source_name"]))
+                .collect::<Vec<_>>();
+            assert_eq!(marked.len(), expected);
+            for (id, exactness) in marked {
+                assert_eq!(exactness, cadmpeg_ir::Exactness::Inferred);
+                let mut definitions = result.ir().model.product_definitions.iter();
+                let definition = definitions.find(|row| row.id.as_str() == id);
+                let name = &definition.expect("the marked definition").source_name;
+                assert_eq!(name.as_deref(), Some(NAME));
+            }
+        }
+    }
+}
+
 #[test]
 fn a_derive_links_the_external_document_that_its_design_references_at_its_version() {
     // The table states version 1 of the document.
     let table = redirections_json("root.f3d", &[("child.f3d", "child-role")]);
     for (version, referenced) in [(1, true), (2, false)] {
         let version = format!("urn:adsk.wipprod:fs.file:vf.Key0?version={version}");
-        let mut zip =
-            zip::ZipWriter::new_append(Cursor::new(design_of(GUID, Some(&version)))).unwrap();
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        zip.start_file("RedirectionsStream.dat", stored).unwrap();
-        zip.write_all(table.as_bytes()).unwrap();
-        let design = zip.finish().unwrap().into_inner();
+        let design = with_references(design_of(GUID, Some(&version)), &table);
         let archive = f3z_archive("root.f3d", &[("root.f3d", &design)]);
         for (bytes, in_archive) in [(&design, false), (&archive, true)] {
             let result = decode(bytes, DecodeDemand::everything());

@@ -939,7 +939,12 @@ fn finalize_result(
         &mut body.notes,
     )?;
     crate::design_v11::derived_context::unite(&mut ir, true, &mut body.losses)?;
-    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
+    crate::design_v11::exactness::annotate(
+        &ir,
+        &mut source_fidelity.annotations,
+        projected.marks,
+        &projected.chosen_names,
+    )?;
     crate::decode::release_projection_inputs(ctx, token, &mut ir);
     if compact {
         crate::decode::compact_source_backed_native(token, &mut ir, &mut source_fidelity);
