@@ -26,6 +26,8 @@ pub(crate) const FACE_GUID: &str = "9a771b97-502c-4105-8693-54105a75c1dc";
 
 const APPEARANCE_RECORD: u64 = 1985;
 const MATERIAL_RECORD: u64 = 1986;
+
+/// The list entity of a snapshot body map.
 const LIST_RECORD: u64 = 1987;
 /// The generated Body container.
 const CONTAINER: u64 = 7;
@@ -135,6 +137,16 @@ impl Design {
         }
     }
 
+    fn body_record(&self) -> (usize, usize) {
+        let ordinal = self
+            .records
+            .iter()
+            .position(|(entity, _)| *entity == BODY)
+            .expect("the generated body record");
+        let start = usize::try_from(self.records[ordinal].1).expect("record offset");
+        (ordinal, start)
+    }
+
     /// Replace the modern body map by a snapshot map with the same pair, which
     /// names [`SNAPSHOT_BLOB`].
     fn store_snapshot_map(&mut self) {
@@ -178,16 +190,6 @@ impl Design {
             let moved = usize::try_from(*offset).expect("record offset") - end + length;
             *offset = u64::try_from(moved).expect("record offset");
         }
-    }
-
-    fn body_record(&self) -> (usize, usize) {
-        let ordinal = self
-            .records
-            .iter()
-            .position(|(entity, _)| *entity == BODY)
-            .expect("the generated body record");
-        let start = usize::try_from(self.records[ordinal].1).expect("record offset");
-        (ordinal, start)
     }
 
     fn archive(&self, smbh: &[u8], visuals: &[&str]) -> Vec<u8> {
