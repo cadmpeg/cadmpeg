@@ -7,12 +7,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Face, FaceLoops, Loop, Region, Sense, Shell,
+    Body, BodyKind, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -500,26 +499,11 @@ pub(super) fn emit_faces(
                 let id = coedge_ids_by_member[member].clone();
                 coedge_ids.push(id);
             }
-            let mut vertex_uses = Vec::new();
-            for member in orientation.member_order() {
-                let edge = loop_.members[member].edge;
-                let endpoints = graph.vertices.edges()[&edge];
-                let endpoint = endpoints[1 - usize::from(orientation.members[member].reversed)]
-                    .combined_index(graph.vertices.raw_points().len());
-                let vertex = VertexId::mint(format!("catia:b5:vertex#{endpoint}"))
-                    .map_err(CodecError::malformed)?;
-                let after = coedge_ids_by_member[member].clone();
-                vertex_uses.push(AnchoredVertexUse {
-                    vertex,
-                    after,
-                    pcurves: Vec::new(),
-                });
-            }
             annotations.exactness(&loop_id, Exactness::ByteExact);
-            for field in ["face", "boundary.coedges", "boundary.vertex_uses"] {
+            for field in ["face", "boundary.coedges"] {
                 annotations.derived(&loop_id, field)?;
             }
-            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, vertex_uses) else {
+            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()) else {
                 return Ok(false);
             };
             let loop_record_id = loop_id.clone();
@@ -547,22 +531,14 @@ pub(super) fn emit_faces(
                 let mut coedge_pcurves = Vec::new();
                 if let Some((pcurve, parameter_range)) = pcurve_uses.get(&(loop_.object_id, member))
                 {
-                    let directed = if orientation.members[member].pcurve_reversed {
-                        match cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                            [parameter_range[1].get(), parameter_range[0].get()],
-                        ) {
-                            Ok(range) => Some(range),
-                            Err(_) => return Ok(false),
-                        }
-                    } else {
-                        None
+                    let Ok(pcurve_use) = PcurveUse::over(
+                        pcurve.clone(),
+                        parameter_range.map(FiniteReal::get),
+                        orientation.members[member].pcurve_reversed,
+                    ) else {
+                        return Ok(false);
                     };
-                    let pcurve_id = pcurve.clone();
-                    coedge_pcurves.push(cadmpeg_ir::topology::PcurveUse {
-                        pcurve: pcurve_id,
-                        isoparametric: None,
-                        parameter_range: directed,
-                    });
+                    coedge_pcurves.push(pcurve_use);
                 }
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {

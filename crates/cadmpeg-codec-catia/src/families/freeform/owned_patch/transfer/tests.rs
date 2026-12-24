@@ -7,6 +7,7 @@ mod shared_recovery;
 use crate::families::freeform::owned_patch::{
     line_pcurve, sheet_carrier::Carrier, SheetBoundaryRecovery,
 };
+use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::{analytic::PlaneSurface, nurbs::NurbsCurve, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -125,6 +126,49 @@ fn owned_sheet_emits_one_shared_edge_and_reports_partial_transfer() {
     assert_eq!(shared[1].radial_next, shared[0].id);
     assert_eq!(shared[0].sense, Sense::Forward);
     assert_eq!(shared[1].sense, Sense::Reversed);
+}
+
+#[test]
+fn a_pcurve_use_runs_in_the_direction_of_its_coedge() {
+    let (sheet, _) = appended(two_face_sheet(), &BodyRoots::new());
+    assert_pcurve_uses_follow_their_coedges(&sheet);
+
+    let mut patches = two_face_sheet();
+    let shared = patches[1].sides.last_mut().expect("shared side");
+    shared.vertices.reverse();
+    let ends = shared.vertices.map(|(_, point)| point);
+    shared.curve = NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], ends.to_vec(), None, false)
+        .expect("shared edge against the first use");
+    shared.pcurve =
+        line_pcurve([0.0, 1.0], ends.map(|point| [point.x, point.y])).expect("its pcurve");
+    shared.forward = true;
+    let (sheet, _) = appended(patches, &BodyRoots::new());
+    assert_eq!(sheet.geometry.edges.len(), 7);
+    assert_pcurve_uses_follow_their_coedges(&sheet);
+}
+
+#[test]
+fn a_turned_shell_turns_its_pcurve_uses() {
+    let mut patches = box_patches(
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 2.0, 2.0),
+        0,
+        10,
+    );
+    let (solid, _) = appended(patches.clone(), &BodyRoots::new());
+    assert_pcurve_uses_follow_their_coedges(&solid);
+
+    for patch in &mut patches {
+        patch.forward = false;
+        patch.sides.reverse();
+        for side in &mut patch.sides {
+            side.forward = !side.forward;
+        }
+    }
+    let (turned, _) = appended(patches, &BodyRoots::new());
+    assert_eq!(turned.geometry.faces, solid.geometry.faces);
+    assert_eq!(turned.geometry.loops, solid.geometry.loops);
+    assert_pcurve_uses_follow_their_coedges(&turned);
 }
 
 #[test]
@@ -433,6 +477,56 @@ fn transfer_fit_patches(patches: Vec<Patch>, faces: usize) -> Vec<LossNote> {
     let (ir, notes) = appended(patches, &BodyRoots::new());
     assert_eq!(ir.geometry.faces.len(), faces);
     notes
+}
+
+/// Each pcurve use runs from the vertex where its coedge starts to the vertex
+/// where the coedge ends.
+#[track_caller]
+fn assert_pcurve_uses_follow_their_coedges(ir: &CadIr) {
+    let arena = &ir.geometry;
+    let position = |vertex_id: &VertexId| {
+        let vertex = arena.vertices.iter().find(|vertex| &vertex.id == vertex_id);
+        let point = &vertex.expect("emitted vertex").point;
+        let point = arena.points.iter().find(|entry| &entry.id == point);
+        point.expect("emitted point").position().get()
+    };
+    for coedge in &arena.coedges {
+        let edge = arena.edges.iter().find(|edge| edge.id == coedge.edge);
+        let ends = edge.and_then(|edge| edge.ends.as_ref()).expect("edge ends");
+        let ends = match coedge.sense {
+            Sense::Forward => [&ends.start, &ends.end],
+            Sense::Reversed => [&ends.end, &ends.start],
+        };
+        let boundary = arena
+            .loops
+            .iter()
+            .find(|loop_| loop_.id == coedge.owner_loop);
+        let face = &boundary.expect("emitted loop").face;
+        let face = arena.faces.iter().find(|entry| &entry.id == face);
+        let surface = &face.expect("emitted face").surface;
+        let surface = arena.surfaces.iter().find(|entry| &entry.id == surface);
+        let surface = &surface.expect("emitted surface").geometry;
+        let [use_] = coedge.pcurves.as_slice() else {
+            panic!("one pcurve use for each coedge");
+        };
+        let pcurve = arena.pcurves.iter().find(|entry| entry.id == use_.pcurve);
+        let pcurve = &pcurve.expect("emitted pcurve").geometry;
+        let range = use_.parameter_range.expect("stated interval").endpoints();
+        for (parameter, vertex) in range.into_iter().zip(ends) {
+            let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, pcurve, parameter)
+                .expect("pcurve point")
+                .get();
+            let point =
+                eval::decode::surface_point(EvaluationAdmission::Standard, surface, uv.u, uv.v)
+                    .expect("surface point")
+                    .get();
+            assert!(
+                point.distance(position(vertex)) < 1.0e-9,
+                "{} at {parameter}",
+                coedge.id
+            );
+        }
+    }
 }
 
 fn assert_outer_winding(ir: &CadIr, face: &Face) {

@@ -7,7 +7,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
@@ -1238,13 +1237,12 @@ fn append_component(
                     geometry: side.pcurve.clone(),
                     metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
                 });
-                let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
-                let range = if orders[&(patch.face, side.edge)] {
-                    [lo, hi]
-                } else {
-                    [hi, lo]
-                };
-                let range = DirectedParameterRange::new(range).map_err(CodecError::malformed)?;
+                let pcurve_use = PcurveUse::over(
+                    pcurve,
+                    side.curve.full_knot_endpoints().endpoints(),
+                    side.forward == flip_shell,
+                )
+                .map_err(CodecError::malformed)?;
                 coedges.push(id.clone());
                 ir.geometry.coedges.push(Coedge {
                     id,
@@ -1252,11 +1250,7 @@ fn append_component(
                     edge: id!(EdgeId, "edge", side.edge),
                     radial_next,
                     sense: sense((side.forward == orders[&(patch.face, side.edge)]) != flip_shell),
-                    pcurves: vec![PcurveUse {
-                        pcurve,
-                        isoparametric: None,
-                        parameter_range: Some(range),
-                    }],
+                    pcurves: vec![pcurve_use],
                     use_curve: None,
                 });
             }

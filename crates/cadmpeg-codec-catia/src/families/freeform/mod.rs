@@ -2647,22 +2647,25 @@ fn attach_closed_two_edge_face(
             geometry: closed.edges[index].geometry.clone(),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
         });
+        let against = (index == 0 || !same_order) == reverse_loop;
+        let pcurve_use = PcurveUse::over(
+            pcurve_ids[index].clone(),
+            closed.edges[index].range,
+            against,
+        )
+        .map_err(cadmpeg_core::CodecError::malformed)?;
         admission.charge()?;
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
             owner_loop: loop_id.clone(),
             edge: edge_ids[index].clone(),
             radial_next: coedge_ids[index].clone(),
-            sense: if (index == 0 || !same_order) == reverse_loop {
+            sense: if against {
                 Sense::Reversed
             } else {
                 Sense::Forward
             },
-            pcurves: vec![PcurveUse {
-                pcurve: pcurve_ids[index].clone(),
-                isoparametric: None,
-                parameter_range: None,
-            }],
+            pcurves: vec![pcurve_use],
             use_curve: None,
         });
     }

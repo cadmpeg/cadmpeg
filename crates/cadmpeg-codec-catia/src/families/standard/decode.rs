@@ -53,8 +53,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, Point, Region,
-    Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point, Region, Sense,
+    Shell, Vertex,
 };
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -5662,31 +5662,16 @@ fn emit_standard_topology(
                 format_args!("{face_index}:{loop_index}"),
                 LoopId::mint,
             )?;
-            let mut vertices = Vec::new();
-            for edge_use in boundary.coedges() {
-                let vertex =
-                    standard_id("v", format_args!("{}", edge_use.end_vertex), VertexId::mint)?;
-                vertices.push(vertex);
-            }
-            let vertices: cadmpeg_ir::members::NonEmptyMembers<VertexId> =
-                vertices.try_into().map_err(CodecError::malformed)?;
-            let mut coedges = Vec::new();
-            let mut vertex_uses = Vec::new();
-            for (ordinal, vertex) in vertices.into_iter().enumerate() {
-                let coedge = standard_id(
-                    "coedge",
-                    format_args!("{face_index}:{loop_index}:{ordinal}"),
-                    CoedgeId::mint,
-                )?;
-                let after = coedge.clone();
-                vertex_uses.push(AnchoredVertexUse {
-                    vertex,
-                    after,
-                    pcurves: Vec::new(),
-                });
-                coedges.push(coedge);
-            }
-            let ring = cadmpeg_ir::topology::LoopRing::new(coedges, vertex_uses)
+            let coedges = (0..boundary.coedges().len())
+                .map(|ordinal| {
+                    standard_id(
+                        "coedge",
+                        format_args!("{face_index}:{loop_index}:{ordinal}"),
+                        CoedgeId::mint,
+                    )
+                })
+                .collect::<Result<_, _>>()?;
+            let ring = cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new())
                 .map_err(CodecError::malformed)?;
             let coedge_ids = ring.coedges();
             for (coedge_index, edge_use) in boundary.coedges().iter().enumerate() {
@@ -5837,18 +5822,7 @@ fn emit_standard_topology(
                     annotations.derived(&id, "pcurves")?;
                 }
                 let pcurve_use = pcurve_id
-                    .map(|(pcurve, range)| {
-                        edge_use
-                            .reversed
-                            .then_some([range[1], range[0]])
-                            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
-                            .transpose()
-                            .map(|parameter_range| cadmpeg_ir::topology::PcurveUse {
-                                pcurve,
-                                isoparametric: None,
-                                parameter_range,
-                            })
-                    })
+                    .map(|(pcurve, range)| PcurveUse::over(pcurve, range, edge_use.reversed))
                     .transpose()
                     .map_err(cadmpeg_core::CodecError::malformed)?;
                 let pcurves: Vec<_> = pcurve_use.into_iter().collect();
@@ -5877,9 +5851,6 @@ fn emit_standard_topology(
             )?;
             annotations.derived(&loop_id, "face")?;
             annotations.derived(&loop_id, "boundary.coedges")?;
-            if !ring.vertex_uses().is_empty() {
-                annotations.derived(&loop_id, "boundary.vertex_uses")?;
-            }
             if face_loops.role(&loop_id) != LoopBoundaryRole::Unspecified {
                 annotations.derived(&ir.geometry.faces[face_index].id, "loops")?;
             }

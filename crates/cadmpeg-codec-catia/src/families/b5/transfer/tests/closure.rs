@@ -22,7 +22,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{SurfaceId, UnknownId};
+use cadmpeg_ir::ids::{CoedgeId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::AnnotationBuilder;
@@ -524,33 +524,22 @@ fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
                 .parameter_range
                 .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints))
             .collect::<Vec<_>>(),
-        [None, Some([1.0, 0.5]), None]
+        [Some([0.0, 0.5]), Some([1.0, 0.5]), Some([0.0, 1.0])]
     );
     assert_eq!(ir.geometry.loops.len(), 1);
     assert_eq!(
         ir.geometry.loops[0]
-            .anchored_vertex_uses()
+            .coedges()
             .iter()
-            .map(|use_| use_.vertex.as_str())
+            .map(CoedgeId::as_str)
             .collect::<Vec<_>>(),
         [
-            "catia:b5:vertex#1",
-            "catia:b5:vertex#2",
-            "catia:b5:vertex#0"
+            "catia:b5:coedge#2-0",
+            "catia:b5:coedge#2-1",
+            "catia:b5:coedge#2-2"
         ]
     );
-    assert_eq!(
-        ir.geometry.loops[0]
-            .anchored_vertex_uses()
-            .iter()
-            .map(|use_| Some(use_.after.as_str()))
-            .collect::<Vec<_>>(),
-        [
-            Some("catia:b5:coedge#2-0"),
-            Some("catia:b5:coedge#2-1"),
-            Some("catia:b5:coedge#2-2")
-        ]
-    );
+    assert!(ir.geometry.loops[0].anchored_vertex_uses().is_empty());
 }
 
 #[test]

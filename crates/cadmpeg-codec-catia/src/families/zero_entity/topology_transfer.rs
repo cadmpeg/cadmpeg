@@ -15,8 +15,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense,
-    Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -161,7 +160,9 @@ pub(super) fn transfer_closed_face_topology(
 
         let mut surfaces = HashMap::new();
         for surface in &ir.geometry.surfaces {
-            surfaces.entry(surface.id.as_str()).or_insert(&surface.geometry);
+            surfaces
+                .entry(surface.id.as_str())
+                .or_insert(&surface.geometry);
         }
         let mut curves = HashMap::new();
         for (index, curve) in ir.geometry.curves.iter().enumerate() {
@@ -756,10 +757,7 @@ pub(super) fn transfer_closed_face_topology(
             for (loop_index, loop_record) in face.loops.iter().flatten().enumerate() {
                 let loop_id = &loop_ids[loop_index];
                 let mut coedge_ids = Vec::new();
-                let mut vertex_uses = Vec::new();
-                for (member_index, support_record_ordinal) in
-                    loop_record.support_record_ordinals.iter().enumerate()
-                {
+                for support_record_ordinal in &loop_record.support_record_ordinals {
                     let id = admitted!(crate::resource::compose_u32_id(
                         &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "topology-coedge"),
                         allocation_edges[*edge_for_support.get(support_record_ordinal)?]
@@ -770,13 +768,6 @@ pub(super) fn transfer_closed_face_topology(
                         CoedgeId::mint
                     ));
                     coedge_ids.push(id);
-                    let occurrence_index = *occurrence_by_support.get(support_record_ordinal)?;
-                    let vertex_use = AnchoredVertexUse {
-                        vertex: copied_id!(occurrence_vertex_pairs[occurrence_index][1], VertexId),
-                        after: copied_id!(coedge_ids[member_index], CoedgeId),
-                        pcurves: Vec::new(),
-                    };
-                    vertex_uses.push(vertex_use);
                 }
                 admitted!(annotate(
                     annotations,
@@ -794,12 +785,8 @@ pub(super) fn transfer_closed_face_topology(
                     .derived(loop_id, "boundary.coedges")
                     .map(|_| ())
                     .map_err(cadmpeg_core::CodecError::from));
-                admitted!(annotations
-                    .derived(loop_id, "boundary.vertex_uses")
-                    .map(|_| ())
-                    .map_err(cadmpeg_core::CodecError::from));
                 let ring =
-                    cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), vertex_uses).ok()?;
+                    cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), Vec::new()).ok()?;
                 if let Err(error) = admission.charge() {
                     return Some(Err(error));
                 }
@@ -847,25 +834,16 @@ pub(super) fn transfer_closed_face_topology(
                             .ok()?,
                         })
                     };
-                    let pcurve_use = if let Some(pcurve) = occurrence.pcurve.as_ref() {
-                        let range = if occurrence.forward {
-                            pcurve.parameter_range
-                        } else {
-                            [pcurve.parameter_range[1], pcurve.parameter_range[0]]
-                        };
-                        Some(PcurveUse {
-                            pcurve: copied_id!(pcurve.id, PcurveId),
-                            isoparametric: None,
-                            parameter_range: Some(
-                                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range).ok()?,
-                            ),
-                        })
-                    } else {
-                        None
-                    };
                     let mut pcurves = Vec::new();
-                    if let Some(pcurve_use) = pcurve_use {
-                        pcurves.push(pcurve_use);
+                    if let Some(pcurve) = occurrence.pcurve.as_ref() {
+                        pcurves.push(
+                            PcurveUse::over(
+                                copied_id!(pcurve.id, PcurveId),
+                                pcurve.parameter_range,
+                                !occurrence.forward,
+                            )
+                            .ok()?,
+                        );
                     }
                     let coedge_id = copied_id!(coedge_ids[member_index], CoedgeId);
                     admitted!(annotate(
@@ -1468,6 +1446,11 @@ mod tests {
         assert_eq!(counts.vertices, 3);
         assert_eq!(counts.coedges, 6);
         assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+        assert!(ir
+            .geometry
+            .loops
+            .iter()
+            .all(|loop_| loop_.anchored_vertex_uses().is_empty()));
         assert_eq!(
             ir.geometry
                 .stated_shell_faces(&ir.geometry.shells[0].id)
