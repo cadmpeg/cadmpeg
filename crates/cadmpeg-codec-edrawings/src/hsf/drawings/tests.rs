@@ -1126,10 +1126,11 @@ fn charges_drawing_entities_once_across_emit() {
     push_close(&mut s);
     s.push(b'z');
 
-    // 1 DrawingSet + 1 Sheet + 1 View + 1 root ProductDefinition + 20 texts = 24 entities.
-    // Charging twice would require 22 + 24 = 46 entities.
+    // SegmentTree charges 3 segments + 20 texts = 23 entities.
+    // Emit creates 1 DrawingSet + 1 Sheet + 1 View + 1 root ProductDefinition + 20 texts = 24.
+    // Charging once requires 23 + 24 = 47 entities; charging twice would require 69.
     let mut policy = DecodePolicy::default();
-    policy.limits.max_entities = 26;
+    policy.limits.max_entities = 48;
     let grammar = Grammar::new(19, 10);
     let arena = DecodeArena::new();
     let (ctx, view) = DecodeContext::from_root_bytes(&s, &arena, &policy).unwrap();
@@ -1156,7 +1157,7 @@ fn charges_drawing_entities_once_across_emit() {
         &mut losses,
         &mut given_up,
     )
-    .expect("drawing should fit once within max_entities = 26");
+    .expect("drawing should fit once within max_entities = 48");
     assert!(transferred);
     assert_eq!(ir.entity_count(), 24);
 }
