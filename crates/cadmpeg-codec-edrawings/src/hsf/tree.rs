@@ -13,10 +13,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::walk::{
-    Heuristics, Instance, Material, NamedStyle, Record, RenderingOptions, Shell, TextFont,
-    TextRegion, UserData, UserDataKind, ViewCamera, WalkError, Walker,
-};
+use super::walk::{Instance, Material, Record, Shell, TextFont, WalkError, Walker};
 use crate::dialect::Grammar;
 
 /// Most segments one model stream may open (including the virtual root).
@@ -56,18 +53,6 @@ pub(super) enum SlotKind {
     Other,
 }
 
-/// Metadata extracted from the opening application-data header block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct HeaderMeta<'a> {
-    pub(super) revision: u32,
-    pub(super) include_path: &'a [u8],
-    pub(super) writer: &'a [u8],
-    #[allow(dead_code)]
-    pub(super) declared_length: u32,
-    #[allow(dead_code)]
-    pub(super) payload: &'a [u8],
-}
-
 /// One segment in the model stream hierarchy.
 #[derive(Debug, Default)]
 pub(super) struct Segment<'a> {
@@ -97,18 +82,10 @@ pub(super) struct StoredObject<'a> {
     pub(super) span: Span,
 }
 
-/// A shell record with its header metadata and attribute bytes.
+/// A shell record.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StoredShell<'a> {
-    #[allow(dead_code)]
-    pub(super) flags: u8,
-    #[allow(dead_code)]
-    pub(super) extended_flags: u16,
-    #[allow(dead_code)]
-    pub(super) lod: u8,
     pub(super) shell: Shell<'a>,
-    #[allow(dead_code)]
-    pub(super) attributes: &'a [u8],
 }
 
 /// An object of the store.
@@ -129,28 +106,12 @@ pub(super) struct SegmentRecord<'a> {
 }
 
 /// Non-bulk record payloads and byte ranges for bulk records in stream order.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RecordKind<'a> {
-    UserData(UserData<'a>),
-    Comment(&'a [u8]),
-    FileInfo(u32),
-    Bounds {
-        is_info: bool,
-        kind: u8,
-        payload: &'a [u8],
-    },
-    ViewCamera(ViewCamera<'a>),
-    Reference(u32),
+    ViewCamera,
     Include {
         path: &'a [u8],
-        condition: Option<&'a [u8]>,
     },
-    Style {
-        path: &'a [u8],
-        condition: Option<&'a [u8]>,
-    },
-    Condition(&'a [u8]),
     Slot {
         id: u32,
         kind: SlotKind,
@@ -158,144 +119,45 @@ pub(super) enum RecordKind<'a> {
     },
     UserOption(&'a [u8]),
     UserOptionWide(&'a [u8]),
-    UserValue(u32),
-    UserIndex {
-        count: u32,
-        indices: &'a [u8],
-        values: &'a [u8],
-    },
-    UserIndexData {
-        count: u32,
-        entries: &'a [u8],
-    },
     ModellingMatrix([f32; 12]),
-    TextureMatrix([f32; 12]),
     Colour {
-        mask: u32,
         rgb: [u8; 3],
     },
-    ColourByIndex {
-        mask: u32,
-        index: u16,
-    },
-    ColourMap {
-        format: u8,
-        count: u32,
-        colours: &'a [u8],
-    },
     Material(Material<'a>),
-    Visibility {
-        mask: u32,
-        value: u32,
-    },
-    Heuristics(Heuristics<'a>),
-    RenderingOptions(RenderingOptions<'a>),
-    LineWeight {
-        value: f32,
-        units: Option<u8>,
-    },
-    EdgeWeight {
-        value: f32,
-        units: Option<u8>,
-    },
-    MarkerSize {
-        value: f32,
-        units: Option<u8>,
-    },
-    LinePattern(NamedStyle<'a>),
-    EdgePattern(NamedStyle<'a>),
-    MarkerSymbol(NamedStyle<'a>),
-    LineStyle {
-        name: &'a [u8],
-        definition: &'a [u8],
-    },
-    Glyph {
-        name: &'a [u8],
-        definition: &'a [u8],
-    },
-    Font(Span),
     TextFont(TextFont<'a>),
-    TextAlignment(u8),
-    FacePattern(u8),
-    Window([f32; 4]),
-    WindowPattern(u8),
-    ClipRegion(Span),
-    Selectability {
-        mask: u16,
-        values: &'a [u8],
-    },
-    Priority(i32),
-    Callback(&'a [u8]),
-    Handedness(u8),
-    Pause,
     Texture(Span),
     Image(Span),
-    DistantLight {
-        direction: [f32; 3],
-        options: Option<u8>,
-    },
-    NurbsCurve(Span),
     Marker([f32; 3]),
     Line {
         points: &'a [u8],
     },
-    Polyline(Span),
-    Polygon(Span),
-    Circle {
-        points: &'a [u8],
-        center: Option<&'a [u8]>,
-    },
-    CircularArc {
-        points: &'a [u8],
-        center: Option<&'a [u8]>,
-    },
-    Ellipse {
-        points: &'a [u8],
-    },
-    EllipticalArc {
-        points: &'a [u8],
-        limits: &'a [u8],
-    },
+    Polyline,
+    Polygon,
+    Circle,
+    CircularArc,
+    Ellipse,
+    EllipticalArc,
     Text {
         encoding: Option<u8>,
         anchor: [f32; 3],
         text: &'a [u8],
-        region: Option<TextRegion<'a>>,
     },
-    PolyPolyline(Span),
-    Grid {
-        rows: u32,
-        columns: u32,
-        span: Span,
-    },
-    ShellRef {
-        id: Option<u32>,
-        span: Span,
-    },
-    NullShell {
-        flags: u8,
-        extended_flags: u16,
-        lod: u8,
-    },
-    RepeatRef(u32),
-    GeometryAttributes,
-    CloseGeometryAttributes,
+    PolyPolyline,
+    Grid,
+    Other,
 }
 
 /// The parsed segment tree and side tables of one inflated model stream.
 #[derive(Debug)]
 pub(super) struct SegmentTree<'a> {
-    #[allow(dead_code)]
     pub(super) grammar: Grammar,
     pub(super) stream: &'a [u8],
-    pub(super) header: Option<HeaderMeta<'a>>,
+    pub(super) header: Option<()>,
     pub(super) segments: Vec<Segment<'a>>,
     pub(super) objects: BTreeMap<u32, StoredObject<'a>>,
     pub(super) reopened: BTreeMap<u32, ReopenedObject<'a>>,
     pub(super) texts: BTreeMap<u32, String>,
     pub(super) duplicate_objects: Vec<(u32, Span)>,
-    #[allow(dead_code)]
-    pub(super) records: usize,
     /// Trailing user-data block that could not be parsed; earlier records were kept.
     pub(super) unparsed_trailer: Option<(usize, &'static str)>,
 }
@@ -366,25 +228,6 @@ pub(super) fn user_index_name(count: u32, entries: &[u8]) -> Option<String> {
     None
 }
 
-/// Extracts the second leading `pstr` (the writer string) from a header block
-/// payload starting at the `0xbe` marker byte.
-fn header_writer(payload: &[u8]) -> &[u8] {
-    let mut view = View::over_retained(payload);
-    let Some(_marker) = view.u8() else {
-        return &[];
-    };
-    let Some(first_len) = view.u8() else {
-        return &[];
-    };
-    if view.take(usize::from(first_len)).is_none() {
-        return &[];
-    }
-    let Some(second_len) = view.u8() else {
-        return &[];
-    };
-    view.take(usize::from(second_len)).unwrap_or(&[])
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Frame {
     Segment(SegmentId),
@@ -416,7 +259,6 @@ impl<'a> SegmentTree<'a> {
                 reopened: BTreeMap::new(),
                 texts: BTreeMap::new(),
                 duplicate_objects: Vec::new(),
-                records: 0,
                 unparsed_trailer: None,
             },
             stack: vec![Frame::Segment(SegmentId(0))],
@@ -511,14 +353,14 @@ impl<'a> SegmentTree<'a> {
                         RecordKind::Image(_)
                             | RecordKind::Marker(_)
                             | RecordKind::Line { .. }
-                            | RecordKind::Polyline(_)
-                            | RecordKind::Polygon(_)
-                            | RecordKind::Circle { .. }
-                            | RecordKind::CircularArc { .. }
-                            | RecordKind::Ellipse { .. }
-                            | RecordKind::EllipticalArc { .. }
-                            | RecordKind::PolyPolyline(_)
-                            | RecordKind::Grid { .. }
+                            | RecordKind::Polyline
+                            | RecordKind::Polygon
+                            | RecordKind::Circle
+                            | RecordKind::CircularArc
+                            | RecordKind::Ellipse
+                            | RecordKind::EllipticalArc
+                            | RecordKind::PolyPolyline
+                            | RecordKind::Grid
                     )
                 })
             })
@@ -576,7 +418,6 @@ impl<'a> TreeBuilder<'a> {
     }
 
     fn record(&mut self, record: Record<'a>, span: Span) -> Result<(), &'static str> {
-        self.tree.records += 1;
         let closed = self.closed.take();
         let preserve_slot = matches!(record, Record::Close | Record::TagImplicit);
         match record {
@@ -653,63 +494,36 @@ impl<'a> TreeBuilder<'a> {
                     span,
                 );
             }
-            Record::NullShell {
-                flags,
-                extended_flags,
-                lod,
-            } => {
+            Record::NullShell => {
                 self.previous_slot = SlotKind::Shell;
-                self.push_record(
-                    RecordKind::NullShell {
-                        flags,
-                        extended_flags,
-                        lod,
-                    },
-                    span,
-                );
             }
-            Record::Visibility { mask, value } => {
+            Record::Visibility => {
                 self.previous_slot = SlotKind::Text;
-                self.push_record(RecordKind::Visibility { mask, value }, span);
             }
             Record::Texture(_) => {
                 self.previous_slot = SlotKind::Texture;
                 self.push_record(RecordKind::Texture(span), span);
             }
             Record::Shell {
-                flags,
-                extended_flags,
                 refinement_index: Some(id),
-                lod,
                 shell,
-                attributes,
             } => {
-                let stored = StoredShell {
-                    flags,
-                    extended_flags,
-                    lod,
-                    shell,
-                    attributes,
-                };
+                let stored = StoredShell { shell };
                 self.insert_object(id, Object::Shell(stored), span)?;
             }
             Record::Shell {
                 refinement_index: None,
                 ..
-            } => {
-                self.push_record(RecordKind::ShellRef { id: None, span }, span);
-            }
+            } => {}
             Record::RepeatObject(instance) => {
                 let id =
                     u32::try_from(instance.own).map_err(|_| "shell instance id exceeds 32 bits")?;
                 self.insert_object(id, Object::Instance(instance), span)?;
-                self.push_record(RecordKind::RepeatRef(id), span);
             }
             Record::Text {
                 encoding,
                 anchor,
                 text,
-                region,
             } => {
                 if let Some(Frame::Reopen(id)) = self.stack.last().copied() {
                     if self.tree.objects.contains_key(&id) || self.tree.texts.contains_key(&id) {
@@ -725,174 +539,87 @@ impl<'a> TreeBuilder<'a> {
                         encoding,
                         anchor,
                         text,
-                        region,
                     },
                     span,
                 );
             }
-            Record::UserData(user_data) => {
-                if let UserDataKind::Header {
-                    revision,
-                    include_path,
-                } = user_data.kind
-                {
-                    if self.tree.header.is_none() {
-                        let writer = header_writer(user_data.payload);
-                        self.tree.header = Some(HeaderMeta {
-                            revision,
-                            include_path,
-                            writer,
-                            declared_length: user_data.declared_length,
-                            payload: user_data.payload,
-                        });
-                    }
+            Record::UserDataHeader => {
+                if self.tree.header.is_none() {
+                    self.tree.header = Some(());
                 }
-                self.push_record(RecordKind::UserData(user_data), span);
             }
-            Record::Comment(bytes) => self.push_record(RecordKind::Comment(bytes), span),
-            Record::FileInfo(value) => self.push_record(RecordKind::FileInfo(value), span),
-            Record::Bounds {
-                is_info,
-                kind,
-                payload,
-            } => self.push_record(
-                RecordKind::Bounds {
-                    is_info,
-                    kind,
-                    payload,
-                },
-                span,
-            ),
-            Record::ViewCamera(camera) => self.push_record(RecordKind::ViewCamera(camera), span),
-            Record::Reference(id) => self.push_record(RecordKind::Reference(id), span),
-            Record::Include { path, condition } => {
-                self.push_record(RecordKind::Include { path, condition }, span);
+            Record::ViewCamera => self.push_record(RecordKind::ViewCamera, span),
+            Record::Include { path } => {
+                self.push_record(RecordKind::Include { path }, span);
             }
-            Record::Style { path, condition } => {
-                self.push_record(RecordKind::Style { path, condition }, span);
-            }
-            Record::Condition(bytes) => self.push_record(RecordKind::Condition(bytes), span),
             Record::UserOption(bytes) => self.push_record(RecordKind::UserOption(bytes), span),
             Record::UserOptionWide(bytes) => {
                 self.push_record(RecordKind::UserOptionWide(bytes), span);
             }
-            Record::UserValue(value) => self.push_record(RecordKind::UserValue(value), span),
-            Record::UserIndex {
-                count,
-                indices,
-                values,
-            } => self.push_record(
-                RecordKind::UserIndex {
-                    count,
-                    indices,
-                    values,
-                },
-                span,
-            ),
-            Record::UserIndexData { count, entries } => {
-                self.push_record(RecordKind::UserIndexData { count, entries }, span);
-            }
             Record::ModellingMatrix(m) => self.push_record(RecordKind::ModellingMatrix(m), span),
-            Record::TextureMatrix(m) => self.push_record(RecordKind::TextureMatrix(m), span),
-            Record::Colour { mask, rgb } => {
-                self.push_record(RecordKind::Colour { mask, rgb }, span);
+            Record::Colour { rgb } => {
+                self.push_record(RecordKind::Colour { rgb }, span);
             }
-            Record::ColourByIndex { mask, index } => {
-                self.push_record(RecordKind::ColourByIndex { mask, index }, span);
-            }
-            Record::ColourMap {
-                format,
-                count,
-                colours,
-            } => self.push_record(
-                RecordKind::ColourMap {
-                    format,
-                    count,
-                    colours,
-                },
-                span,
-            ),
             Record::Material(mat) => self.push_record(RecordKind::Material(mat), span),
-            Record::Heuristics(h) => self.push_record(RecordKind::Heuristics(h), span),
-            Record::RenderingOptions(r) => {
-                self.push_record(RecordKind::RenderingOptions(r), span);
-            }
-            Record::LineWeight { value, units } => {
-                self.push_record(RecordKind::LineWeight { value, units }, span);
-            }
-            Record::EdgeWeight { value, units } => {
-                self.push_record(RecordKind::EdgeWeight { value, units }, span);
-            }
-            Record::MarkerSize { value, units } => {
-                self.push_record(RecordKind::MarkerSize { value, units }, span);
-            }
-            Record::LinePattern(style) => self.push_record(RecordKind::LinePattern(style), span),
-            Record::EdgePattern(style) => self.push_record(RecordKind::EdgePattern(style), span),
-            Record::MarkerSymbol(style) => self.push_record(RecordKind::MarkerSymbol(style), span),
-            Record::LineStyle { name, definition } => {
-                self.push_record(RecordKind::LineStyle { name, definition }, span);
-            }
-            Record::Glyph { name, definition } => {
-                self.push_record(RecordKind::Glyph { name, definition }, span);
-            }
-            Record::Font { .. } => self.push_record(RecordKind::Font(span), span),
             Record::TextFont(font) => self.push_record(RecordKind::TextFont(font), span),
-            Record::TextAlignment(align) => {
-                self.push_record(RecordKind::TextAlignment(align), span);
-            }
-            Record::FacePattern(pattern) => {
-                self.push_record(RecordKind::FacePattern(pattern), span);
-            }
-            Record::Window(bounds) => self.push_record(RecordKind::Window(bounds), span),
-            Record::WindowPattern(pattern) => {
-                self.push_record(RecordKind::WindowPattern(pattern), span);
-            }
-            Record::ClipRegion { .. } => self.push_record(RecordKind::ClipRegion(span), span),
-            Record::Selectability { mask, values } => {
-                self.push_record(RecordKind::Selectability { mask, values }, span);
-            }
-            Record::Priority(priority) => self.push_record(RecordKind::Priority(priority), span),
-            Record::Callback(bytes) => self.push_record(RecordKind::Callback(bytes), span),
-            Record::Handedness(value) => self.push_record(RecordKind::Handedness(value), span),
-            Record::Pause => self.push_record(RecordKind::Pause, span),
             Record::Image(_) => self.push_record(RecordKind::Image(span), span),
-            Record::DistantLight { direction, options } => {
-                self.push_record(RecordKind::DistantLight { direction, options }, span);
-            }
-            Record::NurbsCurve { .. } => self.push_record(RecordKind::NurbsCurve(span), span),
             Record::Marker(point) => self.push_record(RecordKind::Marker(point), span),
             Record::Line { points } => self.push_record(RecordKind::Line { points }, span),
-            Record::Polyline { .. } => self.push_record(RecordKind::Polyline(span), span),
-            Record::Polygon { .. } => self.push_record(RecordKind::Polygon(span), span),
-            Record::Circle { points, center } => {
-                self.push_record(RecordKind::Circle { points, center }, span);
+            Record::Polyline => self.push_record(RecordKind::Polyline, span),
+            Record::Polygon => self.push_record(RecordKind::Polygon, span),
+            Record::Circle => self.push_record(RecordKind::Circle, span),
+            Record::CircularArc => self.push_record(RecordKind::CircularArc, span),
+            Record::Ellipse => self.push_record(RecordKind::Ellipse, span),
+            Record::EllipticalArc => self.push_record(RecordKind::EllipticalArc, span),
+            Record::PolyPolyline => self.push_record(RecordKind::PolyPolyline, span),
+            Record::Grid => self.push_record(RecordKind::Grid, span),
+            Record::UserData
+            | Record::Comment
+            | Record::FileInfo
+            | Record::Bounds
+            | Record::Reference
+            | Record::Style
+            | Record::Condition
+            | Record::UserValue
+            | Record::UserIndex
+            | Record::UserIndexData
+            | Record::TextureMatrix
+            | Record::ColourByIndex
+            | Record::ColourMap
+            | Record::Heuristics
+            | Record::RenderingOptions
+            | Record::LineWeight
+            | Record::EdgeWeight
+            | Record::MarkerSize
+            | Record::LinePattern
+            | Record::EdgePattern
+            | Record::MarkerSymbol
+            | Record::LineStyle
+            | Record::Glyph
+            | Record::Font
+            | Record::TextAlignment
+            | Record::FacePattern
+            | Record::Window
+            | Record::WindowPattern
+            | Record::ClipRegion
+            | Record::Selectability
+            | Record::Priority
+            | Record::Callback
+            | Record::Handedness
+            | Record::Pause
+            | Record::DistantLight
+            | Record::NurbsCurve
+            | Record::GeometryAttributes
+            | Record::CloseGeometryAttributes
+            | Record::UnparsedTrailer { .. }
+            | Record::End => {
+                self.push_record(RecordKind::Other, span);
             }
-            Record::CircularArc { points, center } => {
-                self.push_record(RecordKind::CircularArc { points, center }, span);
-            }
-            Record::Ellipse { points } => self.push_record(RecordKind::Ellipse { points }, span),
-            Record::EllipticalArc { points, limits } => {
-                self.push_record(RecordKind::EllipticalArc { points, limits }, span);
-            }
-            Record::PolyPolyline(_) => self.push_record(RecordKind::PolyPolyline(span), span),
-            Record::Grid { grid, .. } => self.push_record(
-                RecordKind::Grid {
-                    rows: grid.rows,
-                    columns: grid.columns,
-                    span,
-                },
-                span,
-            ),
-            Record::GeometryAttributes => self.push_record(RecordKind::GeometryAttributes, span),
-            Record::CloseGeometryAttributes => {
-                self.push_record(RecordKind::CloseGeometryAttributes, span);
-            }
-            Record::UnparsedTrailer { .. } | Record::End => {}
         }
         if !preserve_slot
             && !matches!(
                 record,
-                Record::NullShell { .. } | Record::Visibility { .. } | Record::Texture(_)
+                Record::NullShell | Record::Visibility | Record::Texture(_)
             )
         {
             self.previous_slot = SlotKind::Other;

@@ -51,7 +51,7 @@ pub(super) fn decode_points(
             }
             Ok(out)
         }
-        Points::Quantized { .. } => Err(ShellError::QuantizedPoints),
+        Points::Quantized => Err(ShellError::QuantizedPoints),
     }
 }
 
@@ -73,7 +73,7 @@ pub(super) fn decode_faces(
 ) -> Result<Vec<[u32; 3]>, ShellError> {
     let (width, values) = match faces {
         Faces::List { width, values } => (width, values),
-        Faces::Connectivity { .. } => return Err(ShellError::ConnectivityStream),
+        Faces::Connectivity => return Err(ShellError::ConnectivityStream),
     };
     let stride = match width {
         WIDTH_8 => 1_usize,

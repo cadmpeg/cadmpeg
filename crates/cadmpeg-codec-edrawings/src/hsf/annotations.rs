@@ -351,7 +351,7 @@ impl Projector<'_, '_> {
 
         // Count global and segment cameras everywhere in the tree.
         for record in &segment.records {
-            if matches!(record.kind, RecordKind::ViewCamera(_)) {
+            if matches!(record.kind, RecordKind::ViewCamera) {
                 self.counters.cameras += 1;
             }
         }
@@ -1365,14 +1365,14 @@ impl Projector<'_, '_> {
                             RecordKind::Image(_)
                                 | RecordKind::Marker(_)
                                 | RecordKind::Line { .. }
-                                | RecordKind::Polyline(_)
-                                | RecordKind::Polygon(_)
-                                | RecordKind::Circle { .. }
-                                | RecordKind::CircularArc { .. }
-                                | RecordKind::Ellipse { .. }
-                                | RecordKind::EllipticalArc { .. }
-                                | RecordKind::PolyPolyline(_)
-                                | RecordKind::Grid { .. }
+                                | RecordKind::Polyline
+                                | RecordKind::Polygon
+                                | RecordKind::Circle
+                                | RecordKind::CircularArc
+                                | RecordKind::Ellipse
+                                | RecordKind::EllipticalArc
+                                | RecordKind::PolyPolyline
+                                | RecordKind::Grid
                         )
                     })
             })

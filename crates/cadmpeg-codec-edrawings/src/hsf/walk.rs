@@ -12,6 +12,7 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::dialect::Grammar;
+use crate::stream::PRECISION_BYTE_VERSION;
 
 /// Deepest segment nesting the walker accepts.
 // resource-cap: MAX_SEGMENT_DEPTH = 2
@@ -38,9 +39,6 @@ const NONNEG_MAX: u32 = i32::MAX.cast_unsigned();
 const F32_BYTES: usize = 4;
 /// Size of one XYZ `f32` triple in bytes.
 const POINT_BYTES: usize = 12;
-
-/// Stream version at which a precision byte precedes selected records.
-const PRECISION_BYTE_VERSION: (u16, u16) = (20, 90);
 
 /// A walk failure: byte offset, opcode, optional flag value, reason, and cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +74,6 @@ impl std::fmt::Display for WalkError {
 
 /// Shell geometry borrowing the inflated stream.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Shell<'a> {
     pub(super) vertex_count: u32,
     pub(super) points: Points<'a>,
@@ -86,72 +83,41 @@ pub(super) struct Shell<'a> {
 
 /// Vertex storage of a shell or grid mesh.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) enum Points<'a> {
     Raw(&'a [u8]),
-    Quantized {
-        bits: u8,
-        bounds: [f32; 6],
-        codes: &'a [u8],
-    },
+    Quantized,
 }
 
 /// Face connectivity storage of a shell.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) enum Faces<'a> {
     List { width: u8, values: &'a [u8] },
-    Connectivity { stream: &'a [u8] },
+    Connectivity,
 }
 
 /// All-vertex normals of a shell.
 ///
 /// Scheme `0` stores raw `f32` XYZ triples for all vertices (`bits` is 32).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Normals<'a> {
     pub(super) scheme: u8,
     pub(super) bits: u8,
     pub(super) values: &'a [u8],
 }
 
-/// Grid mesh geometry borrowing the inflated stream.
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct Grid<'a> {
-    pub(super) rows: u32,
-    pub(super) columns: u32,
-    pub(super) points: Points<'a>,
-}
-
 /// A repeat-object (`&`) instance record.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Instance {
     /// Object id of the source shell.
     pub(super) source: u64,
     /// Object id of this instance.
     pub(super) own: u64,
-    /// Flag byte after the ids.
-    pub(super) flags: u8,
     /// Nine matrix rows then the translation, metres.
     pub(super) matrix: [f32; 12],
 }
 
-/// A named camera (`}`) or segment camera (`>`).
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct ViewCamera<'a> {
-    pub(super) projection: u8,
-    /// Eleven required `f32`s followed by the projection-selected optional `f32`s.
-    pub(super) values: &'a [u8],
-    /// Present for named views (`}`).
-    pub(super) name: Option<&'a [u8]>,
-}
-
 /// Value of one material channel (`"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(super) enum MaterialValue<'a> {
     Rgb([u8; 3]),
     Text(&'a [u8]),
@@ -159,19 +125,8 @@ pub(super) enum MaterialValue<'a> {
 
 /// Parsed material record (`"`).
 #[derive(Debug, Clone, Copy, Default)]
-#[allow(dead_code)]
 pub(super) struct Material<'a> {
-    pub(super) mask: u32,
-    pub(super) channels: u32,
     pub(super) diffuse: Option<MaterialValue<'a>>,
-    pub(super) specular: Option<MaterialValue<'a>>,
-    pub(super) mirror: Option<MaterialValue<'a>>,
-    pub(super) transmission: Option<MaterialValue<'a>>,
-    pub(super) emission: Option<MaterialValue<'a>>,
-    pub(super) gloss: Option<f32>,
-    pub(super) index: Option<f32>,
-    pub(super) environment: Option<&'a [u8]>,
-    pub(super) bump: Option<&'a [u8]>,
 }
 
 impl<'a> Material<'a> {
@@ -184,296 +139,108 @@ impl<'a> Material<'a> {
     }
 }
 
-/// A line/edge pattern or marker symbol (`-`, `0x0d`, `@`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub(super) enum NamedStyle<'a> {
-    Index(u16),
-    Name(&'a [u8]),
-}
-
-/// Optional text region attached to `T` or `x`.
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct TextRegion<'a> {
-    pub(super) options: u8,
-    pub(super) point_count: u8,
-    pub(super) points: &'a [u8],
-}
-
-/// Quantization metadata for a poly-polyline point or leftover array.
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct AxisQuantization<'a> {
-    pub(super) bits: u8,
-    pub(super) bounds: &'a [u8],
-}
-
-/// A poly-polyline batch (`0x10`).
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct PolyPolyline<'a> {
-    pub(super) flags: u16,
-    pub(super) point_count: u32,
-    pub(super) primitive_count: u32,
-    pub(super) dimensions: u8,
-    pub(super) lengths: &'a [u8],
-    pub(super) points: &'a [u8],
-    pub(super) leftovers: &'a [u8],
-    pub(super) point_quantization: Option<AxisQuantization<'a>>,
-    pub(super) leftover_quantization: Option<AxisQuantization<'a>>,
-}
-
-/// An image record (`i`).
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct Image<'a> {
-    pub(super) position: [f32; 3],
-    pub(super) format_options: u32,
-    pub(super) name: &'a [u8],
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) compression: u8,
-    pub(super) data: &'a [u8],
-    pub(super) alpha: Option<(u8, &'a [u8])>,
-}
-
-/// A texture definition (`t`).
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct Texture<'a> {
-    pub(super) name: &'a [u8],
-    pub(super) image: &'a [u8],
-    pub(super) flags: u32,
-    pub(super) operands: &'a [u8],
-}
-
-/// A heuristics record (`H`).
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct Heuristics<'a> {
-    pub(super) mask: u32,
-    pub(super) value: u32,
-    pub(super) operands: &'a [u8],
-}
-
-/// A rendering options record (`R`).
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct RenderingOptions<'a> {
-    pub(super) mask: u64,
-    pub(super) value: u64,
-    pub(super) extended2_mask: u32,
-    pub(super) extended2_value: u32,
-    pub(super) operands: &'a [u8],
-}
-
 /// A text font record (`F`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct TextFont<'a> {
     pub(super) mask: u32,
     pub(super) value: u32,
     pub(super) operands: &'a [u8],
 }
 
-/// Structure of an application data block (`[`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub(super) enum UserDataKind<'a> {
-    Header {
-        revision: u32,
-        include_path: &'a [u8],
-    },
-    Trailer {
-        revision: u32,
-        bitmap_count: u32,
-    },
+/// A texture definition (`t`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Texture<'a> {
+    pub(super) image: &'a [u8],
 }
 
-/// An application data record (`[`).
+/// An embedded image record (`i`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct UserData<'a> {
-    pub(super) kind: UserDataKind<'a>,
-    pub(super) declared_length: u32,
-    pub(super) payload: &'a [u8],
+pub(super) struct Image<'a> {
+    pub(super) name: &'a [u8],
+    pub(super) data: &'a [u8],
 }
 
 /// One typed record from the model stream.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) enum Record<'a> {
-    UserData(UserData<'a>),
-    Comment(&'a [u8]),
-    FileInfo(u32),
-    Bounds {
-        is_info: bool,
-        kind: u8,
-        payload: &'a [u8],
-    },
-    ViewCamera(ViewCamera<'a>),
+    UserDataHeader,
+    UserData,
+    Comment,
+    FileInfo,
+    Bounds,
+    ViewCamera,
     Open(&'a [u8]),
     Close,
     Reopen(u32),
-    Reference(u32),
+    Reference,
     Include {
         path: &'a [u8],
-        condition: Option<&'a [u8]>,
     },
-    Style {
-        path: &'a [u8],
-        condition: Option<&'a [u8]>,
-    },
-    Condition(&'a [u8]),
+    Style,
+    Condition,
     TagImplicit,
     UserOption(&'a [u8]),
     UserOptionWide(&'a [u8]),
-    UserValue(u32),
-    UserIndex {
-        count: u32,
-        indices: &'a [u8],
-        values: &'a [u8],
-    },
-    UserIndexData {
-        count: u32,
-        entries: &'a [u8],
-    },
+    UserValue,
+    UserIndex,
+    UserIndexData,
     ModellingMatrix([f32; 12]),
-    TextureMatrix([f32; 12]),
+    TextureMatrix,
     Colour {
-        mask: u32,
         rgb: [u8; 3],
     },
-    ColourByIndex {
-        mask: u32,
-        index: u16,
-    },
-    ColourMap {
-        format: u8,
-        count: u32,
-        colours: &'a [u8],
-    },
+    ColourByIndex,
+    ColourMap,
     Material(Material<'a>),
-    Visibility {
-        mask: u32,
-        value: u32,
-    },
-    Heuristics(Heuristics<'a>),
-    RenderingOptions(RenderingOptions<'a>),
-    LineWeight {
-        value: f32,
-        units: Option<u8>,
-    },
-    EdgeWeight {
-        value: f32,
-        units: Option<u8>,
-    },
-    MarkerSize {
-        value: f32,
-        units: Option<u8>,
-    },
-    LinePattern(NamedStyle<'a>),
-    EdgePattern(NamedStyle<'a>),
-    MarkerSymbol(NamedStyle<'a>),
-    LineStyle {
-        name: &'a [u8],
-        definition: &'a [u8],
-    },
-    Glyph {
-        name: &'a [u8],
-        definition: &'a [u8],
-    },
-    Font {
-        format: u8,
-        name: &'a [u8],
-        encoding: u8,
-        lookup: &'a [u8],
-        data: &'a [u8],
-    },
+    Visibility,
+    Heuristics,
+    RenderingOptions,
+    LineWeight,
+    EdgeWeight,
+    MarkerSize,
+    LinePattern,
+    EdgePattern,
+    MarkerSymbol,
+    LineStyle,
+    Glyph,
+    Font,
     TextFont(TextFont<'a>),
-    TextAlignment(u8),
-    FacePattern(u8),
-    Window([f32; 4]),
-    WindowPattern(u8),
-    ClipRegion {
-        options: u8,
-        count: u32,
-        points: &'a [u8],
-    },
-    Selectability {
-        mask: u16,
-        values: &'a [u8],
-    },
-    Priority(i32),
-    Callback(&'a [u8]),
-    Handedness(u8),
+    TextAlignment,
+    FacePattern,
+    Window,
+    WindowPattern,
+    ClipRegion,
+    Selectability,
+    Priority,
+    Callback,
+    Handedness,
     Pause,
     Texture(Texture<'a>),
     Image(Image<'a>),
-    DistantLight {
-        direction: [f32; 3],
-        options: Option<u8>,
-    },
-    NurbsCurve {
-        options: u8,
-        degree: u8,
-        count: u32,
-        control_points: &'a [u8],
-        rest: &'a [u8],
-    },
+    DistantLight,
+    NurbsCurve,
     Marker([f32; 3]),
     Line {
         points: &'a [u8],
     },
-    Polyline {
-        count: u32,
-        points: &'a [u8],
-    },
-    Polygon {
-        count: u32,
-        points: &'a [u8],
-    },
-    Circle {
-        points: &'a [u8],
-        center: Option<&'a [u8]>,
-    },
-    CircularArc {
-        points: &'a [u8],
-        center: Option<&'a [u8]>,
-    },
-    Ellipse {
-        points: &'a [u8],
-    },
-    EllipticalArc {
-        points: &'a [u8],
-        limits: &'a [u8],
-    },
+    Polyline,
+    Polygon,
+    Circle,
+    CircularArc,
+    Ellipse,
+    EllipticalArc,
     Text {
         encoding: Option<u8>,
         anchor: [f32; 3],
         text: &'a [u8],
-        region: Option<TextRegion<'a>>,
     },
-    PolyPolyline(PolyPolyline<'a>),
-    Grid {
-        flags: u8,
-        grid: Grid<'a>,
-        attributes: &'a [u8],
-    },
+    PolyPolyline,
+    Grid,
     Shell {
-        flags: u8,
-        extended_flags: u16,
         refinement_index: Option<u32>,
-        lod: u8,
         shell: Shell<'a>,
-        attributes: &'a [u8],
     },
-    NullShell {
-        flags: u8,
-        extended_flags: u16,
-        lod: u8,
-    },
+    NullShell,
     RepeatObject(Instance),
     GeometryAttributes,
     CloseGeometryAttributes,
@@ -667,11 +434,6 @@ impl<'a> Walker<'a> {
         self.take(length)
     }
 
-    fn slice_from(&self, start: usize) -> &'a [u8] {
-        let end = self.view.read_len();
-        self.view.window().get(start..end).unwrap_or(&[])
-    }
-
     fn precision_byte(&mut self, reason: &'static str) -> Result<(), WalkError> {
         if self.version >= PRECISION_BYTE_VERSION {
             let precision = self.u8()?;
@@ -768,9 +530,15 @@ impl<'a> Walker<'a> {
                 self.geometry_open = true;
                 Ok(Record::GeometryAttributes)
             }
-            b';' => Ok(Record::Comment(self.comment()?)),
-            b'I' => Ok(Record::FileInfo(self.u32()?)),
-            b'B' | b'b' => self.bounds(opcode == b'B'),
+            b';' => {
+                self.comment()?;
+                Ok(Record::Comment)
+            }
+            b'I' => {
+                self.u32()?;
+                Ok(Record::FileInfo)
+            }
+            b'B' | b'b' => self.bounds(),
             b'}' | b'>' => self.view_camera(opcode == b'}'),
             b'(' => {
                 let name = self.pstr()?;
@@ -789,40 +557,49 @@ impl<'a> Walker<'a> {
                 self.push_scope()?;
                 Ok(Record::Reopen(id))
             }
-            b'r' => Ok(Record::Reference(self.u32()?)),
+            b'r' => {
+                self.u32()?;
+                Ok(Record::Reference)
+            }
             b'<' => {
-                let (path, condition) = self.segment_ref()?;
-                Ok(Record::Include { path, condition })
+                let (path, _condition) = self.segment_ref()?;
+                Ok(Record::Include { path })
             }
             b'{' => {
-                let (path, condition) = self.segment_ref()?;
-                Ok(Record::Style { path, condition })
+                self.segment_ref()?;
+                Ok(Record::Style)
             }
             b'?' => self.condition(),
             b'q' => Ok(Record::TagImplicit),
             b'U' => Ok(Record::UserOption(self.user_option(false)?)),
             0x16 => Ok(Record::UserOptionWide(self.user_option(true)?)),
-            b'v' => Ok(Record::UserValue(self.u32()?)),
+            b'v' => {
+                self.u32()?;
+                Ok(Record::UserValue)
+            }
             b'n' => self.user_index(),
             b'm' => self.user_index_data(),
             b'%' => {
                 self.precision_byte("unsupported modelling matrix precision")?;
                 Ok(Record::ModellingMatrix(self.f32s::<12>()?))
             }
-            b'$' => Ok(Record::TextureMatrix(self.f32s::<12>()?)),
+            b'$' => {
+                self.f32s::<12>()?;
+                Ok(Record::TextureMatrix)
+            }
             b'~' => {
-                let mask = self.color_mask(false)?;
+                self.color_mask(false)?;
                 let rgb = self.rgb8()?;
-                Ok(Record::Colour { mask, rgb })
+                Ok(Record::Colour { rgb })
             }
             8 | 9 => {
-                let mask = self.color_mask(false)?;
-                let index = if opcode == 8 {
-                    u16::from(self.u8()?)
+                self.color_mask(false)?;
+                if opcode == 8 {
+                    self.u8()?;
                 } else {
-                    self.u16()?
-                };
-                Ok(Record::ColourByIndex { mask, index })
+                    self.u16()?;
+                }
+                Ok(Record::ColourByIndex)
             }
             0x0c => self.colour_map(),
             b'"' => self.material(),
@@ -830,52 +607,72 @@ impl<'a> Walker<'a> {
             b'H' => self.heuristics(),
             b'R' => self.rendering_options(),
             b'=' => {
-                let (value, units) = self.size_with_units()?;
-                Ok(Record::LineWeight { value, units })
+                self.size_with_units()?;
+                Ok(Record::LineWeight)
             }
             0x0e => {
-                let (value, units) = self.size_with_units()?;
-                Ok(Record::EdgeWeight { value, units })
+                self.size_with_units()?;
+                Ok(Record::EdgeWeight)
             }
             b'+' => {
-                let (value, units) = self.size_with_units()?;
-                Ok(Record::MarkerSize { value, units })
+                self.size_with_units()?;
+                Ok(Record::MarkerSize)
             }
-            b'-' => Ok(Record::LinePattern(self.named_style(false)?)),
-            0x0d => Ok(Record::EdgePattern(self.named_style(false)?)),
-            b'@' => Ok(Record::MarkerSymbol(self.named_style(true)?)),
+            b'-' => {
+                self.named_style(false)?;
+                Ok(Record::LinePattern)
+            }
+            0x0d => {
+                self.named_style(false)?;
+                Ok(Record::EdgePattern)
+            }
+            b'@' => {
+                self.named_style(true)?;
+                Ok(Record::MarkerSymbol)
+            }
             b'J' => self.line_style_or_glyph(false),
             b'j' => self.line_style_or_glyph(true),
             b'f' => self.font(),
             b'F' => self.text_font(),
-            b'*' => Ok(Record::TextAlignment(self.u8()?)),
+            b'*' => {
+                self.u8()?;
+                Ok(Record::TextAlignment)
+            }
             b'P' => {
                 let pattern = self.u8()?;
                 if pattern == 255 {
                     return self.undecoded_flag(u32::from(pattern), "named face pattern");
                 }
-                Ok(Record::FacePattern(pattern))
+                Ok(Record::FacePattern)
             }
             b'W' => {
                 if self.version >= PRECISION_BYTE_VERSION {
                     return self.undecoded("unsupported window framing for stream version");
                 }
-                Ok(Record::Window(self.f32s::<4>()?))
+                self.f32s::<4>()?;
+                Ok(Record::Window)
             }
-            b'p' => Ok(Record::WindowPattern(self.u8()?)),
+            b'p' => {
+                self.u8()?;
+                Ok(Record::WindowPattern)
+            }
             b'O' => self.clip_region(),
             b'!' => self.selectability(),
-            b'0' => Ok(Record::Priority(self.i32()?)),
+            b'0' => {
+                self.i32()?;
+                Ok(Record::Priority)
+            }
             0x07 => {
                 let length = usize::from(self.u16()?);
-                Ok(Record::Callback(self.take(length)?))
+                self.take(length)?;
+                Ok(Record::Callback)
             }
             b'h' => {
                 let value = self.u8()?;
                 if value > 1 {
                     return self.undecoded_flag(u32::from(value), "unsupported world handedness");
                 }
-                Ok(Record::Handedness(value))
+                Ok(Record::Handedness)
             }
             b't' => self.texture(),
             b'i' => self.image(),
@@ -886,12 +683,17 @@ impl<'a> Walker<'a> {
             0x10 => self.poly_polyline(),
             b'M' => self.grid_mesh(),
             b'S' => self.shell(),
-            b'&' => Ok(Record::RepeatObject(Instance {
-                source: self.u64()?,
-                own: self.u64()?,
-                flags: self.u8()?,
-                matrix: self.f32s::<12>()?,
-            })),
+            b'&' => {
+                let source = self.u64()?;
+                let own = self.u64()?;
+                self.u8()?;
+                let matrix = self.f32s::<12>()?;
+                Ok(Record::RepeatObject(Instance {
+                    source,
+                    own,
+                    matrix,
+                }))
+            }
             _ => self.undecoded("unknown opcode"),
         }
     }
