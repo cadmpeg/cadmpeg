@@ -773,6 +773,7 @@ fn a_spatial_offset_of_a_spline_is_fitted_over_the_domain_of_the_spline() {
     )
     .unwrap();
     let mut ir = crate::examples::unit_cube().unwrap();
+    ir.tolerances.linear = crate::scalar::PositiveLength::new(1.0e-4).unwrap();
     for (id, geometry) in [
         (
             &source,
