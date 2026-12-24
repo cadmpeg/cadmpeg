@@ -52894,7 +52894,7 @@ name = "carrier_reference"
 offset = 0
 type = "u64"
 source = "spec"
-anchor = "It stores an eight-byte nullable carrier reference and then a nested sequence of its base type"
+anchor = "It stores an eight-byte nullable carrier reference and then a nested sequence"
 
 [[record.field]]
 name = "class_tag_length"

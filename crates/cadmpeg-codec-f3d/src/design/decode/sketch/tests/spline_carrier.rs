@@ -6,9 +6,9 @@ use super::placement::{
 };
 use crate::records::sketch_geometry::SketchCurveGeometry;
 
-/// `payload` in the layout of carrier version 3, which stores no u32 after the
-/// fit tolerance at `fit_tolerance_at`.
-fn carrier_version_three(mut payload: Vec<u8>, fit_tolerance_at: usize) -> Vec<u8> {
+/// `payload` in the layout without the u32 after the fit tolerance at
+/// `fit_tolerance_at`.
+fn without_state_word(mut payload: Vec<u8>, fit_tolerance_at: usize) -> Vec<u8> {
     payload.drain(fit_tolerance_at + 8..fit_tolerance_at + 12);
     payload
 }
@@ -26,8 +26,8 @@ fn a_sketch_nurbs_reads_in_the_layout_that_it_stores() {
     let plain = (legacy_sketch_nurbs_payload(), 133 + 42);
     let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82);
     for (later, fit_tolerance_at) in [plain, typed] {
-        let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
-        for payload in [earlier, later] {
+        let shorter = without_state_word(later.clone(), fit_tolerance_at);
+        for payload in [shorter, later] {
             let (geometry, end) = read(&payload).expect("carried NURBS");
             let SketchCurveGeometry::Nurbs { geometry, .. } = geometry else {
                 panic!("expected NURBS");
@@ -91,8 +91,8 @@ fn a_sketch_nurbs_edit_writes_at_the_offsets_of_its_carrier_layout() {
     let plain = (legacy_sketch_nurbs_payload(), 133 + 42);
     let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82);
     for (later, fit_tolerance_at) in [plain, typed] {
-        let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
-        for payload in [earlier, later] {
+        let shorter = without_state_word(later.clone(), fit_tolerance_at);
+        for payload in [shorter, later] {
             let edited = edited(read(&payload).expect("carried NURBS").0);
             // The record starts at a nonzero offset of its stream.
             let mut bytes = [&[7; 5][..], &payload].concat();
@@ -123,8 +123,8 @@ fn a_sketch_nurbs_record_keeps_its_fit_tolerance_under_each_carrier_version() {
     // form stores its fit tolerance.
     let mut later = legacy_sketch_nurbs_payload();
     later[133 + 88] = 1;
-    let earlier = carrier_version_three(later.clone(), 133 + 42);
-    for payload in [&earlier, &later] {
+    let shorter = without_state_word(later.clone(), 133 + 42);
+    for payload in [&shorter, &later] {
         for version in [3, 4] {
             let (curve, reported) = identity(payload, version);
             assert!(reported, "{version}");
@@ -270,7 +270,7 @@ fn a_sketch_nurbs_reads_references_in_both_spellings() {
 }
 
 #[test]
-fn the_base_members_follow_a_sketch_nurbs_of_each_carrier_version() {
+fn the_base_members_follow_a_sketch_nurbs_in_each_layout() {
     let mut later = legacy_sketch_nurbs_payload();
     // The trailer, one point slot, and the version 8 base members of a fixed
     // construction curve.
@@ -284,8 +284,8 @@ fn the_base_members_follow_a_sketch_nurbs_of_each_carrier_version() {
     later.extend_from_slice(&1.0f32.to_le_bytes());
     later.push(0);
     crate::test_support::push_marked_reference(&mut later, 201);
-    let earlier = carrier_version_three(later.clone(), 133 + 42);
-    for (payload, version) in [(&earlier, 3), (&later, 4)] {
+    let shorter = without_state_word(later.clone(), 133 + 42);
+    for (payload, version) in [(&shorter, 3), (&later, 4)] {
         let (curve, _) = identity(payload, version);
         assert!(curve.geometry.is_some());
         assert_eq!(curve.construction, Some(true), "{version}");
