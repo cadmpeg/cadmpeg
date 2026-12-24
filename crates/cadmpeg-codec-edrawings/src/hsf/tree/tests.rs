@@ -137,6 +137,9 @@ fn geometry_side_objects_count_once_per_reopened_scope() {
     let tree = SegmentTree::collect(View::over_retained(s.bytes()), Grammar::new(19, 10));
     assert!(tree.stop.is_none());
     assert_eq!(tree.text(1), Some("after"));
+    assert!(tree.reopened_object(1).is_some());
+    let span = tree.reopened_object(1).unwrap().span;
+    assert!(!tree.slice(span).is_empty());
     assert_eq!(tree.annotation_object_count(), 1);
     assert!(tree.duplicate_objects.is_empty());
 }

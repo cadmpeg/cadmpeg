@@ -243,6 +243,9 @@ fn option_colour(value: &str) -> Option<[u8; 3]> {
     Some([channel_byte(r)?, channel_byte(g)?, channel_byte(b)?])
 }
 
+/// Relative tolerance when matching `model_units` to a known length unit.
+const UNIT_SCALE_REL_TOL: f64 = 1e-6;
+
 /// Maps a numeric `model_units` factor (mm per unit) to its exact length unit.
 fn unit_symbol_from_scale(scale: f64) -> Option<UnitSymbol> {
     const KNOWN: [(f64, UnitSymbol); 5] = [
@@ -254,7 +257,7 @@ fn unit_symbol_from_scale(scale: f64) -> Option<UnitSymbol> {
     ];
     KNOWN
         .into_iter()
-        .find(|&(factor, _)| (scale - factor).abs() <= factor * 1e-6)
+        .find(|&(factor, _)| (scale - factor).abs() <= factor * UNIT_SCALE_REL_TOL)
         .map(|(_, symbol)| symbol)
 }
 
