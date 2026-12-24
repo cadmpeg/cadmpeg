@@ -339,7 +339,7 @@ fn point_position(curve: &PlanarCurve, kind: PointKind) -> Option<(f64, f64)> {
     }
 }
 
-pub(super) fn constraint_id(profile: u32, member: u32) -> SketchConstraintId {
+pub(crate) fn constraint_id(profile: u32, member: u32) -> SketchConstraintId {
     let ns = cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_constraint");
     SketchConstraintId::compose(&ns, IdentityKey::from(profile).dash(member))
 }

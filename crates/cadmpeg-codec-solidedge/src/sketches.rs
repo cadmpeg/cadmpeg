@@ -46,6 +46,7 @@ pub(crate) mod current_members;
 pub(crate) mod loft_guides;
 mod pattern_profile;
 mod relations;
+pub(crate) use relations::constraint_id;
 
 /// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
@@ -212,6 +213,11 @@ pub(crate) fn sketch_id(profile: u32) -> SketchId {
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
         profile,
     )
+}
+
+pub(crate) fn sketch_profile_id(id: &SketchId) -> Option<u32> {
+    let profile = id.as_str().rsplit_once('#')?.1.parse::<u32>().ok()?;
+    (sketch_id(profile) == *id).then_some(profile)
 }
 
 /// The sketch of profile object `profile`, which the feature `owner` or a

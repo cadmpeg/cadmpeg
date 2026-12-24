@@ -3,7 +3,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
@@ -37,18 +37,6 @@ const DIM_AXIS_HORIZ: u8 = 0x00;
 const DIM_AXIS_ALIGNED: u8 = 0x01;
 const DIM_AXIS_VERT: u8 = 0x04;
 const DIM_RADIAL_DIFF_BIT: u8 = 0x80;
-
-const TAIL_MARKER: [u8; 2] = [0x01, 0x00];
-const TAIL_KIND_PLAIN: u8 = 0x01;
-const TAIL_KIND_ALT: u8 = 0x0F;
-const TAIL_STR_ORDER: [u8; 5] = [0x10, 0x04, 0x02, 0x01, 0x08];
-const TAIL_KNOWN_BITS: u8 = 0x1F;
-const TAIL_MIN_ZERO_LEN: usize = 36;
-const TAIL_MAX_ZERO_LEN: usize = 74;
-// resource-cap: MAX_DIM_BACKSCAN = 1
-const MAX_DIM_BACKSCAN: usize = 300;
-// resource-cap: MAX_DIM_STR_UNITS = 1
-const MAX_DIM_STR_UNITS: usize = 128;
 
 const EPS_DIM_MM: f64 = 1e-3;
 const EPS_ANG_RAD: f64 = 1e-4;
@@ -136,113 +124,6 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
         missing_reason = Some(rctx.missing_operand_reason(&ids));
     }
     Err(missing_reason.unwrap_or("unsupported record layout"))
-}
-
-/// Trailing displayed value stored before `0x01 0x00 <kind> <flags>` in a
-/// `CLSID_JDim` record (§5.5).
-fn trailing_dim_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<f64> {
-    let len = bytes.len();
-    if len >= 12 {
-        let mpos = len - 4;
-        if bytes[mpos..mpos + 2] == TAIL_MARKER
-            && matches!(bytes[mpos + 2], TAIL_KIND_PLAIN | TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some(value);
-            }
-        }
-    }
-    for tlen in (TAIL_MIN_ZERO_LEN..=TAIL_MAX_ZERO_LEN).step_by(2) {
-        let Some(end) = len.checked_sub(tlen) else {
-            break;
-        };
-        if end < 20 {
-            break;
-        }
-        if bytes[end] > 3
-            || bytes[end + 1..end + 4] != [0, 0, 0]
-            || bytes[end + 4..].iter().any(|&byte| byte != 0)
-        {
-            continue;
-        }
-        let mpos = end - 4;
-        if bytes[mpos..mpos + 2] == TAIL_MARKER
-            && matches!(bytes[mpos + 2], TAIL_KIND_PLAIN | TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some(value);
-            }
-        }
-        let floor = end.checked_sub(MAX_DIM_BACKSCAN).unwrap_or(16).max(16);
-        let Some(mut scan) = end.checked_sub(6) else {
-            continue;
-        };
-        while scan >= floor {
-            if bytes[scan..scan + 2] == TAIL_MARKER
-                && matches!(bytes[scan + 2], TAIL_KIND_PLAIN | TAIL_KIND_ALT)
-            {
-                let flags = bytes[scan + 3];
-                if flags != 0
-                    && (flags & !TAIL_KNOWN_BITS) == 0
-                    && trailing_strings_end_at(ctx, bytes, scan + 4, end, flags)
-                {
-                    if let Some(value) = View::f64_le_at(bytes, scan - 8).filter(|v| v.is_finite())
-                    {
-                        return Some(value);
-                    }
-                }
-            }
-            if scan == 0 {
-                break;
-            }
-            scan -= 1;
-        }
-    }
-    None
-}
-
-fn trailing_strings_end_at(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    mut at: usize,
-    end: usize,
-    flags: u8,
-) -> bool {
-    for bit in TAIL_STR_ORDER {
-        if flags & bit == 0 {
-            continue;
-        }
-        let Some(next) = at.checked_add(4) else {
-            return false;
-        };
-        if next > end {
-            return false;
-        }
-        let Some(units) = View::u32_le_at(bytes, at).and_then(|v| usize::try_from(v).ok()) else {
-            return false;
-        };
-        at = next;
-        if units == 0 || units > MAX_DIM_STR_UNITS {
-            return false;
-        }
-        let Some(raw_end) = units.checked_mul(2).and_then(|width| at.checked_add(width)) else {
-            return false;
-        };
-        let Some(raw) = bytes.get(at..raw_end) else {
-            return false;
-        };
-        if raw_end > end
-            || ctx
-                .utf16le_text(raw, units, false, "Solid Edge dimension string")
-                .is_err()
-        {
-            return false;
-        }
-        at = raw_end;
-    }
-    at == end
 }
 
 pub(super) fn project_member(
@@ -470,20 +351,21 @@ fn project_radial(
     };
     let id = id.clone();
     let (measure, target_mm) = if diameter {
-        let diam_mm = if let Some(tail) = trailing_dim_value(rctx.ctx, object.bytes) {
-            if !tail.is_finite() || tail <= 0.0 {
-                return Ok(MemberOutcome::Unread("invalid dimension value"));
-            }
-            tail * MM_PER_M
-        } else {
-            let stored_mm = dim.value * MM_PER_M;
-            if (stored_mm - radius).abs() > EPS_DIM_MM {
-                return Ok(MemberOutcome::Disagrees(
-                    "stored diameter disagrees with circle radius",
-                ));
-            }
-            2.0 * stored_mm
-        };
+        let diam_mm =
+            if let Some((tail, _)) = crate::variables::parse_jdim_tail(rctx.ctx, object.bytes) {
+                if !tail.is_finite() || tail <= 0.0 {
+                    return Ok(MemberOutcome::Unread("invalid dimension value"));
+                }
+                tail * MM_PER_M
+            } else {
+                let stored_mm = dim.value * MM_PER_M;
+                if (stored_mm - radius).abs() > EPS_DIM_MM {
+                    return Ok(MemberOutcome::Disagrees(
+                        "stored diameter disagrees with circle radius",
+                    ));
+                }
+                2.0 * stored_mm
+            };
         if (diam_mm - 2.0 * radius).abs() > EPS_DIM_MM {
             return Ok(MemberOutcome::Disagrees(
                 "stored diameter disagrees with circle radius",

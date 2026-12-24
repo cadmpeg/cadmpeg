@@ -753,3 +753,188 @@ fn relation_with_shifted_header_and_trimmed_duplicate_short_dvo() {
         .iter()
         .any(|l| l.code == SolidEdgeLossCode::ParameterValueUnread.note("").code));
 }
+
+#[test]
+fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::ops::sketch::{
+        DistanceAxis, EntityDefinition, Operand, PlanarCurve, RadialMeasure, SketchConstraint,
+        SketchEntity, SketchRelation,
+    };
+    use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Length, PositiveLength};
+    use cadmpeg_ir::units::FinitePoint2;
+
+    let frame_xy = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let doc = crate::test_support::extent_document_with_streams(
+        "JMProtrusionFunction",
+        &frame_xy,
+        &square(),
+        crate::test_support::Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(3.0),
+            third: Slot::Double(0.020),
+            angle: Slot::Empty,
+        },
+        &[],
+    );
+    let result: DecodeResult = decode(doc);
+    let mut ir = result.ir().clone();
+    let sketch = ir.design.sketches[0].clone();
+    let profile = crate::sketches::sketch_profile_id(&sketch.id).unwrap();
+    let def = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| super::features_in_scope(&ir, &scope.definition).contains(&sketch.owner))
+        .unwrap()
+        .definition
+        .clone();
+
+    let entity_ns = cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity");
+    let p0 = SketchEntityId::compose(&entity_ns, cadmpeg_ir::identity_key!("p0"));
+    let p1 = SketchEntityId::compose(&entity_ns, cadmpeg_ir::identity_key!("p1"));
+    let c0 = SketchEntityId::compose(&entity_ns, cadmpeg_ir::identity_key!("c0"));
+    for (id, curve) in [
+        (
+            p0.clone(),
+            PlanarCurve::Point(FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap()),
+        ),
+        (
+            p1.clone(),
+            PlanarCurve::Point(FinitePoint2::new(Point2 { u: 50.0, v: 0.0 }).unwrap()),
+        ),
+        (
+            c0.clone(),
+            PlanarCurve::Circle {
+                center: FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
+                radius: PositiveLength::new(10.0).unwrap(),
+            },
+        ),
+    ] {
+        ir.design.sketch_entities.push(SketchEntity {
+            id,
+            sketch: sketch.id.clone(),
+            definition: EntityDefinition::Free(curve),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        });
+    }
+    let start_idx = ir.design.sketch_constraints.len();
+    let push_constraint = |ir: &mut cadmpeg_ir::CadIr, member: u32, relation: SketchRelation<_>| {
+        ir.design.sketch_constraints.push(SketchConstraint {
+            id: crate::sketches::constraint_id(profile, member),
+            sketch: sketch.id.clone(),
+            relation,
+            name: None,
+            active: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        });
+    };
+    push_constraint(
+        &mut ir,
+        300,
+        SketchRelation::Distance {
+            a: Operand::Entity(p0.clone()),
+            b: Operand::Entity(p1.clone()),
+            along: Some(DistanceAxis::Horizontal),
+            doubled: None,
+            value: Dimension::Literal(Length::new(50.0).unwrap()),
+        },
+    );
+    push_constraint(
+        &mut ir,
+        301,
+        SketchRelation::Radial {
+            of: c0,
+            measure: RadialMeasure::Diameter,
+            value: Dimension::Literal(Length::new(20.0).unwrap()),
+        },
+    );
+    push_constraint(
+        &mut ir,
+        302,
+        SketchRelation::Distance {
+            a: Operand::Entity(p0),
+            b: Operand::Entity(p1),
+            along: Some(DistanceAxis::Horizontal),
+            doubled: None,
+            value: Dimension::Literal(Length::new(99.0).unwrap()),
+        },
+    );
+
+    let classes = ["Name Manager object", "CLSID_JDim"];
+    // Build a kind=4 diameter JDim whose primary slot holds the radius (0.010 m)
+    // while its trailing displayed value holds the diameter (0.020 m).
+    let mut diam = vec![0_u8; 202];
+    diam[0] = 4;
+    diam[136..140].copy_from_slice(&1_u32.to_le_bytes());
+    diam[140..144].copy_from_slice(&77_u32.to_le_bytes());
+    diam[190..194].copy_from_slice(&77_u32.to_le_bytes());
+    diam[194..202].copy_from_slice(&0.010_f64.to_le_bytes());
+    diam.extend_from_slice(&0.020_f64.to_le_bytes());
+    diam.extend_from_slice(&[0x01, 0x00, 0x01, 0x00]);
+    diam.extend_from_slice(&2_u32.to_le_bytes());
+    diam.resize(diam.len() + 48, 0);
+
+    let nm = nm_payload(&[
+        (300, "SketchLen", NmOwner::None),
+        (301, "SketchDiam", NmOwner::None),
+        (302, "MismatchLen", NmOwner::None),
+    ]);
+    let objects = vec![
+        (0, 1, nm),
+        (1, 300, jdim_payload(1, 0.050, None, 52)),
+        (1, 301, diam),
+        (1, 302, jdim_payload(1, 0.050, None, 52)),
+    ];
+    let (cluster_bytes, map_bytes, tt_bytes) = build_psm_streams(&classes, &objects);
+    let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
+    let types = TypeTable::parse(&tt_bytes).unwrap();
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    assert_eq!(
+        crate::dimension::value(cluster.object(301).unwrap().bytes),
+        Some(0.010)
+    );
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&cluster_bytes, &arena, &policy).unwrap();
+    let mut losses = Vec::new();
+    project_from_cluster(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    ctx.finish_session().unwrap();
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    let len_param = param_named(&ir, "SketchLen");
+    let diam_param = param_named(&ir, "SketchDiam");
+    assert_eq!(
+        diam_param.value,
+        Some(ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(20.0).unwrap()
+        ))
+    );
+    assert!(matches!(
+        &ir.design.sketch_constraints[start_idx].relation,
+        SketchRelation::Distance { value: Dimension::Parameter(id), .. } if id == &len_param.id
+    ));
+    assert!(matches!(
+        &ir.design.sketch_constraints[start_idx + 1].relation,
+        SketchRelation::Radial { value: Dimension::Parameter(id), .. } if id == &diam_param.id
+    ));
+    assert!(matches!(
+        &ir.design.sketch_constraints[start_idx + 2].relation,
+        SketchRelation::Distance { value: Dimension::Literal(len), .. } if (len.get() - 99.0).abs() < EPS_VAL
+    ));
+    assert_eq!(neutral_errors(&ir), Vec::<String>::new());
+}

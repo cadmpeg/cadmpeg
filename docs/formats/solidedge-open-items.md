@@ -689,8 +689,8 @@ radians, which can equal the minor, supplementary or reflex angle between the
 two lines; byte 11 varies across those cases without a settled bit assignment.
 Kind `4` on `CLSID_JHole2d` and kind `9` stay unread. Driving and driven state
 stay open in DR-1099. A named `Name Manager object` entry links to a profile
-`CLSID_JDim` by its object identifier, and the dimension's trailing `f64` value
-matches the parameter value.
+`CLSID_JDim` by its object identifier, and the decoder binds matching sketch
+dimension constraints to those parameters.
 
 **Need.** Save a base sketch with two intersecting lines and one circle. Save
 one variant for each angular sector placement (minor, supplementary and reflex)
