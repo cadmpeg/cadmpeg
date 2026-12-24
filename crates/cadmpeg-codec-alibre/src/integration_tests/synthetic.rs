@@ -630,6 +630,20 @@ fn a_record_that_does_not_read_is_reported_and_the_rest_decodes() {
 }
 
 #[test]
+fn a_statement_that_does_not_read_leaves_the_occurrences_of_the_assembly() {
+    let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    synth.entities.push("#8000=FROBNICATE(1,,2);".to_owned());
+    synth.entities.push("#8001=FROBNICATE(&);".to_owned());
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_eq!(result.ir().model.occurrences.len(), 1);
+    assert!(named(result.ir(), "asm_box<1>").transform.is_some());
+    let losses = losses_of(&result, AlibreLossCode::AssemblyRecordUnreadable);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].starts_with("2 statement(s)"), "{}", losses[0]);
+    assert!(losses[0].contains("#8000 ("), "{}", losses[0]);
+}
+
+#[test]
 fn an_inclusion_without_a_member_states_no_visibility() {
     let mut memberless = Inc::new("a/asm_box", BOX_GUID);
     memberless.own = None;

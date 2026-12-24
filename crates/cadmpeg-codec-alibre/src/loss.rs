@@ -88,6 +88,8 @@ pub(crate) enum AlibreLossCode {
     HistoryHolePositionUnresolved,
     /// The `STEP_DATA` stream holds no Alibre feature history.
     HistoryStreamUnread,
+    /// Statements of the `STEP_DATA` stream of a part do not read, and the history goes on without them.
+    HistoryRecordUnread,
     /// The document profile pairs other than `subType`, and the presentation records of the stream, carry no decoded content in the IR.
     HistoryPresentationUnmapped,
     /// A parameter states an equation that the history does not translate, and keeps its value.
@@ -181,6 +183,7 @@ impl AlibreLossCode {
             Self::HistoryStateIndexMismatch => "history.state-index-mismatch",
             Self::HistoryHolePositionUnresolved => "history.hole-position-unresolved",
             Self::HistoryStreamUnread => "history.stream-unread",
+            Self::HistoryRecordUnread => "history.record-unread",
             Self::HistoryPresentationUnmapped => "history.presentation-unmapped",
             Self::HistoryParameterEquationUnmapped => "history.parameter-equation-unmapped",
             Self::HistorySheetMetalSettingsUnmapped => "history.sheet-metal-settings-unmapped",
@@ -245,6 +248,7 @@ impl AlibreLossCode {
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
             | Self::HistoryStreamUnread
+            | Self::HistoryRecordUnread
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
             | Self::HistorySheetMetalSettingsUnmapped
@@ -313,6 +317,7 @@ impl AlibreLossCode {
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
             | Self::HistoryStreamUnread
+            | Self::HistoryRecordUnread
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
             | Self::HistorySheetMetalSettingsUnmapped => LossTaxonomy::FeatureHistoryRetained,
@@ -398,6 +403,7 @@ mod tests {
                 "history.state-index-mismatch",
                 "history.hole-position-unresolved",
                 "history.stream-unread",
+                "history.record-unread",
                 "history.presentation-unmapped",
                 "history.parameter-equation-unmapped",
                 "history.sheet-metal-settings-unmapped",
