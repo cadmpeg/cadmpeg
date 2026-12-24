@@ -108,20 +108,7 @@ fn sketch_records(
     };
     let mut entities = source
         .all_entities()
-        .map(|entity| {
-            Ok(SketchEntity {
-                id: entity.id.clone(),
-                sketch: source.id.clone(),
-                definition: entity.geometry.design()?,
-                roles: Vec::new(),
-                construction: Some(entity.construction),
-                centerline: None,
-                native: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-                native_ref: None,
-            })
-        })
+        .map(|entity| entity.planar(&source.id))
         .collect::<Mapping<Vec<_>>>()?;
     for entity in source.all_entities() {
         if let super::super::sketch::SolvedGeometry::Text { anchor, .. } = &entity.geometry {

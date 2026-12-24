@@ -13,7 +13,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::Unstated;
 
 use super::super::super::ops::UNREAD_BOOLEAN;
-use super::{output, settle, Settled};
+use super::{settle, Settled};
 
 fn id(name: &str) -> FeatureId {
     FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap()
@@ -85,7 +85,10 @@ fn second(current: &[BodyId], second: Vec<RecordRef>, first: Vec<RecordRef>) -> 
         &mut unread,
         |_| true,
     );
-    let boolean = output(&mut features[1].definition.operation)
+    let boolean = features[1]
+        .definition
+        .operation
+        .solid_output_mut()
         .unwrap()
         .boolean
         .clone();

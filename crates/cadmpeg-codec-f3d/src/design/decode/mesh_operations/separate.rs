@@ -1,4 +1,4 @@
-use super::{MeshOperationFraming, MeshOperationRecords};
+use super::{MeshOperationFraming, MeshOperationRecords, ScopeCursor, SourceRecord};
 use crate::bytes::{take_reference, Reference};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_separate_common_envelope as envelope;
@@ -115,9 +115,7 @@ pub(crate) struct SeparateSource<'a> {
 
 #[derive(Clone, Copy)]
 enum Role {
-    Body,
-    Group,
-    Member,
+    Source(SourceRecord),
     Any,
 }
 
@@ -140,55 +138,23 @@ impl MeshOperationRecords<'_> {
         if inline.is_some_and(|guid| !guid.eq_ignore_ascii_case(row.type_guid.as_str())) {
             return Err(MeshOperationFraming("Separate inline reference type"));
         }
-        let (guid, base_guid, module, version) = match role {
-            Role::Body => (
-                "EA90DA22-556C-4C61-89BB-20C2681B7A9D",
-                "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
-                "ParaMesh",
-                None,
-            ),
-            Role::Group => (
-                super::MESH_GROUP_GUID,
-                "2CA5A1CD-C99B-4C9B-91AF-57989148E841",
-                "Fusion",
-                Some(0),
-            ),
-            Role::Member => (
-                "1AA9CC7B-5C34-45DA-AE14-0444E7F966F2",
-                "6144EA59-3ACA-4172-9F14-A6531E94D69B",
-                "Fusion",
-                Some(0),
-            ),
-            Role::Any => (
+        let field = "Separate reference target";
+        match role {
+            Role::Source(source) => self.source_record(target, field, source)?,
+            Role::Any => self.record(
+                target,
+                field,
                 row.type_guid.as_str(),
                 base.as_str(),
                 row.module.as_str(),
                 Some(row.version),
-            ),
+            )?,
         };
-        self.record(
-            target,
-            "Separate reference target",
-            guid,
-            base_guid,
-            module,
-            version,
-        )?;
         Ok(ordinal)
     }
 }
 
-struct Cursor<'a>(View<'a>);
-
-impl<'a> Cursor<'a> {
-    fn word(&mut self, field: &'static str) -> Result<u32, MeshOperationFraming> {
-        self.0.u32_le().ok_or(MeshOperationFraming(field))
-    }
-
-    fn byte(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
-        self.0.u8().ok_or(MeshOperationFraming(field))
-    }
-
+impl<'a> ScopeCursor<'a> {
     fn slot(&mut self, records: &MeshOperationRecords<'_>, role: Role) -> (Slot<'a>, bool) {
         let offset = self.0.position();
         let start = offset - self.0.start();
@@ -350,14 +316,7 @@ impl<'a> MeshOperationRecords<'a> {
         ctx: &DecodeContext<'_>,
         index: u32,
     ) -> Result<Result<SeparateSource<'a>, MeshOperationFraming>, CodecError> {
-        let frame = match self.record(
-            index,
-            "Separate source group",
-            super::MESH_GROUP_GUID,
-            "2CA5A1CD-C99B-4C9B-91AF-57989148E841",
-            "Fusion",
-            Some(0),
-        ) {
+        let frame = match self.source_record(index, "Separate source group", SourceRecord::Group) {
             Ok(frame) => frame,
             Err(error) => return Ok(Err(error)),
         };
@@ -369,14 +328,7 @@ impl<'a> MeshOperationRecords<'a> {
                 continue;
             };
             members[position] = Some(
-                match self.record(
-                    member,
-                    "Separate source member",
-                    "1AA9CC7B-5C34-45DA-AE14-0444E7F966F2",
-                    "6144EA59-3ACA-4172-9F14-A6531E94D69B",
-                    "Fusion",
-                    Some(0),
-                ) {
+                match self.source_record(member, "Separate source member", SourceRecord::Member) {
                     Ok(frame) => Ok(self.separate_details(ctx, frame, true)?),
                     Err(error) => Err(error),
                 },
@@ -400,7 +352,7 @@ impl<'a> MeshOperationRecords<'a> {
             role: None,
             framing: None,
         };
-        let mut cursor = Cursor(frame);
+        let mut cursor = ScopeCursor(frame);
         let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
             if frame
                 .window()
@@ -413,14 +365,14 @@ impl<'a> MeshOperationRecords<'a> {
                 return Ok(Err(MeshOperationFraming("Separate source prefix")));
             }
             if !member {
-                details.run = cursor.run(ctx, self, Role::Member)?;
+                details.run = cursor.run(ctx, self, Role::Source(SourceRecord::Member))?;
                 if let Some(error) = details.run.framing {
                     return Ok(Err(error));
                 }
             }
             Ok((|| {
                 for role in if member {
-                    &[Role::Body, Role::Any][..]
+                    &[Role::Source(SourceRecord::Body), Role::Any][..]
                 } else {
                     &[Role::Any, Role::Any][..]
                 } {
@@ -476,7 +428,7 @@ fn read_scope<'a>(
         common: Run::default(),
         framing: None,
     };
-    let mut cursor = Cursor(frame);
+    let mut cursor = ScopeCursor(frame);
     let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
         if frame
             .window()
@@ -501,7 +453,7 @@ fn read_scope<'a>(
         if let Err(error) = head {
             return Ok(Err(error));
         }
-        parsed.outputs = cursor.run(ctx, records, Role::Body)?;
+        parsed.outputs = cursor.run(ctx, records, Role::Source(SourceRecord::Body))?;
         if let Some(error) = parsed.outputs.framing {
             return Ok(Err(error));
         }
@@ -513,7 +465,7 @@ fn read_scope<'a>(
                 .0
                 .skip(tail::SOURCE_GROUP)
                 .ok_or(MeshOperationFraming("Separate settings"))?;
-            let (slot, framed) = cursor.slot(records, Role::Group);
+            let (slot, framed) = cursor.slot(records, Role::Source(SourceRecord::Group));
             parsed.source = Some(slot);
             if !framed {
                 return Err(MeshOperationFraming("Separate source group reference"));

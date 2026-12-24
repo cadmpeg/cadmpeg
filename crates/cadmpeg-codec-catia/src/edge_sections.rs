@@ -1277,11 +1277,10 @@ fn store(
             ),
         });
         let coedge = &mut ir.geometry.coedges[coedge];
-        coedge.pcurves.push(PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        });
+        let against = coedge.sense == Sense::Reversed;
+        coedge.pcurves.push(
+            PcurveUse::over(id, found.range.endpoints(), against).map_err(CodecError::malformed)?,
+        );
         annotations.derived(&coedge.id, "pcurves")?;
     }
     Ok(())

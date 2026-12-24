@@ -65,7 +65,7 @@ pub use loss::{
 };
 mod partial;
 #[doc(hidden)]
-pub use partial::{without_faces_and_bodies, without_partial_topology};
+pub use partial::{leave_out, without_faces_and_bodies, without_partial_topology, LeftOut};
 mod scene;
 #[doc(hidden)]
 pub mod subset_lowering;

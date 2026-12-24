@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::mesh;
 use super::meta::{dynamic_type, record_header_class_tag};
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
@@ -174,7 +175,9 @@ pub(crate) fn read(
                     MeshReference::TypedLocal {
                         target,
                         inline_type,
-                    } if inline_type.eq_ignore_ascii_case(MESH_GROUP_GUID) => Some(target),
+                    } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
+                        Some(target)
+                    }
                     _ => None,
                 };
                 if let Some(group) = group {
@@ -241,7 +244,9 @@ pub(crate) fn read(
                     MeshReference::TypedLocal {
                         target,
                         inline_type,
-                    } if inline_type.eq_ignore_ascii_case(MESH_GROUP_GUID) => Some(target),
+                    } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
+                        Some(target)
+                    }
                     _ => None,
                 };
                 if let Some(group) = group {
@@ -479,7 +484,6 @@ pub(crate) fn read(
     Ok(out)
 }
 
-pub(crate) const MESH_GROUP_GUID: &str = "22975A91-16AD-4CC9-A5E4-B4F8B4C27881";
 const FACE_GROUPS_KIND: &str = "GenerateFaceGroups";
 
 /// One record reference slot of a mesh operation scope.
@@ -699,6 +703,28 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
         cursor.at = end;
     }
     Some([first, cursor.u32("source member selection word").ok()?])
+}
+
+/// The records that lead from a mesh operation to the mesh bodies it takes.
+#[derive(Clone, Copy)]
+enum SourceRecord {
+    Group,
+    Member,
+    Body,
+}
+
+/// A cursor over the scope of one operation whose reader keeps each field that
+/// it reads before the framing breaks.
+struct ScopeCursor<'a>(View<'a>);
+
+impl ScopeCursor<'_> {
+    fn word(&mut self, field: &'static str) -> Result<u32, MeshOperationFraming> {
+        self.0.u32_le().ok_or(MeshOperationFraming(field))
+    }
+
+    fn byte(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
+        self.0.u8().ok_or(MeshOperationFraming(field))
+    }
 }
 
 struct Cursor<'a> {
@@ -1031,12 +1057,39 @@ impl<'a> MeshOperationRecords<'a> {
         &self,
         record_index: u32,
         field: &'static str,
-        guid: &str,
-        base: &str,
+        source: SourceRecord,
+    ) -> Result<View<'a>, MeshOperationFraming> {
+        let (guid, base, module, version) = match source {
+            SourceRecord::Group => (
+                mesh::MESH_OPERATION_GROUP_TYPE_GUID,
+                mesh::MESH_OPERATION_GROUP_BASE_TYPE_GUID,
+                mesh::FUSION_MODULE,
+                Some(0),
+            ),
+            SourceRecord::Member => (
+                mesh::MESH_OPERATION_MEMBER_TYPE_GUID,
+                mesh::MESH_OPERATION_MEMBER_BASE_TYPE_GUID,
+                mesh::FUSION_MODULE,
+                Some(0),
+            ),
+            SourceRecord::Body => (
+                mesh::MESH_BODY_TYPE_GUID,
+                mesh::MESH_BODY_BASE_TYPE_GUID,
+                mesh::PARAMESH_MODULE,
+                None,
+            ),
+        };
+        self.record(record_index, field, guid, base, module, version)
+    }
+
+    /// The bytes of a group or member record that starts with its zero run.
+    fn source_list_record(
+        &self,
+        record_index: u32,
+        field: &'static str,
+        source: SourceRecord,
     ) -> Result<&'a [u8], MeshOperationFraming> {
-        let record = self
-            .record(record_index, field, guid, base, "Fusion", Some(0))?
-            .window();
+        let record = self.source_record(record_index, field, source)?.window();
         if record
             .get(member::ZERO_RUN_10..member::BODY_REFERENCE)
             .is_none_or(|run| run.iter().any(|byte| *byte != 0))
@@ -1059,15 +1112,11 @@ impl<'a> MeshOperationRecords<'a> {
             framing: None,
         };
         let result = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-            let record = match self.source_record(
-                group,
-                "source group record",
-                MESH_GROUP_GUID,
-                "2CA5A1CD-C99B-4C9B-91AF-57989148E841",
-            ) {
-                Ok(record) => record,
-                Err(error) => return Ok(Err(error)),
-            };
+            let record =
+                match self.source_list_record(group, "source group record", SourceRecord::Group) {
+                    Ok(record) => record,
+                    Err(error) => return Ok(Err(error)),
+                };
             let mut cursor = Cursor {
                 bytes: record,
                 at: group::MEMBER_COUNT,
@@ -1110,11 +1159,10 @@ impl<'a> MeshOperationRecords<'a> {
                 };
                 *member = index;
                 let read = (|| -> Result<_, MeshOperationFraming> {
-                    let record = self.source_record(
+                    let record = self.source_list_record(
                         index,
                         "source member record",
-                        "1AA9CC7B-5C34-45DA-AE14-0444E7F966F2",
-                        "6144EA59-3ACA-4172-9F14-A6531E94D69B",
+                        SourceRecord::Member,
                     )?;
                     let mut cursor = Cursor {
                         bytes: record,
@@ -1128,14 +1176,9 @@ impl<'a> MeshOperationRecords<'a> {
                     Ok((index, words)) => {
                         *body = index;
                         *selection = words;
-                        if let Err(error) = self.record(
-                            index,
-                            "source body record",
-                            "EA90DA22-556C-4C61-89BB-20C2681B7A9D",
-                            "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
-                            "ParaMesh",
-                            None,
-                        ) {
+                        if let Err(error) =
+                            self.source_record(index, "source body record", SourceRecord::Body)
+                        {
                             failure.get_or_insert(error);
                         }
                     }
