@@ -1746,19 +1746,18 @@ pub(super) fn validate_parameter_scopes(
                             typed_references
                                 && reference.trailing_zero_count == 0
                                 && reference.operation_prefix_marker_offset.is_none()
-                                && scope.byte_offset().checked_add(u64_from_index(
-                                    crate::layout::typed_reference_extrude_anchor_prefix::LEN,
-                                )) == Some(operation_offset)
+                                && typed_extrude_anchor_valid(
+                                    scope.byte_offset(),
+                                    reference.record_index_offset,
+                                    operation_offset,
+                                )
                         } else {
-                            matches!(reference.trailing_zero_count, 6..=8) && marker_valid
+                            matches!(reference.trailing_zero_count, 6..=8)
+                                && marker_valid
+                                && scope.byte_offset().checked_add(26)
+                                    == Some(reference.record_index_offset)
                         };
-                        scope
-                            .byte_offset()
-                            .checked_add(26)
-                            .is_some_and(|expected_offset| {
-                                reference.record_index_offset == expected_offset
-                            })
-                            && encoding_valid
+                        encoding_valid
                             && scope
                                 .reference_members()
                                 .values()
@@ -2090,31 +2089,58 @@ pub(super) fn act_link_is_document_root(
     !component_entities(STANDARD_ROOT_COMPONENT_ENTITY) && component_entities(tracked)
 }
 
+/// Whether a typed-reference Extrude scope with a prologue reference stores the
+/// reference and its operation fields at admitted offsets: with and without a
+/// property count before the reference.
+pub(super) fn typed_extrude_anchor_valid(
+    scope_offset: u64,
+    record_index_offset: u64,
+    operation_offset: u64,
+) -> bool {
+    use crate::layout::compact_typed_reference_extrude_anchor_prefix as compact;
+    use crate::layout::typed_reference_extrude_anchor_prefix as anchor;
+    [
+        (anchor::CONSTRUCTION_GROUP_REFERENCE, anchor::LEN),
+        (compact::CONSTRUCTION_GROUP_REFERENCE, compact::LEN),
+    ]
+    .into_iter()
+    .any(|(reference, operation)| {
+        scope_offset.checked_add(u64_from_index(reference + 1)) == Some(record_index_offset)
+            && scope_offset.checked_add(u64_from_index(operation)) == Some(operation_offset)
+    })
+}
+
 /// Whether a reference-aware Extrude scope without a prologue reference
-/// starts its operation fields at an admitted offset. The plain form starts
-/// them at offset 24 or 28; a typed-reference scope starts them at offset 22
-/// or 26.
+/// starts its operation fields at an admitted offset.
 pub(super) fn direct_extrude_operation_valid(
     scope_offset: u64,
     typed_references: bool,
     operation_offset: u64,
 ) -> bool {
-    let admitted: &[usize] = if typed_references {
-        &[
-            crate::layout::typed_reference_extrude_prologue::OPERATION,
-            crate::layout::shifted_typed_reference_extrude_prologue::OPERATION,
-        ]
+    use design::decode::scopes::extrude::specified_color;
+    let (admitted, after_color): (&[usize], &[usize]) = if typed_references {
+        (
+            &[
+                crate::layout::typed_reference_extrude_prologue::OPERATION,
+                crate::layout::shifted_typed_reference_extrude_prologue::OPERATION,
+            ],
+            &[specified_color::TYPED_OPERATION],
+        )
     } else {
-        &[
-            crate::layout::offset_23_extrude_prologue::OPERATION,
-            crate::layout::offset_24_extrude_prologue::OPERATION,
-            crate::layout::compact_shifted_extrude_prologue::OPERATION,
-            crate::layout::shifted_extrude_prologue::OPERATION,
-            28,
-        ]
+        (
+            &[
+                crate::layout::offset_23_extrude_prologue::OPERATION,
+                crate::layout::offset_24_extrude_prologue::OPERATION,
+                crate::layout::compact_shifted_extrude_prologue::OPERATION,
+                crate::layout::shifted_extrude_prologue::OPERATION,
+                28,
+            ],
+            &specified_color::PLAIN_OPERATIONS,
+        )
     };
     admitted
         .iter()
+        .chain(after_color)
         .any(|delta| scope_offset.checked_add(u64_from_index(*delta)) == Some(operation_offset))
 }
 

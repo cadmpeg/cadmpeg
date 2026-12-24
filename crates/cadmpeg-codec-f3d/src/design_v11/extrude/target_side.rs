@@ -5,7 +5,7 @@ use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{absent_start_group, in_profile_frame, Group, Measure, Measures, EPS_PARALLEL};
+use super::{in_profile_frame, Group, Measure, Measures, EPS_PARALLEL};
 use crate::design::extrude_travel::{LimitGroups, Sides, StoredEnd, StoredExtent, StoredSides};
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
@@ -139,7 +139,7 @@ impl<'a, 'b> Heights<'a, 'b> {
         heights.start = match prologue.start() {
             DesignExtrudeStart::ProfilePlane => 0.0,
             DesignExtrudeStart::OffsetProfilePlane => offset?.value,
-            DesignExtrudeStart::FromFace if absent_start_group(prologue, faces) => offset?.value,
+            DesignExtrudeStart::FromFace if faces.start_absent => offset?.value,
             DesignExtrudeStart::FromFace => {
                 let [group] = faces.start[..] else {
                     return None;

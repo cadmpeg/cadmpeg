@@ -5105,8 +5105,10 @@ pub(crate) mod marker_one_revolve_prologue {
 ///
 /// Spec §3.1. Record length 28 B.
 pub(crate) mod offset_24_extrude_prologue {
-    /// Offset of `zero_run_13` (`bytes[13]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_13: usize = 11;
+    /// Offset of `zero_run_12` (`bytes[12]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_12: usize = 11;
+    /// Offset of `prefix_flag` (`u8`). Spec §3.1.
+    pub(crate) const PREFIX_FLAG: usize = 23;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 24;
 }
@@ -11888,6 +11890,88 @@ pub(crate) mod legacy_reference_extrude_profile_normal {
     pub(crate) const LEN: usize = 78;
     /// Offset of `profile_normal` (`f64[3]`, little-endian). Spec §3.1.
     pub(crate) const PROFILE_NORMAL: usize = 54;
+}
+
+/// Byte offsets for the `compact_typed_reference_extrude_anchor_prefix` record.
+///
+/// Spec §3.1. Record length 72 B.
+pub(crate) mod compact_typed_reference_extrude_anchor_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 72;
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `construction_group_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const CONSTRUCTION_GROUP_REFERENCE: usize = 21;
+}
+
+/// Byte offsets for the `extrude_specified_color_property_block` record.
+///
+/// Spec §3.1. Record length 199 B.
+///
+/// ```text
+/// Offsets are relative to the property-block presence byte of an Extrude scope.
+/// ```
+pub(crate) mod extrude_specified_color_property_block {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 199;
+    /// Offset of `present` (`u8`). Spec §3.1.
+    pub(crate) const PRESENT: usize = 0;
+    /// Stated value of `present` (`u8`). Spec §3.1.
+    pub(crate) const PRESENT_VALUE: u8 = 1;
+    /// Offset of `property_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const PROPERTY_COUNT: usize = 1;
+    /// Stated value of `property_count` (`u32`). Spec §3.1.
+    pub(crate) const PROPERTY_COUNT_VALUE: u32 = 0x0000_0001;
+    /// Offset of `name_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const NAME_LENGTH: usize = 5;
+    /// Stated value of `name_length` (`u32`). Spec §3.1.
+    pub(crate) const NAME_LENGTH_VALUE: u32 = 0x0000_000e;
+    /// Offset of `name` (`bytes[14]`). Spec §3.1.
+    pub(crate) const NAME: usize = 9;
+    /// Stated value of `name` (`bytes[14]`). Spec §3.1.
+    pub(crate) const NAME_VALUE: [u8; 14] = *b"SpecifiedColor";
+    /// Offset of `type_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const TYPE_LENGTH: usize = 23;
+    /// Stated value of `type_length` (`u32`). Spec §3.1.
+    pub(crate) const TYPE_LENGTH_VALUE: u32 = 0x0000_0024;
+    /// Offset of `type_guid` (`bytes[36]`). Spec §3.1.
+    pub(crate) const TYPE_GUID: usize = 27;
+    /// Stated value of `type_guid` (`bytes[36]`). Spec §3.1.
+    pub(crate) const TYPE_GUID_VALUE: [u8; 36] = *b"EA46307F-1FD6-4B11-9C97-353B74F5E413";
+    /// Offset of `color` (`f32[4]`, little-endian). Spec §3.1.
+    pub(crate) const COLOR: usize = 63;
+    /// Offset of `asset_manager` (`u8`). Spec §3.1.
+    pub(crate) const ASSET_MANAGER: usize = 79;
+    /// Stated value of `asset_manager` (`u8`). Spec §3.1.
+    pub(crate) const ASSET_MANAGER_VALUE: u8 = 0;
+    /// Offset of `appearance_flag` (`u8`). Spec §3.1.
+    pub(crate) const APPEARANCE_FLAG: usize = 80;
+    /// Stated value of `appearance_flag` (`u8`). Spec §3.1.
+    pub(crate) const APPEARANCE_FLAG_VALUE: u8 = 1;
+    /// Offset of `instance_guid_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const INSTANCE_GUID_LENGTH: usize = 81;
+    /// Stated value of `instance_guid_length` (`u32`). Spec §3.1.
+    pub(crate) const INSTANCE_GUID_LENGTH_VALUE: u32 = 0x0000_0000;
+    /// Offset of `library_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const LIBRARY_LENGTH: usize = 85;
+    /// Offset of `library` (`bytes[72]`). Spec §3.1.
+    #[cfg(test)]
+    pub(crate) const LIBRARY: usize = 89;
+    /// Offset of `appearance_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const APPEARANCE_WORD: usize = 161;
+    /// Stated value of `appearance_word` (`u32`). Spec §3.1.
+    pub(crate) const APPEARANCE_WORD_VALUE: u32 = 0x0000_0000;
+    /// Offset of `appearance_name_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const APPEARANCE_NAME_LENGTH: usize = 165;
+    /// Offset of `appearance_name` (`bytes[22]`). Spec §3.1.
+    #[cfg(test)]
+    pub(crate) const APPEARANCE_NAME: usize = 169;
+    /// Offset of `tail_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const TAIL_WORD: usize = 191;
+    /// Stated value of `tail_word` (`u32`). Spec §3.1.
+    pub(crate) const TAIL_WORD_VALUE: u32 = 0x0000_0000;
+    /// Offset of `tail_scale` (`f32`, little-endian). Spec §3.1.
+    pub(crate) const TAIL_SCALE: usize = 195;
 }
 
 /// Byte offsets for the `typed_reference_extrude_anchor_prefix` record.
