@@ -817,6 +817,34 @@ fn a_cosmetic_thread_states_the_standard_of_its_hole() {
     assert!(!pair.marked(&pair.thread_id, "definition.operation.value.spec.pitch"));
 }
 
+/// A cosmetic thread without a diameter takes the `ThreadMajorDiameter` of its
+/// hole, where the hole states its thread depth and its drill point too and is
+/// not wider (`sldprt.md` §2).
+#[test]
+fn a_cosmetic_thread_takes_the_diameter_that_its_hole_states() {
+    let stated = [
+        ("Diameter", "5mm"),
+        ("ThreadMajorDiameter", "6mm"),
+        ("ThreadDepth", "10mm"),
+        ("DrillPointAngle", "118deg"),
+    ];
+    let diameter = |hole: &[(&str, &str)]| {
+        let pair = hole_and_thread(3, hole, &[], FacePath::Terminal);
+        let marked = pair.marked(
+            &pair.thread_id,
+            "definition.operation.value.spec.major_diameter",
+        );
+        assert_eq!(pair.thread.spec.major_diameter.is_some(), marked);
+        marked
+    };
+    assert!(diameter(&stated));
+    assert!(!diameter(&[&stated[..2], &stated[3..]].concat()));
+    assert!(!diameter(&[&[("Diameter", "6mm")], &stated[1..]].concat()));
+    assert!(!diameter(
+        &[&stated[..], &[("CounterboreDepth", "2mm")]].concat()
+    ));
+}
+
 /// The hole whose record lies on the path of a cosmetic thread's face states
 /// that thread's catalogue designation, and a feature that is no hole on the
 /// same path does not block the join (`sldprt.md` §2). The tapped hole takes

@@ -325,6 +325,7 @@ fn declaration<'a>(archive: &'a [u8], class: &str, from: usize) -> Option<Declar
 fn head_declares_only(archive: &[u8], end: usize) -> bool {
     declarations(archive)
         .take_while(|declaration| declaration.offset < end)
+        .filter(Declaration::is_distinct)
         .map(|declaration| declaration.name)
         .eq(HEAD_CLASSES)
 }

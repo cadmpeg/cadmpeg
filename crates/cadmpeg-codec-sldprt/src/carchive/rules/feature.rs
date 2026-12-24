@@ -1286,7 +1286,7 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
-use super::super::declaration::declaration_at;
+use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
     bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedSweep, WalkedThread,
     WalkedThreadEnd, V,
@@ -2298,13 +2298,8 @@ pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     let Ok(w) = r.pu16(q) else {
         return false;
     };
-    (w == 0xffff && (declares_schema(r, q, 0) || declares_schema(r, q, 1)))
-        || r.tagged_class_at(q).is_some()
-}
-
-/// Whether a class declaration with the schema `schema` stands at `q`.
-fn declares_schema(r: &Reader<'_>, q: usize, schema: u16) -> bool {
-    declaration_at(r.b, q).is_some_and(|declaration| declaration.schema == schema)
+    let declared = |found: Declaration<'_>| found.schema <= 1 && found.is_distinct();
+    (w == 0xffff && declaration_at(r.b, q).is_some_and(declared)) || r.tagged_class_at(q).is_some()
 }
 
 /// The f64 values of a cone reference's geometry: one more than a cylinder's.
@@ -8725,8 +8720,8 @@ pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
         }) {
             return Ok(Some(j));
         }
-        if w == 0xffff && (r.eq(j + 2, &[1, 0]) || declares_schema(r, j, 0)) && declared_rule(r, j)?
-        {
+        let schema_zero = || declaration_at(r.b, j).is_some_and(|found| found.schema == 0);
+        if w == 0xffff && (r.eq(j + 2, &[1, 0]) || schema_zero()) && declared_rule(r, j)? {
             return Ok(Some(j));
         }
         j += 1;
@@ -8890,17 +8885,11 @@ fn long_tag_at(r: &Reader<'_>, at: usize) -> bool {
 
 /// The start of a class declaration whose name ends at `end`.
 fn declaration_ending(reader: &Reader<'_>, end: usize) -> Option<usize> {
-    (DECLARED_NAME_MIN..=DECLARED_NAME_MAX).find_map(|len| {
-        let at = end.checked_sub(len + 6)?;
-        (reader.eq(at, &[0xff, 0xff, 1, 0]) && reader.pu16(at + 4).ok() == u16::try_from(len).ok())
-            .then_some(at)
+    (1..=LONGEST_NAME).find_map(|len| {
+        let found = declaration_at(reader.b, end.checked_sub(len + 6)?)?;
+        (found.schema == 1 && found.is_distinct() && found.body() == end).then_some(found.offset)
     })
 }
-
-/// The shortest class name a declaration carries.
-const DECLARED_NAME_MIN: usize = 3;
-/// The longest class name a declaration carries.
-const DECLARED_NAME_MAX: usize = 64;
 
 /// The next object within `FLAG_RUN_REACH` bytes when every byte before it
 /// is zero or a flag byte `1`, with at most `FLAG_RUN_FLAGS` flags.

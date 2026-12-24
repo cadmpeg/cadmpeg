@@ -108,7 +108,7 @@ pub(crate) fn pattern_operands<'a>(
         let objects = FeatureObjects::among(counted, lane);
         let plane_index = CompactReferencePlaneIndex::new(&lane.native_payload);
         let plane_frames = OnceCell::new();
-        for &record in &records {
+        for &(_, record) in objects.in_order() {
             let class = record.input_class.as_deref().unwrap_or_default();
             let mut nearest = true;
             let Some(Range { start, end }) = objects.span_until(record, |next| {

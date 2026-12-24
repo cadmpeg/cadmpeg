@@ -737,10 +737,7 @@ fn enclosed_general_curve_profile(
     else {
         return false;
     };
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
+    let lane_key = lane.key();
     owner == lane_key
         && offset.parse::<u64>().is_ok_and(|offset| {
             offset > start
@@ -1197,10 +1194,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             else {
                 continue;
             };
-            let lane_key = lane
-                .id
-                .rsplit_once('#')
-                .map_or(lane.id.as_str(), |(_, key)| key);
+            let lane_key = lane.key();
             let Some(sketch_id) = compact_sketch_id(lane_key, native_feature.ordinal) else {
                 continue;
             };
@@ -2079,10 +2073,7 @@ fn walked_texts<'a>(
 
 /// The identifier of the text whose tag starts at `at` in `lane`.
 fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> {
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
+    let lane_key = lane.key();
     SketchEntityId::mint(format!(
         "sldprt:model:sketch-entity#markers:{lane_key}:text:{at}"
     ))
@@ -2501,10 +2492,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     Vector3::new(1.0, 0.0, 0.0),
                 ))
             });
-            let lane_key = lane
-                .id
-                .rsplit_once('#')
-                .map_or(lane.id.as_str(), |(_, key)| key);
+            let lane_key = lane.key();
             let Some(sketch_id) = marker_sketch_id(lane_key, native_feature.ordinal) else {
                 continue;
             };
@@ -4467,10 +4455,7 @@ pub(crate) fn project_sketch_block_profiles(
                     }
                     continue;
                 }
-                let lane_key = lane
-                    .id
-                    .rsplit_once('#')
-                    .map_or(lane.id.as_str(), |(_, key)| key);
+                let lane_key = lane.key();
                 let sketch_text = format!(
                     "sldprt:model:sketch#{BLOCK_PROFILE_SKETCH_KEY}{lane_key}:{}",
                     native_profile.ordinal
@@ -4908,10 +4893,7 @@ fn project_detached_legacy_config_sketches_with_cache(
         .filter(|lane| is_supplemental_config_lane(lane))
     {
         let cached = cache.and_then(|cache| cache.get(lane));
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         let detached_frame = {
             let mut frames = lane
                 .sketch_entities

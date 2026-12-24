@@ -888,7 +888,8 @@ fn a_hole_data_block_runs_past_other_objects_to_the_next_hole() {
     feature("legacy-hole", "Feature", Some("moHoleWzd_c"), 140);
     feature("tagged-hole", "HoleWizard", None, 150);
     let histories = [history];
-    let block = |lane: &FeatureInputLane| hole_data_block(&histories, lane, &hole);
+    let block =
+        |lane: &FeatureInputLane| hole_data_block(&FeatureObjects::new(&histories, lane), &hole);
     assert_eq!(block(&lane), Some(10..40));
     lane.names.retain(|name| name.id != "legacy-hole");
     assert_eq!(block(&lane), Some(10..50));

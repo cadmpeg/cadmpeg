@@ -8,7 +8,7 @@ use cadmpeg_core::decode::View;
 
 /// The most bytes that name a class: MFC reads the name into 64 bytes that end
 /// with a zero.
-const LONGEST_NAME: usize = 63;
+pub(crate) const LONGEST_NAME: usize = 63;
 
 /// The marker of a declaration with the schema that feature, sketch and display
 /// classes write.
@@ -29,7 +29,7 @@ impl Declaration<'_> {
     }
 
     /// Whether the name is long enough to set the declaration apart from other
-    /// bytes, for a reader that counts the objects of bytes it does not read.
+    /// bytes, for a reader that looks for objects in bytes it does not read.
     pub(crate) fn is_distinct(&self) -> bool {
         self.name.len() >= 3
     }

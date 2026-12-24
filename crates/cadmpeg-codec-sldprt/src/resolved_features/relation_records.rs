@@ -1029,10 +1029,7 @@ impl<'l> LaneForms<'l, '_> {
         let mut instances = Vec::new();
         let mut gates = HashMap::new();
         let mut claimed_scalar_refs = HashSet::new();
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         for (ordinal, group) in groups.into_iter().enumerate() {
             for (_, scalar) in &group.scalars {
                 claimed_scalar_refs.insert(scalar.id.as_str());

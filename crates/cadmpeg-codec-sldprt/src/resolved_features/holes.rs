@@ -5,22 +5,23 @@ use super::compact_reference_planes::{
 };
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxisSource};
 use super::hole_profile::{
-    drawn_hole, hole_sketch_construction, is_hole_profile_construction, DrawnHole, HoleHead,
-    HoleProfile, HoleTip, Shown,
+    display_length, drawn_hole, is_hole_profile_construction, DrawnHole, HoleHead, HoleProfile,
+    HoleTip, Shown,
 };
 use super::reference_geometry::{
     explicit_reference_plane_frame, reference_plane_frame_key, WalkedClasses,
 };
-use super::scalars::{feature_object_name, FeatureObjectNames, FeatureObjects};
+use super::scalars::{feature_object_name, FeatureObjectNames, FeatureObjects, LaneObjects};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
 use crate::classification::{classify, FeatureClass};
 use crate::design_read::nodes::Node;
 use crate::records::FeatureInputLane;
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::SlopeAngle;
+use cadmpeg_ir::scalar::{PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::FinitePoint2;
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -510,6 +511,7 @@ fn inherited_thread_diameters(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> HashMap<String, Option<f64>> {
+    let objects = LazyCell::new(|| LaneObjects::new(histories, lanes));
     let mut inherited = HashMap::<String, Option<f64>>::new();
     for history in histories {
         let mut by_id = HashMap::new();
@@ -520,6 +522,7 @@ fn inherited_thread_diameters(
                 by_source.insert(source, feature);
             }
         }
+        let mut majors = HashMap::new();
         for selection in lanes.iter().flat_map(|lane| &lane.surface_selections) {
             let Some(thread) = by_id
                 .get(selection.feature_ref.as_str())
@@ -533,10 +536,12 @@ fn inherited_thread_diameters(
                 .chain(&selection.terminal_feature_ref)
                 .filter_map(|producer| by_id.get(producer.as_str()).copied());
             for hole in holes {
-                let family = || hole_data(histories, lanes, hole).family.value();
-                let Some(diameter) =
-                    threaded_hole_major_diameter(hole, &by_source, &history.features, family)
-                else {
+                let major = *majors.entry(hole.id.as_str()).or_insert_with(|| {
+                    threaded_hole_major_diameter(hole, &by_source, &history.features, || {
+                        hole_data(&objects, hole).family.value()
+                    })
+                });
+                let Some(diameter) = major else {
                     continue;
                 };
                 inherited
@@ -549,16 +554,15 @@ fn inherited_thread_diameters(
     inherited
 }
 
-/// What the data records of the hole `hole` state in `lanes`.
+/// What the data records of the hole `hole` state in the lanes of `objects`.
 pub(crate) fn hole_data(
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
+    objects: &LaneObjects<'_>,
     hole: &crate::records::Feature,
 ) -> catalog::HoleData {
-    lanes
+    objects
         .iter()
-        .filter_map(|lane| {
-            let block = hole_data_block(histories, lane, hole)?;
+        .filter_map(|(lane, objects)| {
+            let block = hole_data_block(objects, hole)?;
             lane.native_payload.get(block).map(catalog::read)
         })
         .fold(catalog::HoleData::UNSTATED, catalog::HoleData::merge)
@@ -575,82 +579,73 @@ pub(crate) fn stated_recesses(hole: &crate::records::Feature) -> [bool; 2] {
     ]
 }
 
+/// The dimension that gives the major diameter of the thread of `hole`, and the
+/// record that holds it: `ThreadMajorDiameter` of the hole, where the hole
+/// states its drill point and its thread depth too, else the thread that its
+/// profile draws (§2). `profile` is the sketch and the hole that it draws; a
+/// hole of `family` can draw a counterbore in the dimensions of a thread.
+///
+/// A hole that states a recess gives none, and neither does a diameter that is
+/// not larger than the bore.
+pub(crate) fn thread_major_diameter<'a>(
+    hole: &'a crate::records::Feature,
+    profile: Option<(&'a crate::records::Feature, DrawnHole<'a>)>,
+    family: impl FnOnce() -> Option<catalog::Family>,
+) -> Option<(&'a crate::records::Feature, Shown<'a, PositiveLength>)> {
+    const STATED: &str = "ThreadMajorDiameter";
+    if classify(hole) != Some(FeatureClass::Hole) || stated_recesses(hole) != [false; 2] {
+        return None;
+    }
+    let length = |name: &str| {
+        let text = hole.parameters.get(name)?;
+        crate::history::literals::parse_positive_length_mm(text)
+    };
+    let bore = length("Diameter").or_else(|| Some(profile?.1.diameter.value))?;
+    let states_drill_point = hole
+        .parameters
+        .get("DrillPointAngle")
+        .is_some_and(|text| crate::history::literals::parse_bounded_angle_rad(text).is_some());
+    let (record, major) = if states_drill_point {
+        length("ThreadDepth")?;
+        let stated = Shown {
+            name: Some(STATED),
+            value: length(STATED)?,
+        };
+        (hole, stated)
+    } else {
+        let (sketch, drawn) = profile?;
+        drawn.thread?;
+        (sketch, drawn.of_family(family()).thread?.0)
+    };
+    let exit = profile.and_then(|(_, drawn)| drawn.exit);
+    let exceeds_bore = |diameter: PositiveLength| diameter.get() > bore.get();
+    (exceeds_bore(major.value) && exit.is_none_or(|(diameter, _)| exceeds_bore(diameter.value)))
+        .then_some((record, major))
+}
+
+/// The major diameter of the thread of `hole`, whose profile is the one child
+/// of the hole that draws a hole.
 fn threaded_hole_major_diameter(
-    feature: &crate::records::Feature,
+    hole: &crate::records::Feature,
     features_by_source: &HashMap<FeatureSource, &crate::records::Feature>,
     history_features: &[crate::records::Feature],
     family: impl FnOnce() -> Option<catalog::Family>,
 ) -> Option<f64> {
-    if classify(feature) != Some(FeatureClass::Hole) || stated_recesses(feature) != [false; 2] {
-        return None;
-    }
-    let profile = feature
-        .properties
-        .get("DissectableChildren")
-        .and_then(|children| {
-            let mut found = None;
-            for child in children
-                .split(',')
-                .map(str::trim)
-                .filter(|child| !child.is_empty())
-            {
-                let record = FeatureSource::try_from(child)
-                    .ok()
-                    .and_then(|source| features_by_source.get(&source).copied())
-                    .or_else(|| {
-                        let mut matches = history_features
-                            .iter()
-                            .filter(|feature| feature.id == child);
-                        let record = matches.next()?;
-                        matches.next().is_none().then_some(record)
-                    });
-                let Some(profile) = record
-                    .filter(|record| classify(record) == Some(FeatureClass::Sketch))
-                    .and_then(hole_sketch_construction)
-                else {
-                    continue;
-                };
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(profile);
-            }
-            found
+    let children = hole.properties.get("DissectableChildren");
+    let drawn = children
+        .into_iter()
+        .flat_map(|children| children.split(','))
+        .map(str::trim)
+        .filter(|child| !child.is_empty())
+        .filter_map(|child| {
+            let record = FeatureSource::try_from(child)
+                .ok()
+                .and_then(|source| features_by_source.get(&source).copied())
+                .or_else(|| sole(history_features.iter().filter(|record| record.id == child)))
+                .filter(|record| classify(record) == Some(FeatureClass::Sketch))?;
+            Some((record, drawn_hole(record, &display_length)?))
         });
-    let length = |name: &str| {
-        feature
-            .parameters
-            .get(name)
-            .and_then(|value| crate::history::literals::parse_positive_length_mm(value))
-    };
-    let bore = length("Diameter").or_else(|| profile.as_ref().map(|profile| profile.diameter))?;
-    let drill = feature
-        .parameters
-        .get("DrillPointAngle")
-        .and_then(|value| crate::history::literals::parse_bounded_angle_rad(value));
-    let explicit = length("ThreadMajorDiameter")
-        .zip(length("ThreadDepth"))
-        .zip(drill)
-        .map(|((major, _), _)| major);
-    let major = explicit.or_else(|| {
-        if drill.is_some() {
-            return None;
-        }
-        let profile = profile.as_ref()?;
-        if !matches!(profile.tip, Some(HoleTip::Point(_))) {
-            return None;
-        }
-        profile.thread?;
-        profile.of_family(family()).thread.map(|(major, _)| major)
-    })?;
-    if major.get() <= bore.get()
-        || profile
-            .as_ref()
-            .and_then(|profile| profile.exit)
-            .is_some_and(|(diameter, _)| diameter.get() <= bore.get())
-    {
-        return None;
-    }
+    let (_, major) = thread_major_diameter(hole, sole(drawn), family)?;
     Some(major.get())
 }
 
@@ -689,6 +684,63 @@ mod thread_diameter_tests {
             "2mm".into(),
         );
         assert_eq!(diameter(&hole), None);
+    }
+
+    #[test]
+    fn holes_of_two_diameters_give_a_thread_none_whatever_face_names_them() {
+        use crate::records::{FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind};
+        use crate::test_support::records::feature_lane;
+
+        let hole = |id: &str, major: &str| {
+            cadmpeg_core::json!({
+                "id": id, "parent": "history", "ordinal": 0,
+                "name": id, "kind": "Hole", "xml_tag": "Hole",
+                "parameters": {"Diameter": "4mm", "ThreadMajorDiameter": major,
+                    "ThreadDepth": "10mm", "DrillPointAngle": "118deg"}
+            })
+        };
+        let features = [
+            hole("five", "5mm"),
+            hole("six", "6mm"),
+            cadmpeg_core::json!({
+                "id": "thread", "parent": "history", "ordinal": 2,
+                "name": "thread", "kind": "Feature", "xml_tag": "Feature",
+                "input_class": "moCosmeticThread_c"
+            }),
+        ]
+        .map(|feature| cadmpeg_core::serde_erase::json::from_value::<Feature>(feature).unwrap());
+        let histories = [crate::records::FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: std::collections::BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: features.into(),
+        }];
+        let diameter = |faces: &[&[&str]]| {
+            let mut lane = feature_lane("lane", Vec::new());
+            lane.surface_selections = faces
+                .iter()
+                .zip(0..)
+                .map(|(holes, ordinal)| FeatureInputSurfaceSelection {
+                    id: format!("face:{ordinal}"),
+                    parent: "lane".into(),
+                    ordinal,
+                    offset: u64::from(ordinal),
+                    selector: 0,
+                    kind: FeatureInputSurfaceSelectionKind::Component,
+                    object_name_ref: "thread".into(),
+                    feature_ref: "thread".into(),
+                    producer_feature_refs: holes.iter().map(|hole| (*hole).to_owned()).collect(),
+                    terminal_feature_ref: None,
+                    components: Vec::new(),
+                })
+                .collect();
+            super::inherited_thread_diameters(&histories, &[lane])["thread"]
+        };
+        assert_eq!(diameter(&[&["five"], &["five"]]), Some(5.0));
+        assert_eq!(diameter(&[&["five", "six"]]), None);
+        assert_eq!(diameter(&[&["five", "six"], &["five"]]), None);
     }
 
     #[test]
@@ -1295,12 +1347,10 @@ pub(super) fn profile_interval(
 /// the object of the next Hole Wizard feature (§2). Objects of other
 /// features, such as a cosmetic thread, can stand before the record.
 fn hole_data_block(
-    histories: &[crate::records::FeatureHistory],
-    lane: &FeatureInputLane,
+    objects: &FeatureObjects<'_, '_>,
     feature: &crate::records::Feature,
 ) -> Option<Range<usize>> {
-    FeatureObjects::new(histories, lane)
-        .span_until(feature, |next| classify(next) == Some(FeatureClass::Hole))
+    objects.span_until(feature, |next| classify(next) == Some(FeatureClass::Hole))
 }
 
 fn resolved_support_component_frame(

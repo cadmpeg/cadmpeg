@@ -528,10 +528,7 @@ fn record_lane<'l>(
         .iter()
         .find_map(|entity| record_id_lane_and_offset(entity.id()))?;
     lanes.iter().find(|lane| {
-        let key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, tail)| tail);
+        let key = lane.key();
         key == want_key
     })
 }

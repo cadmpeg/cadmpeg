@@ -1160,10 +1160,7 @@ pub(super) fn project_relation_tables_with_cache(
             .or_insert(index);
     }
     for (lane, sketches) in lanes.iter().zip(&tables) {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         let markers_by_offset = lane
             .sketch_entities
             .iter()

@@ -37,7 +37,7 @@ use crate::resolved_features::hole_profile::{
 };
 use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{
-    axial_hole_profile, hole_data, stated_recesses, ProfileGeometry,
+    axial_hole_profile, hole_data, stated_recesses, thread_major_diameter, ProfileGeometry,
 };
 use crate::resolved_features::transforms::Frame;
 use crate::sole::sole;
@@ -145,7 +145,7 @@ impl Sizes<'_, '_> {
 impl<'a> Reader<'a> {
     /// The data records of `hole` in every lane, merged field by field.
     fn hole_data(&self, hole: &records::Feature) -> HoleData {
-        hole_data(self.context.read.histories, self.context.read.lanes, hole)
+        hole_data(self.context.read.lane_objects(), hole)
     }
 
     /// The sketch of the positions and the sketch of the profile of the hole
@@ -1235,9 +1235,9 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
 }
 
 /// A cosmetic thread: its diameter is the dimension shown as one, else the
-/// thread diameter that the one hole on the path of its face states, else that
-/// of the one thread that the holes on the path draw, a value where several
-/// holes show it; its length is its other dimension, else that of its face.
+/// major diameter that the holes on the path of its face agree on, a value
+/// where several dimensions show it; its length is its other dimension, else
+/// that of its face.
 pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let mut major_diameter = None;
     let mut length = Some(ThreadLength::Full);
@@ -1254,22 +1254,14 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let holes = holes_on_path(context, &faces);
     let hole = sole(holes.iter().copied());
     if major_diameter.is_none() {
-        major_diameter = hole
-            .filter(|hole| stated_recesses(hole) == [false; 2])
-            .and_then(|hole| other_length(&mut reader, hole, "ThreadMajorDiameter"));
-        if major_diameter.is_some() {
-            reader.inferred("definition.operation.value.spec.major_diameter");
-        }
-    }
-    if major_diameter.is_none() {
         let mut threads = holes
             .into_iter()
             .filter_map(|hole| {
                 let [_, sketch] = reader.hole_sketches(hole);
-                let family = reader.hole_data(hole).family.value();
-                let drawn = hole_profile(context, sketch?)?.into_hole();
-                let (major, _) = drawn.of_family(family).thread?;
-                Some((sketch?, major))
+                let profile = sketch
+                    .and_then(|sketch| Some((sketch, hole_profile(context, sketch)?.into_hole())));
+                let family = || reader.hole_data(hole).family.value();
+                thread_major_diameter(hole, profile, family)
             })
             .collect::<Vec<_>>();
         threads.dedup_by(|(later, major), (kept, shown)| {
@@ -1279,8 +1271,8 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
             }
             agree
         });
-        if let [(sketch, major)] = threads[..] {
-            if let Some(owner) = context.features.get(&sketch.id) {
+        if let [(record, major)] = threads[..] {
+            if let Some(owner) = context.features.get(&record.id) {
                 let mut sizes = Sizes::new(&mut reader, owner);
                 major_diameter = Some(sizes.length(major));
                 reader.inferred("definition.operation.value.spec.major_diameter");
