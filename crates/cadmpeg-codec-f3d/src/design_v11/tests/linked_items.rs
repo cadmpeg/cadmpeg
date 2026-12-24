@@ -52,7 +52,7 @@ fn records(features: &[Feature], scopes: &[DesignParameterScope]) -> Vec<u32> {
 fn a_linked_scope_of_the_kind_of_its_item_is_the_next_feature() {
     let mut linked = stated(DesignFeatureKind::Extrude, 11, Some((3, 4)));
     linked.display_name = Some("Other".to_owned());
-    let scopes = [
+    let scopes = vec![
         linked,
         item(Some((7, 8)), &[12, 11, 13]),
         // A scope of another kind, and one that changes no state.
