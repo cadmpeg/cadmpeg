@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    edge_at, face_operand, group, names, picks, place_last_parameter, referring, scope, state,
-    Document, Stated, STREAM,
+    edge_at, face_operand, group, names, noted_with, picks, place_last_parameter, referring, scope,
+    state, Document, Stated, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::fixed_parameters::{
@@ -1340,6 +1340,42 @@ fn the_side_of_a_chamfer_without_sets_is_unread() {
     };
     assert!(matches!(set.size, Some(ChamferSize::Distances { .. })));
     assert_eq!(set.flip, None);
+}
+
+#[test]
+fn a_chamfer_whose_prefix_stores_its_specification_is_not_reversed() {
+    let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let mut scope = scope(DesignFeatureKind::Chamfer);
+    let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
+        panic!("chamfer scope")
+    };
+    slot.specification = Some(
+        json::from_value(cadmpeg_core::json!({
+            "spec": {
+                "kind": "two_distances",
+                "first_owner_record_index": 20, "second_owner_record_index": 24
+            },
+            "group_record_index": 100
+        }))
+        .unwrap(),
+    );
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES)])
+        .parameter("leftDistance", length.clone(), number(1.0))
+        .parameter("rightDistance", length, number(2.0))
+        .stated();
+    assert!(!stated.lost("the side of a set"));
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::ChamferReferenceFaceAssumed,
+        "no known field for a reversal"
+    ));
+    let [set] = chamfer(&stated).sets.as_slice() else {
+        panic!("expected one set")
+    };
+    assert!(matches!(set.size, Some(ChamferSize::Distances { .. })));
+    assert_eq!(set.flip, Some(Dimension::Literal(false)));
 }
 
 #[test]

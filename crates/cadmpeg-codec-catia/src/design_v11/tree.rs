@@ -4,6 +4,9 @@
 //! record can state.
 
 use std::collections::{hash_map::Entry, BTreeSet, HashMap, HashSet};
+use std::ops::ControlFlow;
+
+use cadmpeg_core::graph::follow;
 
 use super::classes;
 use crate::decode::ModelingGraphScope;
@@ -13,7 +16,7 @@ use crate::native::feature_tree::{
     CatiaFeatureTarget, CatiaSegmentValue, UDF_SET_CLASS,
 };
 use crate::native::inline_location;
-use crate::native::named_records::NamedRecords;
+use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::CatiaNative;
 use crate::operation::Operation;
 
@@ -36,9 +39,13 @@ pub(super) struct Tree<'a> {
     pub(super) unread_lists: Vec<&'a str>,
     /// The root body in each Boolean feature's tool slot, by Boolean entity.
     pub(super) tools: BooleanTools<'a>,
-    /// The surface, wireframe, and datum features that no list holds and that
-    /// a listed feature selects, directly or through another record.
+    /// The surface, wireframe, and datum features that no list holds, that
+    /// another feature selects, directly or through another record, and that
+    /// no listed feature owns.
     pub(super) nested: Vec<Item<'a>>,
+    /// The members that no list holds. Each is in the container of the listed
+    /// feature that owns it.
+    pub(super) owned: HashSet<u32>,
     /// The expanded member entities of each `UdfFeature`, in execution order.
     pub(super) template_members: HashMap<u32, Vec<u32>>,
 }
@@ -297,6 +304,7 @@ pub(super) fn read<'a>(
         unlisted,
         tools,
         nested: Vec::new(),
+        owned: HashSet::new(),
         template_members: HashMap::new(),
     }))
 }
@@ -345,70 +353,188 @@ impl<'a> Tree<'a> {
         }
     }
 
-    /// Find the features that no list holds. `stated` tells whether an
-    /// operation record states the feature of an entity.
+    /// Find the features that no list holds, and add each one that a listed
+    /// feature owns to the container of that feature, right before it. A
+    /// template instance and its members stay contiguous. `stated` tells
+    /// whether an operation record states the feature of an entity.
     pub(super) fn nest(&mut self, named: &NamedRecords<'a>, stated: impl Fn(u32) -> bool) {
         let graph = self.root.object_graph.as_str();
-        let mut open = Vec::new();
-        let mut sets = Vec::new();
+        let mut listed = Vec::new();
+        let mut sets = self.sets.iter().collect::<Vec<_>>();
         for item in &self.group {
-            features_of(item, &mut open, &mut sets);
-        }
-        for set in &self.sets {
-            sets.push(set);
+            features_of(item, &mut listed, &mut sets);
         }
         while let Some(set) = sets.pop() {
             for item in &set.members {
-                features_of(item, &mut open, &mut sets);
+                features_of(item, &mut listed, &mut sets);
             }
         }
-        let mut entered = open.iter().copied().collect::<HashSet<_>>();
-        let mut found = Vec::new();
-        while let Some(entity_id) = open.pop() {
+        let mut anchors = listed
+            .iter()
+            .map(|id| (*id, *id))
+            .collect::<HashMap<_, _>>();
+        for (instance, members) in &self.template_members {
+            anchors.extend(members.iter().map(|member| (*member, *instance)));
+        }
+        let mut selected = Selected {
+            named,
+            graph,
+            listed: &anchors,
+            entered: HashSet::new(),
+            definitions: HashSet::new(),
+            order: Vec::new(),
+        };
+        for entity_id in listed {
+            selected.enter(entity_id);
+        }
+        let unlisted = named
+            .graphs()
+            .iter()
+            .filter(|it| it.id == graph)
+            .flat_map(|it| named.records(it))
+            .map(|record| (record.entity.entity_id, record.class()))
+            .filter(|(id, class)| !class.is_empty() && !anchors.contains_key(id) && stated(*id))
+            .map(|(id, _)| id)
+            .collect::<HashSet<_>>();
+        let mut roots = unlisted.iter().copied().collect::<Vec<_>>();
+        roots.sort_unstable();
+        for entity_id in roots {
+            selected.enter(entity_id);
+        }
+        let Selected {
+            definitions, order, ..
+        } = selected;
+        let mut known = HashMap::new();
+        let mut owned = HashMap::<u32, Vec<Item<'a>>>::new();
+        for entity_id in order {
             let Some(record) = named.record(graph, entity_id) else {
                 continue;
             };
-            let fields = record.fields();
-            let mut selected = Vec::new();
-            for name in fields.names() {
-                let skipped = OWN_FIELDS.contains(&name)
-                    || (record.class() == PROFILE.0 && name != PROFILE.1);
-                if skipped {
-                    continue;
-                }
-                let defines = name == DEFINITION;
-                selected.extend(fields.entities(name).iter().map(|id| (*id, defines)));
+            let states = unlisted.contains(&entity_id);
+            if !states && (definitions.contains(&entity_id) || !nests(record.class())) {
+                continue;
             }
-            if let Some(location) = inline_location::read(record) {
-                let linked = location.entity.into_iter().chain(location.children);
-                selected.extend(linked.map(|id| (id, false)));
+            let item = Item::Feature {
+                entity_id,
+                record: record.object.id.as_str(),
+                class: record.class(),
+            };
+            let owner = record.object.owner_entity_id();
+            let anchor = owner.and_then(|owner| {
+                follow(owner, &mut known, |id| {
+                    if let Some(anchor) = anchors.get(&id) {
+                        return ControlFlow::Break(Some(*anchor));
+                    }
+                    named
+                        .record(graph, id)
+                        .filter(|record| !SET_CLASSES.contains(&record.class()))
+                        .and_then(|record| record.object.owner_entity_id())
+                        .map_or(ControlFlow::Break(None), ControlFlow::Continue)
+                })
+            });
+            if let Some(anchor) = anchor {
+                self.owned.insert(entity_id);
+                owned.entry(anchor).or_default().push(item);
+            } else if !states {
+                self.nested.push(item);
             }
-            for (entity_id, defines) in selected {
-                if !entered.insert(entity_id) {
-                    continue;
+        }
+        self.nested.sort_unstable_by_key(Item::entity_id);
+        add_owned(&mut self.group, &mut owned);
+        for set in &mut self.sets {
+            add_owned(&mut set.members, &mut owned);
+        }
+    }
+}
+
+/// Add to `items` the features that each one owns, right before it.
+fn add_owned<'a>(items: &mut Vec<Item<'a>>, owned: &mut HashMap<u32, Vec<Item<'a>>>) {
+    for mut item in std::mem::take(items) {
+        if let Item::Set(set) = &mut item {
+            add_owned(&mut set.members, owned);
+        }
+        items.extend(owned.remove(&item.entity_id()).unwrap_or_default());
+        items.push(item);
+    }
+}
+
+/// The records that no list holds and that a feature selects, directly or
+/// through another record.
+struct Selected<'s, 'a> {
+    named: &'s NamedRecords<'a>,
+    graph: &'s str,
+    listed: &'s HashMap<u32, u32>,
+    entered: HashSet<u32>,
+    /// The records that define a datum. Such a record is no feature.
+    definitions: HashSet<u32>,
+    /// The entered records, each after the ones that it selects.
+    order: Vec<u32>,
+}
+
+impl Selected<'_, '_> {
+    /// Enter the record of `root` and the records that it selects.
+    fn enter(&mut self, root: u32) {
+        let mut open = vec![(root, false)];
+        while let Some((entity_id, left)) = open.pop() {
+            if left {
+                self.order.push(entity_id);
+                continue;
+            }
+            let Some(record) = self.named.record(self.graph, entity_id) else {
+                continue;
+            };
+            if !self.entered.insert(entity_id) {
+                continue;
+            }
+            if !self.listed.contains_key(&entity_id) {
+                open.push((entity_id, true));
+            }
+            let first = open.len();
+            for (selected, defines) in selections(record) {
+                if defines {
+                    self.definitions.insert(selected);
                 }
-                let Some(target) = named.record(graph, entity_id).filter(|target| {
-                    !SET_CLASSES.contains(&target.class())
-                        && target
+                if self.enters(selected) {
+                    open.push((selected, false));
+                }
+            }
+            open[first..].reverse();
+        }
+    }
+
+    fn enters(&self, entity_id: u32) -> bool {
+        !self.entered.contains(&entity_id)
+            && !self.listed.contains_key(&entity_id)
+            && self
+                .named
+                .record(self.graph, entity_id)
+                .is_some_and(|record| {
+                    !SET_CLASSES.contains(&record.class())
+                        && record
                             .fields()
                             .entity("FromExternalSpecification")
                             .is_none()
-                }) else {
-                    continue;
-                };
-                open.push(entity_id);
-                if !defines && nests(target.class()) && !stated(entity_id) {
-                    found.push(Item::Feature {
-                        entity_id,
-                        record: target.object.id.as_str(),
-                        class: target.class(),
-                    });
-                }
-            }
-        }
-        found.sort_unstable_by_key(Item::entity_id);
-        self.nested = found;
+                })
     }
+}
+
+/// The entities that `record` reads, and whether each one defines it.
+fn selections(record: &NamedRecord<'_>) -> Vec<(u32, bool)> {
+    let fields = record.fields();
+    let mut selected = Vec::new();
+    for name in fields.names() {
+        let skipped =
+            OWN_FIELDS.contains(&name) || (record.class() == PROFILE.0 && name != PROFILE.1);
+        if !skipped {
+            let defines = name == DEFINITION;
+            selected.extend(fields.entities(name).iter().map(|id| (*id, defines)));
+        }
+    }
+    if let Some(location) = inline_location::read(record) {
+        let linked = location.entity.into_iter().chain(location.children);
+        selected.extend(linked.map(|id| (id, false)));
+    }
+    selected
 }
 
 /// Whether a record of `class` is a surface, wireframe, or datum feature that

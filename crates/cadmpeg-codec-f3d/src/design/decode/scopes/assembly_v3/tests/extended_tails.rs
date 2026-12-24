@@ -162,15 +162,11 @@ fn extended_tails_keep_counted_owners_and_project_unresolved_operands() {
             let projected = project_alignment(scope, decoded);
             assert_eq!(projected.joints.len(), 1);
             assert_eq!(
-                projected.losses.iter().any(|loss| loss.code
-                    == crate::loss::F3dLossCode::AssemblyExtendedTypedTailAssumed.kind()),
-                typed
+                crate::test_support::loss_codes(&projected.losses).contains(
+                    &crate::loss::F3dLossCode::AssemblyAdditionalOwnerMotionAssumed.kind()
+                ),
+                count != 0
             );
-            assert!(projected
-                .losses
-                .iter()
-                .any(|loss| loss.code
-                    == crate::loss::F3dLossCode::AssemblyExtendedTailAssumed.kind()));
         }
     }
 }

@@ -709,7 +709,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -799,12 +799,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -4217,6 +4211,10 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "in"
           }
         },
         {
@@ -4269,6 +4267,7 @@
             }
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -4636,6 +4635,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -4653,7 +4664,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component P01a: state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -4665,7 +4676,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component P01a: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -5440,7 +5451,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "8019b14d882ca1a146e530c4ef1ae98a7830bacf49b561409eb153825b28f14b",
+    "content_digest": "41e8863f2d2507585bafa8cef8a748407ca3ab68010054ec52aa48238b610569",
     "decode_digest": "a77d718d911a05cf8911a331ba59c05118d1d065a41df9ff8a8a87d479b2fb25",
     "file_digests": {
       "alibre:xref:product-definition#m0": "c29e5781a594201b8ed4eec4768f6a99489d66891d4c02eb6428476c020f6f73"

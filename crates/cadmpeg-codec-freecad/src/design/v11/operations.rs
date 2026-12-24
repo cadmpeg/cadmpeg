@@ -68,6 +68,7 @@ use crate::design::operand::{
     ReadBoolean, ReadLinePick, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
 };
 use crate::design::operation::ReadOperation;
+use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
 const ASSUMED_PULL: &str =
@@ -174,11 +175,35 @@ fn picked(
 }
 
 pub(super) type Parameters<'a> = BTreeMap<(&'a FeatureId, &'a str), Vec<&'a DesignParameter>>;
-pub(super) fn index(parameters: &[DesignParameter]) -> Parameters<'_> {
+
+/// The parameters of each feature by name. A stage of a multi-transform is no
+/// feature: `stored` gives the object and the property that each of its
+/// parameters is read from, and the parameter is indexed under those too.
+pub(super) fn index<'a>(
+    parameters: &'a [DesignParameter],
+    stored: &'a [StoredParameter],
+) -> Parameters<'a> {
     let mut result = Parameters::new();
+    let mut owned = BTreeMap::new();
     for p in parameters {
-        if let (Some(ParameterOwner::Feature(owner)), Some(name)) = (&p.owner, &p.name) {
-            result.entry((owner, name.as_str())).or_default().push(p);
+        if let Some(ParameterOwner::Feature(owner)) = &p.owner {
+            owned.insert(&p.id, (p, owner));
+            if let Some(name) = &p.name {
+                result.entry((owner, name.as_str())).or_default().push(p);
+            }
+        }
+    }
+    for read in stored {
+        let Some(object) = &read.owner else {
+            continue;
+        };
+        if let Some((parameter, owner)) = owned.get(&read.id).copied() {
+            if owner != object {
+                result
+                    .entry((object, read.name.as_str()))
+                    .or_default()
+                    .push(parameter);
+            }
         }
     }
     result

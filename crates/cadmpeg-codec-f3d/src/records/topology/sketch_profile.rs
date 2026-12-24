@@ -32,6 +32,14 @@ pub(crate) struct DesignSketchProfileOperand {
     /// Exact nested profile-region selection, when its complete frame closes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) region_selection: Option<DesignSketchProfileRegionSelection>,
+    /// Record index of the Sketch text that a text selection in place of the
+    /// region selection names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) text_record_index: Option<u32>,
+    /// Whether the selection record of the frame is neither a region selection
+    /// nor a text selection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) selection_unread: bool,
     /// Whether the Design stream registers no Sketch entity with the stored
     /// suffix. `entity_id` then spells the suffix with the stream's Sketch
     /// entity prefix.
@@ -63,6 +71,8 @@ impl Clone for DesignSketchProfileOperand {
             entity_reference_offset: self.entity_reference_offset,
             compact_tail_flags: self.compact_tail_flags,
             region_selection: self.region_selection.clone(),
+            text_record_index: self.text_record_index,
+            selection_unread: self.selection_unread,
             sketch_absent: self.sketch_absent,
             paired_class_tag: self.paired_class_tag.clone(),
             paired_byte_offset: self.paired_byte_offset,
@@ -80,6 +90,14 @@ impl DesignSketchProfileOperand {
                 "asset_id_offset/entity_reference_offset/paired_byte_offset must increase".into(),
             );
         }
+        let selections = [
+            draft.region_selection.is_some(),
+            draft.text_record_index.is_some(),
+            draft.selection_unread,
+        ];
+        if selections.into_iter().filter(|held| *held).count() > 1 {
+            return Err("a sketch-profile operand holds one selection".into());
+        }
         let value = Self {
             scope_reference_ordinal: draft.scope_reference_ordinal,
             record_index: draft.record_index,
@@ -91,6 +109,8 @@ impl DesignSketchProfileOperand {
             entity_reference_offset: draft.entity_reference_offset,
             compact_tail_flags: draft.compact_tail_flags,
             region_selection: draft.region_selection,
+            text_record_index: draft.text_record_index,
+            selection_unread: draft.selection_unread,
             sketch_absent: draft.sketch_absent,
             paired_class_tag: draft.paired_class_tag,
             paired_byte_offset: draft.paired_byte_offset,
@@ -110,6 +130,8 @@ impl DesignSketchProfileOperand {
             entity_reference_offset: self.entity_reference_offset,
             compact_tail_flags: self.compact_tail_flags,
             region_selection: self.region_selection,
+            text_record_index: self.text_record_index,
+            selection_unread: self.selection_unread,
             sketch_absent: self.sketch_absent,
             paired_class_tag: self.paired_class_tag,
             paired_byte_offset: self.paired_byte_offset,
@@ -159,6 +181,10 @@ impl Serialize for DesignSketchProfileOperand {
             compact_tail_flags: Option<[bool; 2]>,
             #[serde(skip_serializing_if = "Option::is_none")]
             region_selection: Option<&'a DesignSketchProfileRegionSelection>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            text_record_index: Option<u32>,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            selection_unread: bool,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             sketch_absent: bool,
             paired_class_tag: &'a str,
@@ -176,6 +202,8 @@ impl Serialize for DesignSketchProfileOperand {
             entity_reference_offset: self.entity_reference_offset,
             compact_tail_flags: self.compact_tail_flags,
             region_selection: self.region_selection.as_ref(),
+            text_record_index: self.text_record_index,
+            selection_unread: self.selection_unread,
             sketch_absent: self.sketch_absent,
             paired_class_tag: self.paired_class_tag.as_str(),
             paired_byte_offset: self.paired_byte_offset,
@@ -206,6 +234,10 @@ pub(crate) struct DesignSketchProfileOperandDraft {
     pub(crate) compact_tail_flags: Option<[bool; 2]>,
     /// Exact nested profile-region selection, when its complete frame closes.
     pub(crate) region_selection: Option<DesignSketchProfileRegionSelection>,
+    /// Record index of the Sketch text that a text selection names.
+    pub(crate) text_record_index: Option<u32>,
+    /// Whether the selection record is neither of the two selections.
+    pub(crate) selection_unread: bool,
     /// Whether the stream registers no Sketch entity with the stored suffix.
     pub(crate) sketch_absent: bool,
     /// Source per-file dynamic three-digit ASCII paired class tag.
@@ -247,6 +279,16 @@ struct DesignSketchProfileOperandWire {
         deserialize_with = "deserialize_region_selection"
     )]
     region_selection: Option<DesignSketchProfileRegionSelection>,
+    /// Record index of the Sketch text that a text selection names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_text_record_index"
+    )]
+    text_record_index: Option<u32>,
+    /// Whether the selection record is neither of the two selections.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    selection_unread: bool,
     /// Whether the stream registers no Sketch entity with the stored suffix.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sketch_absent: bool,
@@ -275,6 +317,8 @@ impl TryFrom<DesignSketchProfileOperandWire> for DesignSketchProfileOperand {
             entity_reference_offset: wire.entity_reference_offset,
             compact_tail_flags: wire.compact_tail_flags,
             region_selection: wire.region_selection,
+            text_record_index: wire.text_record_index,
+            selection_unread: wire.selection_unread,
             sketch_absent: wire.sketch_absent,
             paired_class_tag: wire.paired_class_tag.try_into()?,
             paired_byte_offset: wire.paired_byte_offset,
@@ -299,6 +343,8 @@ impl From<DesignSketchProfileOperand> for DesignSketchProfileOperandWire {
             entity_reference_offset: value.entity_reference_offset,
             compact_tail_flags: value.compact_tail_flags,
             region_selection: value.region_selection,
+            text_record_index: value.text_record_index,
+            selection_unread: value.selection_unread,
             sketch_absent: value.sketch_absent,
             paired_class_tag: value.paired_class_tag.into(),
             paired_byte_offset: value.paired_byte_offset,
@@ -601,6 +647,7 @@ cadmpeg_core::named_optional_field!(
     DesignSketchProfileRegionSelection,
     "region_selection"
 );
+cadmpeg_core::named_optional_field!(deserialize_text_record_index, u32, "text_record_index");
 cadmpeg_core::named_optional_field!(
     deserialize_compact_tail_flags,
     [bool; 2],

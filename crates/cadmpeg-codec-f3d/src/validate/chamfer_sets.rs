@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Validate the chamfer set lists of parameter-owned Chamfer scopes.
+//! Validate the chamfer set lists and the specifications of Chamfer scopes.
 use super::{design_stream, push_constant_finding, Ctx};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
@@ -15,10 +15,22 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         spec_owners, two_distance_kinds_pair, ANGLE_KINDS, DISTANCE_KINDS, FIRST_DISTANCE_KINDS,
         SECOND_DISTANCE_KINDS,
     };
+    use crate::design::decode::scopes::chamfer_specification::fits_scope;
     use crate::records::feature::chamfer_set::{ChamferSetLayout, DesignChamferSetSpec};
     use crate::records::feature::fixed_parameters::DesignFixedChamferParameters;
     use crate::records::topology::extrude_selection::DesignOperandRole;
     for scope in &ctx.native.design_parameter_scopes {
+        if scope
+            .chamfer_specification()
+            .is_some_and(|stored| !fits_scope(scope, stored, &ctx.native.design_parameter_owners))
+        {
+            push_constant_finding(
+                findings,
+                Check::NativeLinks,
+                "Fusion Design Chamfer specification names a record outside its scope or leaves out a parameter owner",
+                Some(scope.id.clone()),
+            );
+        }
         let Some(list) = scope.chamfer_sets() else {
             continue;
         };
