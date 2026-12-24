@@ -948,6 +948,9 @@ pub(crate) enum F3dLossCode {
     /// share.
     HistoricalEdgeSelectionFirstSidePairAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
+    /// An `EdgeFlange` member whose recipe names select no edge takes the one
+    /// boundary edge that the flange updates.
+    HistoricalEdgeSelectionUpdatedEdgeAssumed,
     /// A Chamfer face member keeps a loop edge of its face whose continuity
     /// with the adjacent face is undetermined, with the assumption that the
     /// edge is sharp.
@@ -1366,7 +1369,7 @@ pub(crate) enum F3dLossCode {
     FeatureSplitBodyFaceToolGroupAssumed,
     /// A Split tool stays native when its face or WorkPlane selection is unresolved.
     FeatureSplitToolFaceUnresolved,
-    /// A Split Body tool of Sketch curves is projected along the Sketch normal.
+    /// The Sketch curves of a Split Body tool, or the spatial Sketch curves of a Split Face tool, cut along the Sketch normal.
     FeatureSplitSketchNormalAssumed,
     /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
     FeatureSelectionSketchOrBodyAssumed,
@@ -1375,6 +1378,12 @@ pub(crate) enum F3dLossCode {
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
     FeaturePathPatternReorderedSettingsAssumed,
+    /// The lists or the owner references of a path-pattern settings record do
+    /// not agree with the place at which its controls are read.
+    FeaturePathPatternSettingsFrameAssumed,
+    /// The first placement distance of a path pattern with a start point is
+    /// read as the step between its instances in a form that is open.
+    FeaturePathPatternStartPlacementAssumed,
     /// A `SurfaceRuled` scope stores another property-block presence byte than
     /// `1`, and its controls are read where they fit.
     SurfaceRuledHeaderAssumed,
@@ -1453,7 +1462,7 @@ pub(crate) enum F3dLossCode {
     XrefPlacementLeadingTargetDiffersAssumed,
     /// A compact legacy placement with the ordinal prefix `1` is read like one with `0`.
     XrefPlacementOrdinalPrefixOneAssumed,
-    /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
+    /// A compact legacy carrier states only the insertion frame, and an instance keeps it as its pose.
     XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
     XrefOccurrenceUnplaced,
@@ -2284,6 +2293,9 @@ impl F3dLossCode {
             Self::HistoricalEdgeSelectionSideNeighborAssumed => {
                 "history.edge-selection-side-neighbor-assumed"
             }
+            Self::HistoricalEdgeSelectionUpdatedEdgeAssumed => {
+                "history.edge-selection-updated-edge-assumed"
+            }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
             }
@@ -2636,6 +2648,12 @@ impl F3dLossCode {
             }
             Self::FeaturePathPatternReorderedSettingsAssumed => {
                 "feature.path-pattern-reordered-settings-assumed"
+            }
+            Self::FeaturePathPatternSettingsFrameAssumed => {
+                "feature.path-pattern-settings-frame-assumed"
+            }
+            Self::FeaturePathPatternStartPlacementAssumed => {
+                "feature.path-pattern-start-placement-assumed"
             }
             Self::SurfaceRuledHeaderAssumed => "feature.surface-ruled-header-assumed",
             Self::SurfaceRuledInputAssumed => "feature.surface-ruled-input-assumed",
@@ -3289,6 +3307,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
+            | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -3509,6 +3528,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
+            | Self::FeaturePathPatternStartPlacementAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
@@ -4000,6 +4021,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
+            | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -4215,6 +4237,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
+            | Self::FeaturePathPatternStartPlacementAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
@@ -4921,6 +4945,7 @@ mod tests {
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
                 "history.edge-selection-side-neighbor-assumed",
+                "history.edge-selection-updated-edge-assumed",
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
@@ -5141,6 +5166,8 @@ mod tests {
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
                 "feature.path-pattern-reordered-settings-assumed",
+                "feature.path-pattern-settings-frame-assumed",
+                "feature.path-pattern-start-placement-assumed",
                 "feature.surface-ruled-header-assumed",
                 "feature.surface-ruled-input-assumed",
                 "feature.thicken-frame-assumed",
