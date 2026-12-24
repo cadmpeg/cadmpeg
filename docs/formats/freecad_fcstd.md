@@ -636,7 +636,19 @@ An expression binding is retained independently from its target property's cache
 neutral parameter carries the exact decoded expression, evaluated canonical value, scalar-property
 identity, expression-engine identity, and dependencies on other decoded parameters when qualified
 or same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do
-not create fabricated parameter identities. A binding whose expression text is empty or blank
+not create fabricated parameter identities. A path of a bound expression that names no object and
+property also emits `parameter.dependency-dropped`.
+
+A parameter holds a binding when the binding's path names a scalar property of a design feature, a
+`Placement.Base` or `AttachmentOffset` component, a dimensional sketch constraint, or a length or
+angle property of a joint. CADIR decision: each other binding, such as the placement of an
+`App::Part` or a component of a vector property, stays in the native record, and its object emits
+`parameter.binding-unheld` with each such path and expression. Joint entries and a sketch's
+`AttachmentOffset` entries have their own loss codes. A CAM object that the process records read
+does not emit this loss: a process field or a process parameter holds each of its bindings, or
+`process.operand-not-transferred` names the binding. A job or step that they do not read emits it.
+
+A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
 its expression.
 
