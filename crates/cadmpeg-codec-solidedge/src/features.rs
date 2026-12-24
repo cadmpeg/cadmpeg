@@ -990,6 +990,8 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
         "JMScaleBodyFunction" => OperationFamily::TransformBodies,
+        "JMAddDraftAssocFuntionEx" => OperationFamily::Draft,
+        "SEMoveFaceAssocFunction" => OperationFamily::MoveFaces,
         "JMHoleFunction" => OperationFamily::Hole,
         "JMThreadFunction" => OperationFamily::Thread,
         "JMRoundFunction" => OperationFamily::Fillet,
@@ -1849,6 +1851,7 @@ pub(crate) fn project<'a>(
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
     crate::thread::project(&cluster, &types, &listed, ir, losses);
+    crate::draft_move::project(&cluster, &types, &listed, ir, losses);
     crate::construction_features::project(&cluster, &types, &listed, ir, losses);
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
     crate::coord_system::project(&cluster, &types, &listed, ir, losses);

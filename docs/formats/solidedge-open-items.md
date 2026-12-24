@@ -571,3 +571,11 @@ Compare the slots, the proxy records and the construction bodies.
 **Known.** Section 8.2 states the stored right-handed orthonormal world transform at offset 1727 and the scalar and parent target slots after `JMCoordinateSystemAssocFunction\0`. Only two design groups in the observed documents contain listed user coordinate systems. The decoder states `DatumElement::Frame` at the stored world frame, retains the parent, angles, offsets, and mode as native options, and charges `feature.csys-construction-assumed`.
 
 **Need.** Save user coordinate systems parented to a base plane, a rotated coordinate system, and a model feature, changing one angle, translation, or mode value per copy. Compare the transform and scalar slots against the parent placement.
+
+### DR-9982. Draft and move-face pull direction, sign, and mode codes
+
+**Question.** Which fields select the pull direction and angle sign of `JMAddDraftAssocFuntionEx`, and the translation sign, reference role, and mode codes of `SEMoveFaceAssocFunction`?
+
+**Known.** Section 7.8 states the face, angle, mode, and neutral-plane slots of `JMAddDraftAssocFuntionEx` and the face, reference, distance, and mode slots of `SEMoveFaceAssocFunction`. Each function appears in only two design groups across the observed documents. The decoder emits `Draft` and `MoveFaces` with `feature.draft-assumed` and `feature.move-face-assumed`.
+
+**Need.** Save paired parts changing only draft pull direction, draft angle sign, draft mode, move-face distance sign, move-face pivot/target reference, and live-rule/mode options. Compare the function slots and resulting face geometry.

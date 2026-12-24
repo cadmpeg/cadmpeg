@@ -537,6 +537,8 @@ byte. The function names are:
 | `JMLoftedProtrusionFunction` | lofted protrusion |
 | `JMHoleFunction` | hole |
 | `JMThreadFunction` | thread |
+| `JMAddDraftAssocFuntionEx` | draft |
+| `SEMoveFaceAssocFunction` | move face |
 | `JMRoundFunction` | round |
 | `JMChamferFunction` | chamfer |
 | `JMThinwallAssocFunctionNew` | thin wall |
@@ -1594,6 +1596,39 @@ body identifier (§12.2). The vertex proxy stores three `f64` coordinates
 in metres at object offset 136. The decoder retains each readable operand
 when another operand is unread. An unread factor or origin marks the feature
 as incomplete.
+
+### 7.8 Draft and move face
+
+A `CLSID_JMPart` feature with function `JMAddDraftAssocFuntionEx` (without
+`c`) stores these references after the end of its function name:
+
+| Bytes after the name | Slot | Object |
+| ---: | --- | --- |
+| 60 | list of 1 | a `CLSID_JDim` draft angle in radians |
+| 92 | list of 1 | the drafted `CLSID_JMTopologyProxy` faces |
+| 124 | single | a `Double Value Object` mode code |
+| 152 | single | the neutral `ReferencePlaneObject` (§8.2) |
+
+The decoder emits `FeatureOperation::Draft` with the drafted faces, neutral
+plane, and angle, retains the mode code in `solidedge:draft-mode`, and charges
+`feature.draft-assumed` because the pull direction, angle sign, and mode code
+are unconfirmed (DR-9982).
+
+A `CLSID_JMPart` feature with function `SEMoveFaceAssocFunction` stores these
+references after the end of its function name:
+
+| Bytes after the name | Slot | Object |
+| ---: | --- | --- |
+| 60 | single | the moved `CLSID_JMTopologyProxy` face or faces |
+| 88, 116, 144 | single | optional reference `CLSID_JMTopologyProxy` objects |
+| 172 | single | a `CLSID_JDim` or `Double Value Object` distance in metres |
+| 200, 228, 256, 340, 368, 396 | single | `Double Value Object` mode codes |
+
+The decoder emits `FeatureOperation::MoveFaces` and retains the distance,
+optional reference identifiers, and mode codes in native options. For a nonzero
+distance on a single planar face witness, it emits `TransformStep::Translate`
+along that plane normal; otherwise it emits `TransformStep::Native` with
+unstated members. It charges `feature.move-face-assumed` (DR-9982).
 
 ## 8. Patterns and mirrors
 

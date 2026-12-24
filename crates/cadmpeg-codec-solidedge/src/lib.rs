@@ -21,6 +21,7 @@ mod coord_system;
 mod decode;
 mod dialect;
 mod dimension;
+mod draft_move;
 mod drawing;
 mod dressup;
 mod embedded;
