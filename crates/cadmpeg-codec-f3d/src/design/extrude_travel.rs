@@ -104,7 +104,7 @@ impl ExtrudeTravel {
             }
             TravelSides::Symmetric(end) => {
                 let half = end.blind()? / 2.0;
-                Some([-half, half])
+                Some([start - half, start + half])
             }
             TravelSides::Unread => None,
         }

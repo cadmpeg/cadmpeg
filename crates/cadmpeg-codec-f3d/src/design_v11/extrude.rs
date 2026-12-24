@@ -705,13 +705,7 @@ fn to_group(
             .filter(|cosine| 1.0 - cosine.abs() <= EPS_PARALLEL)
             .map(|cosine| (cosine * sense).signum());
         match turn.and_then(|turn| offset.length(turn)) {
-            Some(distance) => {
-                losses.push(F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
-                    "feature {}: the offset of a target of the extent is read along the outward normal of the target face (DR-461).",
-                    source.feature
-                )));
-                Some(LimitOffset::Distance(distance))
-            }
+            Some(distance) => Some(LimitOffset::Distance(distance)),
             None => {
                 keep_offset(side, offset, native_options, source);
                 None

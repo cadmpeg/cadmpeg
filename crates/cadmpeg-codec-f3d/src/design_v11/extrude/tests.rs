@@ -687,7 +687,7 @@ fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
         };
         let document = over_face(form, UP, normal_reversed).groups([end(1, 120, 121)]);
         let stated = length(document, "Side1Offset", 2.0).stated();
-        assert!(stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
+        assert!(!stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
         let offset = target(limits(&stated).1).1;
         assert_eq!(offset, Some(&LimitOffset::Distance(expected)));
     }

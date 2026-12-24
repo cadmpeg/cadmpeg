@@ -312,6 +312,13 @@ fn the_heights_are_the_two_ends_above_the_plane_of_the_profile() {
         &[],
     );
     assert_eq!(same_side.heights(), Some([-2.0, -5.0]));
+    let symmetric = prologue(
+        DesignExtrudeExtent::SymmetricDistance,
+        DesignExtrudeStart::OffsetProfilePlane,
+    );
+    let parameters = [("AlongDistance", "mm", 1.0), ("ProfileOffset", "mm", -0.3)];
+    let middle = stated(symmetric, &parameters, &[]);
+    assert_eq!(middle.heights(), Some([-8.0, 2.0]));
     let through = stated(to(DesignExtrudeExtent::OneSidedThroughAll), &[], &[]);
     assert_eq!(through.heights(), None);
     let drafted = stated(
