@@ -2,6 +2,7 @@
 //! The edge that a constant-radius blend face replaces.
 
 use super::topology_rows::unique_rows;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::{
     AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
@@ -10,10 +11,6 @@ use crate::history_records::{
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 /// Millimetres between a circle centre and the torus axis line that holds it.
 const BLEND_SPINE_POSITION_TOLERANCE: f64 = 1.0e-6;

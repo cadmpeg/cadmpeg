@@ -39,12 +39,15 @@ use cadmpeg_ir::design::selection::{
     StepRef, Witness,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde::Serialize;
 
@@ -121,8 +124,9 @@ const EPS_SAME_PLACEMENT: f64 = 1e-9;
 const AXIS_TAGS: [u8; 2] = [3, 23];
 /// Largest deviation of a stored unit pick vector's norm from `1`.
 const EPS_UNIT_VEC: f64 = 1e-4;
-/// Largest deviation of a transformed normal or axis dot product from `±1`.
-const EPS_DIR_DOT: f64 = 1e-4;
+/// Largest sine of the angle between parallel placed normals or axes: that of
+/// the angle whose cosine is `1 - 1e-4`.
+const EPS_PARALLEL_SINE: f64 = 1.414_178_206_592_083e-2;
 /// Largest distance in millimetres for verified coplanarity or collinearity.
 const EPS_COINCIDENT_MM: f64 = 1e-3;
 /// Largest offset in millimetres treated as zero.
@@ -165,52 +169,12 @@ fn vec3_at(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
     View::finite_f64s_le_at::<3>(bytes, at)
 }
 
-fn vec_norm(v: [f64; 3]) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
-fn vec_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn vec_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn vec_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn transform_point(transform: Transform, p: [f64; 3]) -> Result<[f64; 3], &'static str> {
-    let point = transform
-        .apply_point(Point3::new(p[0], p[1], p[2]))
-        .ok_or("non-finite placed pick")?
-        .get();
-    Ok([point.x, point.y, point.z])
-}
-
-fn transform_dir(transform: Transform, d: [f64; 3]) -> Result<[f64; 3], &'static str> {
-    let vector = transform
-        .apply_vector(Vector3::new(d[0], d[1], d[2]))
-        .ok_or("non-finite placed pick")?
-        .get();
-    Ok([vector.x, vector.y, vector.z])
-}
-
-fn in_plane_axis(normal: UnitVector3) -> Option<UnitVector3> {
-    let n = normal.as_raw();
-    let z = [n.x, n.y, n.z];
-    let seed = if z[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let [x, y, z] = vec_cross(seed, z);
-    UnitVector3::normalized(Vector3::new(x, y, z))
+/// The unit direction that a pick stores. `None` where its length is not one.
+fn stored_unit(direction: [f64; 3]) -> Option<UnitVector3> {
+    let direction = Vector3::from(direction);
+    ((direction.norm() - 1.0).abs() <= EPS_UNIT_VEC)
+        .then(|| UnitVector3::normalized(direction))
+        .flatten()
 }
 
 fn plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
@@ -228,7 +192,7 @@ fn plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
     })
 }
 
-fn axis_pick(bytes: &[u8]) -> Option<([f64; 3], [f64; 3])> {
+fn axis_pick(bytes: &[u8]) -> Option<LocalPick> {
     if bytes.len() < assembly_axis_pick::LEN
         || View::u16_le_at(bytes, assembly_axis_pick::MARKER)? != assembly_axis_pick::MARKER_VALUE
         || !AXIS_TAGS.contains(bytes.get(assembly_axis_pick::TAG)?)
@@ -237,22 +201,24 @@ fn axis_pick(bytes: &[u8]) -> Option<([f64; 3], [f64; 3])> {
     }
     let point = vec3_at(bytes, assembly_axis_pick::POINT)?;
     let direction = vec3_at(bytes, assembly_axis_pick::DIRECTION)?;
-    if (vec_norm(direction) - 1.0).abs() > EPS_UNIT_VEC {
-        return None;
-    }
-    Some((point.map(|value| value * MM_PER_M), direction))
+    let point = FinitePoint3::new(Point3::from(point.map(|value| value * MM_PER_M)))?;
+    Some((point, stored_unit(direction)?))
 }
+
+/// The point of a pick and its unit normal or direction, in the frame of its
+/// occurrence and in millimetres.
+type LocalPick = (FinitePoint3, UnitVector3);
 
 /// Geometrically verified planar or axial relation eligible for a typed joint.
 enum TypedRelation {
     Planar {
         opposed: bool,
         occurrences: [OccurrenceId; 2],
-        planes: [([f64; 3], [f64; 3]); 2],
+        planes: [LocalPick; 2],
     },
     Axial {
         occurrences: [OccurrenceId; 2],
-        axes: [([f64; 3], [f64; 3]); 2],
+        axes: [LocalPick; 2],
     },
 }
 
@@ -303,7 +269,7 @@ fn joint_id(object: u32) -> FeatureId {
     )
 }
 
-fn typed_joint(typed: &TypedRelation) -> Result<Option<Joint>, CodecError> {
+fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
     match typed {
         TypedRelation::Planar {
             opposed,
@@ -311,40 +277,28 @@ fn typed_joint(typed: &TypedRelation) -> Result<Option<Joint>, CodecError> {
             planes,
         } => {
             let mut connectors = Vec::with_capacity(2);
-            for (occurrence, (point, normal)) in occurrences.iter().zip(planes) {
-                let Some(origin) = FinitePoint3::new(Point3::new(point[0], point[1], point[2]))
-                else {
-                    return Ok(None);
-                };
-                let Some(unit) =
-                    UnitVector3::normalized(Vector3::new(normal[0], normal[1], normal[2]))
-                else {
-                    return Ok(None);
-                };
-                let Some(x_axis) = in_plane_axis(unit) else {
-                    return Ok(None);
-                };
+            for (occurrence, &(origin, normal)) in occurrences.iter().zip(planes) {
                 connectors.push(JointConnector::Plane(Construction::<kinds::Plane>::new(
                     vec![ConstructionInput {
                         role: Some(InputRole {
                             subject: Subject::Whole,
                             relation: ConstructionRelation::Coincident,
                         }),
-                        reference: Some(pick_selection(occurrence.clone(), origin, unit)?),
+                        reference: Some(pick_selection(occurrence.clone(), origin, normal)?),
                         value: None,
                         reversed: None,
                     }],
                     Some(PlaneValue {
                         origin,
-                        normal: unit,
-                        x_axis,
+                        normal,
+                        x_axis: ReferenceRule::SOLID_EDGE_PLANE.direction(normal),
                     }),
                 )));
             }
             let [first, second] = connectors
                 .try_into()
                 .map_err(|_| CodecError::malformed("expected two planar connectors"))?;
-            Ok(Some(Joint {
+            Ok(Joint {
                 connectors: [first, second],
                 kind: JointKind::Coincident { offset: None },
                 alignment: Some(if *opposed {
@@ -354,48 +308,55 @@ fn typed_joint(typed: &TypedRelation) -> Result<Option<Joint>, CodecError> {
                 }),
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-            }))
+            })
         }
         TypedRelation::Axial { occurrences, axes } => {
             let mut connectors = Vec::with_capacity(2);
-            for (occurrence, (point, direction)) in occurrences.iter().zip(axes) {
-                let Some(origin) = FinitePoint3::new(Point3::new(point[0], point[1], point[2]))
-                else {
-                    return Ok(None);
-                };
-                let Some(unit) =
-                    UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2]))
-                else {
-                    return Ok(None);
-                };
+            for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
                 connectors.push(JointConnector::Axis(Construction::<kinds::Axis>::new(
                     vec![ConstructionInput {
                         role: Some(InputRole {
                             subject: Subject::Whole,
                             relation: ConstructionRelation::Coincident,
                         }),
-                        reference: Some(pick_selection(occurrence.clone(), origin, unit)?),
+                        reference: Some(pick_selection(occurrence.clone(), origin, direction)?),
                         value: None,
                         reversed: None,
                     }],
-                    Some(AxisValue {
-                        origin,
-                        direction: unit,
-                    }),
+                    Some(AxisValue { origin, direction }),
                 )));
             }
             let [first, second] = connectors
                 .try_into()
                 .map_err(|_| CodecError::malformed("expected two axial connectors"))?;
-            Ok(Some(Joint {
+            Ok(Joint {
                 connectors: [first, second],
                 kind: JointKind::Concentric,
                 alignment: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-            }))
+            })
         }
     }
+}
+
+/// `pick` of `operand` in the frame of the assembly.
+fn placed_pick(
+    placements: &Placements,
+    operand: &OperandRecord,
+    (point, direction): LocalPick,
+) -> Result<(Point3, UnitVector3), &'static str> {
+    let transform = placements
+        .get(&operand.reference)
+        .and_then(|placed| placed.transform.as_ref().ok().copied())
+        .ok_or("missing occurrence placement")?;
+    transform
+        .apply_point(point.get())
+        .zip(transform.apply_vector(*direction.as_raw()))
+        .and_then(|(point, direction)| {
+            Some((point.get(), UnitVector3::normalized(direction.get())?))
+        })
+        .ok_or("non-finite placed pick")
 }
 
 fn verify_planar(
@@ -412,38 +373,29 @@ fn verify_planar(
     let (Some(p1), Some(p2)) = (&first.plane, &second.plane) else {
         return Err("unreadable plane pick");
     };
-    if (vec_norm(p1.normal) - 1.0).abs() > EPS_UNIT_VEC
-        || (vec_norm(p2.normal) - 1.0).abs() > EPS_UNIT_VEC
-    {
-        return Err("non-unit plane normal");
-    }
-    let Some(t1) = placements
-        .get(&first.reference)
-        .and_then(|p| p.transform.as_ref().ok().copied())
-    else {
-        return Err("missing occurrence placement");
+    let local = |plane: &PlaneRecord| {
+        let normal = stored_unit(plane.normal).ok_or("non-unit plane normal")?;
+        let point = FinitePoint3::new(Point3::from(plane.point)).ok_or("non-finite placed pick")?;
+        Ok::<_, &'static str>((point, normal))
     };
-    let Some(t2) = placements
-        .get(&second.reference)
-        .and_then(|p| p.transform.as_ref().ok().copied())
-    else {
-        return Err("missing occurrence placement");
+    let planes = [local(p1)?, local(p2)?];
+    let placed1 = placed_pick(placements, first, planes[0])?;
+    let placed2 = placed_pick(placements, second, planes[1])?;
+    let stated = if opposed {
+        Sense::Reversed
+    } else {
+        Sense::Forward
     };
-    let wp1 = transform_point(t1, p1.point)?;
-    let wp2 = transform_point(t2, p2.point)?;
-    let wn1 = transform_dir(t1, p1.normal)?;
-    let wn2 = transform_dir(t2, p2.normal)?;
-    let want_dot = if opposed { -1.0 } else { 1.0 };
-    if (vec_dot(wn1, wn2) - want_dot).abs() > EPS_DIR_DOT {
-        return Err("plane normal sense mismatch");
-    }
-    if vec_dot(vec_sub(wp2, wp1), wn1).abs() > EPS_COINCIDENT_MM {
+    let (_, distance) = parallel::planes(placed1, placed2, EPS_PARALLEL_SINE)
+        .filter(|(sense, _)| *sense == stated)
+        .ok_or("plane normal sense mismatch")?;
+    if distance.abs() > EPS_COINCIDENT_MM {
         return Err("non-coplanar planes");
     }
     Ok(TypedRelation::Planar {
         opposed,
         occurrences: [occ1.clone(), occ2.clone()],
-        planes: [(p1.point, p1.normal), (p2.point, p2.normal)],
+        planes,
     })
 }
 
@@ -458,45 +410,24 @@ fn verify_axial(
     let (Some(occ1), Some(occ2)) = (&first.occurrence, &second.occurrence) else {
         return Err("missing occurrence");
     };
-    let Some((a1_pt, a1_dir)) = first
-        .pick
-        .and_then(|id| cluster.object(id))
-        .and_then(|obj| axis_pick(obj.bytes))
-    else {
-        return Err("unreadable axis pick");
+    let local = |operand: &OperandRecord| {
+        operand
+            .pick
+            .and_then(|id| cluster.object(id))
+            .and_then(|object| axis_pick(object.bytes))
+            .ok_or("unreadable axis pick")
     };
-    let Some((a2_pt, a2_dir)) = second
-        .pick
-        .and_then(|id| cluster.object(id))
-        .and_then(|obj| axis_pick(obj.bytes))
-    else {
-        return Err("unreadable axis pick");
-    };
-    let Some(t1) = placements
-        .get(&first.reference)
-        .and_then(|p| p.transform.as_ref().ok().copied())
-    else {
-        return Err("missing occurrence placement");
-    };
-    let Some(t2) = placements
-        .get(&second.reference)
-        .and_then(|p| p.transform.as_ref().ok().copied())
-    else {
-        return Err("missing occurrence placement");
-    };
-    let wp1 = transform_point(t1, a1_pt)?;
-    let wp2 = transform_point(t2, a2_pt)?;
-    let wd1 = transform_dir(t1, a1_dir)?;
-    let wd2 = transform_dir(t2, a2_dir)?;
-    if (vec_dot(wd1, wd2).abs() - 1.0).abs() > EPS_DIR_DOT {
-        return Err("non-parallel axes");
-    }
-    if vec_norm(vec_cross(vec_sub(wp2, wp1), wd1)) > EPS_COINCIDENT_MM {
+    let axes = [local(first)?, local(second)?];
+    let placed1 = placed_pick(placements, first, axes[0])?;
+    let placed2 = placed_pick(placements, second, axes[1])?;
+    let (_, distance) =
+        parallel::lines(placed1, placed2, EPS_PARALLEL_SINE).ok_or("non-parallel axes")?;
+    if distance > EPS_COINCIDENT_MM {
         return Err("non-collinear axes");
     }
     Ok(TypedRelation::Axial {
         occurrences: [occ1.clone(), occ2.clone()],
-        axes: [(a1_pt, a1_dir), (a2_pt, a2_dir)],
+        axes,
     })
 }
 
@@ -1284,34 +1215,24 @@ pub(super) fn project(
         ctx.charge_entities(1, "project Solid Edge assembly relation")?;
         let Some(reference) = relation.grounded else {
             if let Some(typed) = &relation.typed {
-                if let Some(joint) = typed_joint(typed)? {
-                    let id = joint_id(relation.record.object);
-                    roots.push(cadmpeg_ir::design::refs::Member::Feature(id.clone()));
-                    ir.design.features.push(Feature {
-                        id,
-                        name: None,
-                        suppressed: None,
-                        definition: FeatureDefinition {
-                            operation: FeatureOperation::Joint(Box::new(joint)),
-                            assembly: None,
-                            refine: None,
-                            fuzzy_tolerance: None,
-                        },
-                        placement: None,
-                        component: None,
-                        driven_by: None,
-                        unstated: None,
-                        native_ref: cadmpeg_ir::native::native_record_id(
-                            relation.record.id.clone(),
-                        ),
-                    });
-                    continue;
-                }
-                *untyped
-                    .entry(UntypedReason::VerificationFailed(
-                        "invalid connector geometry",
-                    ))
-                    .or_default() += 1;
+                let id = joint_id(relation.record.object);
+                roots.push(cadmpeg_ir::design::refs::Member::Feature(id.clone()));
+                ir.design.features.push(Feature {
+                    id,
+                    name: None,
+                    suppressed: None,
+                    definition: FeatureDefinition {
+                        operation: FeatureOperation::Joint(Box::new(typed_joint(typed)?)),
+                        assembly: None,
+                        refine: None,
+                        fuzzy_tolerance: None,
+                    },
+                    placement: None,
+                    component: None,
+                    driven_by: None,
+                    unstated: None,
+                    native_ref: cadmpeg_ir::native::native_record_id(relation.record.id.clone()),
+                });
                 continue;
             }
             let reason = relation

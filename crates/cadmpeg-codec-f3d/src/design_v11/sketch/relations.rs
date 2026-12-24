@@ -567,11 +567,7 @@ fn offset(
     negated: bool,
 ) -> Option<Statement<Planar>> {
     let reversed = pairs.first()?.source_reversed;
-    let opposite = match distance.clone() {
-        Dimension::Literal(length) => Dimension::Literal(length.negated()),
-        Dimension::Parameter(parameter) => Dimension::Negated(parameter),
-        Dimension::Negated(parameter) => Dimension::Parameter(parameter),
-    };
+    let opposite = distance.clone().opposite(Length::negated);
     let (distance, opposite) = if reversed == negated {
         (distance, opposite)
     } else {

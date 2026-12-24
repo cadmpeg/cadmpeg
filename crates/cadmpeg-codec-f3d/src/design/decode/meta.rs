@@ -4,7 +4,8 @@
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 
-use crate::history_records::fast_map::{FastMap, FastSet, SlotHasher};
+use crate::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::index::IdentityHasher;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1219,7 +1220,7 @@ fn build_stream_types_map(types: &[SegmentType], bulk_entry_name: &str) -> Cache
 
 fn full_stream_types_fingerprint(types: &[SegmentType]) -> u64 {
     use std::hash::Hasher;
-    let mut hasher = SlotHasher::default();
+    let mut hasher = IdentityHasher::default();
     hasher.write_usize(types.len());
     for design_type in types {
         hasher.write_u64(design_type.byte_offset);
@@ -1231,7 +1232,7 @@ fn full_stream_types_fingerprint(types: &[SegmentType]) -> u64 {
         hasher.write_usize(design_type.entities.len());
         let mut ent_xor = 0_u64;
         for &entity_id in design_type.entities.values() {
-            let mut item = SlotHasher::default();
+            let mut item = IdentityHasher::default();
             item.write_u64(entity_id);
             ent_xor ^= item.finish();
         }

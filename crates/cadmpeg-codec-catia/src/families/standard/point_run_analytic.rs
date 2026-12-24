@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set::flips;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{
@@ -680,38 +681,21 @@ fn orient_shell(faces: &mut [FaceCycles], ends: &[(usize, usize)]) -> Option<()>
             }
         }
     }
-    if uses.iter().any(|pair| pair.len() != 2) {
-        return None;
-    }
-    let mut flip = vec![false; faces.len()];
-    let mut seen = vec![false; faces.len()];
-    let mut stack = vec![0usize];
-    seen[0] = true;
-    while let Some(face) = stack.pop() {
-        for ring in &faces[face] {
-            for &(edge, forward) in ring {
-                let directed = forward ^ flip[face];
-                let pair = uses.get(edge)?;
-                let other = if pair[0].0 == face { pair[1] } else { pair[0] };
-                let other_directed = other.1 ^ flip[other.0];
-                if directed == other_directed {
-                    if seen[other.0] {
-                        return None;
-                    }
-                    flip[other.0] = !flip[other.0];
-                }
-                if !seen[other.0] {
-                    seen[other.0] = true;
-                    stack.push(other.0);
-                }
-            }
-        }
-    }
-    if seen.iter().any(|flag| !*flag) {
+    // Two uses of an edge in one direction ask for a flip of one of the faces.
+    let pairs = uses
+        .iter()
+        .map(|uses| match uses[..] {
+            [(first, along), (second, other)] => Some((first, second, along == other)),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let unfixed = faces.iter().map(|_| None).collect::<Vec<_>>();
+    let found = flips(&unfixed, pairs);
+    if !found.conflicts.is_empty() || found.groups.iter().any(|group| *group != 0) {
         return None;
     }
     for (face, loops) in faces.iter_mut().enumerate() {
-        if !flip[face] {
+        if !found.flipped[face] {
             continue;
         }
         for ring in loops {

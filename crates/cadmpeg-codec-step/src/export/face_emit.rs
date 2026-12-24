@@ -978,8 +978,6 @@ impl<'a> ModelTables<'a> {
         coedge: &Coedge,
         edge: &Edge,
     ) -> Result<bool, ResourceLimit> {
-        use cadmpeg_ir::eval::admission::EvaluationAdmission;
-        use cadmpeg_ir::eval::finite_or_refusal;
         let Some(surface) = self
             .coedge_faces
             .get(coedge.id.as_str())
@@ -990,57 +988,25 @@ impl<'a> ModelTables<'a> {
         let Some(vertex) = edge
             .start()
             .and_then(|start| self.vertices.get(start.as_str()).copied())
-            .and_then(|vertex| self.points.get(vertex.point.as_str()).copied())
-            .map(|point| point.position().get())
         else {
             return Ok(false);
         };
-        let tolerance = edge
-            .tolerance
-            .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
-            .max(self.ir.tolerances.linear.get());
-        if coedge.pcurves.is_empty() {
+        let Some(point) = self.points.get(vertex.point.as_str()).copied() else {
             return Ok(false);
-        }
-        for use_ in &coedge.pcurves {
-            let Some(pcurve) = self.pcurves.get(use_.pcurve.as_str()).copied() else {
-                return Ok(false);
-            };
-            let Some([first, second]) = use_
-                .parameter_range
-                .map(DirectedParameterRange::endpoints)
-                .or_else(|| {
-                    pcurve
-                        .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                })
-            else {
-                return Ok(false);
-            };
-            let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-                EvaluationAdmission::Write(context),
-                &pcurve.geometry,
-                0.5 * (first + second),
-            ))?
-            else {
-                return Ok(false);
-            };
-            let uv = uv.get();
-            let Some(point) = finite_or_refusal(cadmpeg_ir::eval::model_surface_point(
-                EvaluationAdmission::Write(context),
-                &self.model_index,
-                &surface.geometry,
-                uv.u,
-                uv.v,
-            ))?
-            else {
-                return Ok(false);
-            };
-            if point.get().distance(vertex) > tolerance {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        };
+        cadmpeg_ir::codec::write::point_uses::uses_stay_at_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
+            &self.model_index,
+            &surface.geometry,
+            &coedge.pcurves,
+            |id| self.pcurves.get(id.as_str()).copied(),
+            point.position().get(),
+            [edge.tolerance, vertex.tolerance]
+                .into_iter()
+                .flatten()
+                .map(cadmpeg_ir::scalar::PositiveLength::get)
+                .fold(self.ir.tolerances.linear.get(), f64::max),
+        )
     }
 
     pub(super) fn shell_is_closed(&self, shell: &Shell) -> bool {
