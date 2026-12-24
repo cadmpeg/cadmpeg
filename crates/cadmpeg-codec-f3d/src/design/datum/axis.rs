@@ -402,7 +402,7 @@ pub(crate) fn read(
                         relation,
                     });
                 }
-                losses.push(F3dLossCode::FeatureWorkAxisNormalAtPointRolesAssumed.note(format!("WorkAxis scope {} states its first input as the face and its second as the point of an axis normal to a face at a point; the decoder does not resolve the face, and checks the input classes and the point only where the carrier stores them.", scope.id)));
+                losses.push(F3dLossCode::FeatureWorkAxisNormalAtPointRolesAssumed.note(format!("WorkAxis scope {} states its first input as the face and its second as the point of an axis normal to a face at a point; the decoder checks the input classes only where the carrier stores them, and does not check every input against the stored line.", scope.id)));
             } else if reference_type.value().is_some() {
                 if let Some(relations) = rule_roles(*reference_type, run, &candidate.endpoints)
                     .filter(|relations| {
@@ -420,7 +420,9 @@ pub(crate) fn read(
                             relation,
                         });
                     }
-                    losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {}; it assumes that an input without an inline class is a recipe selection, and it does not resolve the inputs to check those roles against the stored line.", scope.id, reference_type.value().map_or_else(String::new, u32::to_string))));
+                    if !inputs_agree_with_line(scope, run) {
+                        losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {}; it assumes that an input without an inline class is a recipe selection, and it does not check those roles against the stored line for every input.", scope.id, reference_type.value().map_or_else(String::new, u32::to_string))));
+                    }
                 } else {
                     losses.push(F3dLossCode::FeatureWorkAxisRuleUnassigned.note(format!("WorkAxis scope {} retains refType {:?} and its input occurrences with unresolved construction roles; its position and direction supply the stored solved line where representable.", scope.id, reference_type.value())));
                 }
@@ -526,6 +528,20 @@ pub(crate) fn read(
     Ok(axis)
 }
 
+/// Whether each input of `run` selects the one entity that agrees with the
+/// stored line of `scope`. A ranked entity does not count: the names alone can
+/// select another entity before it.
+fn inputs_agree_with_line(scope: &DesignParameterScope, run: &AxisReferenceRun) -> bool {
+    run.references.iter().all(|reference| {
+        reference.local().is_some_and(|(target, _)| {
+            scope.datum_inputs.iter().any(|input| {
+                u64::from(input.record_index) == target
+                    && input.entity.as_ref().is_some_and(|entity| !entity.ranked)
+            })
+        })
+    })
+}
+
 /// The relations that the inputs of a run take under the rule of
 /// `reference_type`: `16`, the line where two planes meet; `8`, a straight
 /// edge; `6`, the axis of a face of revolution; `19`, the line through a point
@@ -575,8 +591,51 @@ fn rule_roles(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::records::feature::datum_input::{
+        DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
+    };
     use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
     use crate::records::feature::work_axes::{AxisEndpoint, DesignWorkAxisConstruction};
+
+    fn reference(target: u64) -> AxisReference {
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&target.to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        crate::bytes::reference_fields::read_reference_fields(&bytes, 0)
+            .fields
+            .into_owned()
+    }
+
+    #[test]
+    fn a_ranked_entity_leaves_the_input_of_an_axis_unchecked() {
+        let run = AxisReferenceRun {
+            declared: ReadField::Value(2),
+            references: [42, 43].map(reference).into(),
+        };
+        let mut scope = DesignParameterScope::empty(
+            "f3d:test/BulkStream.dat:scope#ranked",
+            DesignFeatureKind::WorkAxis,
+            1,
+        );
+        for (ranked, agree) in [(false, true), (true, false)] {
+            scope.datum_inputs = [(42, false), (43, ranked)]
+                .map(|(record_index, ranked)| DesignDatumInput {
+                    record_index,
+                    entity: Some(DesignDatumEntity {
+                        state_id: 4,
+                        kind: DesignDatumEntityKind::Face,
+                        slot: 7,
+                        brep_source: None,
+                        ranked,
+                    }),
+                    point_native_id: None,
+                })
+                .into();
+            assert_eq!(inputs_agree_with_line(&scope, &run), agree);
+        }
+        scope.datum_inputs.truncate(1);
+        assert!(!inputs_agree_with_line(&scope, &run));
+    }
 
     #[test]
     fn repeated_work_axis_inputs_are_native_picks_witnessed_by_their_agreed_points() {
@@ -589,14 +648,6 @@ mod tests {
             [None, Some(first), Some(first)],
         ] {
             let real = |v| ReadField::Value(FiniteReal::new(v).unwrap());
-            let reference = |target: u64| {
-                let mut bytes = vec![1];
-                bytes.extend_from_slice(&target.to_le_bytes());
-                bytes.extend_from_slice(&[0, 0]);
-                crate::bytes::reference_fields::read_reference_fields(&bytes, 0)
-                    .fields
-                    .into_owned()
-            };
             let endpoint = |record_index, position: Option<[f64; 3]>| AxisEndpoint {
                 record_index,
                 unique_frame: true,

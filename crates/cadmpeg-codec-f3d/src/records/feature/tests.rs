@@ -15,6 +15,7 @@ fn flattened_scope_payloads_propagate_invalid_field_errors() {
     for (kind, field) in [
         (DesignFeatureKind::Extrude, "extrude_prologue"),
         (DesignFeatureKind::Extrude, "extrude_side_controls"),
+        (DesignFeatureKind::Extrude, "extrude_target_words"),
         (DesignFeatureKind::CoilPrimitive, "coil_extent"),
         (DesignFeatureKind::BaseFlange, "base_flange_operation"),
         (DesignFeatureKind::Loft, "path_feature_construction"),
@@ -26,7 +27,7 @@ fn flattened_scope_payloads_propagate_invalid_field_errors() {
 }
 
 #[test]
-fn extrude_side_controls_keep_their_wire_form() {
+fn extrude_side_fields_keep_their_wire_form() {
     let mut wire = empty_scope(DesignFeatureKind::Extrude);
     wire["extrude_side_controls"] = cadmpeg_core::json!({
         "first": 2,
@@ -37,7 +38,8 @@ fn extrude_side_controls_keep_their_wire_form() {
             "scope_reference_ordinal_offset": 97
         }
     });
-    let scope: DesignParameterScope = json_wire::from_value(wire.clone()).expect("side controls");
+    wire["extrude_target_words"] = cadmpeg_core::json!({ "second": 2 });
+    let scope: DesignParameterScope = json_wire::from_value(wire.clone()).expect("side fields");
     assert_eq!(json_wire::to_value(scope).expect("serialize scope"), wire);
 }
 
