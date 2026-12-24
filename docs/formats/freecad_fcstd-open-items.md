@@ -122,7 +122,7 @@ that identify the side of the travel.
 
 **Need.** Saved sketches with a constraint at each of these positions, with stored geometry that identifies the point.
 
-## SK-01. Sketch conics with a normal along -Z
+## SK-4801. Sketch conics with a normal along -Z
 
 **Question.** Do `AngleXU` and the stored bounds of a sketch conic with normal `-Z` give the points that the specification states, and does a `MajorAngle`, an `AxisAngle`, or a major-axis direction with this normal need the same reflection?
 
@@ -130,7 +130,7 @@ that identify the side of the travel.
 
 **Need.** A saved sketch with a bounded conic of each class and normal `-Z`, with its stored shape.
 
-## SK-02. External geometry of a sketch
+## SK-4801A. External geometry of a sketch
 
 **Question.** Which bits of the external geometry flags mark defining, frozen, detached, and missing geometry, and which carriers does a link to an edge, a vertex, a face, or another sketch store?
 
@@ -138,7 +138,7 @@ that identify the side of the travel.
 
 **Need.** Saved sketches with external geometry to an edge, a vertex, a face, and another sketch, and one sketch for each flag.
 
-## SK-03. Point forms of perpendicular, tangent, and angle constraints
+## SK-4801B. Point forms of perpendicular, tangent, and angle constraints
 
 **Question.** Which points and curves does a perpendicular constraint at one point of two curves, a tangent constraint at a spline knot, or an angle at a point of two curves hold?
 
