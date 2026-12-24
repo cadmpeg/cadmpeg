@@ -35,6 +35,9 @@ const EDGE_SAMPLES: usize = 12;
 const EDGE_SAMPLES_F64: f64 = 12.0;
 const SPLIT_SCAN_SAMPLES: usize = 32;
 const SPLIT_SCAN_SAMPLES_F64: f64 = 32.0;
+/// How far a curve can leave the chord between two scan samples, relative to
+/// the length of the chord.
+const SCAN_CHORD_BULGE: f64 = 0.25;
 const PCURVE_SCAN_SAMPLES: usize = 32;
 const PCURVE_SCAN_SAMPLES_F64: f64 = 32.0;
 
@@ -692,15 +695,26 @@ fn split_edges_at_shared_vertices(
             min_z = min_z.min(p.z);
             max_z = max_z.max(p.z);
         }
-        let lo_idx = dedup_points.partition_point(|p| p.x < min_x - sew_tol);
-        let hi_idx = dedup_points.partition_point(|p| p.x <= max_x + sew_tol);
+        let reach = if is_line {
+            sew_tol
+        } else {
+            near_chord(
+                sew_tol,
+                samples
+                    .windows(2)
+                    .map(|w| w[0].1.distance(w[1].1))
+                    .fold(0.0, f64::max),
+            )
+        };
+        let lo_idx = dedup_points.partition_point(|p| p.x < min_x - reach);
+        let hi_idx = dedup_points.partition_point(|p| p.x <= max_x + reach);
 
         let mut split_params = Vec::<(f64, Point3)>::new();
         for &target in &dedup_points[lo_idx..hi_idx] {
-            if target.y < min_y - sew_tol
-                || target.y > max_y + sew_tol
-                || target.z < min_z - sew_tol
-                || target.z > max_z + sew_tol
+            if target.y < min_y - reach
+                || target.y > max_y + reach
+                || target.z < min_z - reach
+                || target.z > max_z + reach
             {
                 continue;
             }
@@ -738,7 +752,7 @@ fn split_edges_at_shared_vertices(
             let mut best_win: Option<(usize, f64)> = None;
             for (w_idx, win) in samples.windows(2).enumerate() {
                 let d = point_segment_distance(target, win[0].1, win[1].1);
-                if d <= sew_tol * 2.0 + win[0].1.distance(win[1].1) * 0.25
+                if d <= near_chord(sew_tol, win[0].1.distance(win[1].1))
                     && best_win.is_none_or(|(_, bd)| d < bd)
                 {
                     best_win = Some((w_idx, d));
@@ -788,54 +802,53 @@ fn split_edges_at_shared_vertices(
         }
         split_params.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        // Verify and compute matching split parameters on coedge.pcurves in traversal order.
+        // The parameter curves run in loop order. A point that has no place on
+        // them splits the edge nowhere, and the other points still do.
+        let mut pcurve_slices_by_sub_edge = Vec::new();
+        if !coedge.pcurves.is_empty() {
+            let reversed = coedge.sense == Sense::Reversed;
+            let mut stops: Vec<SplitStop> = split_params
+                .iter()
+                .map(|&(t, point)| {
+                    let progress = length_fraction(&samples, edge_len, (t, point));
+                    SplitStop {
+                        point,
+                        progress: if reversed { 1.0 - progress } else { progress },
+                    }
+                })
+                .collect();
+            if reversed {
+                stops.reverse();
+            }
+            let Some(partition) = partition_pcurves(
+                PcurveSplitTarget {
+                    ws,
+                    face_idx,
+                    surface_id: &surface_id,
+                    carrier_index,
+                    ctx,
+                },
+                &coedge.pcurves,
+                &stops,
+                sew_tol.max(1.0e-4),
+            )?
+            else {
+                continue;
+            };
+            let mut placed = partition.placed;
+            if reversed {
+                placed.reverse();
+            }
+            let mut placed = placed.into_iter();
+            split_params.retain(|_| placed.next() == Some(true));
+            if split_params.is_empty() {
+                continue;
+            }
+            pcurve_slices_by_sub_edge = partition.slices;
+        }
         let mut t_breaks = vec![t0];
         t_breaks.extend(split_params.iter().map(|(t, _)| *t));
         t_breaks.push(t1);
-        let mut pcurve_slices_by_sub_edge = Vec::new();
-        let mut pcurve_split_ok = true;
-        if !coedge.pcurves.is_empty() {
-            let mut traversal_breaks: Vec<Point3> = Vec::with_capacity(t_breaks.len());
-            if let Some((_, curve)) = curve_opt {
-                for &t in &t_breaks {
-                    let Some(p) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point(ctx, &curve.geometry, t),
-                    )?)?
-                    else {
-                        pcurve_split_ok = false;
-                        break;
-                    };
-                    traversal_breaks.push(p.get());
-                }
-            } else {
-                traversal_breaks.push(p_start);
-                traversal_breaks.extend(split_params.iter().map(|(_, p)| *p));
-                traversal_breaks.push(p_end);
-            }
-            if coedge.sense == Sense::Reversed {
-                traversal_breaks.reverse();
-            }
-            if pcurve_split_ok {
-                match partition_pcurves_at_3d_points(
-                    PcurveSplitTarget {
-                        ws,
-                        face_idx,
-                        surface_id: &surface_id,
-                        carrier_index,
-                        ctx,
-                    },
-                    &coedge.pcurves,
-                    &traversal_breaks,
-                    sew_tol.max(1.0e-4),
-                )? {
-                    Some(slices) => pcurve_slices_by_sub_edge = slices,
-                    None => pcurve_split_ok = false,
-                }
-            }
-        }
-        if !pcurve_split_ok {
-            continue;
-        }
 
         let Some(orig_ends) = edge.ends.clone() else {
             continue;
@@ -943,6 +956,12 @@ fn split_edges_at_shared_vertices(
     Ok(())
 }
 
+/// How far from a chord between two scan samples a point can lie that the curve
+/// between the samples passes within `tolerance`.
+fn near_chord(tolerance: f64, chord: f64) -> f64 {
+    tolerance * 2.0 + chord * SCAN_CHORD_BULGE
+}
+
 /// The argument that golden-section search finds to minimize `distance` over
 /// `a..b`.
 fn golden_section_min(
@@ -997,121 +1016,216 @@ struct PcurveSplitTarget<'ws, 'entry, 'idx, 'ir, 'ctx, 'surf> {
     ctx: &'ctx DecodeContext<'ctx>,
 }
 
-/// Flattens a sequence of `PcurveUse`s into `(pcurve_id, u_start, u_end)` segments and slices them
-/// strictly monotonically at the 3D breakpoints `points[0..=sub_count]`.
-fn partition_pcurves_at_3d_points(
+/// A point that splits an edge, and how far along the edge it lies: 0 at its
+/// start and 1 at its end.
+struct SplitStop {
+    point: Point3,
+    progress: f64,
+}
+
+/// How far along `samples`, a polyline of length `length`, the point `point` at
+/// the parameter `t` lies: 0 at the start and 1 at the end.
+fn length_fraction(samples: &[(f64, Point3)], length: f64, (t, point): (f64, Point3)) -> f64 {
+    let mut passed = 0.0;
+    for window in samples.windows(2) {
+        if t <= window[1].0 {
+            passed += window[0].1.distance(point);
+            break;
+        }
+        passed += window[0].1.distance(window[1].1);
+    }
+    passed / length
+}
+
+/// One used parameter curve, with points of it in 3D.
+struct PcurveSegment<'uses> {
+    pcurve_use: &'uses PcurveUse,
+    range: [f64; 2],
+    samples: Vec<(f64, Point3)>,
+}
+
+impl PcurveSegment<'_> {
+    /// Whether nothing of the segment lies between the parameters `from` and `to`.
+    fn is_empty_between(&self, from: f64, to: f64) -> bool {
+        let [start, end] = self.range;
+        (to - from).abs() <= 1.0e-13 * (end - start).abs().max(1.0)
+    }
+}
+
+/// The parameter curves of an edge, cut at the points that have a place on them.
+struct PcurvePartition {
+    /// For each point, whether it has a place.
+    placed: Vec<bool>,
+    /// The uses between two neighbouring places, in loop order.
+    slices: Vec<Vec<PcurveUse>>,
+}
+
+/// Cuts the parameter curves `uses` at `stops`, which lie in the order of the
+/// loop. A stop has no place where the curves pass it at more than `tol`, or
+/// only before the place of the stop before it. `None` when the curves cannot be
+/// evaluated.
+fn partition_pcurves(
     target_ctx: PcurveSplitTarget<'_, '_, '_, '_, '_, '_>,
     uses: &[PcurveUse],
-    points: &[Point3],
+    stops: &[SplitStop],
     tol: f64,
-) -> Result<Option<Vec<Vec<PcurveUse>>>, CodecError> {
-    if points.len() < 2 {
-        return Ok(None);
-    }
-    let mut segs = Vec::with_capacity(uses.len());
-    for u in uses {
-        let Some(pcurve) = target_ctx.ws.pcurves.get(&u.pcurve) else {
+) -> Result<Option<PcurvePartition>, CodecError> {
+    let mut segments = Vec::with_capacity(uses.len());
+    for pcurve_use in uses {
+        let Some(pcurve) = target_ctx.ws.pcurves.get(&pcurve_use.pcurve) else {
             return Ok(None);
         };
-        let Some([u0, u1]) = pcurve_use_range(u, pcurve) else {
+        let Some([u0, u1]) = pcurve_use_range(pcurve_use, pcurve) else {
             return Ok(None);
         };
         let mut samples = Vec::with_capacity(PCURVE_SCAN_SAMPLES + 1);
         for step in 0..=PCURVE_SCAN_SAMPLES {
-            let uu = u0 + (u1 - u0) * count_to_f64(step)? / PCURVE_SCAN_SAMPLES_F64;
-            let Some(pt) = eval_pcurve_pos(target_ctx, pcurve, uu)? else {
+            let u = u0 + (u1 - u0) * count_to_f64(step)? / PCURVE_SCAN_SAMPLES_F64;
+            let Some(point) = eval_pcurve_pos(target_ctx, pcurve, u)? else {
                 return Ok(None);
             };
-            samples.push((uu, pt));
+            samples.push((u, point));
         }
-        segs.push((u.pcurve.clone(), u.isoparametric, u0, u1, samples));
+        segments.push(PcurveSegment {
+            pcurve_use,
+            range: [u0, u1],
+            samples,
+        });
+    }
+    let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
+        return Ok(None);
+    };
+    let end = (segments.len() - 1, last.range[1]);
+    let mut previous = (0, first.range[0]);
+    let mut placed = Vec::with_capacity(stops.len());
+    let mut slices = Vec::with_capacity(stops.len() + 1);
+    for stop in stops {
+        // Every piece must keep some part of the curves, the last one too.
+        let place =
+            place_on_pcurves(target_ctx, &segments, previous, stop, tol)?.filter(|&place| {
+                !pcurves_between(&segments, previous, place).is_empty()
+                    && !pcurves_between(&segments, place, end).is_empty()
+            });
+        placed.push(place.is_some());
+        if let Some(place) = place {
+            slices.push(pcurves_between(&segments, previous, place));
+            previous = place;
+        }
+    }
+    slices.push(pcurves_between(&segments, previous, end));
+    Ok(Some(PcurvePartition { placed, slices }))
+}
+
+/// The place, as a segment and a parameter, where the curves pass `stop` within
+/// `tol`, at `from` or later. Of two places it is the one that lies as far along
+/// the curves as the stop does along the edge.
+fn place_on_pcurves(
+    target_ctx: PcurveSplitTarget<'_, '_, '_, '_, '_, '_>,
+    segments: &[PcurveSegment<'_>],
+    from: (usize, f64),
+    stop: &SplitStop,
+    tol: f64,
+) -> Result<Option<(usize, f64)>, CodecError> {
+    /// The window of one pass of the curves that lies nearest to the stop.
+    struct Pass {
+        segment: usize,
+        window: [f64; 2],
+        gap: f64,
+        start: Point3,
+        length_before: f64,
     }
 
-    // Track cursor as `(seg_idx, u_param)` strictly monotone along `segs`.
-    let mut break_locs = Vec::with_capacity(points.len());
-    break_locs.push((0usize, segs[0].2));
-    let mut cursor_seg = 0usize;
-    let mut cursor_u = segs[0].2;
-
-    for target in &points[1..points.len() - 1] {
-        // Coarse-scan precomputed polyline segments once and only refine the winning bracket.
-        let mut best_bracket: Option<(usize, f64, f64, f64)> = None;
-        for (s_idx, (_, _, u0, u1, samples)) in segs.iter().enumerate().skip(cursor_seg) {
-            let forward = u1 >= u0;
-            let span = (u1 - u0).abs();
-            for win in samples.windows(2) {
-                let (ua, pa) = win[0];
-                let (ub, pb) = win[1];
-                if s_idx == cursor_seg {
-                    let max_end_past = if forward {
-                        ub > cursor_u + EPS_PCURVE_SPAN_COMPARE * span
-                    } else {
-                        ub < cursor_u - EPS_PCURVE_SPAN_COMPARE * span
-                    };
-                    if !max_end_past {
-                        continue;
-                    }
-                }
-                let d = point_segment_distance(*target, pa, pb);
-                if best_bracket.is_none_or(|(_, _, _, bd)| d < bd) {
-                    let ta = if s_idx == cursor_seg {
-                        if forward {
-                            ua.max(cursor_u)
-                        } else {
-                            ua.min(cursor_u)
-                        }
-                    } else {
-                        ua
-                    };
-                    best_bracket = Some((s_idx, ta, ub, d));
-                }
-            }
-        }
-        let Some((b_seg, ta, tb, _)) = best_bracket else {
-            return Ok(None);
-        };
-        let pcurve = &target_ctx.ws.pcurves[&segs[b_seg].0];
-        let b_u = refine_pcurve_closest_u(target_ctx, pcurve, ta, tb, *target)?;
-        let Some(pt) = eval_pcurve_pos(target_ctx, pcurve, b_u)? else {
-            return Ok(None);
-        };
-        if pt.distance(*target) > tol {
-            return Ok(None);
-        }
-        break_locs.push((b_seg, b_u));
-        cursor_seg = b_seg;
-        cursor_u = b_u;
-    }
-    break_locs.push((segs.len() - 1, segs[segs.len() - 1].3));
-
-    let mut slices = Vec::with_capacity(points.len() - 1);
-    for w in break_locs.windows(2) {
-        let (s_a, u_a) = w[0];
-        let (s_b, u_b) = w[1];
-        let mut sub_uses = Vec::new();
-        for (s_idx, (pc_id, iso, full_0, full_1, _)) in
-            segs.iter().enumerate().take(s_b + 1).skip(s_a)
-        {
-            let seg_start = if s_idx == s_a { u_a } else { *full_0 };
-            let seg_end = if s_idx == s_b { u_b } else { *full_1 };
-            if (seg_end - seg_start).abs() <= 1.0e-13 * (full_1 - full_0).abs().max(1.0) {
+    let mut passes = Vec::<Pass>::new();
+    let mut in_pass = false;
+    let mut length = 0.0;
+    for (index, segment) in segments.iter().enumerate() {
+        let [u0, u1] = segment.range;
+        let step = (u1 - u0).signum();
+        let margin = EPS_PCURVE_SPAN_COMPARE * (u1 - u0).abs();
+        for window in segment.samples.windows(2) {
+            let [(ua, pa), (ub, pb)] = [window[0], window[1]];
+            let length_before = length;
+            let chord = pa.distance(pb);
+            length += chord;
+            if index < from.0 || (index == from.0 && (ub - from.1) * step <= margin) {
                 continue;
             }
-            let Ok(range) = DirectedParameterRange::new([seg_start, seg_end]) else {
-                return Ok(None);
+            let gap = point_segment_distance(stop.point, pa, pb);
+            if gap > near_chord(tol, chord) {
+                in_pass = false;
+                continue;
+            }
+            let start = if index == from.0 && (ua - from.1) * step < 0.0 {
+                from.1
+            } else {
+                ua
             };
-            sub_uses.push(PcurveUse {
-                pcurve: pc_id.clone(),
-                isoparametric: *iso,
+            let pass = Pass {
+                segment: index,
+                window: [start, ub],
+                gap,
+                start: pa,
+                length_before,
+            };
+            match passes.last_mut().filter(|_| in_pass) {
+                Some(nearest) if nearest.gap <= gap => {}
+                Some(nearest) => *nearest = pass,
+                None => passes.push(pass),
+            }
+            in_pass = true;
+        }
+    }
+
+    let mut best: Option<((usize, f64), f64)> = None;
+    for pass in passes {
+        let pcurve = &target_ctx.ws.pcurves[&segments[pass.segment].pcurve_use.pcurve];
+        let [a, b] = pass.window;
+        let u = refine_pcurve_closest_u(target_ctx, pcurve, a, b, stop.point)?;
+        let Some(point) = eval_pcurve_pos(target_ctx, pcurve, u)? else {
+            continue;
+        };
+        if point.distance(stop.point) > tol {
+            continue;
+        }
+        let progress = (pass.length_before + pass.start.distance(point)) / length;
+        let off = (progress - stop.progress).abs();
+        if best.is_none_or(|(_, least)| off < least) {
+            best = Some(((pass.segment, u), off));
+        }
+    }
+    Ok(best.map(|(place, _)| place))
+}
+
+/// The uses of `segments` from one place to a later one.
+fn pcurves_between(
+    segments: &[PcurveSegment<'_>],
+    from: (usize, f64),
+    to: (usize, f64),
+) -> Vec<PcurveUse> {
+    let mut uses = Vec::new();
+    for (index, segment) in segments.iter().enumerate().take(to.0 + 1).skip(from.0) {
+        let start = if index == from.0 {
+            from.1
+        } else {
+            segment.range[0]
+        };
+        let end = if index == to.0 {
+            to.1
+        } else {
+            segment.range[1]
+        };
+        if segment.is_empty_between(start, end) {
+            continue;
+        }
+        if let Ok(range) = DirectedParameterRange::new([start, end]) {
+            uses.push(PcurveUse {
+                pcurve: segment.pcurve_use.pcurve.clone(),
+                isoparametric: segment.pcurve_use.isoparametric,
                 parameter_range: Some(range),
             });
         }
-        if sub_uses.is_empty() {
-            return Ok(None);
-        }
-        slices.push(sub_uses);
     }
-    Ok(Some(slices))
+    uses
 }
 
 fn eval_pcurve_pos(

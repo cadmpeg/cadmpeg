@@ -125,9 +125,16 @@ fn an_open_shell_before_5_3_writes_each_face_as_its_own_trimmed_surface() {
         let unjoined = charged(&losses, "iges/writer.open-shell-unjoined");
         assert_eq!(unjoined.len(), 1, "{losses:#?}");
         assert!(unjoined[0].contains(&body), "{unjoined:?}");
+        let trimmed_surfaces = String::from_utf8(bytes.clone())
+            .expect("an ASCII file")
+            .lines()
+            .filter(|line| line.starts_with("144,"))
+            .count();
+        assert_eq!(trimmed_surfaces, 2);
+        // The reader joins the two faces again along the rim that they share.
         let read = decoded_with(&bytes, &[]);
         assert_eq!(read.geometry.faces.len(), 2);
-        assert_eq!(read.geometry.bodies.len(), 2);
+        assert_eq!(read.geometry.bodies.len(), 1);
     }
 }
 
