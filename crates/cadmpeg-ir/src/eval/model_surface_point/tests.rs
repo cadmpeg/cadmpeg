@@ -413,6 +413,18 @@ fn mirror(source: SurfaceId) -> ProceduralSurfaceDefinition {
     }
 }
 
+fn doubled(source: SurfaceId) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Replica {
+        source,
+        transform: crate::transform::Transform::affine([
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0, 0.0],
+        ])
+        .unwrap(),
+    }
+}
+
 fn turned_subset(support: SurfaceId) -> ProceduralSurfaceDefinition {
     ProceduralSurfaceDefinition::Subset(
         crate::geometry::surface_payloads::SubsetSurfaceConstruction::try_new(
@@ -429,7 +441,7 @@ fn turned_subset(support: SurfaceId) -> ProceduralSurfaceDefinition {
 #[test]
 fn an_offset_has_one_side_at_each_partial_order() {
     type Definition = fn(SurfaceId) -> ProceduralSurfaceDefinition;
-    let cases: [(bool, &[Definition], Point3); 9] = [
+    let cases: [(bool, &[Definition], Point3); 12] = [
         (false, &[offset_by_two], Point3::new(0.25, 0.75, 2.0)),
         (true, &[offset_by_two], Point3::new(0.25, 0.75, -2.0)),
         (
@@ -467,6 +479,21 @@ fn an_offset_has_one_side_at_each_partial_order() {
             true,
             &[offset_by_two, mirror],
             Point3::new(-0.25, 0.75, -2.0),
+        ),
+        (
+            false,
+            &[offset_by_two, mirror, offset_by_two],
+            Point3::new(-0.25, 0.75, 0.0),
+        ),
+        (
+            false,
+            &[offset_by_two, doubled, offset_by_two],
+            Point3::new(0.5, 1.5, 6.0),
+        ),
+        (
+            true,
+            &[offset_by_two, doubled, offset_by_two],
+            Point3::new(0.5, 1.5, -6.0),
         ),
     ];
     for (position, (normal_reversed, definitions, expected)) in cases.into_iter().enumerate() {

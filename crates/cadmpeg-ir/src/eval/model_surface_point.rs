@@ -39,6 +39,10 @@ pub(super) enum SurfaceOrder {
     Second,
 }
 
+/// The deviation from a similarity up to which a replica keeps the offset of its
+/// source an offset.
+const OFFSET_REPLICA_DEVIATION: f64 = 1.0e-9;
+
 /// The orders a walk evaluates of a direct support.
 #[derive(Clone, Copy)]
 struct SupportOrder {
@@ -486,6 +490,16 @@ fn construction_mapping(
             let order = SupportOrder::of(order.order);
             let source = surface_mapping(admission, index, source, uv, order, None)
                 .map_err(|failure| failure.map(|point| placed_reach(*transform, point)))?;
+            // The image of an offset under a similarity is the offset of the image,
+            // so an offset of the replica adds to it and has its normal.
+            if let Some(map) = transform.similarity(OFFSET_REPLICA_DEVIATION) {
+                let side = if map.mirrored { -1.0 } else { 1.0 };
+                return Ok(SurfaceMapping {
+                    base: placed_jet(*transform, Ok(source.base))?,
+                    offset_distance: side * map.scale.get() * source.offset_distance,
+                    ..source
+                });
+            }
             Ok(SurfaceMapping {
                 base: placed_jet(*transform, source.offset_base())?,
                 offset_distance: 0.0,
