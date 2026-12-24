@@ -278,6 +278,8 @@ pub(super) struct Parameters<'a> {
     minted: BTreeMap<ProcessParameterId, ProcessParameter>,
     /// The values whose field binds the one parameter that drives them.
     bound: HashSet<(&'a str, String)>,
+    /// The objects whose expressions [`Fields::expressions`] has read.
+    read: HashSet<&'a str>,
     pub(super) losses: Vec<LossNote>,
 }
 
@@ -316,6 +318,7 @@ impl<'a> Parameters<'a> {
             referenced: HashSet::new(),
             minted: BTreeMap::new(),
             bound: HashSet::new(),
+            read: HashSet::new(),
             losses: Vec::new(),
         }
     }
@@ -730,6 +733,11 @@ impl<'a> Parameters<'a> {
         unplaced(tokens)
     }
 
+    /// The objects whose expressions are all held or charged.
+    pub(super) fn read_expressions(&self) -> HashSet<String> {
+        self.read.iter().map(|&object| object.to_owned()).collect()
+    }
+
     /// The parameters of the document, with each value that an expression
     /// names.
     pub(super) fn finish(mut self) -> (Vec<ProcessParameter>, Vec<LossNote>) {
@@ -1080,6 +1088,7 @@ impl<'p, 'a> Fields<'p, 'a> {
     /// Makes each expression that no field binds a parameter. A field that
     /// states the value an expression drives does not bind it.
     fn expressions(&mut self) {
+        self.parameters.read.insert(self.object.id().as_str());
         let unbound = self
             .parameters
             .expressions

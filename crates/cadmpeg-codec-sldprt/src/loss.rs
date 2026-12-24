@@ -969,6 +969,8 @@ pub(crate) enum SldprtLossCode {
     /// References to another document that read the configuration name of their chain as the
     /// configuration of the assembly.
     DesignInContextConfigurationAssumed,
+    /// A body split is taken to keep every piece.
+    DesignSplitPiecesAssumed,
     /// A fillet that names no `D1` among its dimensions states its radius in
     /// its one dimension that is not the conic ratio.
     DesignFilletRadiusFromRemaining,
@@ -1548,6 +1550,7 @@ impl SldprtLossCode {
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
+            Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1917,6 +1920,7 @@ impl SldprtLossCode {
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
+            | Self::DesignSplitPiecesAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2141,6 +2145,7 @@ impl SldprtLossCode {
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
             | Self::DesignInContextConfigurationAssumed
+            | Self::DesignSplitPiecesAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2882,6 +2887,7 @@ mod tests {
                 "design.in-context-copy-unread",
                 "design.parameter-owner-assumed",
                 "design.in-context-configuration-assumed",
+                "design.split-pieces-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
