@@ -978,6 +978,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
+        mut own_names,
         given_up: related_given_up,
         mut scope_histories,
         scope_history_losses,
@@ -1732,12 +1733,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut crate::history::extrude_target::Inputs {
             groups: &design.design_construction_operand_groups,
             operands: &mut design.design_face_operands,
+            own_names: &mut own_names,
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
             linear_tolerance: geometry.tolerances.linear.get(),
             angular_tolerance: geometry.tolerances.angular.get(),
         },
     )?;
+    losses.extend(crate::history::face_operand_history::OwnNameFace::charge(
+        &own_names,
+        &design.design_face_operands,
+    ));
     losses.extend(target_losses);
     crate::history::extrude_faces::bind(
         &extrusions,
@@ -1756,6 +1762,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
+    crate::history::trim_pieces::bind(
+        &mut design.design_surface_trim_operations,
+        &design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+    );
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
@@ -1979,6 +1991,8 @@ struct RelatedDesignOutcome {
     untyped_tracking_paths: usize,
     /// Profile and edge-selection loss notes.
     losses: Vec<LossNote>,
+    /// The faces that face recipes name, which the Extrude targets can settle.
+    own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
     /// Sketch-container records given up as parts.
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     /// Bound scope-to-history map reused after `extend_related_design_records`.
@@ -2293,6 +2307,11 @@ fn extend_related_design_records(
         &design.design_record_headers,
         &prereqs.design_parameter_owners,
         &prereqs.construction_recipes,
+    )?;
+    crate::design::decode::scopes::mirror::bind_mirror_combine(
+        scan,
+        &mut design.design_parameter_scopes,
+        &prereqs.design_types,
     )?;
     design.design_extrude_selection_groups =
         crate::design::decode::operands::extrude_selections::decode_extrude_selection_groups(
@@ -2738,6 +2757,7 @@ fn extend_related_design_records(
             tags: geometry.persistent_subentity_tags,
         },
         &design.asm_histories,
+        timelines,
         &mut scope_history_losses,
     );
     let owner_sources = owner_sources_res?;
@@ -2825,7 +2845,7 @@ fn extend_related_design_records(
     let face_history_losses = swept.face_losses?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
-    profile_losses.extend(face_history_losses);
+    profile_losses.extend(face_history_losses.losses);
     let shell_wall_selections = crate::history::shell_walls::bind_shell_wall_selections(
         &design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
@@ -2858,6 +2878,23 @@ fn extend_related_design_records(
             histories: &design.asm_histories,
         },
     )?);
+    let datum_inputs = crate::design::decode::operands::datum_inputs::read(
+        ctx,
+        scan,
+        &design.design_parameter_scopes,
+        crate::design::decode::operands::datum_inputs::DatumInputRecords {
+            headers: &design.design_record_headers,
+            recipes: &prereqs.construction_recipes,
+            sketch_points,
+            types: &prereqs.design_types,
+        },
+    )?;
+    crate::history::datum_inputs::bind(
+        &mut design.design_parameter_scopes,
+        datum_inputs,
+        timelines,
+        &design.asm_histories,
+    )?;
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,
         &design.design_construction_operand_groups,
@@ -2956,6 +2993,7 @@ fn extend_related_design_records(
     Ok(RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
+        own_names: face_history_losses.own_names,
         given_up,
         scope_histories,
         scope_history_losses,

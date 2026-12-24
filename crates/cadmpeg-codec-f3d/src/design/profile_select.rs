@@ -781,13 +781,21 @@ fn bind_one_extrude_profile_selection_indexed(
                             break 'feature_edit;
                         }
                     }
-                    if let Some(selection) = historical_face_profile_selection(
-                        &matching_groups,
-                        members,
-                        effective_previous_history_state_id,
-                        scoped_histories,
-                        &mut curved_face_note,
-                    )? {
+                    let sketch_selected = typed_group.is_some_and(|group| {
+                        selects_sketch_curves(group, curve_resolution.profile_curves)
+                    });
+                    let faces = if sketch_selected {
+                        None
+                    } else {
+                        historical_face_profile_selection(
+                            &matching_groups,
+                            members,
+                            effective_previous_history_state_id,
+                            scoped_histories,
+                            &mut curved_face_note,
+                        )?
+                    };
+                    if let Some(selection) = faces {
                         *profile = ProfileRef::Planar(selection);
                     } else if let Some(states) = scope
                         .history_state_id()
@@ -2156,6 +2164,21 @@ fn resolve_entity_selection_profile(
             ProfileRef::spatial_sketch_profiles(sketch, profiles).ok()
         }
     }
+}
+
+/// Whether a member of the profile group `group` is a selection of Sketch
+/// curves. The tracking identities of the Extrude name no face for such a
+/// group.
+fn selects_sketch_curves(
+    group: &DesignConstructionOperandGroup,
+    profile_curves: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
+) -> bool {
+    let stream = native_stream(&group.id);
+    profile_curves.iter().any(|selection| {
+        selection.scope_record_index == group.scope_record_index
+            && selection.group_record_index == group.record_index
+            && native_stream(&selection.id) == stream
+    })
 }
 
 fn historical_face_profile_selection(
