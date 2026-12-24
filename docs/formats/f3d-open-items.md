@@ -5055,7 +5055,7 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 **Note.** The decoder reads the record that the payload names as the direction-one record, takes direction two from the payload V displacement, and charges `feature.rectangular-pattern-direction-one-record-assumed`. A payload without a V displacement leaves the one record to direction two.
 
-### DR-892. Packed-direction stream flag `Z`
+### DR-892. Packed-direction split component flag `Z`
 
 **Question.** What does the `Z: true` key in the descriptor of a packed-direction stream or split component encode?
 
