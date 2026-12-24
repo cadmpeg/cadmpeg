@@ -730,6 +730,7 @@ pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
     let kind_at = r.p;
     let marks = [r.trace.len(), r.face_refs.len(), r.contexts.len()];
     let value = fromendspec_body(r)?;
+    r.start_types.push((kind_at, r.pu32(kind_at)?));
     keep_start(r, kind_at, marks)?;
     Ok(value)
 }

@@ -422,6 +422,24 @@ fn with_centreline() -> Vec<Line> {
     lines
 }
 
+/// An axis that is the first of several different lines is an assumption.
+#[test]
+fn an_axis_that_is_the_first_of_several_lines_is_named() {
+    let part = part(FULL, &with_centreline(), vec![about_y()]);
+    for several in [false, true] {
+        let mut objects = part.objects();
+        for input in objects.revolutions.inputs.values_mut() {
+            input.first_of_several = several;
+        }
+        let (_, _, typed) =
+            typed_timeline_with_read(&part.ir, &part.native, None, objects, &part.read);
+        let code = SldprtLossCode::DesignRevolveAxisFirstLineAssumed;
+        let note = noted(&typed.operations, code);
+        assert_eq!(note.is_some(), several);
+        assert!(note.is_none_or(|note| note.message.contains(part.feature("Revolve1"))));
+    }
+}
+
 #[test]
 fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
     let part = part(FULL, &with_centreline(), vec![about_y()]);

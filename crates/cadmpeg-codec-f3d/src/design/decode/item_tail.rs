@@ -8,9 +8,12 @@ use cadmpeg_core::decode::{u64_from_index, View};
 
 use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
+use crate::design::decode::scopes::parameter_scope::tail_label;
+use crate::layout::named_parameter_scope_tail as tail;
 use crate::metastream::{primary_record_frames, MetaStream};
 use crate::records::body_ownership::roster::OWNER_GUID;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
+use crate::records::feature::derived_base::CONTEXT_TYPE_GUID;
 use crate::records::feature::scope::DesignScopeTailFlags;
 
 mod paste;
@@ -24,6 +27,8 @@ const LOCAL_REFERENCE_LEN: usize = 11;
 const ONE_EPOCH: usize = 4 + 4 + 8;
 /// The history-state identity between the ordered reference table and the kind.
 const STATE_LEN: usize = 4;
+/// The kind of the context of a derive.
+const CONTEXT_KIND: &str = "DerivedContext";
 /// The most code units of a kind.
 const KIND_UNITS: usize = 256;
 /// `ONE_EPOCH` and the second evaluation epoch.
@@ -92,14 +97,54 @@ impl<'a> ItemTails<'a> {
             .items()
             .iter()
             .filter_map(|item| {
-                let flags = self.flags(item.value)?;
+                let (flags, preceding) = self.flags(item.value)?;
                 Some(DesignTimelineItemTail {
                     record_index: item.value,
                     flags,
                     parameter_owner_record_indices: self.parameter_owners(item.value),
+                    unlinked_derive: self.registers(item.value, CONTEXT_TYPE_GUID)
+                        && View::u32_le_at(self.bytes, preceding) == Some(u32::MAX)
+                        && self.context_links_nothing(item.value, flags.state_offset),
                 })
             })
             .collect()
+    }
+
+    /// Whether the associated-reference list before the state bytes at
+    /// `state` of the derive context `item` is empty: a null history-state
+    /// identity, the kind, the ordinal, the zero word, the label, and a zero
+    /// count.
+    fn context_links_nothing(&self, item: u64, state: u64) -> bool {
+        let Some(&(start, _)) = self.frames.get(&item) else {
+            return false;
+        };
+        let Some(count) = usize::try_from(state)
+            .ok()
+            .and_then(|state| state.checked_sub(tail::STATE_BYTES - tail::ASSOCIATED_COUNT))
+        else {
+            return false;
+        };
+        View::u32_le_at(self.bytes, count) == Some(0)
+            && (start..count)
+                .filter(|at| View::u32_le_at(self.bytes, *at) == Some(u32::MAX))
+                .filter_map(|at| {
+                    let kind = at.checked_add(STATE_LEN)?;
+                    lp_utf16_bounded_view_no_control(self.bytes, kind, 1..=KIND_UNITS)
+                })
+                .any(|(kind, kind_end)| {
+                    kind.chars().eq(CONTEXT_KIND.chars()) && self.count_at(kind_end) == Some(count)
+                })
+    }
+
+    /// The offset of the associated count in the tail after the kind that
+    /// ends at `kind_end`.
+    fn count_at(&self, kind_end: usize) -> Option<usize> {
+        if let Some((_, label_end)) = tail_label(self.bytes, kind_end) {
+            return kind_end.checked_add(label_end);
+        }
+        let word = |field: usize| View::u32_le_at(self.bytes, kind_end.checked_add(field)?);
+        (word(0)? != 0 && word(tail::ZERO_WORD)? == 0 && word(tail::LABEL_LENGTH)? == 0)
+            .then(|| kind_end.checked_add(tail::ASSOCIATED_COUNT))?
     }
 
     /// The parameter owners that the ordered reference table of `item` names:
@@ -129,9 +174,10 @@ impl<'a> ItemTails<'a> {
         }
     }
 
-    /// The state of the only tail form that fits the end of the record. A
-    /// record that fits two forms states nothing.
-    fn flags(&self, item: u64) -> Option<DesignScopeTailFlags> {
+    /// The state of the only tail form that fits the end of the record, and
+    /// the offset of its preceding history-state identity. A record that fits
+    /// two forms states nothing.
+    fn flags(&self, item: u64) -> Option<(DesignScopeTailFlags, usize)> {
         let (start, end) = *self.frames.get(&item)?;
         let mut state = None;
         for slot in [1, LOCAL_REFERENCE_LEN] {
@@ -179,14 +225,15 @@ impl<'a> ItemTails<'a> {
     }
 
     /// The state of a tail of `form` with its companion reference at
-    /// `companion` and its no-result flag at `lanes`.
+    /// `companion` and its no-result flag at `lanes`, and the offset of its
+    /// preceding history-state identity.
     fn state(
         &self,
         start: usize,
         lanes: usize,
         companion: usize,
         form: ResultsForm,
-    ) -> Option<DesignScopeTailFlags> {
+    ) -> Option<(DesignScopeTailFlags, usize)> {
         let preceding = companion.checked_sub(form.preceding_to_companion)?;
         let slot = preceding.checked_sub(form.slot)?;
         match form.slot {
@@ -207,7 +254,7 @@ impl<'a> ItemTails<'a> {
         if !no_result && stored != [0; 3] {
             return None;
         }
-        Some(DesignScopeTailFlags {
+        let flags = DesignScopeTailFlags {
             suppression: [stored[0] != 0, stored[1] != 0],
             unevaluated: stored[2] != 0,
             wide_state: stored
@@ -219,7 +266,8 @@ impl<'a> ItemTails<'a> {
             rolled_back: bit(lanes + 1)?,
             no_result_offset: u64_from_index(lanes),
             envelope_offset: None,
-        })
+        };
+        Some((flags, preceding))
     }
 
     /// Whether an eleven-byte local reference at `at` names a record of type

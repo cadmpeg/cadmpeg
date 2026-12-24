@@ -203,6 +203,7 @@ fn project(scope: DesignParameterScope, keys: &[&str]) -> AssemblyJointProjectio
         &crate::design::components::ComponentInserts::decide(&[], &[], &[]),
         &[],
         &paths,
+        &[],
     )
 }
 
