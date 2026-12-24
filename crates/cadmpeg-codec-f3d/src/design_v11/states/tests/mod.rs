@@ -167,8 +167,9 @@ struct Design {
 
 /// The operation of the fixture feature `name`: a joint, the placement of the
 /// occurrence that the name gives up to a `.`, a body move, a body removal, a
-/// rigid group, or a new component where its name starts with that word, else
-/// an extrude.
+/// rigid group, a new component, the `Remove` of a component (`unplace`), a
+/// derive, or a mesh import where its name starts with that word, else an
+/// extrude.
 fn operation(name: &str) -> FeatureOperation {
     let family = FeatureOperation::unresolved;
     match name {
@@ -187,20 +188,22 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
         _ if name.starts_with("remove") => family(OperationFamily::DeleteBodies),
-        _ if name.starts_with("cut") => FeatureOperation::Native {
-            kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "CutPaste").expect("a codec name"),
-            marker: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        },
-        _ if name.starts_with("component") => FeatureOperation::Native {
-            kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "NewComponent")
-                .expect("a codec name"),
-            marker: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        },
+        _ if name.starts_with("cut") => native("CutPaste"),
+        _ if name.starts_with("component") => native("NewComponent"),
+        _ if name.starts_with("unplace") => native("D3DC9613-9714-4DBE-99C4-0A76DB3327F1"),
+        _ if name.starts_with("derive") => native("428956BD-1956-4BAF-A4F8-D01D0C465FF1"),
+        _ if name.starts_with("mesh") => native("Base Mesh Feature"),
         _ => family(OperationFamily::Extrude),
+    }
+}
+
+/// The native operation of source kind `kind`.
+fn native(kind: &str) -> FeatureOperation {
+    FeatureOperation::Native {
+        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
+        marker: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     }
 }
 
@@ -882,6 +885,11 @@ fn run_stopping(
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
     losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
     losses.extend(holding(definition, &entries, &planned[..emitted]));
+    losses.extend(super::removals_unread(
+        definition,
+        &entries,
+        &planned[..emitted],
+    ));
     Outcome {
         evaluations,
         carried,
@@ -1490,12 +1498,6 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
 
 #[test]
 fn a_grounding_and_a_rigid_group_change_no_state() {
-    let native = |kind| FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
-        marker: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    };
     for kind in ["Ground", "MotionLink", "Canvas"] {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
