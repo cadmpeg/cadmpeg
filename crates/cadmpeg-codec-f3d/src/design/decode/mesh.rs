@@ -5137,7 +5137,7 @@ mod tests {
                 crate::ids::native_mesh_body_id("mesh.paramesh", 100)
             );
             assert_eq!(body.tessellation.vertex_count(), 1);
-            assert_eq!(body.tessellation.corner_normals().len(), 3);
+            assert_eq!(body.tessellation.per_corner_normals().len(), 3);
         };
     }
 }

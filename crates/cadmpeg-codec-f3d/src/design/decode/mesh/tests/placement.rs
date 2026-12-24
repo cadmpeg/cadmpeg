@@ -147,10 +147,10 @@ fn placed_corner_normals_face_the_side_of_their_triangle() {
         .cross(third.vector_from(first))
         .unit()
         .expect("triangle normal");
-    let corner_normals = body.corner_normals();
+    let corner_normals = body.per_corner_normals();
     assert_eq!(corner_normals.len(), 3);
     for normal in corner_normals {
-        assert!((normal.as_raw().dot(geometric_normal) - 1.0).abs() < EPS_MESH_NORMAL_ALIGNMENT);
+        assert!((normal.get().dot(geometric_normal) - 1.0).abs() < EPS_MESH_NORMAL_ALIGNMENT);
     }
 }
 

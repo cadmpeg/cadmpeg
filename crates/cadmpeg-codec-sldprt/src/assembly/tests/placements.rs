@@ -2,7 +2,6 @@
 
 use super::{charges, ctx, occurrence, placed, project_of, reference, tree, IDENTITY, ROTATED};
 use crate::assembly::{placement, project};
-use crate::loss::SldprtLossCode;
 
 #[test]
 fn a_placement_is_the_transposed_rotation_and_a_translation_in_millimetres() {
