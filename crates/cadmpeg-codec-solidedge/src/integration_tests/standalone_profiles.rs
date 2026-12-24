@@ -4,19 +4,11 @@ use crate::test_support::standalone_profiles::{
     standalone_base_tab, standalone_profile_document, standalone_profile_with_consumer,
     standalone_profile_with_function,
 };
-use crate::SolidEdgeCodec;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use std::io::Cursor;
 
 #[test]
 fn navigator_profile_is_a_single_owned_sketch_and_checks() {
     use cadmpeg_ir::design::feature::FeatureOperation;
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(standalone_profile_document(7, 8)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = crate::test_support::decode(standalone_profile_document(7, 8));
     let design = &result.ir().design;
     assert_eq!(design.features.len(), 1);
     assert_eq!(design.sketches.len(), 1);
@@ -43,12 +35,7 @@ fn navigator_profile_is_a_single_owned_sketch_and_checks() {
 #[test]
 fn navigator_profile_rejects_wrong_member_list_class() {
     use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(standalone_profile_document(8, 8)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = crate::test_support::decode(standalone_profile_document(8, 8));
     assert!(result.ir().design.sketches.is_empty());
     assert!(matches!(
         result.ir().design.features[0].definition.operation,
@@ -65,12 +52,7 @@ fn navigator_profile_rejects_wrong_member_list_class() {
 #[test]
 fn navigator_profile_with_an_unread_member_states_the_rest_with_a_loss() {
     use cadmpeg_ir::design::feature::FeatureOperation;
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(standalone_profile_document(7, 13)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = crate::test_support::decode(standalone_profile_document(7, 13));
     let design = &result.ir().design;
     assert_eq!(design.sketches.len(), 1);
     assert!(design.sketch_entities.is_empty());
@@ -87,12 +69,7 @@ fn navigator_profile_with_an_unread_member_states_the_rest_with_a_loss() {
 
 #[test]
 fn navigator_profile_has_one_owner_when_a_function_also_names_it() {
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(standalone_profile_with_consumer(7, 8, true)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = crate::test_support::decode(standalone_profile_with_consumer(7, 8, true));
     assert_eq!(result.ir().design.sketches.len(), 1);
     assert_eq!(result.ir().design.sketch_entities.len(), 1);
     assert!(!result
@@ -127,12 +104,7 @@ fn navigator_profile_has_one_owner_when_a_function_also_names_it() {
 
 #[test]
 fn a_navigator_profile_whose_member_list_does_not_read_is_incomplete() {
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(standalone_profile_document(8, 8)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = crate::test_support::decode(standalone_profile_document(8, 8));
     let design = &result.ir().design;
     assert!(design.sketches.is_empty());
     assert_eq!(
@@ -148,16 +120,11 @@ fn a_navigator_profile_whose_member_list_does_not_read_is_incomplete() {
 
 #[test]
 fn a_hole_on_a_navigator_profile_reads_the_profile_frame() {
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(standalone_profile_with_function(
-                7,
-                8,
-                Some(("JMHoleFunction", 68)),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = crate::test_support::decode(standalone_profile_with_function(
+        7,
+        8,
+        Some(("JMHoleFunction", 68)),
+    ));
     assert_eq!(result.ir().design.sketches.len(), 1);
     assert!(!result
         .report()
@@ -169,16 +136,11 @@ fn a_hole_on_a_navigator_profile_reads_the_profile_frame() {
 #[test]
 fn a_base_tab_on_a_navigator_profile_names_the_profile() {
     use cadmpeg_ir::design::feature::FeatureOperation;
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(standalone_profile_with_function(
-                7,
-                8,
-                Some(("JMBaseTabFunction", 72)),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = crate::test_support::decode(standalone_profile_with_function(
+        7,
+        8,
+        Some(("JMBaseTabFunction", 72)),
+    ));
     let design = &result.ir().design;
     assert_eq!(design.sketches.len(), 1);
     let tab = design
@@ -198,12 +160,7 @@ fn a_base_tab_on_a_navigator_profile_names_the_profile() {
 fn a_base_tab_with_its_slots_on_a_navigator_profile_reads_as_a_wall() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::sheet_metal::{NormalSide, SheetMetalKind};
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(standalone_base_tab(7, 8, 0.002, 2.0)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = crate::test_support::decode(standalone_base_tab(7, 8, 0.002, 2.0));
     let design = &result.ir().design;
     assert_eq!(design.sketches.len(), 1);
     let tab = design

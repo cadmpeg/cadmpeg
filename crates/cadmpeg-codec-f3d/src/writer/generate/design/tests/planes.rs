@@ -17,14 +17,15 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::Length;
 
-use super::roster::{segment, Segment};
+use super::roster::{records_of, segment};
 use super::sketch::{
     decoded_points, feature, feature_id, fixed_clock_tables, frame, near, picked, point2,
     principal, sketch_id, unread, world, Source,
 };
-use super::{loss, scoped_cube, u32_at, write, write_bytes};
+use super::{loss, residual_note, scoped_cube, u32_at, write, write_bytes};
 use crate::loss::F3dLossCode;
 
 const TOLERANCE: f64 = 1e-9;
@@ -442,8 +443,9 @@ fn a_sketch_facing_away_from_its_plane_is_written_by_reflection() {
     assert!(plane.is([0.0, 0.0, 1.0], -5.0), "{plane:?}");
 }
 
-#[test]
-fn a_failure_in_the_plane_records_keeps_the_origin_plane_sketches() {
+/// Write an XY-plane sketch and a sketch 10 above it, with a failure in the
+/// plane records. `front_dimensioned` dimensions the XY-plane sketch.
+fn write_with_failing_planes(front_dimensioned: bool) -> (ExportReport, CadIr) {
     super::super::FAIL_NEXT_PLANES.with(|fail| fail.set(true));
     let ir = with(
         Vec::new(),
@@ -452,7 +454,7 @@ fn a_failure_in_the_plane_records_keeps_the_origin_plane_sketches() {
                 "front",
                 picked(principal(PrincipalEntity::XyPlane)),
                 frame([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-                false,
+                front_dimensioned,
             ),
             rectangle(
                 "top",
@@ -462,7 +464,12 @@ fn a_failure_in_the_plane_records_keeps_the_origin_plane_sketches() {
             ),
         ],
     );
-    let (report, decoded) = write(&ir);
+    write(&ir)
+}
+
+#[test]
+fn a_failure_in_the_plane_records_keeps_the_origin_plane_sketches() {
+    let (report, decoded) = write_with_failing_planes(false);
     assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
     assert!(datum_planes(&decoded).is_empty());
     assert!(
@@ -483,16 +490,6 @@ fn a_failure_in_the_plane_records_keeps_the_origin_plane_sketches() {
         "{missing}"
     );
     assert!(loss(&report, &substituted()).is_empty());
-}
-
-/// The records of `design` whose type GUID starts with `prefix`.
-fn records_of(design: &Segment, prefix: &str) -> Vec<u64> {
-    design
-        .primary
-        .iter()
-        .map(|(index, _)| *index)
-        .filter(|index| design.type_of(*index).0.starts_with(prefix))
-        .collect()
 }
 
 #[test]
@@ -572,13 +569,7 @@ fn the_context_value_of_a_design_with_planes_and_no_dimension_is_named() {
     let top = frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     let ir = with(Vec::new(), vec![rectangle("top", unread(), top, false)]);
     let (report, _, _) = write_bytes(&ir);
-    let notes = loss(&report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("record 198"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one context-value note: {:#?}", report.losses);
-    };
+    let note = residual_note(&report, "record 198", "one context-value note");
     for named in ["WorkPlane items", "context value 2", "DR-882"] {
         assert!(note.contains(named), "{named}: {note}");
     }
@@ -589,13 +580,7 @@ fn the_workplane_note_names_the_parameter_numbering() {
     let top = frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     let ir = with(Vec::new(), vec![rectangle("top", unread(), top, false)]);
     let (report, _, _) = write_bytes(&ir);
-    let notes = loss(&report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("writes the WorkPlane items"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one WorkPlane note: {:#?}", report.losses);
-    };
+    let note = residual_note(&report, "writes the WorkPlane items", "one WorkPlane note");
     for named in [
         "one counter from 1 over the WorkPlane and Sketch items in timeline order",
         "AlongDistance parameter takes the ordinal after the parameters of the WorkPlane and Sketch items before it",
@@ -653,25 +638,7 @@ fn a_failure_in_one_plane_drops_that_plane_and_its_sketches() {
 
 #[test]
 fn a_failure_in_the_plane_records_keeps_the_sketch_dimensions() {
-    super::super::FAIL_NEXT_PLANES.with(|fail| fail.set(true));
-    let ir = with(
-        Vec::new(),
-        vec![
-            rectangle(
-                "front",
-                picked(principal(PrincipalEntity::XyPlane)),
-                frame([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-                true,
-            ),
-            rectangle(
-                "top",
-                unread(),
-                frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-                false,
-            ),
-        ],
-    );
-    let (report, decoded) = write(&ir);
+    let (report, decoded) = write_with_failing_planes(true);
     assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
     assert!(datum_planes(&decoded).is_empty());
     let omitted = loss(

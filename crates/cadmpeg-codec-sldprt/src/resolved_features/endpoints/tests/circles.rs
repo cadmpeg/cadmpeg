@@ -4,12 +4,13 @@ use super::super::super::relation_loci::same_dimension_length;
 use super::super::super::{
     CLASS_MARKER, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
 };
-use crate::records::{SketchInputEntity, SketchInputKind, SketchRelationKind};
+use crate::records::{SketchInputKind, SketchRelationKind};
 use crate::resolved_features::endpoints::coordinate_circle_radius;
 use crate::resolved_features::endpoints::coordinate_roster_full_circle;
 use crate::resolved_features::endpoints::equal_index_coordinate_roster_full_circle;
 use crate::resolved_features::endpoints::extended_geometry_full_circle;
 use crate::resolved_features::endpoints::legacy_coordinate_circle_radius;
+use crate::test_support::sketch_records::{lane_marker, marker_payload};
 use cadmpeg_core::decode::u64_from_index;
 
 const EPS_RADIUS: f64 = 1.0e-12;
@@ -31,15 +32,9 @@ fn current_coordinate_circle_uses_its_complete_square_handle_grid() {
     payload[92..96].copy_from_slice(&(-2i32).to_le_bytes());
     payload[142..142 + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     let entity = |id: &str, ordinal, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
         let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, ordinal, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
+            lane_marker(id, "feature", ordinal, offset, kind, coordinates_m);
         constructed_marker.state_value = None;
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
         constructed_marker
     };
     let center = entity("center", 0, 0, SketchInputKind::Arc, Some([2.0, 3.0]));
@@ -77,10 +72,7 @@ fn current_coordinate_circle_uses_its_complete_square_handle_grid() {
 
 #[test]
 fn legacy_coordinate_circle_uses_its_trailing_radial_point() {
-    let mut payload = vec![0; 162 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 162 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -98,17 +90,8 @@ fn legacy_coordinate_circle_uses_its_trailing_radial_point() {
     payload[162..].copy_from_slice(LEGACY_SKETCH_MARKER);
     let entity =
         |id: &str, ordinal, offset, object_index, kind, coordinates_m: Option<[f64; 2]>| {
-            let marker_id: String = id.into();
-            let marker_parent: String = "lane".into();
-            let mut constructed_marker =
-                SketchInputEntity::new(marker_id, marker_parent, ordinal, offset, kind);
-            constructed_marker.feature_ref = Some("profile".into());
-            constructed_marker = constructed_marker.with_test_identity(object_index, None);
-            constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-            constructed_marker.coordinates_m =
-                coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-            constructed_marker.links = None;
-            constructed_marker
+            lane_marker(id, "profile", ordinal, offset, kind, coordinates_m)
+                .with_test_identity(object_index, None)
         };
     let circle = entity(
         "circle",
@@ -140,10 +123,10 @@ fn legacy_coordinate_circle_uses_its_trailing_radial_point() {
 
 #[test]
 fn extended_full_circle_uses_center_and_radial_point_roster() {
-    let mut payload = vec![0; 104 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -158,16 +141,7 @@ fn extended_full_circle_uses_center_and_radial_point_roster() {
     ]);
     payload[104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
     };
     let entities = [
         entity("center", 1, SketchInputKind::Point, Some([0.0, 0.0])),
@@ -190,10 +164,10 @@ fn extended_full_circle_uses_center_and_radial_point_roster() {
 
 #[test]
 fn extended_geometry_kind_one_full_circle_uses_explicit_center_index() {
-    let mut payload = vec![0; 104 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -209,16 +183,7 @@ fn extended_geometry_kind_one_full_circle_uses_explicit_center_index() {
     ]);
     payload[104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
     };
     let entities = [
         entity("circle", 0, SketchInputKind::LineOrCircle, None),
@@ -247,10 +212,10 @@ fn extended_geometry_kind_one_full_circle_uses_explicit_center_index() {
 
 #[test]
 fn extended_profile_circle_accepts_one_unambiguous_radial_interpretation() {
-    let mut payload = vec![0; 104 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
@@ -266,17 +231,8 @@ fn extended_profile_circle_accepts_one_unambiguous_radial_interpretation() {
     ]);
     payload[104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, offset, object_index, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(object_index, None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
+            .with_test_identity(object_index, None)
     };
     let entities = [
         entity(
@@ -357,10 +313,7 @@ fn extended_profile_circle_accepts_one_unambiguous_radial_interpretation() {
 
 #[test]
 fn current_profile_circle_dimension_uses_one_based_radial_roster() {
-    let mut payload = vec![0; 145 + SKETCH_MARKER.len()];
-    payload[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(SKETCH_MARKER, 145 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
@@ -383,16 +336,7 @@ fn current_profile_circle_dimension_uses_one_based_radial_roster() {
     payload[145..].copy_from_slice(SKETCH_MARKER);
 
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
     };
     let center = entity("center", 10, SketchInputKind::Point, Some([0.0, 0.0]));
     let radial = entity("radial", 20, SketchInputKind::Point, Some([3.0, 4.0]));
@@ -461,16 +405,7 @@ fn compact_legacy_repeated_radial_records_define_full_circles() {
     payload[205..213].fill(0);
     payload[circle_offset..].copy_from_slice(&record);
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
     };
     let entities = [
         entity("center", 0, SketchInputKind::Point, Some([0.0, 0.0])),
@@ -579,16 +514,7 @@ fn compact_legacy_terminal_diameter_circle_uses_embedded_coordinate_roster() {
     payload[circle_offset + 110..circle_offset + 121].copy_from_slice(b"sgCircleDim");
 
     let entity = |id: &str, offset: u64, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
     };
     let entities = [
         entity("center", 0, SketchInputKind::Point, Some([0.03, 0.005])),
@@ -664,10 +590,10 @@ fn packed_compact_legacy_curves_use_the_coordinate_roster() {
 
 #[test]
 fn equal_index_coordinate_roster_carries_center_and_following_radial_point() {
-    let mut payload = vec![0; 104 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x01, 0x00]);
@@ -681,16 +607,7 @@ fn equal_index_coordinate_roster_carries_center_and_following_radial_point() {
     }
     payload[104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let marker = |id: &str, offset, coordinates_m: Option<[f64; 2]>, kind| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
     };
     let circle = marker("circle", 0, None, SketchInputKind::Arc);
     let points = [
@@ -723,10 +640,7 @@ fn equal_index_coordinate_roster_carries_center_and_following_radial_point() {
 
 #[test]
 fn dimensioned_extended_full_circle_uses_center_and_radial_point_roster() {
-    let mut payload = vec![0; 72];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 72);
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -738,16 +652,7 @@ fn dimensioned_extended_full_circle_uses_center_and_radial_point_roster() {
     payload.extend_from_slice(&11u16.to_le_bytes());
     payload.extend_from_slice(b"moDimText_c");
     let marker = |id: &str, offset, coordinates_m: Option<[f64; 2]>, kind| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
     };
     let circle = marker("circle", 0, None, SketchInputKind::Arc);
     let points = [
@@ -793,10 +698,7 @@ fn dimensioned_extended_full_circle_uses_center_and_radial_point_roster() {
 
 #[test]
 fn wide_legacy_full_circle_uses_adjacent_center_and_radial_markers() {
-    let mut payload = vec![0; 112 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
@@ -815,16 +717,7 @@ fn wide_legacy_full_circle_uses_adjacent_center_and_radial_markers() {
     payload[108..112].copy_from_slice(&3u32.to_le_bytes());
     payload[112..].copy_from_slice(LEGACY_SKETCH_MARKER);
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
     };
     let entities = [
         entity("unrelated", 1, SketchInputKind::Point, Some([9.0, 9.0])),
@@ -906,10 +799,7 @@ fn wide_legacy_full_circle_uses_adjacent_center_and_radial_markers() {
 
 #[test]
 fn legacy_profile_radial_circle_requires_one_selected_radial_locus() {
-    let mut payload = vec![0; 112 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
@@ -927,16 +817,7 @@ fn legacy_profile_radial_circle_requires_one_selected_radial_locus() {
     payload[108..112].copy_from_slice(&2u32.to_le_bytes());
     payload[112..].copy_from_slice(LEGACY_SKETCH_MARKER);
     let entity = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
     };
     let entities = [
         entity("center", 1, SketchInputKind::LineOrCircle, Some([0.0, 0.0])),
@@ -967,24 +848,18 @@ fn legacy_profile_radial_circle_requires_one_selected_radial_locus() {
 
 #[test]
 fn extended_coordinate_ellipse_uses_its_complete_corner_grid() {
-    let mut payload = vec![0; 134 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        134 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
     payload[134..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, ordinal, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
         let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, ordinal, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
+            lane_marker(id, "feature", ordinal, offset, kind, coordinates_m);
         constructed_marker.state_value = None;
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
         constructed_marker
     };
     let ellipse = entity("ellipse", 0, 0, SketchInputKind::Arc, Some([2.0, 3.0]));

@@ -356,6 +356,7 @@ pub(crate) fn project(
         scope: &scope,
         targets: &sketches.targets,
         texts: &texts,
+        geometry: &ir.geometry,
     };
     for feature in &mut features {
         let Some(read) = history.features.get(&feature.id) else {
@@ -431,33 +432,7 @@ pub(crate) fn state_unproduced(ir: &mut CadIr) {
         &ir.model.occurrences,
         &scope.definition,
     );
-    let current = scope
-        .current
-        .iter()
-        .flat_map(|state| &state.bodies)
-        .collect::<BTreeSet<_>>();
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<BTreeSet<_>>();
-    let unproduced = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(&definition.id))
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
-        .filter(|body| bodies.contains(body) && !current.contains(body))
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let unproduced = ir.unproduced_bodies(scope, |definition| spanned.contains(definition));
     ir.design.scopes[0].unproduced = unproduced;
 }
 
@@ -980,13 +955,10 @@ fn feature(
 }
 
 fn native(kind: &str) -> FeatureOperation {
-    FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
+    FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
             .unwrap_or_else(|| cadmpeg_ir::codec_name!("fcstd:feature")),
-        marker: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }
+    )
 }
 
 /// The feature's operation before its operands are stated: its family where
@@ -1002,7 +974,11 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
                 source_settings: BTreeMap::new(),
             };
         }
-        ReadOperation::Native(_) | ReadOperation::Spreadsheet | ReadOperation::Body(_) => {
+        ReadOperation::Native(_)
+        | ReadOperation::Spreadsheet
+        | ReadOperation::Body(_)
+        | ReadOperation::BaseWall(_)
+        | ReadOperation::Fold(_) => {
             return native(&read.kind);
         }
         ReadOperation::FeatureBase(_) | ReadOperation::Refine(_) | ReadOperation::Reverse(_) => {
@@ -1030,6 +1006,8 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
         | ReadOperation::Helix(_)
         | ReadOperation::Section(_)
         | ReadOperation::Projection(_) => OperationFamily::Curve,
+        ReadOperation::BendWall(wall) if wall.wall.is_err() => return native(&read.kind),
+        ReadOperation::BendWall(_) => OperationFamily::SheetMetal,
     };
     FeatureOperation::unresolved(family)
 }

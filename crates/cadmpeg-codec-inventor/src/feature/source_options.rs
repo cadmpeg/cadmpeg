@@ -292,6 +292,7 @@ mod tests {
             thickness: PositiveLength::new(2.0).expect("thickness"),
             inside_radius: NonNegativeLength::new(1.0).expect("radius"),
             neutral: None,
+            side: PlateSide::Forward,
             attachment: Some(ContourAttachment {
                 native: "selection".to_owned(),
                 selectors: vec![903],

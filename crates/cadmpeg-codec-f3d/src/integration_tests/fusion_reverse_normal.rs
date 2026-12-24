@@ -8,11 +8,23 @@ use serde_json::Value;
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{history_graph, operation, pick_records, rows, wire};
 
-/// A decode whose neutral model validates.
+/// A decode whose neutral model and native records validate, and whose
+/// Reverse Normal has a complete neutral definition.
 fn decoded(bytes: &[u8]) -> DecodeResult {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
-    assert!(validation.is_ok(), "{validation:#?}");
+    let result = crate::test_support::native_fixture::decode_full_valid(bytes);
+    let native = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, result.ir()).expect("validate the native namespace")
+    });
+    assert!(
+        !native
+            .iter()
+            .any(|finding| finding.severity == cadmpeg_ir::report::Severity::Error),
+        "{native:#?}"
+    );
+    assert!(!result.report().losses.iter().any(|loss| {
+        loss.code == F3dLossCode::FeatureDefinitionIncomplete.kind()
+            && loss.message.contains("Reverse Normal")
+    }));
     result
 }
 
@@ -175,11 +187,7 @@ fn timeline_position(ir: &Value, feature: &Value) -> usize {
 
 /// The record of each body that a Reverse Normal feature reverses.
 fn reversed_records(feature: &Value) -> Vec<Vec<u64>> {
-    let native = operation(feature, "native");
-    assert_eq!(native["kind"], "f3d:reverse_shape", "{native}");
-    let bodies = &native["native_options"]["f3d:bodies"];
-    assert_eq!(bodies["kind"], "selection", "{native}");
-    pick_records(&bodies["value"])
+    pick_records(&operation(feature, "reverse_bodies")["bodies"])
 }
 
 #[test]

@@ -85,10 +85,15 @@ pub(crate) enum FreecadLossCode {
     FeatureArrayCopiesUnstated,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
+    /// A sheet metal object cannot be stated in the design layer.
+    FeatureSheetMetalNotTransferred,
     /// The design has no state that identifies a feature's stored output bodies.
     FeatureOutputNotStated,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
+    /// A wall of the `SheetMetal` add-on whose shape is absent or does not
+    /// follow from its properties, or whose options have no neutral form.
+    FeatureSheetMetalWallNotTransferred,
     /// A removal feature starts from an empty body.
     FeatureRemovalWithoutBase,
     /// A primitive has no admitted local-to-model frame.
@@ -272,8 +277,10 @@ impl FreecadLossCode {
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
+            Self::FeatureSheetMetalNotTransferred => "feature.sheet-metal-not-transferred",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
+            Self::FeatureSheetMetalWallNotTransferred => "feature.sheet-metal-wall-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
             Self::ParameterKindUnread => "parameter.kind-unread",
@@ -341,6 +348,7 @@ impl FreecadLossCode {
             | Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
+            | Self::FeatureSheetMetalWallNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::SketchNativeGeometry
@@ -348,6 +356,7 @@ impl FreecadLossCode {
             | Self::SketchNativeConstraint
             | Self::SketchConstraintBindingConflict
             | Self::PcurveLocationAmbiguous
+            | Self::FeatureSheetMetalNotTransferred
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
             | Self::WriterIntervalAssumed
@@ -449,6 +458,7 @@ impl FreecadLossCode {
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
+            | Self::FeatureSheetMetalWallNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::FeatureLinkPlacementUnresolved
@@ -460,6 +470,7 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureSheetMetalNotTransferred
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
@@ -547,8 +558,6 @@ impl FreecadLossCode {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::FreecadLossCode;
 
     /// Value-level golden: the stable string form of every code, pinned.
@@ -586,8 +595,10 @@ mod tests {
                 "feature.operand-not-transferred",
                 "feature.array-copies-unstated",
                 "feature.native-value-omitted",
+                "feature.sheet-metal-not-transferred",
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
+                "feature.sheet-metal-wall-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",
@@ -649,18 +660,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in FreecadLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            FreecadLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     /// The note builder fixes severity from the codec-specific code.

@@ -4,6 +4,7 @@ use super::test_fixtures::{
     acis_sphere_kernel_stream, primary_envelope_fixture_with_design_version, push_u16, push_u32,
     push_utf16,
 };
+use crate::test_support::reference_list::push_reference_list;
 
 fn guid(value: &str) -> [u8; 16] {
     std::array::from_fn(|index| {
@@ -20,17 +21,8 @@ fn packed(index: u32) -> u32 {
 }
 
 fn references(bytes: &mut Vec<u8>, values: &[u32]) {
-    push_u16(bytes, 2);
-    push_u16(bytes, 0x3000);
-    let count = u32::try_from(values.len()).expect("synthetic count");
-    push_u32(bytes, count);
-    if count != 0 {
-        push_u32(bytes, count);
-        push_u32(bytes, 0);
-    }
-    for &index in values {
-        push_u32(bytes, packed(index));
-    }
+    let packed: Vec<_> = values.iter().map(|&index| packed(index)).collect();
+    push_reference_list(bytes, &packed);
 }
 
 fn header() -> Vec<u8> {

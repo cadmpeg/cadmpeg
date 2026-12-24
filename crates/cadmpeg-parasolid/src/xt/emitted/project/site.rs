@@ -2,7 +2,6 @@
 //! The neutral per-site material and preparation the projected site starts
 //! from.
 
-use crate::xt::carrier::geometry_work::projections::Projections;
 type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
@@ -16,36 +15,13 @@ use crate::xt::emitted::replay_solves::{
 use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 
-/// Commit the longest accepted prefix of independent evaluations, then
-/// repeat the first refused evaluation and its suffix in serial order.
 fn ordered_fits<I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
     inputs: &[I],
     evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
 ) -> Result<Vec<T>, CodecError> {
-    let workers = cadmpeg_core::parallelism()
-        .min(MAX_FIT_WORKERS)
-        .min(inputs.len());
-    let mut results = Vec::new();
-    if workers > 1 {
-        let permit = solves.map(|shared| shared.blend_workers(workers));
-        let leased = permit.as_ref().map_or(workers, |lease| lease.count);
-        if leased > 1 {
-            let shared = Projections::current();
-            results = ctx
-                .fork_each(leased, inputs, |ctx, input| {
-                    Projections::scoped(shared.as_ref(), || evaluate(ctx, input)).ok()
-                })
-                .into_iter()
-                .map_while(|forked| ctx.commit_fork(&forked).then_some(forked.value))
-                .collect();
-        }
-    }
-    for input in inputs.iter().skip(results.len()) {
-        results.push(evaluate(ctx, input)?);
-    }
-    Ok(results)
+    super::ordered_on_workers(ctx, solves, MAX_FIT_WORKERS, inputs, evaluate)
 }
 
 /// Fit the solved cache of every parametric surface curve that states a
@@ -3574,11 +3550,29 @@ impl<'a> RollingIndex<'a> {
         }
     }
 
+    /// The two solved members of the support pair that the blend
+    /// `construction` states with a zero radius.
     fn solved_support_pair(
         &self,
         construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
     ) -> Option<[&'a cadmpeg_ir::geometry::SurfaceGeometry; 2]> {
-        use cadmpeg_ir::geometry::{blends::BlendRadiusLaw, SurfaceGeometry};
+        use cadmpeg_ir::geometry::SurfaceGeometry;
+        let [Some(first), Some(second)] = self.pair_members(construction)?.map(|member| {
+            let geometry = *self.surfaces.get(member)?;
+            matches!(geometry, SurfaceGeometry::Solved(_)).then_some(geometry)
+        }) else {
+            return None;
+        };
+        Some([first, second])
+    }
+
+    /// The two members of the support pair that the blend `construction`
+    /// states with a zero radius.
+    fn pair_members(
+        &self,
+        construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
+    ) -> Option<[&'a cadmpeg_ir::ids::SurfaceId; 2]> {
+        use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
         let blend = self.blends.get(construction)?;
         let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
             return None;
@@ -3586,11 +3580,11 @@ impl<'a> RollingIndex<'a> {
         if signed_radius.magnitude().get() != 0.0 {
             return None;
         }
-        let [Some(first), Some(second)] = blend.supports().each_ref().map(|support| {
-            let member = &support.as_ref()?.surface;
-            let geometry = *self.surfaces.get(member)?;
-            matches!(geometry, SurfaceGeometry::Solved(_)).then_some(geometry)
-        }) else {
+        let [Some(first), Some(second)] = blend
+            .supports()
+            .each_ref()
+            .map(|support| support.as_ref().map(|support| &support.surface))
+        else {
             return None;
         };
         Some([first, second])
@@ -3975,7 +3969,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         match self.index.surfaces.get(surface) {
             Some(geometry @ SurfaceGeometry::Solved(_)) => Ok(Some(Side::Surface(geometry))),
             Some(SurfaceGeometry::Procedural { construction, .. }) => {
-                if let Some(members) = self.support_pair(construction) {
+                if let Some(members) = self.index.solved_support_pair(construction) {
                     return Ok(Wedge::new(self.ctx, spine, members, vertices)?
                         .map(Box::new)
                         .map(Side::Wedge));
@@ -4013,10 +4007,10 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         else {
             return Ok(None);
         };
-        let Some(members) = self.pair_members(construction) else {
+        let Some(members) = self.index.pair_members(construction) else {
             return Ok(None);
         };
-        if let Some(solved) = self.support_pair(construction) {
+        if let Some(solved) = self.index.solved_support_pair(construction) {
             if let Some(member) = super::super::blend_fit::pair_member(
                 self.ctx,
                 spine,
@@ -4032,46 +4026,6 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
             (Some(member), None) => Some(member),
             _ => None,
         })
-    }
-
-    /// The two members of the support pair that the blend `construction`
-    /// states with a zero radius.
-    fn pair_members(
-        &self,
-        construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
-    ) -> Option<[&'a cadmpeg_ir::ids::SurfaceId; 2]> {
-        use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
-        let blend = self.index.blends.get(construction)?;
-        let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
-            return None;
-        };
-        if signed_radius.magnitude().get() != 0.0 {
-            return None;
-        }
-        let [Some(first), Some(second)] = blend
-            .supports()
-            .each_ref()
-            .map(|support| support.as_ref().map(|support| &support.surface))
-        else {
-            return None;
-        };
-        Some([first, second])
-    }
-
-    /// The two solved members of the support pair that the blend
-    /// `construction` states with a zero radius.
-    fn support_pair(
-        &self,
-        construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
-    ) -> Option<[&'a cadmpeg_ir::geometry::SurfaceGeometry; 2]> {
-        use cadmpeg_ir::geometry::SurfaceGeometry;
-        let [Some(first), Some(second)] = self.pair_members(construction)?.map(|member| {
-            let geometry = *self.index.surfaces.get(member)?;
-            matches!(geometry, SurfaceGeometry::Solved(_)).then_some(geometry)
-        }) else {
-            return None;
-        };
-        Some([first, second])
     }
 
     /// The support `surface` as the candidates of one side of a rolling
@@ -4094,8 +4048,8 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         if let Some(SurfaceGeometry::Procedural { construction, .. }) =
             self.index.surfaces.get(surface)
         {
-            if self.support_pair(construction).is_none() {
-                if let Some(members) = self.pair_members(construction) {
+            if self.index.solved_support_pair(construction).is_none() {
+                if let Some(members) = self.index.pair_members(construction) {
                     let mut sides = Vec::with_capacity(2);
                     for member in members {
                         let Some(side) = self.side(member, spine, vertices, depth, memo)? else {

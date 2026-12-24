@@ -7,6 +7,8 @@
 //! is turned (see [`topology::resolve`]); coedge senses and pcurve ranges
 //! follow that traversal.
 
+use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -33,7 +35,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
-use super::eval::{cross, curve_interval, dot, nearest_distance, norm, scale};
+use super::eval::{curve_interval, dot, nearest_distance, norm, scale};
 use super::frames::{self, CarrierRefusal, CurveChart, SurfaceChart, UvMap, MILLIMETRES_PER_METRE};
 use super::model::{CurveGeometry, ExactModel, SurfaceGeometry, Vec2, Vec3};
 use super::resolve::{domain_point, PcurveSlot, ENDPOINT_TOLERANCE};
@@ -1044,13 +1046,13 @@ impl Writer<'_, '_, '_, '_> {
         }
         for list in edge_faces.values() {
             for pair in list.windows(2) {
-                join(&mut parent, pair[0], pair[1]);
+                disjoint_set::union_to_least(&mut parent, pair[0], pair[1]);
             }
         }
         let mut shell_of_root: BTreeMap<usize, usize> = BTreeMap::new();
         let mut members: Vec<Vec<usize>> = Vec::new();
         for face in 0..flat.len() {
-            let root = root(&mut parent, face);
+            let root = disjoint_set::root(&mut parent, face);
             let shell = *shell_of_root.entry(root).or_insert_with(|| {
                 members.push(Vec::new());
                 members.len() - 1
@@ -1141,22 +1143,6 @@ impl Writer<'_, '_, '_, '_> {
             bodies.push(id);
         }
         Ok(bodies)
-    }
-}
-
-fn root(parent: &mut [usize], index: usize) -> usize {
-    let mut current = index;
-    while parent[current] != current {
-        parent[current] = parent[parent[current]];
-        current = parent[current];
-    }
-    current
-}
-
-fn join(parent: &mut [usize], a: usize, b: usize) {
-    let (a, b) = (root(parent, a), root(parent, b));
-    if a != b {
-        parent[a.max(b)] = a.min(b);
     }
 }
 

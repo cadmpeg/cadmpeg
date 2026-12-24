@@ -987,6 +987,7 @@ mod tests {
     };
     use crate::layout::meta_body_prefix as meta_prefix;
     use crate::test_support::test_fixtures::push_u32;
+    use crate::test_support::truncation::assert_located_truncations;
     use crate::test_support::truncation::located_truncation;
     use cadmpeg_core::decode::{DecodeContext, View};
 
@@ -1177,7 +1178,7 @@ mod tests {
     #[test]
     fn a_truncated_rse_record_read_is_located_and_names_its_field() {
         let short = [0_u8; 1];
-        for (field, text) in [
+        assert_located_truncations([
             (
                 "record trailer list type",
                 located_truncation(
@@ -1200,9 +1201,7 @@ mod tests {
                 "record trailer presence",
                 located_truncation(Cursor::new(View::over_retained(&[])).record_trailer_presence()),
             ),
-        ] {
-            assert_eq!(text, format!("Truncated {field} at offset 0"));
-        }
+        ]);
     }
 
     #[test]

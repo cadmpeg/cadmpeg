@@ -8,22 +8,7 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::CadIr;
 
-fn write(ir: &CadIr) -> (String, Vec<String>) {
-    let mut bytes = Vec::new();
-    let report = super::write_step(
-        ir,
-        &mut bytes,
-        crate::StepSchema::Ap214,
-        &crate::StepWriteOptions::default(),
-    )
-    .unwrap();
-    let messages = report
-        .losses
-        .iter()
-        .map(|loss| loss.message.clone())
-        .collect();
-    (String::from_utf8(bytes).unwrap(), messages)
-}
+use crate::test_support::exchange::written_with_messages;
 
 fn frame() -> String {
     r#"{
@@ -107,7 +92,7 @@ fn design_counts_match_through_cadir_json() {
         .configurations
         .push(configuration("two", 1, definition));
 
-    let (direct, losses) = write(&ir);
+    let (direct, losses) = written_with_messages(&ir);
     let joint = losses
         .iter()
         .find(|loss| loss.contains("joint(s) were not represented"))
@@ -133,7 +118,7 @@ fn design_counts_match_through_cadir_json() {
 
     let saved = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
     assert_eq!(saved.design.configurations.len(), 2);
-    let (through_json, json_losses) = write(&saved);
+    let (through_json, json_losses) = written_with_messages(&saved);
     assert_eq!(direct, through_json);
     assert_eq!(losses, json_losses);
 }

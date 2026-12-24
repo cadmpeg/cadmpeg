@@ -33,12 +33,7 @@ fn plan(ir: &CadIr) -> (ExportReport, Value) {
 }
 
 fn stale_losses(report: &ExportReport) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "evaluation.stale")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&report.losses, "evaluation.stale")
 }
 
 fn geometry_only(status: EvaluationStatus) -> (CadIr, String) {

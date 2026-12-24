@@ -1,143 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::{
-    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
+    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition, OwnNameFace,
 };
 use crate::history::fallback_face::Withdrawals;
-use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
-};
+use crate::history_records::{AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistory};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
-use cadmpeg_core::serde_erase::json;
-
-fn topology() -> AsmHistoricalTopology {
-    let mut topology = AsmHistoricalTopology {
-        faces: vec![100, 101, 102, 103],
-        edges: vec![10, 11, 12, 13, 14, 15],
-        vertices: vec![1, 2, 3, 4],
-        edge_vertices: [
-            (10, 1, 2),
-            (11, 2, 3),
-            (12, 3, 1),
-            (13, 1, 4),
-            (14, 4, 2),
-            (15, 3, 4),
-        ]
-        .into_iter()
-        .map(|(edge, start_vertex, end_vertex)| AsmHistoricalEdge {
-            edge,
-            start_vertex,
-            end_vertex,
-        })
-        .collect(),
-        ..Default::default()
-    };
-    for (ordinal, edges) in [[10, 11, 12], [10, 13, 14], [11, 14, 15], [12, 15, 13]]
-        .into_iter()
-        .enumerate()
-    {
-        let face = 100 + i64::try_from(ordinal).unwrap();
-        let loop_ = face + 100;
-        let first = face * 10;
-        topology.face_loops.push(AsmHistoricalRelation {
-            owner_ref: face,
-            member_refs: vec![loop_],
-        });
-        let coedges: Vec<_> = (first..first + 3).collect();
-        topology.loop_coedges.push(AsmHistoricalRelation {
-            owner_ref: loop_,
-            member_refs: coedges.clone(),
-        });
-        for (position, edge) in edges.into_iter().enumerate() {
-            topology.coedge_topology.push(AsmHistoricalCoedge {
-                coedge: coedges[position],
-                owner_loop: loop_,
-                edge,
-                next: coedges[(position + 1) % 3],
-                previous: coedges[(position + 2) % 3],
-                radial_next: 0,
-            });
-        }
-    }
-    topology
-}
-
-fn operand() -> DesignFaceOperand {
-    let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:face-operand#21", "scope_record_index": 10, "scope_reference_ordinal": 1,
-        "group_record_index": 20, "group_member_ordinal": 0, "record_index": 21, "byte_offset": 0,
-        "class_tag": "282", "paired_byte_offset": 12, "paired_class_tag": "259",
-        "recipe_record_index": 24, "recipe_record_byte_offset": 24, "recipe_id": "f3d:test:recipe#22",
-        "recipe_prefix_offset": 35, "recipe_prefix_bytes": "", "recipe_references": [],
-        "recipe_kind": "bounded_face", "recipe_program_offset": 0, "recipe_program": [0, -1, 3],
-        "recipe_node_offsets": [], "recipe_nodes": [], "next_record_index": 23, "next_byte_offset": 36
-    })).unwrap();
-    for ordinal in 0..4 {
-        operand
-            .recipe_references
-            .push(crate::records::dimensions::DesignRecipeReference {
-                selector: 1,
-                selector_offset: ordinal,
-                token: format!("face{ordinal}"),
-                token_integer: 0,
-                token_offset: ordinal,
-                design_reference: i64::try_from(ordinal).unwrap(),
-                design_reference_offset: ordinal,
-                candidate_faces: vec![crate::ids::brep_face_id(
-                    100 + i64::try_from(ordinal).unwrap(),
-                )],
-                alternate_selector_faces: Vec::new(),
-                candidate_edges: Vec::new(),
-                alternate_selector_edges: Vec::new(),
-                operand_offset: None,
-            });
-    }
-    for (other, fans) in [
-        (1, [[0, 1, 3], [0, 1, 2]]),
-        (2, [[0, 1, 2], [0, 2, 3]]),
-        (3, [[0, 2, 3], [0, 1, 3]]),
-    ] {
-        let mut fields = vec![0, -1, other, -1, 2, -1];
-        for fan in fans {
-            fields.extend([3, fan[0], -1, fan[1], -1, fan[2], -1, 0, 0, -1]);
-        }
-        let structure = crate::test_support::with_decode_context(|ctx| {
-            crate::design::decode::operands::recipe_structure::face_recipe_structure(ctx, &fields)
-                .unwrap()
-                .unwrap()
-        });
-        let mut program = vec![-1, -1, 2];
-        program.extend(fields);
-        operand.recipe_program.extend(&program);
-        operand.recipe_nodes.push(DesignFaceRecipeNode {
-            byte_offset: 0,
-            end_byte_offset: 12,
-            program,
-            recipe_structure: Some(structure),
-        });
-    }
-    operand
-}
+use crate::records::topology::face::DesignFaceOperand;
+use crate::test_support::history::four_face_bounded_operand;
+use crate::test_support::history::tetrahedron_topology;
 
 fn state(state_id: i64) -> AsmDeltaState {
     AsmDeltaState {
-        id: format!("f3d:test:state#{state_id}"),
-        parent: "f3d:test:history#1".into(),
-        byte_offset: 0,
-        state_id,
         version_flag: 0,
-        state_flag: 0,
-        previous_ref: None,
-        next_ref: None,
         node_index: 0,
-        partner_ref: None,
-        owner_ref: 0,
-        bulletin_boards: Vec::new(),
-        records: Vec::new(),
-        transition: None,
+        ..crate::test_support::history::delta_state(
+            format!("f3d:test:state#{state_id}"),
+            "f3d:test:history#1",
+            state_id,
+        )
     }
 }
 
@@ -158,7 +40,7 @@ fn an_incomplete_boundary_has_no_prior_feature_assumption() {
 
 fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
     for ordinal in [0, 1, 2, 3] {
-        let mut topology = topology();
+        let mut topology = tetrahedron_topology();
         for face in 0..4 {
             topology
                 .persistent_subentity_tags
@@ -172,7 +54,7 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
                     ordinal: 0,
                 });
         }
-        let mut operand = operand();
+        let mut operand = four_face_bounded_operand();
         operand.scope_reference_ordinal = ordinal;
         if !complete_boundary {
             operand.recipe_nodes.pop();
@@ -258,14 +140,26 @@ fn removed_faces(
 
 /// `removed_faces` for a scope of `kind`, with `edit` applied to the operand.
 /// The operation also changes face 101 where it keeps it.
-fn deletion_case(
+pub(super) fn deletion_case(
     kind: DesignFeatureKind,
     deleted: i64,
     complete: bool,
     linked: bool,
     edit: impl FnOnce(&mut DesignFaceOperand),
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
-    let mut previous = topology();
+    let group = super::group(0x10_0000_0000, 21, 10);
+    transition_case(kind, &group, deleted, (complete, linked), edit)
+}
+
+/// [`deletion_case`] for an operand of `group`.
+pub(super) fn transition_case(
+    kind: DesignFeatureKind,
+    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
+    deleted: i64,
+    (complete, linked): (bool, bool),
+    edit: impl FnOnce(&mut DesignFaceOperand),
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    let mut previous = tetrahedron_topology();
     for face in 0..4 {
         previous
             .persistent_subentity_tags
@@ -291,7 +185,7 @@ fn deletion_case(
     result
         .persistent_subentity_tags
         .retain(|tag| tag.entity_ref != deleted);
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     if !complete {
         operand.recipe_nodes.pop();
         operand.recipe_references.truncate(3);
@@ -339,15 +233,17 @@ fn deletion_case(
             topology: &previous,
             held: &held,
         },
-        &[super::group(0x10_0000_0000, 21, 10)],
+        std::slice::from_ref(group),
         &crate::history_records::fast_map::FastMap::default(),
         &mut FaceOperandCaches::default(),
         &mut withdrawals,
     )
     .unwrap();
+    let named = OwnNameFace::charge(&withdrawals.own_names, std::slice::from_ref(&operand));
     let codes = withdrawals
         .losses
         .into_iter()
+        .chain(named)
         .map(|loss| loss.code)
         .collect();
     (operand, codes)
@@ -462,7 +358,7 @@ fn a_delete_face_drops_a_kept_face_that_its_grouped_references_name() {
 #[test]
 fn a_delete_face_keeps_the_one_deleted_face_of_a_mixed_set_under_a_loss() {
     let case = |selected: &[i64], deleted: &[i64]| {
-        let mut operand = operand();
+        let mut operand = four_face_bounded_operand();
         operand.resolved_face_slots = selected.to_vec();
         let mut withdrawals = Withdrawals::default();
         super::super::keep_deleted_face(
@@ -486,8 +382,8 @@ fn a_delete_face_keeps_the_one_deleted_face_of_a_mixed_set_under_a_loss() {
 
 #[test]
 fn stale_positive_references_require_one_complete_token_boundary() {
-    let mut topology = topology();
-    let mut operand = operand();
+    let mut topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     for (ordinal, reference) in operand.recipe_references.iter_mut().enumerate() {
         topology
             .persistent_subentity_tags
@@ -520,9 +416,9 @@ fn stale_positive_references_require_one_complete_token_boundary() {
 
 #[test]
 fn stale_reference_reading_keeps_an_exact_or_negative_lane() {
-    let topology = topology();
+    let topology = tetrahedron_topology();
     let index = crate::history::face_recipe::FaceRecipeIndex::new(&topology);
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     assert_eq!(
         super::super::stale_reference_face(&operand, &topology, &index).unwrap(),
         None

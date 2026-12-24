@@ -3,15 +3,17 @@
 use super::*;
 use cadmpeg_ir::design::dimension::Dimension;
 
-#[test]
-fn a_member_scope_binding_selects_its_base_feature_history() {
+/// A tail that names `history` binds its state in the second history, which
+/// the blob `blob` stores.
+#[track_caller]
+fn assert_member_history_binds(blob: &'static str, history: &str) {
     let histories = histories(&[
         Stored {
             name: "BREP.x",
             states: &[1, 5],
         },
         Stored {
-            name: "BREP.y",
+            name: blob,
             states: &[3, 5],
         },
     ]);
@@ -19,32 +21,20 @@ fn a_member_scope_binding_selects_its_base_feature_history() {
         state: Some(5),
         previous: Some(3),
         flags: None,
-        history: Some("f3d:member@Breps/BREP.y:asm-history#0"),
+        history: Some(history),
         linked: &[],
     };
     assert_eq!(bind(&histories, &tail, 5), bound(1, 5, Some(3)));
 }
 
 #[test]
+fn a_member_scope_binding_selects_its_base_feature_history() {
+    assert_member_history_binds("BREP.y", "f3d:member@Breps/BREP.y:asm-history#0");
+}
+
+#[test]
 fn a_member_history_binding_matches_an_encoded_blob_name() {
-    let histories = histories(&[
-        Stored {
-            name: "BREP.x",
-            states: &[1, 5],
-        },
-        Stored {
-            name: "BREP.y z",
-            states: &[3, 5],
-        },
-    ]);
-    let tail = Tail {
-        state: Some(5),
-        previous: Some(3),
-        flags: None,
-        history: Some("f3d:member@Breps/BREP.y%20z:asm-history#0"),
-        linked: &[],
-    };
-    assert_eq!(bind(&histories, &tail, 5), bound(1, 5, Some(3)));
+    assert_member_history_binds("BREP.y z", "f3d:member@Breps/BREP.y%20z:asm-history#0");
 }
 
 #[test]

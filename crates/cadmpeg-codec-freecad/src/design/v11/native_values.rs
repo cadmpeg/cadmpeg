@@ -12,13 +12,11 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::Sketch;
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::Source;
 use crate::design::feature::ReadFeature;
-use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
@@ -98,7 +96,7 @@ pub(super) fn project(
             }
         }
         let mut omitted = Vec::new();
-        if let ReadOperation::Native(parameters) = &source_feature.operation {
+        if let Some(parameters) = source_feature.operation.native_parameters() {
             for (name, value) in parameters {
                 if (name.as_str() == "Refine" && refine.is_some())
                     || (name.as_str() == "FuzzyTolerance" && fuzzy_stated)
@@ -168,7 +166,7 @@ fn insert(
         return false;
     };
     let value = match parameters.get(&(owner, name)) {
-        Some(Some(parameter)) => binding(parameter).filter(|bound| {
+        Some(Some(parameter)) => NativeOption::of_parameter(parameter).filter(|bound| {
             literal
                 .as_ref()
                 .is_none_or(|value| std::mem::discriminant(bound) == std::mem::discriminant(value))
@@ -220,18 +218,5 @@ fn scalar(kind: &str, value: &str) -> Option<NativeOption> {
         | "App::PropertyUUID"
         | "App::PropertyPersistentObject" => return text(value.to_owned()),
         _ => return None,
-    })
-}
-
-fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
-    let id = parameter.id.clone();
-    Some(match parameter.kind.as_ref()? {
-        ValueKind::Quantity(Quantity::LENGTH) => NativeOption::Length(Dimension::Parameter(id)),
-        ValueKind::Quantity(Quantity::ANGLE) => NativeOption::Angle(Dimension::Parameter(id)),
-        ValueKind::Quantity(Quantity::REAL) => NativeOption::Real(Dimension::Parameter(id)),
-        ValueKind::Integer => NativeOption::Integer(Dimension::Parameter(id)),
-        ValueKind::Boolean => NativeOption::Bool(Dimension::Parameter(id)),
-        ValueKind::Text => NativeOption::Text(Dimension::Parameter(id)),
-        ValueKind::Quantity(_) | ValueKind::Native(_) => return None,
     })
 }

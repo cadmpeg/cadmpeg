@@ -10,7 +10,6 @@
     allow(clippy::cloned_ref_to_slice_refs, clippy::default_trait_access)
 )]
 
-use crate::bytes::int_at;
 #[cfg(test)]
 use crate::history_records::archive::HistoricalRecordArchive;
 use crate::history_records::{
@@ -24,12 +23,14 @@ use cadmpeg_asm::history::{
     DeltaStateView, EntityChange, StateRecords,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
+pub(crate) mod datum_inputs;
 pub(crate) mod edge_operand_history;
 pub(crate) mod face_boundaries;
 pub(crate) mod face_motion;
@@ -43,6 +44,7 @@ mod historical_index;
 pub(crate) mod input_states;
 pub(crate) mod owners;
 mod profile_face_groups;
+mod rows;
 pub(crate) mod scope_graph;
 pub(crate) mod scope_histories;
 pub(crate) mod scope_identities;
@@ -1148,22 +1150,11 @@ fn row_id(
 }
 
 fn decode_preamble(bytes: &[u8], mut position: usize, width: RefWidth) -> Option<(i64, i64)> {
-    let size = take_int(bytes, &mut position, 0x04, width)?;
-    let duplicate = take_int(bytes, &mut position, 0x04, width)?;
-    let zero = take_int(bytes, &mut position, 0x04, width)?;
-    let entry_count = take_int(bytes, &mut position, 0x04, width)?;
+    let size = take_tagged_int(bytes, &mut position, 0x04, width)?;
+    let duplicate = take_tagged_int(bytes, &mut position, 0x04, width)?;
+    let zero = take_tagged_int(bytes, &mut position, 0x04, width)?;
+    let entry_count = take_tagged_int(bytes, &mut position, 0x04, width)?;
     (size == duplicate && zero == 0).then_some((size, entry_count))
-}
-
-/// Read a tagged little-endian signed integer of the stream's ref width (4 or
-/// 8 bytes) and advance past it.
-fn take_int(bytes: &[u8], position: &mut usize, tag: u8, width: RefWidth) -> Option<i64> {
-    if bytes.get(*position) != Some(&tag) {
-        return None;
-    }
-    let value = int_at(bytes, *position + 1, width)?;
-    *position += 1 + width.bytes();
-    Some(value)
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coverage-drop and incomplete-feature loss notes.
 
+use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::container::ContainerScan;
@@ -21,18 +22,10 @@ struct CountBreakdown<'a>(&'a [(&'a str, usize)]);
 
 impl std::fmt::Display for CountBreakdown<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut first = true;
-        for (family, count) in self.0 {
-            if *count == 0 {
-                continue;
-            }
-            if !first {
-                f.write_str(", ")?;
-            }
-            write!(f, "{family}={count}")?;
-            first = false;
-        }
-        Ok(())
+        let stated = self.0.iter().filter(|(_, count)| *count != 0);
+        write_separated(f, stated, ", ", |f, (family, count)| {
+            write!(f, "{family}={count}")
+        })
     }
 }
 
@@ -848,34 +841,29 @@ mod tests {
         assert_eq!(fidelity.retained_records().len(), expected.len());
     }
 
+    /// Asserts that one transferred record of `key` above zero decoded is refused.
+    #[track_caller]
+    fn assert_count_above_decoded_refused(key: cadmpeg_ir::report::decode::CoverageKey) {
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        coverage.record(key, 1);
+        assert!(matches!(
+            push_coverage_drop_losses(&mut Vec::new(), &coverage, &[]),
+            Err(CodecError::Malformed(_))
+        ));
+    }
+
     #[test]
     fn driver_coverage_refuses_transferred_count_above_decoded() {
-        ({
-            let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-            coverage.record(
-                crate::coverage::TRANSFERRED_CONFIGURATION_DRIVER_TABLE_COUNT,
-                1,
-            );
-            assert!(matches!(
-                push_coverage_drop_losses(&mut Vec::new(), &coverage, &[]),
-                Err(CodecError::Malformed(_))
-            ));
-        });
+        assert_count_above_decoded_refused(
+            crate::coverage::TRANSFERRED_CONFIGURATION_DRIVER_TABLE_COUNT,
+        );
     }
 
     #[test]
     fn solve_coverage_refuses_evaluated_count_above_decoded() {
-        ({
-            let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-            coverage.record(
-                crate::coverage::EVALUATED_ACTIVE_CURVE_EXPRESSION_SOLVE_BLOCK_COUNT,
-                1,
-            );
-            assert!(matches!(
-                push_coverage_drop_losses(&mut Vec::new(), &coverage, &[]),
-                Err(CodecError::Malformed(_))
-            ));
-        });
+        assert_count_above_decoded_refused(
+            crate::coverage::EVALUATED_ACTIVE_CURVE_EXPRESSION_SOLVE_BLOCK_COUNT,
+        );
     }
 
     fn two_untransferred_planes() -> cadmpeg_ir::report::decode::Coverage {

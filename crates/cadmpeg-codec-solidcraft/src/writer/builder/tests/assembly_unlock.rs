@@ -2,6 +2,7 @@
 //! Assembly visibility, marker omissions, and component-scoped STEP imports.
 
 use super::*;
+use crate::test_support::solidcraft_cli;
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
@@ -257,7 +258,7 @@ fn check_live_instances(name: &str, report: &Value) {
 }
 
 fn eval_saved_json(name: &str, document: &Value) -> Option<Value> {
-    let cli = solidcraft_cli_path()?;
+    let cli = solidcraft_cli()?;
     let pid = std::process::id();
     let source = std::env::temp_dir().join(format!("solidcraft-{name}-{pid}.json"));
     let saved = std::env::temp_dir().join(format!("solidcraft-{name}-saved-{pid}.json"));
@@ -1245,11 +1246,7 @@ fn add_root_features(ir: &mut CadIr) {
 }
 
 fn messages(losses: &[cadmpeg_ir::report::loss::LossNote], code: SolidcraftLossCode) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
 #[track_caller]
@@ -1988,3 +1985,5 @@ fn an_omitted_independent_component_leaves_the_root_history() {
     )[0]
     .contains(design::feature_id("Unsupported").as_str()));
 }
+
+mod reversed_bodies;

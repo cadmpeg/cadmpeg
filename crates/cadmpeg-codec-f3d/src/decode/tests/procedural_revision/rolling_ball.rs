@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::round_trip::{decode_smbh, rewrite_and_decode};
 use crate::test_support::smbh_blends_fixture::synthetic_partial_rb_blend_spl_sur_smbh;
 use crate::test_support::smbh_blends_fixture::synthetic_rb_blend_spl_sur_smbh;
-use crate::test_support::smbh_curves_fixture::with_legacy_subtype;
+use crate::test_support::tokens_fixture::renamed_generated_subtype;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::codec::write::EncodeInput;
@@ -216,7 +217,7 @@ fn generated_rolling_ball_surface_aliases_decode_and_write_canonically() {
 
     for name in ["rbblnsur", "pipe_spl_sur", "pipesur"] {
         let bytes =
-            with_legacy_subtype(synthetic_rb_blend_spl_sur_smbh(), "rb_blend_spl_sur", name);
+            renamed_generated_subtype(synthetic_rb_blend_spl_sur_smbh(), "rb_blend_spl_sur", name);
         let result = F3dCodec
             .decode(
                 &mut Cursor::new(f3d_with_smbh(&bytes)),
@@ -308,10 +309,10 @@ fn generated_f3d_rewrites_rolling_ball_radius_law() {
 fn generated_f3d_rewrites_rolling_ball_spine_cache() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    let source = f3d_with_smbh(&synthetic_rb_blend_spl_sur_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated rolling-ball decode");
+    let decoded = decode_smbh(
+        &synthetic_rb_blend_spl_sur_smbh(),
+        "generated rolling-ball decode",
+    );
     let (mut edited, _, fidelity) = decoded.into_parts();
     let ProceduralSurfaceDefinition::Blend(definition_payload) =
         edited.geometry.procedural_surfaces[0].definition()
@@ -347,12 +348,12 @@ fn generated_f3d_rewrites_rolling_ball_spine_cache() {
     .unwrap();
     let expected = curve.clone();
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("blend-spine regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated rolling-ball decode");
+    let round_trip = rewrite_and_decode(
+        &edited,
+        &fidelity,
+        "blend-spine regeneration",
+        "regenerated rolling-ball decode",
+    );
     assert!(round_trip
         .ir()
         .geometry

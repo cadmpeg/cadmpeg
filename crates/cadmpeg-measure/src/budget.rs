@@ -63,7 +63,7 @@ const MAX_FACE_MEASURE_WORK: usize = 1 << 26;
 const MAX_EDGE_MEASURE_WORK: usize = 1 << 22;
 
 /// Values of reusable evaluator calls one item slice keeps. A call past the
-/// cap runs again each time, with the same value and charge.
+/// cap runs again each time, with the same value.
 // resource-cap: MAX_REUSED_EVALUATIONS = N
 const MAX_REUSED_EVALUATIONS: usize = 1 << 16;
 
@@ -332,7 +332,7 @@ pub(crate) struct ItemBudget<'pass> {
     work: WorkBudget,
     truncated: bool,
     pass: &'pass PassAllowance,
-    /// Values computed under this slice, with the work each charged.
+    /// Values computed under this slice.
     memo: RwLock<Memo>,
     /// Times the slice forgot the canal columns it kept.
     clears: Cell<usize>,
@@ -350,11 +350,12 @@ impl Drop for ItemBudget<'_> {
     }
 }
 
-/// The values an item slice keeps, with the work each charged.
+/// The values an item slice keeps. A kept value was charged when it was
+/// computed; reading it again charges nothing.
 #[derive(Default)]
 pub(crate) struct Memo {
     /// Values of reusable calls.
-    reused: FastMap<Reusable, (Kept, usize)>,
+    reused: FastMap<Reusable, Kept>,
     /// Canal columns and foot grids.
     columns: ReusedColumns,
 }
@@ -368,18 +369,12 @@ enum MemoKey {
     Grid((usize, Placement), usize),
 }
 
-/// A value an item slice kept, with the work it charged.
+/// A value an item slice kept.
 enum Insert {
-    Reused(Reusable, Kept, usize),
-    Frame((usize, Placement), f64, CanalFrame, usize),
-    Column(
-        (usize, Placement),
-        f64,
-        Box<CanalColumn>,
-        usize,
-        Option<usize>,
-    ),
-    Grid((usize, Placement), usize, FootGrid, usize),
+    Reused(Reusable, Kept),
+    Frame((usize, Placement), f64, CanalFrame),
+    Column((usize, Placement), f64, Box<CanalColumn>),
+    Grid((usize, Placement), usize, FootGrid),
 }
 
 impl Insert {
@@ -433,15 +428,8 @@ pub(crate) struct Record {
 /// Cached canal frame or full column at one spine parameter.
 #[derive(Clone, Copy)]
 enum CanalEntry {
-    Frame {
-        frame: CanalFrame,
-        units: usize,
-    },
-    Column {
-        column: CanalColumn,
-        total_units: usize,
-        frame_units: Option<usize>,
-    },
+    Frame(CanalFrame),
+    Column(CanalColumn),
 }
 
 /// The canal columns an item slice keeps: each canal by its blend and body
@@ -451,38 +439,27 @@ enum CanalEntry {
 struct ReusedColumns {
     canals: Vec<(usize, Placement)>,
     columns: FastMap<(usize, u64), CanalEntry>,
-    grids: FastMap<(usize, usize), (FootGrid, usize)>,
+    grids: FastMap<(usize, usize), FootGrid>,
 }
 
 impl ReusedColumns {
-    fn column(&self, canal: (usize, Placement), t: u64) -> Option<(CanalColumn, usize)> {
+    fn column(&self, canal: (usize, Placement), t: u64) -> Option<CanalColumn> {
         let canal = self.canals.iter().position(|known| *known == canal)?;
         match self.columns.get(&(canal, t)).copied()? {
-            CanalEntry::Column {
-                column,
-                total_units,
-                ..
-            } => Some((column, total_units)),
-            CanalEntry::Frame { .. } => None,
+            CanalEntry::Column(column) => Some(column),
+            CanalEntry::Frame(_) => None,
         }
     }
 
-    fn frame(&self, canal: (usize, Placement), t: u64) -> Option<(CanalFrame, usize)> {
+    fn frame(&self, canal: (usize, Placement), t: u64) -> Option<CanalFrame> {
         let canal = self.canals.iter().position(|known| *known == canal)?;
-        match self.columns.get(&(canal, t)).copied()? {
-            CanalEntry::Frame { frame, units } => Some((frame, units)),
-            CanalEntry::Column {
-                column,
-                frame_units: Some(units),
-                ..
-            } => Some((column.centre(), units)),
-            CanalEntry::Column {
-                frame_units: None, ..
-            } => None,
-        }
+        Some(match self.columns.get(&(canal, t)).copied()? {
+            CanalEntry::Frame(frame) => frame,
+            CanalEntry::Column(column) => column.centre(),
+        })
     }
 
-    fn grid(&self, canal: (usize, Placement), support: usize) -> Option<(FootGrid, usize)> {
+    fn grid(&self, canal: (usize, Placement), support: usize) -> Option<FootGrid> {
         let canal = self.canals.iter().position(|known| *known == canal)?;
         self.grids.get(&(canal, support)).cloned()
     }
@@ -604,18 +581,12 @@ impl ItemBudget<'_> {
         let _ = self.work.charge_by(record.units);
         for insert in record.kept {
             match insert {
-                Insert::Reused(call, value, units) => {
-                    self.write().reused.insert(call, (value, units));
+                Insert::Reused(call, value) => {
+                    self.write().reused.insert(call, value);
                 }
-                Insert::Frame(canal, t, frame, units) => {
-                    self.keep_canal_frame(canal, t, frame, units);
-                }
-                Insert::Column(canal, t, column, units, frame_units) => {
-                    self.keep_canal_column(canal, t, *column, units, frame_units);
-                }
-                Insert::Grid(canal, support, grid, units) => {
-                    self.keep_foot_grid(canal, support, grid, units);
-                }
+                Insert::Frame(canal, t, frame) => self.keep_canal_frame(canal, t, frame),
+                Insert::Column(canal, t, column) => self.keep_canal_column(canal, t, *column),
+                Insert::Grid(canal, support, grid) => self.keep_foot_grid(canal, support, grid),
             }
         }
     }
@@ -662,9 +633,8 @@ impl ItemBudget<'_> {
         result.map_err(MeasureFailure::from)
     }
 
-    /// Run one reusable evaluator call under the item slice. A call this
-    /// slice made before returns its value again and charges the work it
-    /// charged, when the slice can pay that work; otherwise it runs again.
+    /// Run one reusable evaluator call under the item slice. A call whose
+    /// value this slice kept returns it and charges nothing.
     pub(crate) fn evaluate_reusable<T: Keep, R>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -682,131 +652,98 @@ impl ItemBudget<'_> {
             }
             known
         });
-        if let Some((value, units)) = known.and_then(|(kept, units)| Some((T::of(kept)?, units))) {
-            if self.repay(ctx, units) {
-                return Ok(value);
-            }
+        if let Some(value) = known.and_then(T::of) {
+            return Ok(value);
         }
-        let (result, units) = self.charged(ctx, || self.evaluate(ctx, run));
-        if let (Ok(value), Some(units)) = (&result, units) {
+        let value = self.evaluate(ctx, run)?;
+        if self.refused_nothing(ctx) {
             let mut memo = self.write();
             let kept = memo.reused.len() < MAX_REUSED_EVALUATIONS;
             if kept {
-                memo.reused.insert(call, (value.kept(), units));
+                memo.reused.insert(call, value.kept());
             }
             if let Some(ahead) = &self.ahead {
-                ahead.keep(Insert::Reused(call, value.kept(), units), kept);
+                ahead.keep(Insert::Reused(call, value.kept()), kept);
             }
         }
-        result
+        Ok(value)
     }
 
     /// The section frame of the canal of blend `blend` under `placement` at
-    /// spine parameter `t` that this slice kept, charging the work it
-    /// charged.
+    /// spine parameter `t` that this slice kept.
     pub(crate) fn known_canal_frame(
         &self,
-        ctx: &DecodeContext<'_>,
         canal: (usize, Placement),
         t: f64,
     ) -> Option<CanalFrame> {
-        let own = self.read().columns.frame(canal, t.to_bits());
-        let (frame, units) = own.or_else(|| {
+        self.known_column_value(MemoKey::Frame(canal, t.to_bits()), |columns| {
+            columns.frame(canal, t.to_bits())
+        })
+    }
+
+    /// The value `find` reads from the columns this slice kept, or from those
+    /// kept ahead of it. `key` names the value for the pass ahead when neither
+    /// holds it.
+    fn known_column_value<T>(
+        &self,
+        key: MemoKey,
+        find: impl Fn(&ReusedColumns) -> Option<T>,
+    ) -> Option<T> {
+        let own = find(&self.read().columns);
+        own.or_else(|| {
             let ahead = self.ahead.as_ref()?;
-            let known = ahead.memo.columns.frame(canal, t.to_bits());
+            let known = find(&ahead.memo.columns);
             if known.is_none() {
-                ahead.miss(MemoKey::Frame(canal, t.to_bits()));
+                ahead.miss(key);
             }
             known
-        })?;
-        self.repay(ctx, units).then_some(frame)
+        })
     }
 
     /// Keep `frame`, the section frame of the canal of `canal` at spine
-    /// parameter `t`, whose computation charged `units`.
-    pub(crate) fn keep_canal_frame(
-        &self,
-        canal: (usize, Placement),
-        t: f64,
-        frame: CanalFrame,
-        units: usize,
-    ) {
+    /// parameter `t`.
+    pub(crate) fn keep_canal_frame(&self, canal: (usize, Placement), t: f64, frame: CanalFrame) {
         let mut memo = self.write();
         let reused = &mut memo.columns;
         let position = reused.canal(canal);
         let mut kept = position.is_some();
         if let Some(canal_idx) = position {
             let key = (canal_idx, t.to_bits());
-            match reused.columns.get_mut(&key) {
-                Some(CanalEntry::Column { frame_units, .. }) => {
-                    if frame_units.is_none() {
-                        *frame_units = Some(units);
-                    }
+            if !reused.columns.contains_key(&key) {
+                if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+                    reused.columns.clear();
+                    self.clears.set(self.clears.get() + 1);
+                    kept = false;
                 }
-                Some(CanalEntry::Frame { .. }) => {}
-                None => {
-                    if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
-                        reused.columns.clear();
-                        self.clears.set(self.clears.get() + 1);
-                        kept = false;
-                    }
-                    reused
-                        .columns
-                        .insert(key, CanalEntry::Frame { frame, units });
-                }
+                reused.columns.insert(key, CanalEntry::Frame(frame));
             }
         }
         if let Some(ahead) = &self.ahead {
-            ahead.keep(Insert::Frame(canal, t, frame, units), kept);
+            ahead.keep(Insert::Frame(canal, t, frame), kept);
         }
     }
 
     /// The column of the canal of blend `blend` under `placement` at spine
-    /// parameter `t` that this slice kept, charging the work it charged.
-    /// `None`, charging nothing, when the slice kept no such column or
-    /// cannot pay that work: the column is then computed again.
+    /// parameter `t` that this slice kept.
     pub(crate) fn known_canal_column(
         &self,
-        ctx: &DecodeContext<'_>,
-        (blend, placement): (usize, Placement),
+        canal: (usize, Placement),
         t: f64,
     ) -> Option<CanalColumn> {
-        let canal = (blend, placement);
-        let own = self.read().columns.column(canal, t.to_bits());
-        let (column, units) = own.or_else(|| {
-            let ahead = self.ahead.as_ref()?;
-            let known = ahead.memo.columns.column(canal, t.to_bits());
-            if known.is_none() {
-                ahead.miss(MemoKey::Column(canal, t.to_bits()));
-            }
-            known
-        })?;
-        self.repay(ctx, units).then_some(column)
+        self.known_column_value(MemoKey::Column(canal, t.to_bits()), |columns| {
+            columns.column(canal, t.to_bits())
+        })
     }
 
     /// Keep `column`, the column of the canal of blend `blend` under
-    /// `placement` at spine parameter `t`, whose computation charged
-    /// `units` as [`Self::charged`] records them.
-    pub(crate) fn keep_canal_column(
-        &self,
-        (blend, placement): (usize, Placement),
-        t: f64,
-        column: CanalColumn,
-        units: usize,
-        frame_units: Option<usize>,
-    ) {
+    /// `placement` at spine parameter `t`.
+    pub(crate) fn keep_canal_column(&self, canal: (usize, Placement), t: f64, column: CanalColumn) {
         let mut memo = self.write();
         let reused = &mut memo.columns;
-        let position = reused.canal((blend, placement));
+        let position = reused.canal(canal);
         let mut kept = position.is_some();
-        if let Some(canal) = position {
-            let key = (canal, t.to_bits());
-            let existing_frame_units = match reused.columns.get(&key) {
-                Some(CanalEntry::Frame { units, .. }) => Some(*units),
-                Some(CanalEntry::Column { frame_units, .. }) => *frame_units,
-                None => None,
-            };
-            let merged_frame_units = frame_units.or(existing_frame_units);
+        if let Some(canal_idx) = position {
+            let key = (canal_idx, t.to_bits());
             if !reused.columns.contains_key(&key)
                 && reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS
             {
@@ -814,105 +751,43 @@ impl ItemBudget<'_> {
                 self.clears.set(self.clears.get() + 1);
                 kept = false;
             }
-            reused.columns.insert(
-                key,
-                CanalEntry::Column {
-                    column,
-                    total_units: units,
-                    frame_units: merged_frame_units,
-                },
-            );
+            reused.columns.insert(key, CanalEntry::Column(column));
         }
         if let Some(ahead) = &self.ahead {
-            ahead.keep(
-                Insert::Column((blend, placement), t, Box::new(column), units, frame_units),
-                kept,
-            );
+            ahead.keep(Insert::Column(canal, t, Box::new(column)), kept);
         }
     }
 
     /// The foot grid of support `support` of the canal of blend `blend`
-    /// under `placement` that this slice kept, charging the work it charged.
-    /// `None`, charging nothing, when the slice kept no such grid or cannot
-    /// pay that work: the grid is then evaluated again.
+    /// under `placement` that this slice kept.
     pub(crate) fn known_foot_grid(
         &self,
-        ctx: &DecodeContext<'_>,
         canal: (usize, Placement),
         support: usize,
     ) -> Option<FootGrid> {
-        let own = self.read().columns.grid(canal, support);
-        let (grid, units) = own.or_else(|| {
-            let ahead = self.ahead.as_ref()?;
-            let known = ahead.memo.columns.grid(canal, support);
-            if known.is_none() {
-                ahead.miss(MemoKey::Grid(canal, support));
-            }
-            known
-        })?;
-        self.repay(ctx, units).then_some(grid)
+        self.known_column_value(MemoKey::Grid(canal, support), |columns| {
+            columns.grid(canal, support)
+        })
     }
 
     /// Keep `grid`, the foot grid of support `support` of the canal of blend
-    /// `blend` under `placement`, whose evaluation charged `units` as
-    /// [`Self::charged`] records them.
-    pub(crate) fn keep_foot_grid(
-        &self,
-        canal: (usize, Placement),
-        support: usize,
-        grid: FootGrid,
-        units: usize,
-    ) {
+    /// `blend` under `placement`.
+    pub(crate) fn keep_foot_grid(&self, canal: (usize, Placement), support: usize, grid: FootGrid) {
         let mut memo = self.write();
         let reused = &mut memo.columns;
         let position = reused.canal(canal);
         if let Some(position) = position {
-            reused
-                .grids
-                .insert((position, support), (Arc::clone(&grid), units));
+            reused.grids.insert((position, support), Arc::clone(&grid));
         }
         if let Some(ahead) = &self.ahead {
-            ahead.keep(
-                Insert::Grid(canal, support, grid, units),
-                position.is_some(),
-            );
+            ahead.keep(Insert::Grid(canal, support, grid), position.is_some());
         }
     }
 
-    /// Run `compute` under this slice, with the work units it charged when
-    /// they can be repaid in place of running it again: no charge was
-    /// refused and the session is not refused.
-    ///
-    /// Every charge under an item slice debits the slice and the counters
-    /// it was drawn from, directly or through an evaluator slice that is
-    /// capped at their remainder and exhausts this slice when it runs out.
-    /// A run that refused nothing therefore made charges that sum to the
-    /// units returned, and a later run from any state that can pay them
-    /// makes the same charges and returns the same value. A local slice
-    /// can run out and leave this slice usable, so a computation that draws
-    /// one is not run through here.
-    pub(crate) fn charged<T>(
-        &self,
-        ctx: &DecodeContext<'_>,
-        compute: impl FnOnce() -> T,
-    ) -> (T, Option<usize>) {
-        let before = self.work.consumed();
-        let value = compute();
-        let repayable = !self.work.exhausted() && ctx.resource_refusal().is_none();
-        (value, repayable.then(|| self.work.consumed() - before))
-    }
-
-    /// Charge `units` recorded by [`Self::charged`] when this slice and
-    /// every counter it was drawn from can pay all of them, which leaves
-    /// them where running the computation again would. Returns false,
-    /// charging nothing, when they cannot: the computation then runs
-    /// again and is refused where it would be.
-    pub(crate) fn repay(&self, ctx: &DecodeContext<'_>, units: usize) -> bool {
-        let remaining = self.work.remaining();
-        ctx.resource_refusal().is_none()
-            && remaining > 0
-            && units <= remaining
-            && self.work.charge_by(units)
+    /// Whether this slice refused no charge and `ctx` no resource, so that
+    /// no refusal shaped a value computed under them.
+    pub(crate) fn refused_nothing(&self, ctx: &DecodeContext<'_>) -> bool {
+        !self.work.exhausted() && ctx.resource_refusal().is_none()
     }
 
     fn note_exhaustion(&self) {
@@ -961,9 +836,9 @@ mod tests {
             let ahead = PassAllowance::new(1 << 20);
             let memo = slice.memo().read().unwrap();
             let measured = ahead.ahead_slice(&memo, slice.clears());
-            assert!(measured.known_foot_grid(&ctx, canal, 0).is_none());
+            assert!(measured.known_foot_grid(canal, 0).is_none());
             measured.charge(units).unwrap();
-            measured.keep_foot_grid(canal, 0, Arc::clone(&grid), units);
+            measured.keep_foot_grid(canal, 0, Arc::clone(&grid));
             measured.record().unwrap()
         };
         assert!(slice.admits(&ctx, &record(64)));
@@ -973,7 +848,7 @@ mod tests {
         assert!(slice.admits(&ctx, &admitted));
         slice.commit(admitted);
         assert_eq!(pass.used(), 20);
-        assert!(slice.known_foot_grid(&ctx, canal, 0).is_some());
+        assert!(slice.known_foot_grid(canal, 0).is_some());
         assert!(!slice.admits(&ctx, &stale));
     }
 
@@ -1049,9 +924,12 @@ mod tests {
     }
 
     #[test]
-    fn a_reused_evaluation_charges_and_refuses_as_running_it_again() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    fn a_reused_evaluation_returns_the_same_value_and_charges_nothing() {
+        use std::collections::BTreeSet;
+
         use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+
+        use crate::test_support::builders::service_context;
 
         let poles = PcurveNurbsPoles::from_lanes(
             vec![
@@ -1065,7 +943,7 @@ mod tests {
         let nurbs = PcurveNurbs::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], poles, false).unwrap();
         let geometry = PcurveGeometry::Nurbs { nurbs };
         let address = std::ptr::from_ref(&geometry).addr();
-        let calls = [
+        let calls: [(bool, f64); 7] = [
             (false, 0.25),
             (false, 0.25),
             (true, 0.25),
@@ -1074,107 +952,55 @@ mod tests {
             (false, 0.25),
             (true, 0.75),
         ];
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        let ample = PassAllowance::new(MAX_FACE_MEASURE_WORK);
-        let slice = ample.face_slice();
+        let ctx = service_context();
+        let (fresh, reused) = (
+            PassAllowance::new(MAX_FACE_MEASURE_WORK),
+            PassAllowance::new(MAX_FACE_MEASURE_WORK),
+        );
+        let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
+        let mut made = BTreeSet::new();
         for (tangent, t) in calls {
-            if tangent {
-                slice
-                    .evaluate(&ctx, |admission| {
-                        Ok::<_, cadmpeg_ir::eval::EvaluationFailure<Point2>>(pcurve_point_tangent(
-                            admission, &geometry, t,
-                        ))
-                    })
-                    .unwrap();
-            } else {
-                slice
-                    .evaluate(&ctx, |admission| pcurve_point(admission, &geometry, t))
-                    .unwrap();
-            }
-        }
-        let total = ample.used();
-        assert!(total > calls.len());
-        let mut reuses = 0;
-        for allowance in 0..=total + 1 {
-            let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
-            let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
-            for (tangent, t) in calls {
-                let mut ran = false;
-                let (expected, got) = if tangent {
-                    let call = Reusable::PcurvePointTangent(address, t.to_bits());
-                    let expected = fresh_slice.evaluate(&ctx, |admission| {
-                        Ok::<_, cadmpeg_ir::eval::EvaluationFailure<Point2>>(pcurve_point_tangent(
-                            admission, &geometry, t,
-                        ))
-                    });
-                    let got = reused_slice.evaluate_reusable(&ctx, call, |admission| {
-                        ran = true;
-                        Ok::<_, cadmpeg_ir::eval::EvaluationFailure<Point2>>(pcurve_point_tangent(
-                            admission, &geometry, t,
-                        ))
-                    });
-                    (format!("{expected:?}"), format!("{got:?}"))
-                } else {
-                    let call = Reusable::PcurvePoint(address, t.to_bits());
-                    let expected = fresh_slice
-                        .evaluate(&ctx, |admission| pcurve_point(admission, &geometry, t));
-                    let got = reused_slice.evaluate_reusable(&ctx, call, |admission| {
-                        ran = true;
-                        pcurve_point(admission, &geometry, t)
-                    });
-                    (format!("{expected:?}"), format!("{got:?}"))
+            let first = made.insert((tangent, t.to_bits()));
+            let before = (fresh.used(), reused.used());
+            let (expected, got) = if tangent {
+                let run = |admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>| {
+                    Ok::<_, cadmpeg_ir::eval::EvaluationFailure<Point2>>(pcurve_point_tangent(
+                        admission, &geometry, t,
+                    ))
                 };
-                reuses += usize::from(!ran);
-                assert_eq!(expected, got, "{allowance}");
-                assert_eq!(
-                    (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
-                    (reused.used(), reused_slice.exhausted(), reused.exhausted()),
-                    "{allowance}"
-                );
-            }
+                let call = Reusable::PcurvePointTangent(address, t.to_bits());
+                (
+                    format!("{:?}", fresh_slice.evaluate(&ctx, run)),
+                    format!("{:?}", reused_slice.evaluate_reusable(&ctx, call, run)),
+                )
+            } else {
+                let run = |admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>| {
+                    pcurve_point(admission, &geometry, t)
+                };
+                let call = Reusable::PcurvePoint(address, t.to_bits());
+                (
+                    format!("{:?}", fresh_slice.evaluate(&ctx, run)),
+                    format!("{:?}", reused_slice.evaluate_reusable(&ctx, call, run)),
+                )
+            };
+            assert_eq!(expected, got);
+            let ran = fresh.used() - before.0;
+            assert!(ran > 0);
+            assert_eq!(reused.used() - before.1, if first { ran } else { 0 });
         }
-        assert!(reuses > 0);
+        assert!(made.len() < calls.len());
     }
 
     #[test]
-    fn repaid_work_leaves_the_pass_where_running_again_would() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    fn a_value_shaped_by_a_refusal_is_not_kept() {
+        use crate::test_support::builders::service_context;
 
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        let compute = |slice: &super::ItemBudget<'_>| -> Result<usize, String> {
-            for units in [3, 4, 2] {
-                slice
-                    .charge(units)
-                    .map_err(|failure| format!("{failure:?}"))?;
-            }
-            Ok(9)
-        };
-        let recorder = PassAllowance::new(MAX_FACE_MEASURE_WORK);
-        let slice = recorder.face_slice();
-        let (value, units) = slice.charged(&ctx, || compute(&slice));
-        assert_eq!((value, units), (Ok(9), Some(9)));
-        for allowance in 0..=20 {
-            let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
-            let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
-            for _ in 0..2 {
-                let expected = compute(&fresh_slice);
-                let got = if reused_slice.repay(&ctx, 9) {
-                    Ok(9)
-                } else {
-                    compute(&reused_slice)
-                };
-                assert_eq!(expected, got, "{allowance}");
-                assert_eq!(
-                    (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
-                    (reused.used(), reused_slice.exhausted(), reused.exhausted()),
-                    "{allowance}"
-                );
-            }
-        }
+        let ctx = service_context();
+        let pass = PassAllowance::new(1);
+        let slice = pass.face_slice();
+        assert!(slice.refused_nothing(&ctx));
+        slice.charge(2).unwrap_err();
+        assert!(!slice.refused_nothing(&ctx));
     }
 
     #[test]
