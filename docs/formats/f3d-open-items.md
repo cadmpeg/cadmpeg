@@ -5164,19 +5164,19 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 **Conflict.** None.
 
-**Note.** The F3Z reader follows the derive to the source member and does not pair elements. The link states no source selection of bodies.
+**Note.** The F3Z reader follows the derive to the source member. In a single document the reader follows it to the document of the derived reference with the same Design asset GUID; where several documents have this GUID, the derive keeps no source. The link names the source bodies and sketches of the record. It does not pair them with results.
 
 ### DR-1181. Derive update state
 
 **Question.** Where does a deriving document that was saved before its source changed record that it is out of date?
 
-**Known.** An archive packs the source member at the version the deriving document derived from, and its design description and Redirections table state that version for both members. The record bytes of a derive saved before and after an update differ only in record indices, name digits and document keys.
+**Known.** An archive packs the source member at the version the deriving document derived from, and its design description and Redirections table state that version for both members. The derived reference in the `Manifest.dat` of a single document can name a later version of the source than the version that the stored result bodies come from. The record bytes of a derive saved before and after an update differ only in record indices, name digits and document keys.
 
 **Need.** A save of a deriving document made while its source has a newer version, exported in an archive that packs the newer source version.
 
 **Conflict.** None.
 
-**Note.** The reader reports no link state for a derive.
+**Note.** The reader reports no link state for a derive. For a single document it gives the external source document the version that the derived reference names, and charges `feature.derive-source-version-assumed`.
 
 ### DR-1252. Body-map pair of a pasted copy
 

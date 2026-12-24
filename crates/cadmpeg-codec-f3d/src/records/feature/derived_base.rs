@@ -167,7 +167,12 @@ pub(crate) const FAMILY: &str = "Derived Base Feature";
 
 /// Whether `scope` is a `Derived Base Feature` scope.
 pub(crate) fn is_derived_base(scope: &super::scope::DesignParameterScope) -> bool {
-    matches!(scope.kind_name(), FAMILY | "DerivedBaseFeature")
+    is_derived_base_kind(scope.kind_name())
+}
+
+/// Whether `kind` is a kind spelling of a `Derived Base Feature` scope.
+pub(crate) fn is_derived_base_kind(kind: &str) -> bool {
+    matches!(kind, FAMILY | "DerivedBaseFeature")
 }
 
 rewrite_native_record!(DesignDerivedBaseOwner, []; {record_index, repeat_offset, result_body});
