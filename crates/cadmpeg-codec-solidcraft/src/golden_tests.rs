@@ -10,7 +10,7 @@ use cadmpeg_test_support::golden::{decode_snapshot_with, inspect_snapshot, Branc
 
 use crate::SolidcraftCodec;
 
-const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test-fast golden";
+const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-solidcraft golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), "sc", REGENERATE)

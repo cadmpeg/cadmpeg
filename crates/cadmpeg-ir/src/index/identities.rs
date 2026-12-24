@@ -53,8 +53,18 @@ impl Hasher for IdentityHasher {
     }
 
     #[inline]
+    fn write_i64(&mut self, value: i64) {
+        self.mix(u64::from_ne_bytes(value.to_ne_bytes()));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, value: u32) {
+        self.mix(u64::from(value));
+    }
+
+    #[inline]
     fn write_usize(&mut self, value: usize) {
-        self.write(&value.to_ne_bytes());
+        self.mix(cadmpeg_core::decode::u64_from_index(value));
     }
 }
 
