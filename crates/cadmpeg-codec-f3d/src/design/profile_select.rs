@@ -721,6 +721,9 @@ fn bind_one_extrude_profile_selection_indexed(
     let travel = &*travel;
     let cut = travel.operation == DesignExtrudeOperation::Cut;
     let is_to_termination = travel.sides.limited();
+    let picks_text = scope
+        .extrude_profile()
+        .is_some_and(|operand| operand.text_record_index.is_some());
     let absent_curves = absent_curves.as_ref();
     let charged_from = losses.len();
     {
@@ -1181,6 +1184,10 @@ fn bind_one_extrude_profile_selection_indexed(
                             prev_state_id,
                         );
                     }
+                }
+                // The regions of the Sketch curves are no part of a text.
+                if picks_text {
+                    break 'feature_edit;
                 }
                 if unresolved_profile_group {
                     let sketch_key = sketch_id.clone();
@@ -1674,7 +1681,7 @@ fn bind_one_extrude_profile_selection_indexed(
             ) => !transition_refused,
             _ => false,
         };
-        if needs_cap {
+        if needs_cap && !picks_text {
             if let (Some(sketch), Some(state), Some(offsets)) = (
                 planar_source,
                 scope.history_state_id(),

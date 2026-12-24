@@ -2292,6 +2292,20 @@ impl<'a> Read<'a> {
         entities.get(held.ok()?)
     }
 
+    /// What the resolvers show that `scope` selects. A text selection picks its
+    /// text alone, so no other part of the Sketch replaces it.
+    pub(super) fn resolved_profile(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSelectedProfile> {
+        let profile = scope.swept_selection.as_ref()?.profile.as_ref()?;
+        let replaces_text = !matches!(profile, DesignSelectedProfile::Entities(_))
+            && self
+                .profile_operands(scope)
+                .any(|operand| operand.text_record_index.is_some());
+        (!replaces_text).then_some(profile)
+    }
+
     /// The profile of an extrusion or a revolution that its records and the
     /// states of the design show together. A part of a sketch has an exactness
     /// of its own.
@@ -2299,15 +2313,8 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<(OrderedSelection, Option<Exactness>)> {
+        let profile = self.resolved_profile(scope)?;
         let selected = scope.swept_selection.as_ref()?;
-        let profile = selected.profile.as_ref()?;
-        if matches!(profile, DesignSelectedProfile::Sketch(_))
-            && self
-                .profile_operands(scope)
-                .any(|operand| operand.text_record_index.is_some())
-        {
-            return None;
-        }
         let exactness = match profile {
             DesignSelectedProfile::Sketch(_) => None,
             _ if selected.inferred => Some(Exactness::Inferred),

@@ -13,8 +13,13 @@ fn over_a_sketch() -> (Document, SketchId) {
 
 /// State the whole `sketch` as what the resolvers show.
 fn show_whole(document: &mut Document, sketch: &SketchId) {
+    show(document, DesignSelectedProfile::Sketch(sketch.clone()));
+}
+
+/// State `profile` as what the resolvers show.
+fn show(document: &mut Document, profile: DesignSelectedProfile) {
     document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
-        profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
+        profile: Some(profile),
         axis: None,
         axis_sense: None,
         inferred: false,
@@ -29,11 +34,24 @@ fn target(stated: &Stated) -> PickTarget {
 }
 
 #[test]
-fn a_text_selection_never_states_the_whole_sketch() {
-    for shown in [false, true] {
+fn a_text_selection_states_no_other_part_of_the_sketch() {
+    let region = |sketch: &SketchId| -> DesignSelectedProfile {
+        let rim = "f3d:model:sketch-entity#rim";
+        json::from_value(cadmpeg_core::json!({
+            "kind": "regions",
+            "value": {
+                "sketch": sketch,
+                "regions": [{"outer": [{"entity": rim}], "holes": []}]
+            }
+        }))
+        .unwrap()
+    };
+    for shown in 0..3 {
         let (mut document, sketch) = over_a_sketch();
-        if shown {
-            show_whole(&mut document, &sketch);
+        match shown {
+            0 => {}
+            1 => show_whole(&mut document, &sketch),
+            _ => show(&mut document, region(&sketch)),
         }
         document.records.design_parameter_scopes[0]
             .extrude_profile_mut()

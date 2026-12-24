@@ -18,10 +18,7 @@ pub(super) fn charge(source: &mut Source<'_>) {
     let Some(stream) = native_stream(&scope.id) else {
         return;
     };
-    let shown = scope
-        .swept_selection
-        .as_ref()
-        .and_then(|selected| selected.profile.as_ref());
+    let shown = read.resolved_profile(scope);
     if shown.is_some_and(|profile| !matches!(profile, DesignSelectedProfile::Sketch(_))) {
         return;
     }
