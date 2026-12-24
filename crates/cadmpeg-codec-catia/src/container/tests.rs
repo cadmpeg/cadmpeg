@@ -25,6 +25,7 @@ use crate::CatiaCodec;
 
 mod directories;
 mod fbb_variant;
+mod record_sources;
 
 fn summarize_service(scan: &ContainerScan<'_>) -> cadmpeg_ir::ContainerSummary {
     crate::test_support::with_service_context(|ctx| summarize(ctx, scan))
@@ -1320,50 +1321,6 @@ fn e5_stream_selection_prefers_coherent_storage_segment_over_stray_preamble_mark
     let range = crate::container::e5_record_stream(&bytes).expect("coherent E5 stream");
     assert_eq!(range.start, expected_start);
     assert_eq!(&bytes[range.start..range.start + 8], b"FINJPL  ");
-}
-
-#[test]
-fn consolidated_record_sources_follow_physical_stream_extents() {
-    let scan = crate::test_support::scan_service(standard_catpart());
-    let inner = scan.inner.as_ref().expect("inner stream directory");
-    let expected = inner
-        .descriptors
-        .iter()
-        .flat_map(|descriptor| {
-            descriptor.extents.iter().map(|extent| {
-                let start = inner.inner + cadmpeg_core::decode::index_from_u32(extent.phys_off);
-                start..start + cadmpeg_core::decode::index_from_u32(extent.phys_len)
-            })
-        })
-        .collect::<Vec<_>>();
-    let expected_sources = inner
-        .descriptors
-        .iter()
-        .map(|descriptor| {
-            descriptor
-                .extents
-                .iter()
-                .map(|extent| {
-                    let start = inner.inner + cadmpeg_core::decode::index_from_u32(extent.phys_off);
-                    start..start + cadmpeg_core::decode::index_from_u32(extent.phys_len)
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(super::consolidated_record_ranges(&scan), expected);
-    assert_eq!(
-        super::consolidated_record_sources(&scan)
-            .into_iter()
-            .map(|source| source
-                .into_iter()
-                .map(|extent| extent.range())
-                .collect::<Vec<_>>())
-            .collect::<Vec<_>>(),
-        expected_sources
-    );
-    assert!(super::consolidated_record_ranges(&scan)
-        .iter()
-        .all(|range| !range.contains(&inner.inner)));
 }
 
 #[test]

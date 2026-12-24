@@ -184,12 +184,8 @@ pub(crate) fn transfer_parameters<'a>(
         let Some(reading) = reading else {
             continue;
         };
-        let stored = candidates.stored(output);
-        let checked = match (&stored, &reading.result) {
-            (None, _) => true,
-            (Some(stored), Some(result)) if agree(stored, result) => true,
-            (Some(_), Some(_)) => continue,
-            (Some(_), None) => false,
+        let Some(checked) = candidates.confirmed(output, reading.result.as_ref()) else {
+            continue;
         };
         drivers.relations.insert(relation_entity.id.as_str());
         drivers.definitions.insert(
@@ -535,6 +531,16 @@ impl Candidates {
     fn stored(&self, id: &ParameterId) -> Option<Value> {
         let parameter = &self.0.get(id)?.parameter;
         cache_value(&parameter.kind, parameter.value.as_ref()?)
+    }
+
+    /// Whether an evaluation confirms the stored value of an output, or `None`
+    /// when it contradicts that value. An output without a stored value has
+    /// nothing to confirm.
+    fn confirmed(&self, output: &ParameterId, result: Option<&Value>) -> Option<bool> {
+        match (self.stored(output), result) {
+            (Some(stored), Some(result)) => agree(&stored, result).then_some(true),
+            (stored, _) => Some(stored.is_none()),
+        }
     }
 }
 

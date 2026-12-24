@@ -195,8 +195,10 @@ fn admission_checks_guid_base_module_version_identity_bounds_and_uniqueness() {
             8 => meta.records[0].entity_id = 18,
             _ => (),
         }
-        let records =
-            MeshOperationRecords::index(View::over_retained(&bytes), std::sync::Arc::new(meta));
+        let records = crate::design::decode::mesh_operations::tests::index_records(
+            &bytes,
+            std::sync::Arc::new(meta),
+        );
         assert_eq!(
             records.plane_cut_scope(17).is_ok(),
             case == 0,

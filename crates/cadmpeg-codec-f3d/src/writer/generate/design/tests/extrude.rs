@@ -55,6 +55,7 @@ mod holes;
 mod owned;
 mod regions;
 mod reversed;
+mod stored_sketch_shape;
 
 const TOLERANCE: f64 = 1e-9;
 /// The distance within which the arrangement lets two curves touch, in cm.

@@ -337,6 +337,32 @@ pub(crate) fn fit_edge_with_error(
     fit_edge_with_error_seeded(range, &[], evaluate, tolerance)
 }
 
+/// [`fit_edge_with_error_seeded`] for an evaluation that can refuse. The first
+/// refusal is the result.
+pub(crate) fn fit_refusable_edge<E>(
+    range: [f64; 2],
+    seed_knots: &[f64],
+    evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
+    tolerance: f64,
+) -> Result<Option<NurbsCurve>, E> {
+    let refusal = std::cell::OnceCell::new();
+    let curve = fit_edge_with_error_seeded(
+        range,
+        seed_knots,
+        |t| {
+            if refusal.get().is_some() {
+                return None;
+            }
+            evaluate(t).unwrap_or_else(|error| {
+                refusal.get_or_init(|| error);
+                None
+            })
+        },
+        tolerance,
+    );
+    refusal.into_inner().map_or(Ok(curve), Err)
+}
+
 pub(super) fn fit_edge_with_error_seeded(
     range: [f64; 2],
     seed_knots: &[f64],
