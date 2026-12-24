@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body records of `CLSID_JMPartOwner` (`docs/formats/solidedge.md` §12.3).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 
@@ -17,15 +17,23 @@ pub(crate) mod older;
 /// The object class that holds the body records.
 const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 /// The record kind of a design body.
-const KIND_DESIGN: u8 = 1;
+pub(crate) const KIND_DESIGN: u8 = 1;
+/// The record kind of a construction body.
+pub(crate) const KIND_CONSTRUCTION: u8 = 2;
 /// The record-form bit that selects the eight zero bytes after the form.
 const LONG_FORM: u32 = 0x8000_0000;
 /// The record-form bit that states a body name and ordinal.
 const NAMED: u32 = 1;
+/// The tail flag value for a live-section ASCII-named construction body.
+const LIVE_SECTION_FLAG: u8 = 2;
 /// The value that follows the last record.
 const END: u32 = 15;
+/// The extended terminator value observed after synchronous body records.
+const END_EXTENDED: u32 = 31;
 /// The entries that one byte of the block before the entry table covers.
 const ENTRIES_PER_BLOCK_BYTE: usize = 8;
+/// Offset of the body identifier within the `0x84` record tail (§12.3).
+const TAIL_BODY_ID: usize = 0;
 
 /// The feature objects of one design body record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +42,124 @@ pub(crate) struct DesignBody {
     pub(crate) creator: u32,
     /// The feature objects that the record lists.
     pub(crate) features: BTreeSet<u32>,
+}
+
+/// A creator-to-body entry parsed from a `0x84` owner body record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CreatorEntry {
+    creator: u32,
+    kind: u8,
+    body_id: u32,
+}
+
+/// Unique map from creator feature object identifier to `(kind, body_id)` across
+/// all `CLSID_JMPartOwner` objects whose body records use the `0x84` form.
+pub(crate) fn creator_body_ids(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+) -> BTreeMap<u32, (u8, u32)> {
+    let mut found: BTreeMap<u32, Option<(u8, u32)>> = BTreeMap::new();
+    for object in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
+    {
+        for entry in creator_records(object.bytes) {
+            let value = (entry.kind, entry.body_id);
+            found
+                .entry(entry.creator)
+                .and_modify(|slot| {
+                    if *slot != Some(value) {
+                        *slot = None;
+                    }
+                })
+                .or_insert(Some(value));
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(creator, value)| value.map(|entry| (creator, entry)))
+        .collect()
+}
+
+/// Creator entries parsed from one owner object.
+/// Skips `kind=2, flag=2` live-section records and accepts terminator `15` or
+/// `31`; stops before an unrecognized record header or flag.
+fn creator_records(bytes: &[u8]) -> Vec<CreatorEntry> {
+    let Some(count_at) =
+        table_end(bytes).and_then(|end| end.checked_add(record_count::RECORD_COUNT))
+    else {
+        return Vec::new();
+    };
+    let Some(count) = View::u32_le_at(bytes, count_at).and_then(|c| usize::try_from(c).ok()) else {
+        return Vec::new();
+    };
+    let Some(mut at) = count_at.checked_add(4) else {
+        return Vec::new();
+    };
+    let Some(rem) = bytes.len().checked_sub(at) else {
+        return Vec::new();
+    };
+    if count == 0 || count > rem / (record::LEN + tail::LEN) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let Some((entry, next)) = creator_record_at(bytes, at) else {
+            return out;
+        };
+        if let Some(item) = entry {
+            out.push(item);
+        }
+        at = next;
+    }
+    match View::u32_le_at(bytes, at) {
+        Some(END | END_EXTENDED) => out,
+        _ => Vec::new(),
+    }
+}
+
+/// One `0x84` body record for creator lookup: `Some(entry)` for `flag == 1`
+/// design or construction records, `None` for skipped live-section records
+/// (`kind == 2`, `flag == 2`), and the next offset.
+fn creator_record_at(bytes: &[u8], at: usize) -> Option<(Option<CreatorEntry>, usize)> {
+    let head = bytes.get(at..at.checked_add(record::LEN)?)?;
+    if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {
+        return None;
+    }
+    let kind = *head.get(record::KIND)?;
+    let form = View::u32_le_at(head, record::FORM)?;
+    let skip = if form & LONG_FORM == 0 { 0 } else { zeros::LEN };
+    let start = at.checked_add(record::LEN)?.checked_add(skip)?;
+    let body_id = View::u32_le_at(bytes, start.checked_add(TAIL_BODY_ID)?)?;
+    let flag = *bytes.get(start.checked_add(tail::ONE)?)?;
+    if flag == tail::ONE_VALUE {
+        let creator = View::u32_le_at(bytes, start.checked_add(tail::FEATURE)?)?;
+        let (_, end) = feature_list(bytes, start.checked_add(tail::FEATURE_COUNT)?)?;
+        let value = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
+        let mut next = end.checked_add(4)?;
+        if form & NAMED != 0 {
+            next = next.checked_add(value.checked_mul(2)?)?.checked_add(4)?;
+        }
+        let item = matches!(kind, KIND_DESIGN | KIND_CONSTRUCTION).then_some(CreatorEntry {
+            creator,
+            kind,
+            body_id,
+        });
+        Some((item, next))
+    } else if kind == KIND_CONSTRUCTION && flag == LIVE_SECTION_FLAG {
+        let name_at = start.checked_add(tail::FEATURE)?;
+        let name_len = usize::try_from(View::u32_le_at(bytes, name_at)?).ok()?;
+        let list_at = name_at.checked_add(4)?.checked_add(name_len)?;
+        let (_, end) = feature_list(bytes, list_at)?;
+        let value = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
+        let mut next = end.checked_add(4)?;
+        if form & NAMED != 0 {
+            next = next.checked_add(value.checked_mul(2)?)?.checked_add(4)?;
+        }
+        Some((None, next))
+    } else {
+        None
+    }
 }
 
 /// The design body record of a document whose body records state one design

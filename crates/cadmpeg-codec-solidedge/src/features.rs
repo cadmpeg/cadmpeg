@@ -1108,7 +1108,9 @@ fn timeline(
             continue;
         }
         let (operation, unmapped) = operation(&entry.kind)?;
-        if let Some(name) = unmapped.filter(|name| name != "JMPartCopyFunction") {
+        if let Some(name) = unmapped.filter(|name| {
+            name != "JMPartCopyFunction" && !crate::stored_body::is_handled(&entry.kind)
+        }) {
             losses.push(SolidEdgeLossCode::FeatureKindUnknown.note(format!(
                 "feature object {:#x} is of kind {name}, which has no operation family; it is \
                  stated as a native operation",
@@ -1828,6 +1830,7 @@ pub(crate) fn project<'a>(
     ir.design.features.extend(features);
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
     part_copy::project(ctx, snapshot, &cluster, &types, &listed, ir, losses)?;
+    crate::stored_body::project(&cluster, &types, &listed, &stored.keys, ir, losses);
     crate::extents::project(&cluster, &types, &listed, &stored.keys, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
     crate::helix::project(&cluster, &types, &listed, ir, losses);

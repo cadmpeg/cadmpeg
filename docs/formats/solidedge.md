@@ -507,6 +507,16 @@ these groups that are not read.
 
 A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6.6. Unread operands mark the feature unstated. See DR-1017.
 
+`SEDirectEditFeatureAssocFunc` and `JMBodyFeatureAssocFunc` read as stored base
+geometry (`StoredOrigin::Base`). The decoder links each feature to the body
+identifier whose `CLSID_JMPartOwner` `0x84` body record (§12.3) names the
+feature object as creator. It retains the record kind and body key in
+`solidedge:body-kind` and `solidedge:body-key`. When no owner record matches or
+the body key is not decoded in the primary partition, `bodies` stays absent,
+the feature members are marked unstated, and `feature.stored-body-unread` is
+charged. A `CLSID_JMConstruction` object with function `JMBodyFeatureAssocFunc`
+reads as a stored base body with `feature.stored-body-assumed`.
+
 The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
 Bit `0x10` set states that the feature is suppressed.
 
@@ -533,6 +543,8 @@ byte. The function names are:
 | `JMFlangeFunction` | sheet-metal flange |
 | `JMMultiFlangeFunction` | sheet-metal flange |
 | `JMBodyStateToggleAssocFunction` | conversion of a construction body to a design body |
+| `SEDirectEditFeatureAssocFunc` | synchronous base body without history |
+| `JMBodyFeatureAssocFunc` | stored base body |
 
 A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
@@ -2821,7 +2833,10 @@ are `2c 04 04 01` for a `CLSID_JMGroup` object and `2c 04 02 01` for another
 object. The last block is the GUID `{92DD9660-37B4-11CE-AB4F-08003601C6EB}`. The
 `u32` body record count `c` is at offset `E + 16N + 399`, and the first body
 record starts at offset `E + 16N + 403`. The records follow one another; the
-`u32` value 15 follows the last record.
+`u32` value 15 follows the last record. Synchronous owner objects can also end
+with the `u32` value 31, and can follow the design body record with
+construction records (`kind` = 2) whose tail byte 8 is 2, followed by a `u32`
+byte count and that many ASCII bytes in place of the creator identifier.
 
 A record whose byte 3 is `0x84` starts with this header. All integers are
 little-endian.

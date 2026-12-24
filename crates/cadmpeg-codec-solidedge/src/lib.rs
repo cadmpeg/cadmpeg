@@ -43,6 +43,7 @@ mod settings;
 mod sheet_metal;
 mod sketches;
 mod sp_curve;
+mod stored_body;
 mod sweeps;
 mod trace;
 
