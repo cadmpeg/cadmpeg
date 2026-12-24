@@ -9,10 +9,10 @@ use cadmpeg_ir::document::CadIr;
 use serde_json::Value;
 
 use super::{
-    attached, document, document_archive, faces, float, integer, link, linked_list, operation,
-    placed, property, vector, FLAT_FACE, SKETCH,
+    attached, document, document_archive, faces, float, integer, link, operation, placed, property,
+    vector, FLAT_FACE, SKETCH,
 };
-use crate::test_support::decode_without_native;
+use crate::test_support::{decode_without_native, link_list_property};
 
 const END_OFFSET: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -22,7 +22,7 @@ const END_OFFSET: &[u8] = include_bytes!(concat!(
 /// A Body whose `Group` lists `members` in order and whose `Tip` is `tip`.
 fn body(tip: &str, members: &[(&str, &str, &str)]) -> CadIr {
     let names = members.iter().map(|(name, _, _)| *name).collect::<Vec<_>>();
-    let stored = [linked_list("Group", &names), link("Tip", tip)].concat();
+    let stored = [link_list_property("Group", &names), link("Tip", tip)].concat();
     let body = ("Body", "PartDesign::Body", stored.as_str());
     document(&[&[body], members].concat())
 }
