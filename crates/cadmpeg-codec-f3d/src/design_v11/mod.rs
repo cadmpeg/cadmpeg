@@ -189,7 +189,8 @@ pub(crate) struct Projected {
     /// not hold.
     pub(crate) carried: Vec<UnknownRecord>,
     pub(crate) marks: Vec<exactness::Mark>,
-    /// The definitions of derive sources whose name is one of several.
+    /// The definitions of derive sources whose label is one of several stored
+    /// names.
     pub(crate) chosen_names: BTreeSet<cadmpeg_ir::ids::ProductDefinitionId>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,

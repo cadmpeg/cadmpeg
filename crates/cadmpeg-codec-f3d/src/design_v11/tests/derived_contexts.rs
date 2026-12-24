@@ -79,7 +79,7 @@ fn the_item_of_a_derive_without_a_scope_links_its_source_and_stays_incomplete() 
         .iter()
         .find(|definition| definition.id == *source)
         .expect("the definition of the source document");
-    assert_eq!(definition.source_name.as_deref(), Some("Source v17"));
+    assert_eq!(definition.label.as_deref(), Some("Source v17"));
     let [mark] = marks.as_slice() else {
         panic!("one mark: {marks:#?}");
     };

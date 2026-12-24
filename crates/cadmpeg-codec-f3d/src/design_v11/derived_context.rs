@@ -124,7 +124,7 @@ fn definition(context: &DesignDerivedContext) -> ProductDefinition {
             ..ExternalDocument::default()
         }),
     );
-    definition.source_name = Some(context.source_name.clone());
+    definition.label = Some(context.source_name.clone());
     definition.unstated = unstated;
     definition
 }
@@ -413,7 +413,7 @@ fn link_record(feature: &Feature) -> Option<&str> {
 /// feature of `ir` links to. Of the records that share a definition, the first
 /// gives its name. A loss names each other one with another name or asset GUID,
 /// and each that shares it without a stored version. Returns the definitions
-/// whose name is one of several.
+/// whose label is one of several stored names.
 pub(super) fn define(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -520,7 +520,7 @@ pub(crate) fn unite(
     }
     let mut united = BTreeMap::new();
     for definition in definitions.iter().filter(|row| is_derive_document(row)) {
-        let name = definition.source_name.as_deref().unwrap_or_default();
+        let name = definition.label.as_deref().unwrap_or_default();
         let source = document(definition);
         let same = source
             .and_then(|source| Some((source, by_version.get(source.version.as_ref()?)?)))

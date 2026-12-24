@@ -128,7 +128,7 @@ fn linked(result: &DecodeResult) -> Vec<&str> {
             let definitions = &ir.model.product_definitions;
             let definition = definitions.iter().find(|row| row.id == *id).unwrap();
             assert!(matches!(definition.storage, Storage::External(_)));
-            definition.source_name.as_deref().unwrap()
+            definition.label.as_deref().unwrap()
         })
         .collect()
 }
@@ -218,15 +218,15 @@ fn one_of_several_names_of_a_derive_source_is_marked_as_inferred() {
             let marked = annotations
                 .exactness()
                 .iter()
-                .filter(|(_, note)| note.fields().contains_key("source_name"))
-                .map(|(key, note)| (key.owner(), note.fields()["source_name"]))
+                .filter(|(_, note)| note.fields().contains_key("label"))
+                .map(|(key, note)| (key.owner(), note.fields()["label"]))
                 .collect::<Vec<_>>();
             assert_eq!(marked.len(), expected);
             for (id, exactness) in marked {
                 assert_eq!(exactness, cadmpeg_ir::Exactness::Inferred);
                 let mut definitions = result.ir().model.product_definitions.iter();
                 let definition = definitions.find(|row| row.id.as_str() == id);
-                let name = &definition.expect("the marked definition").source_name;
+                let name = &definition.expect("the marked definition").label;
                 assert_eq!(name.as_deref(), Some(NAME));
             }
         }

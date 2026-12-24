@@ -30,7 +30,7 @@ pub(crate) struct Mark {
     pub(crate) exactness: Exactness,
 }
 
-/// State `marks` in `annotations`, and the names of the definitions
+/// State `marks` in `annotations`, and the labels of the definitions
 /// `chosen_names` that `ir` still holds as inferred.
 pub(crate) fn annotate(
     ir: &cadmpeg_ir::CadIr,
@@ -143,7 +143,7 @@ pub(crate) fn annotate(
     }
     for definition in &ir.model.product_definitions {
         if chosen_names.contains(&definition.id) {
-            builder.field_exactness(&definition.id, "source_name", Exactness::Inferred)?;
+            builder.field_exactness(&definition.id, "label", Exactness::Inferred)?;
         }
     }
     for mark in marks {

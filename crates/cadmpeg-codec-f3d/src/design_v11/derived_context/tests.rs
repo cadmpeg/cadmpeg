@@ -765,7 +765,7 @@ fn a_name_that_the_records_of_one_version_do_not_share_is_annotated_as_inferred(
         (
             "Other v17",
             vec![
-                ("source_name", Exactness::Inferred),
+                ("label", Exactness::Inferred),
                 ("storage.document_id", Exactness::Derived),
             ],
         ),
@@ -783,7 +783,7 @@ fn a_name_that_the_records_of_one_version_do_not_share_is_annotated_as_inferred(
         let chosen = define(&service_decode_context(), &mut ir, &contexts, &mut losses).unwrap();
         let rows = &ir.model.product_definitions;
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].source_name.as_deref(), Some("Source v17"));
+        assert_eq!(rows[0].label.as_deref(), Some("Source v17"));
         let mut annotations = cadmpeg_ir::annotations::Annotations::default();
         super::super::exactness::annotate(&ir, &mut annotations, Vec::new(), &chosen).unwrap();
         let noted = annotations
@@ -802,7 +802,7 @@ fn a_name_that_the_records_of_one_version_do_not_share_is_annotated_as_inferred(
     }
 }
 
-/// The name, the document identity, the version, and the mark of the
+/// The label, the document identity, the version, and the mark of the
 /// definition of the source document of a record that stores `version`.
 fn stated(version: Option<&str>) -> (Option<String>, [Option<String>; 2], Option<Unstated>) {
     let mut context = context(40, &[]);
@@ -812,8 +812,9 @@ fn stated(version: Option<&str>) -> (Option<String>, [Option<String>; 2], Option
         panic!("the source document was not read");
     };
     assert!(document.path.is_none() && document.stamp.is_none() && document.object.is_none());
+    assert_eq!(definition.source_name, None);
     (
-        definition.source_name,
+        definition.label,
         [document.document_id, document.version]
             .map(|identity| identity.map(|identity| identity.as_str().to_owned())),
         definition.unstated,
