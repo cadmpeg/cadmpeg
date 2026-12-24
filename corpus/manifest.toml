@@ -4763,6 +4763,18 @@ sha256 = "42ce8f602545351cbe8fa39a029707e849214c4b04a34db39c5dd68a3a7dc5d0"
 notes = "CC0 Fusion save. Box placed in the UI: root XY plane, corners (15, 5) and (35, 25) mm, height 10 mm, joined to two 20 x 30 x 10 mm blocks 10 mm apart; one body of 14000 mm3. Fusion selected both target bodies."
 
 [[file]]
+filename = "f3d/pipe_cut.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "580e4b9a0ab41667215827fca9c00a67c12c7f77eb3e03e52be3951180ef345e"
+notes = "CC0 Fusion API save. Pipe with a circular 6 mm section along a straight 30 mm path through a 40 x 30 x 10 mm block, cut; 11717.2567 mm3."
+
+[[file]]
 filename = "f3d/pipe_intersect.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
