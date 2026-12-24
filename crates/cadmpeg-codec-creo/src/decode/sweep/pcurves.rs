@@ -149,7 +149,14 @@ fn revolution_boundary_pcurve(
             let start = radial[1].atan2(radial[0]);
             let direction = turn_about(*plane_surface.frame().axis().as_raw());
             let center = [center.u, center.v];
-            return circular_pcurve(center, radius, start, start + direction, record, refusal);
+            return Ok(circular_pcurve(
+                center,
+                radius,
+                start,
+                start + direction,
+                record,
+                refusal,
+            ));
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
             if !is_on_torus(torus_surface, point) =>

@@ -649,6 +649,14 @@ fn instance_facts(
                 definition_xmt: record.definition_xmt,
             });
         }
+        let states_no_field = record.trailing_references.values().is_empty();
+        if states_no_field && class.is_some_and(|class| !class.field_codes.is_empty()) {
+            unresolved.push(AttributeUnresolved::InstanceRefused {
+                offset: record.offset,
+                xmt: u32::from(record.xmt),
+            });
+            continue;
+        }
         let mut fields = Vec::new();
         for (field_ordinal, reference) in (0_u32..).zip(record.trailing_references.values()) {
             fields.push(field_value(

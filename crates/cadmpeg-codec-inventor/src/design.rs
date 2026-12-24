@@ -2,11 +2,11 @@
 //! Typed `PmDc` parameters, expression nodes, and unit records.
 
 use cadmpeg_core::decode::unique_index;
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::expr::shortest_decimal;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
@@ -822,10 +822,6 @@ pub(crate) enum ParameterValue {
 pub(crate) struct ReadParameter {
     pub(crate) id: ParameterId,
     pub(crate) owner: Option<cadmpeg_ir::design::ids::FeatureId>,
-    /// Source order. Graph closure uses it as the heap key.
-    pub(crate) source_ordinal: u32,
-    /// Evaluation order assigned by graph closure.
-    pub(crate) closure_ordinal: u32,
     pub(crate) name: String,
     pub(crate) expression: String,
     pub(crate) dependencies: Vec<ParameterId>,
@@ -1077,8 +1073,6 @@ pub(crate) fn project_parameters(
         projected.push(ReadParameter {
             id,
             owner,
-            source_ordinal: parameter.header.source_index,
-            closure_ordinal: 0,
             name: parameter.name.clone(),
             expression,
             dependencies,
@@ -1088,11 +1082,10 @@ pub(crate) fn project_parameters(
             native_ref: parameter.id(),
         });
     }
-    let (projected, graph_rejections) = close_parameter_graph(ctx, projected)?;
     *admitted_entities = cadmpeg_core::decode::u64_from_index(projected.len());
     Ok(ParameterProjection {
         reads: projected,
-        unresolved: unresolved + graph_rejections,
+        unresolved,
         bounded,
         unresolved_scopes,
         value_only,
@@ -1159,71 +1152,6 @@ fn has_unscaled_base_unit_layout(source: View<'_>) -> bool {
         )
     })();
     parsed.unwrap_or(false)
-}
-
-fn close_parameter_graph(
-    ctx: &DecodeContext<'_>,
-    parameters: Vec<ReadParameter>,
-) -> Result<(Vec<ReadParameter>, usize), CodecError> {
-    let count = parameters.len();
-    let indices = parameters
-        .iter()
-        .enumerate()
-        .map(|(index, parameter)| (&parameter.id, index))
-        .collect::<HashMap<_, _>>();
-    let mut remaining = ctx.alloc_filled(count, 0usize, "admit Inventor parameter indegrees")?;
-    let mut dependents = ctx.alloc_filled(
-        count,
-        Vec::<usize>::new(),
-        "admit Inventor parameter adjacency",
-    )?;
-    // Ready parameters leave in source order, so the evaluation order keeps
-    // the source order wherever no dependency forbids it.
-    let mut ready = BinaryHeap::new();
-    for (index, parameter) in parameters.iter().enumerate() {
-        for dependency in &parameter.dependencies {
-            if let Some(&source) = indices.get(dependency) {
-                remaining[index] += 1;
-                dependents[source].push(index);
-            } else {
-                remaining[index] += 1;
-            }
-        }
-        if remaining[index] == 0 {
-            ready.push(Reverse((parameter.source_ordinal, index)));
-        }
-    }
-    let mut position = ctx.alloc_filled(count, None::<u32>, "admit Inventor parameter closure")?;
-    let mut scope_lengths = HashMap::<Option<&str>, u32>::new();
-    while let Some(Reverse((_, source))) = ready.pop() {
-        let scope = parameters[source]
-            .owner
-            .as_ref()
-            .map(cadmpeg_ir::design::ids::FeatureId::as_str);
-        let length = scope_lengths.entry(scope).or_default();
-        position[source] = Some(*length);
-        *length = length
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("Inventor parameter scope length overflows"))?;
-        for &dependent in &dependents[source] {
-            remaining[dependent] -= 1;
-            if remaining[dependent] == 0 {
-                ready.push(Reverse((parameters[dependent].source_ordinal, dependent)));
-            }
-        }
-    }
-    let accepted = position.iter().filter(|value| value.is_some()).count();
-    Ok((
-        parameters
-            .into_iter()
-            .zip(position)
-            .filter_map(|(mut parameter, position)| {
-                parameter.closure_ordinal = position?;
-                Some(parameter)
-            })
-            .collect(),
-        count - accepted,
-    ))
 }
 
 fn parameter_id<T: RecordPayload>(parameter: &Located<T>) -> Result<ParameterId, CodecError> {
@@ -1773,27 +1701,13 @@ fn literal_text(value: f64, symbol: &str, scale_to_internal: f64) -> Option<Stri
     Some(text)
 }
 
-/// The decimal counts a displayed value tries before it falls back to the
-/// shortest decimal of its quotient.
-// resource-cap: MAX_DISPLAYED_DECIMALS = N
-const MAX_DISPLAYED_DECIMALS: usize = 15;
-
-/// The value in its display unit at the shortest decimal count that converts
-/// back to `value` under `scale`. A value without such a count keeps its
-/// shortest decimal.
+/// The value in its display unit as a decimal without an exponent.
 fn displayed_value(value: f64, scale: f64) -> Option<String> {
-    let scalar = FiniteReal::new(value / scale)?;
-    if scalar.get() == 0.0 {
+    let shown = FiniteReal::new(value / scale)?.get();
+    if shown == 0.0 {
         return Some("0".to_owned());
     }
-    let shown = scalar.get();
-    let shortest = (0..=MAX_DISPLAYED_DECIMALS)
-        .map(|decimals| format!("{shown:.decimals$}"))
-        .find(|text| {
-            text.parse::<f64>()
-                .is_ok_and(|parsed| parsed * scale == value)
-        });
-    Some(shortest.unwrap_or_else(|| shown.to_string()))
+    Some(shortest_decimal(shown, value, |number| number * scale).to_string())
 }
 
 const fn binary_symbol(operation: PmDcBinaryOperation) -> &'static str {
@@ -2301,16 +2215,15 @@ pub(crate) fn degree_parameter_records(number: f64) -> [([u8; 16], Vec<u8>); 6] 
 mod tests {
     use super::ParameterValue;
     use super::{
-        base_unit, bounded_expression_loss, close_parameter_graph, inventory, metre_unit,
-        parse_binary_expression, parse_function_expression, parse_parameter,
-        parse_unary_expression, parse_unit_definition, parse_value_expression, project_parameters,
-        ratio_parameter_records, scope, BaseUnitScale, DesignInventory, DocumentDisplayUnits,
-        ExpressionRenderer, ExpressionShape, PmDcBinaryOperation, PmDcExpressionKind,
-        PmDcExpressionPayload, PmDcParameterPayload, PmDcUnaryOperation, PmDcUnitDimension,
-        PmDcUnitKind, PmDcUnitPayload, ReadParameter, DEGREE_TYPE, DIMENSIONLESS_TYPE,
-        EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
-        EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE,
-        UNIT_TYPE,
+        base_unit, bounded_expression_loss, inventory, metre_unit, parse_binary_expression,
+        parse_function_expression, parse_parameter, parse_unary_expression, parse_unit_definition,
+        parse_value_expression, project_parameters, ratio_parameter_records, scope, BaseUnitScale,
+        DesignInventory, DocumentDisplayUnits, ExpressionRenderer, ExpressionShape,
+        PmDcBinaryOperation, PmDcExpressionKind, PmDcExpressionPayload, PmDcParameterPayload,
+        PmDcUnaryOperation, PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter,
+        DEGREE_TYPE, DIMENSIONLESS_TYPE, EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE,
+        EXPRESSION_REFERENCE_TYPE, EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES,
+        PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE, UNIT_TYPE,
     };
     use crate::container::InventorContainer;
     use crate::loss::InventorLossCode;
@@ -2630,7 +2543,7 @@ mod tests {
     }
 
     #[test]
-    fn displayed_value_states_the_shortest_decimal_that_converts_back() {
+    fn displayed_value_is_the_shortest_decimal_of_the_stored_value() {
         assert_eq!(
             super::displayed_value(std::f64::consts::FRAC_PI_2, std::f64::consts::PI / 180.0)
                 .as_deref(),
@@ -2642,8 +2555,11 @@ mod tests {
         );
         assert_eq!(super::displayed_value(0.5, 0.1).as_deref(), Some("5"));
         assert_eq!(super::displayed_value(0.0, 0.1).as_deref(), Some("0"));
-        let third = super::displayed_value(1.0 / 3.0, 1.0).expect("text");
-        assert_eq!(third.parse::<f64>(), Ok(1.0 / 3.0));
+        assert_eq!(super::displayed_value(-0.0, 0.1).as_deref(), Some("0"));
+        assert_eq!(
+            super::displayed_value(1.0 / 3.0, 1.0).as_deref(),
+            Some("0.333333333333333")
+        );
     }
 
     #[test]
@@ -3409,94 +3325,6 @@ mod tests {
         let parameter = &admitted[0];
         assert_eq!(parameter.id.as_str(), "inventor:design:parameter#segment-3");
         assert_eq!(parameter.native_ref, "inventor:pmdc:parameter#segment-3");
-    }
-
-    #[test]
-    fn rejects_parameter_cycles_and_their_dependents() {
-        let make = |name: &str, dependencies: Vec<ParameterId>| ReadParameter {
-            id: ParameterId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar"),
-            owner: None,
-            source_ordinal: 0,
-            closure_ordinal: 0,
-            name: name.into(),
-            expression: name.into(),
-            dependencies,
-            dimension: PmDcUnitDimension::Dimensionless,
-            number: Some(real(1.0)),
-            symbol: None,
-            native_ref: String::new(),
-        };
-        let parameters = vec![
-            make(
-                "a",
-                vec![ParameterId::mint("synthetic:test:id#b").expect("identity grammar")],
-            ),
-            make(
-                "b",
-                vec![ParameterId::mint("synthetic:test:id#a").expect("identity grammar")],
-            ),
-            make(
-                "c",
-                vec![ParameterId::mint("synthetic:test:id#a").expect("identity grammar")],
-            ),
-            make("d", Vec::new()),
-        ];
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("empty fixture view");
-        let (closed, rejected) = close_parameter_graph(&ctx, parameters).expect("closure");
-        assert_eq!(rejected, 3);
-        assert_eq!(
-            closed
-                .into_iter()
-                .map(|parameter| cadmpeg_ir::ids::Identity::from(parameter.id)
-                    .as_str()
-                    .to_owned())
-                .collect::<Vec<_>>(),
-            ["synthetic:test:id#d"]
-        );
-    }
-
-    #[test]
-    fn closed_parameters_take_dependency_ordered_positions_in_their_scope() {
-        let id = |name: &str| {
-            ParameterId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")
-        };
-        let owner = cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:feature#flat")
-            .expect("identity grammar");
-        let make =
-            |name: &str, ordinal: u32, dependency: Option<&str>, owned: bool| ReadParameter {
-                id: id(name),
-                owner: owned.then(|| owner.clone()),
-                source_ordinal: ordinal,
-                closure_ordinal: 0,
-                name: name.into(),
-                expression: name.into(),
-                dependencies: dependency.into_iter().map(id).collect(),
-                dimension: PmDcUnitDimension::Dimensionless,
-                number: None,
-                symbol: None,
-                native_ref: String::new(),
-            };
-        let parameters = vec![
-            make("c", 0, Some("b"), false),
-            make("b", 1, Some("a"), false),
-            make("a", 2, None, false),
-            make("d", 3, None, false),
-            make("flat", 9, Some("a"), true),
-        ];
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("empty fixture view");
-        let (closed, rejected) = close_parameter_graph(&ctx, parameters).expect("closure");
-        assert_eq!(rejected, 0);
-        assert_eq!(
-            closed
-                .iter()
-                .map(|parameter| (parameter.name.as_str(), parameter.closure_ordinal))
-                .collect::<Vec<_>>(),
-            [("c", 2), ("b", 1), ("a", 0), ("d", 3), ("flat", 0)]
-        );
     }
 
     fn render_graph(

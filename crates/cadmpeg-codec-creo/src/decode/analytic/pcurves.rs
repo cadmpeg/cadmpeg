@@ -26,8 +26,9 @@ use super::super::surfaces::intersection_resolve::{
 use super::super::surfaces::intersections::carrier_intersection_curve;
 use super::carriers::{placed_carriers, surface_carrier};
 use super::edges::{
-    orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range,
-    periodic_conic_edge_parameter_range_containing, point_pair_alignments,
+    orient_periodic_conic_edge_carrier, orient_periodic_conic_edge_carrier_within,
+    periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
+    point_pair_alignments,
 };
 use super::equations::{CarrierEquation, PlaneEquation};
 use super::pcurve_geometry::revolved_curve_pcurve;
@@ -1574,9 +1575,6 @@ pub(in crate::decode) fn linear_pcurve_carrier(
     surface: &SurfaceGeometry,
     endpoints: [[f64; 2]; 2],
 ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError> {
-    let scaled_vector = |vector: Vector3, scale: f64| {
-        Vector3::new(vector.x * scale, vector.y * scale, vector.z * scale)
-    };
     let offset_point = |point: Point3, vector: Vector3, scale: f64| {
         Point3::new(
             point.x + vector.x * scale,
@@ -1678,7 +1676,6 @@ pub(in crate::decode) fn linear_pcurve_carrier(
         {
             let origin = cone_surface.origin().get();
             let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
             let radius = cone_surface.radius().get();
             let ratio = cone_surface.ratio().get();
             let half_angle = cone_surface.half_angle().get();
@@ -1701,31 +1698,16 @@ pub(in crate::decode) fn linear_pcurve_carrier(
                     ),
                 )))
             } else {
-                let transverse = (*axis).cross(*ref_direction);
-                let (major_direction, major_radius, minor_radius) = if first_radius > second_radius
-                {
-                    (
-                        scaled_vector(*ref_direction, local_radius.signum()),
-                        first_radius,
-                        second_radius,
-                    )
-                } else {
-                    (
-                        scaled_vector(transverse, (local_radius * ratio).signum()),
-                        second_radius,
-                        first_radius,
-                    )
+                let radii = [first_radius, second_radius].map(PositiveLength::new);
+                let [Some(first), Some(second)] = radii else {
+                    return Ok(None);
                 };
-                (minor_radius > 0.0).then_some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                    require_some!(cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                        center,
-                        *axis,
-                        major_direction,
-                        major_radius,
-                        minor_radius,
-                    )
-                    .ok()),
-                )))
+                let (ellipse, _) = cadmpeg_ir::geometry::analytic::EllipseCurve::from_semiaxes(
+                    require_some!(FinitePoint3::new(center)),
+                    signed_reference_frame(*cone_surface.frame(), local_radius),
+                    [first, second],
+                );
+                Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)))
             }
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))
@@ -2821,7 +2803,7 @@ pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
     ) else {
         return Ok(None);
     };
-    orient_periodic_conic_edge_carrier(ctx, geometry, candidate, points)
+    orient_periodic_conic_edge_carrier_within(ctx, geometry, candidate, points, EPS_STORED_SAMPLE)
 }
 
 fn oriented_native_pcurve_endpoints(

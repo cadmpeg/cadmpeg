@@ -668,8 +668,20 @@ object named `name`, or else the object whose label is `name` when exactly one o
 
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
-`.Placement.Base.<axis>` binds the matching component of the owning object. A qualified
-object-name reference `object.Placement.Base.<axis>` identifies the named object's component.
+`.Placement.Base.<axis>` binds the matching component of the owning object. A reference
+`object.Placement.Base.<axis>` identifies the component of the object that `object` names, by name
+or by label. A path whose component is a link property goes on at the linked object: where `Next` of
+`Vars` links to `Pad`, `Vars.Next.Length` is `Pad.Length`. A path that ends in `.Value` is the number
+of a quantity in the unit in which FreeCAD stores it: `mm`, `kg`, `deg`, `s`, and their powers.
+
+A property takes a number without a unit in the stored unit of its quantity. An integer property
+takes the result rounded to an integer, and a Boolean property is true where that integer is not 0.
+CADIR decision: the neutral expression states each of these conversions (`$0 * 1[mm]`, `$0 / 1[mm]`,
+`round($0 / 3[mm])`, `round($0) != 0`). A formula whose neutral form does not agree with the kind of
+its parameter or of one of its operands stays the source's text, and so does a formula of an integer
+property whose stored value no double holds. CADIR decision: the reader parses a formula of at most
+1024 tokens and 64 nesting levels. A longer or deeper formula of a property stays the source's text
+without references, and its parameter emits `parameter.dependency-dropped`.
 
 Spreadsheet sheets are equation-tree nodes. Every persisted used cell becomes an ordered design
 parameter whose identity includes its sheet and address. Address and alias remain separate;
@@ -684,8 +696,8 @@ Other content is text, including `3 bolts`, `2*3`, `-5 mm`, and `2 mm^2`.
 A text cell's value is its text. A value cell's value
 is a length in millimetres, an angle in radians, or a dimensionless real; a value of another
 quantity has no legacy value. A formula states its own value where it is a number with an optional
-length unit (`nm`, `um`, `mm`, `cm`, `dm`, `m`, `km`, `in`, `"`, `ft`, `'`, `thou`, `mil`, `yd`) or
-angle unit (`deg`, `°`, `rad`). Other formula content remains an expression without a value.
+sign and an optional unit of length or angle. Other formula content remains an expression without a
+value.
 Content without a leading `=` references nothing.
 Same-sheet aliases and qualified `Sheet.alias` references connect spreadsheet and feature
 parameters without evaluating arbitrary formulas in the decoder. Cell counts are bounded and must
@@ -1542,7 +1554,18 @@ edge or the face apply to its curve or surface. An unresolved selection keeps it
 source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
-An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement. The name of the linked object is not significant: a document with several bodies numbers each origin's lines (`Z_Axis012`), and the link resolves through the placement of the object it names. A sketch link resolves `H_Axis`, `V_Axis`, and `N_Axis` to the X, Y, and Z axes of the sketch placement. The decoder does not yet resolve a construction-line selector (`Axis0`), an edge selector, or a link to an edge of a feature. A linear pattern with such a direction keeps the selection and charges `feature.operand-not-transferred` for the pattern direction.
+An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement. The name of the linked object is not significant: a document with several bodies numbers each origin's lines (`Z_Axis012`), and the link resolves through the placement of the object it names. A sketch link resolves `H_Axis`, `V_Axis`, and `N_Axis` to the X, Y, and Z axes of the sketch placement.
+
+A link can also select a line by number. The files `sketch_axis_*.FCStd`, `edge_axis_*.FCStd`, and `circle_axis_*.FCStd` in `corpus/freecad_fcstd/fixtures` show these rules:
+
+- `AxisN` of a sketch is construction line segment `N` of its `Geometry` list, counted from zero in stored order. Drawn lines and construction circles, arcs, and points are not counted. The axis starts at the stored start of the line, placed by the sketch placement, and points to its stored end. A `MirrorPlane` that selects `AxisN` is the plane through the line and the sketch normal. The files show this for a linear pattern in both directions, a polar pattern, a mirrored feature, a `MultiTransform` stage, a revolution, a groove, and a helix.
+- `EdgeN` is edge `N` of the stored `Shape` of the linked object, counted from one. On a straight edge, the axis points along the direction of the stored curve, whatever the orientation of the edge. An edge of a sketch is the drawn sketch line that it lies on.
+- On a circle edge, the axis of a polar pattern goes through the centre of the circle along its stored normal. The layout states it as the `AxisOf` the edge; the axis on a straight edge or a sketch line is `Coincident` with it.
+
+The decoder reads an edge only from an object that comes before the feature in the design order and has the same container; a link to the Body itself names a later state. A circle edge of a sketch, a circle edge in another property than the `Axis` of a polar pattern, and a `MirrorPlane` that selects an edge are not read. A revolution, a groove, or a helix that stores `Base` and `Axis` keeps them as its axis, and names the selected line only where the stored axis lies on it. The pull direction of a draft is read from a selected line in the same way, which is not established (AX-01 in the [open items](freecad_fcstd-open-items.md)); it charges `feature.axis-line-assumed`.
+
+A selector that names no line is not read, and the selection keeps its stored name. A linear pattern then charges `feature.operand-not-transferred` for the pattern direction; a mirrored feature and a revolution charge the same code for the axis line selection. A polar pattern stays native.
+
 Revolution and groove operations retain their linked profile, explicit base point and axis,
 one-angle or two-angle extent, and additive or subtractive effect. Fillet operations retain a
 constant radius, and chamfers distinguish equal-distance, two-distance, and distance-angle laws.
@@ -2525,9 +2548,10 @@ property carrier names it. Forward links have the same meaning as backward links
 `Group` or legacy `Model` links carry structural membership. Body child lists are not construction
 inputs. A native dependency, parent, or expression graph can contain cycles.
 The dependency envelope has no neutral cycle ordinal or edge-discard field.
-CADIR decision: when acyclic admission cannot progress, the remaining cycle-affected objects receive
-ordinals in persisted object order for stable identity. The design operation of each is typed,
-and an operand of an object in a dependency cycle names its source with no resolved entity. The
+CADIR decision: each object receives an ordinal after those of the objects that it depends on, and a
+cycle opens at its first object in persisted object order. The design operation of each is typed,
+and an operand of an object in a dependency cycle names its source with no resolved entity. An
+object that depends on a cycle and is in none keeps its operands. The
 exact ObjectDeps, parent-membership, property-link, and expression records remain
 in the native graph, and each feature of an object in a dependency cycle reports blocking loss
 `feature.cyclic-history`. The decoder does not choose a source-order cycle break or assign a

@@ -13,6 +13,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::edge_range::canonical_periodic_range;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
@@ -31,7 +32,8 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Shell,
+    Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
@@ -3979,8 +3981,10 @@ fn orient_edge_range_for_geometry_with_budget(
             if !(0.0..=std::f64::consts::TAU + EPS_CONIC_FULL_TURN_SWEEP).contains(&sweep) {
                 return Ok(None);
             }
-            let start = range[0].rem_euclid(std::f64::consts::TAU);
-            [start, start + sweep]
+            match canonical_periodic_range(range, IncreasingParameterInterval::TURN, 0.0) {
+                Some(range) => range,
+                None => return Ok(None),
+            }
         }
         _ => range,
     };

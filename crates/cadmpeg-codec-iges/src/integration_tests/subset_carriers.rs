@@ -137,6 +137,38 @@ fn assert_trim(trims: &[[Point3; 2]], from: Point3, to: Point3) {
     );
 }
 
+#[test]
+fn a_face_edge_on_an_arc_keeps_its_arc() {
+    for arc in cadmpeg_test_support::arcs::Arc::all() {
+        let (decoded, losses) = written(&arc.segment());
+        assert_eq!(decoded.geometry.faces.len(), 1, "{arc:?}: {losses:?}");
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            &format!("{arc:?}"),
+            &arc.ranged().segment(),
+            &decoded,
+        )
+        .expect("the written face lies between the arc and its chord");
+    }
+}
+
+/// The writer restates a trimmed curve that has no solved form on the curve it
+/// trims, with the edge on it.
+#[test]
+fn a_face_edge_on_an_arc_with_no_solved_form_keeps_its_arc() {
+    use cadmpeg_test_support::arcs::{without_solved_forms, Arc, ArcCurve};
+
+    for arc in Arc::all().filter(|arc| arc.curve == ArcCurve::Trimmed) {
+        let (decoded, losses) = written(&without_solved_forms(arc.segment()));
+        assert_eq!(decoded.geometry.faces.len(), 1, "{arc:?}: {losses:?}");
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            &format!("{arc:?}"),
+            &arc.ranged().segment(),
+            &decoded,
+        )
+        .expect("the written face lies between the arc and its chord");
+    }
+}
+
 /// A sketch outline as a free composite of two trimmed lines: each piece is
 /// written over its own trims, end to end.
 #[test]

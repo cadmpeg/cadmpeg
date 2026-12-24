@@ -8,15 +8,12 @@ use super::{
 };
 use crate::eval::decode::nurbs_curve_point_at;
 use crate::eval::nurbs_curve_parameter_domain;
-use crate::geometry::nurbs::{
-    knots_nondecreasing, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
-    WeightedPole3,
-};
+use crate::geometry::nurbs::{knots_nondecreasing, NurbsCurve, NurbsPoles3, NurbsSurface};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{CurveGeometry, ProceduralSurface, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
-use crate::math::{Point3, Vector3};
+use crate::math::Vector3;
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint3;
 
@@ -133,12 +130,9 @@ impl<'ir> LinearSweep<'ir> {
                 let directrix_interval = extrusion
                     .parameter_interval()
                     .map(|interval| interval.finite_components().map(FiniteReal::get));
-                let surface_interval = procedural.record_bounds().and_then(|bounds| {
-                    let [Some(start), Some(end), _, _] = bounds.finite_values() else {
-                        return None;
-                    };
-                    Some([start.get(), end.get()])
-                });
+                let surface_interval = procedural
+                    .directrix_carrier_interval()
+                    .map(|interval| interval.map(FiniteReal::get));
                 let reversed = extrusion
                     .revision_form()
                     .and_then(|form| form.flags.first())
@@ -200,8 +194,7 @@ impl<'ir> LinearSweep<'ir> {
         }
         if let Some(moved) = self.moved_directrix(u_range) {
             if Self::agrees(&moved, u_range, tolerance, evaluation, budget, evaluate)? {
-                let (degree, knots, poles, _) = moved.into_parts();
-                return self.extrude(degree, knots.into_values(), poles, v_range, budget);
+                return self.extrude(&moved, v_range, budget);
             }
         }
         let Grid {
@@ -222,13 +215,8 @@ impl<'ir> LinearSweep<'ir> {
             .into_iter()
             .map(|row| row.first().copied().and_then(FinitePoint3::new))
             .collect::<Option<Vec<_>>>()?;
-        self.extrude(
-            3,
-            knots,
-            NurbsPoles3::Polynomial { points },
-            v_range,
-            budget,
-        )
+        let fitted = NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).ok()?;
+        self.extrude(&fitted, v_range, budget)
     }
 
     /// The stored directrix spline as a spline in the surface parameter `u`,
@@ -304,67 +292,20 @@ impl<'ir> LinearSweep<'ir> {
         Some(true)
     }
 
-    /// The directrix poles `poles` over `u_knots`, each moved to both ends of
-    /// `v_range`, as a surface of degree one in `v`.
+    /// The surface that `directrix` sweeps over `v_range`, where its poles are
+    /// in the budget.
     fn extrude(
         &self,
-        degree: u32,
-        u_knots: Vec<f64>,
-        poles: NurbsPoles3<FinitePoint3>,
+        directrix: &NurbsCurve,
         v_range: [f64; 2],
         budget: &mut FitBudget,
     ) -> Option<NurbsSurface> {
-        let moved = |pole: FinitePoint3| {
-            let pole = pole.get();
-            v_range.map(|v| {
-                Point3::new(
-                    pole.x + v * self.direction.x,
-                    pole.y + v * self.direction.y,
-                    pole.z + v * self.direction.z,
-                )
-            })
-        };
-        let grid = match poles {
-            NurbsPoles3::Polynomial { points } => NurbsPoleGrid::Polynomial {
-                rows: points
-                    .into_iter()
-                    .map(|pole| moved(pole).to_vec())
-                    .collect(),
-            },
-            NurbsPoles3::Rational { points } => NurbsPoleGrid::Rational {
-                rows: points
-                    .into_iter()
-                    .map(|WeightedPole3 { point, weight }| {
-                        moved(point)
-                            .map(|point| WeightedPole3 { point, weight })
-                            .to_vec()
-                    })
-                    .collect(),
-            },
-        };
-        let count = grid_count(&grid)?;
+        let count = directrix.pole_count().checked_mul(2)?;
         budget.largest_grid = budget.largest_grid.max(count);
         let left = budget.poles.checked_sub(count)?;
-        let surface = NurbsSurface::new(
-            NurbsSurfaceAxis::new(degree, u_knots, false),
-            NurbsSurfaceAxis::new(
-                1,
-                vec![v_range[0], v_range[0], v_range[1], v_range[1]],
-                false,
-            ),
-            grid,
-            false,
-        )
-        .ok()?;
+        let surface = NurbsSurface::extruded(directrix, self.direction, v_range).ok()?;
         budget.poles = left;
         Some(surface)
-    }
-}
-
-fn grid_count(grid: &NurbsPoleGrid) -> Option<usize> {
-    match grid {
-        NurbsPoleGrid::Polynomial { rows } => rows.len().checked_mul(2),
-        NurbsPoleGrid::Rational { rows } => rows.len().checked_mul(2),
     }
 }
 
