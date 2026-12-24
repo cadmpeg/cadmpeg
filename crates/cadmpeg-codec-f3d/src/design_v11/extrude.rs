@@ -221,8 +221,11 @@ enum Sides {
     Two,
     /// The end is the second side, and the first side has no extent.
     Second,
-    /// Both stored sides lie on one side of the origin.
+    /// Both stored distances lie on one side of the origin.
     Same,
+    /// The targets of both stored sides lie on one side of the origin. The end
+    /// is the target of the side `last`, and the start that of the other side.
+    Ahead { last: usize },
 }
 
 struct Extent {
@@ -334,6 +337,14 @@ pub(super) fn extrude(
         &mut native_options,
         source,
     );
+    if matches!(sides, Sides::Ahead { .. })
+        && (draft.is_some() || matches!(&body, Some(BodyForm::Thin(wall)) if wall.start.is_some()))
+    {
+        losses.push(F3dLossCode::FeatureExtrudeSameSideShapeAssumed.note(format!(
+            "Extrude {} has its two target planes on one side of its start; the taper and the wall of each side are assumed to run from the start to the target of that side (DR-4564).",
+            source.feature
+        )));
+    }
     let targets = targets(prologue.operation(), source);
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
@@ -488,7 +499,16 @@ fn thin_wall(
             start: Some(wall(1)?),
             ..ThinWall::new(wall(0)?)
         }),
-        Sides::One | Sides::Symmetric | Sides::Two | Sides::Second | Sides::Same => None,
+        Sides::Ahead { last } if second => Some(ThinWall {
+            start: Some(wall(1 - last)?),
+            ..ThinWall::new(wall(last)?)
+        }),
+        Sides::One
+        | Sides::Symmetric
+        | Sides::Two
+        | Sides::Second
+        | Sides::Same
+        | Sides::Ahead { .. } => None,
     }
 }
 
@@ -845,7 +865,11 @@ fn extent(
             if let Some(reading) = assumed {
                 losses.push(target_direction(source, reading));
             }
-            let sides = if order.same { Sides::Same } else { Sides::Two };
+            let sides = if order.same {
+                Sides::Ahead { last: order.last }
+            } else {
+                Sides::Two
+            };
             (Some(order.reversed), start, end, sides)
         }
         Some(Form::SymmetricDistance) => {
@@ -1426,8 +1450,9 @@ fn draft(
             Some(DesignExtrudeExtent::SymmetricThroughAll) => [first, first],
             _ => [first, None],
         }),
-        Sides::Two => Some([first, second]),
+        Sides::Two | Sides::Ahead { last: 0 } => Some([first, second]),
         Sides::Second => Some([second, None]),
+        Sides::Ahead { .. } => Some([second, first]),
         Sides::One | Sides::Symmetric | Sides::Same => None,
     };
     if ends.is_none() {

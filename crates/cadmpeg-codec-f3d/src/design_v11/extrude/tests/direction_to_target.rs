@@ -421,6 +421,106 @@ fn two_target_planes_give_the_direction() {
     }
 }
 
+const SHAPE: F3dLossCode = F3dLossCode::FeatureExtrudeSameSideShapeAssumed;
+
+/// A new body from the profile plane to a target face at `first` mm and a target
+/// plane at `second` mm.
+fn to_two_targets(first: f64, second: f64) -> Document {
+    let form = to(DesignExtrudeExtent::TwoSidedToFaces);
+    with_plane(over_face_at(first, form, UP, false), second)
+        .groups([end(1, 120, 121), end(2, 130, 131)])
+}
+
+/// The heights of two targets, whether the first one ends the span, and whether
+/// both lie on one side of the start.
+const TWO_TARGETS: [(f64, f64, bool, bool); 6] = [
+    (12.0, 5.0, true, true),
+    (5.0, 12.0, false, true),
+    (-12.0, -5.0, true, true),
+    (-5.0, -12.0, false, true),
+    (12.0, -7.0, true, false),
+    (-7.0, 12.0, true, false),
+];
+
+/// The taper of each side goes to the limit at the target of that side. Where
+/// both targets lie on one side of the start, this reading is charged.
+#[test]
+fn the_taper_of_a_side_follows_its_target() {
+    for (first, second, first_ends, same) in TWO_TARGETS {
+        for tapers in [[0.1, 0.2], [0.1, 0.0], [0.0, 0.2]] {
+            let document = to_two_targets(first, second);
+            let document = angle(document, "TaperAngle", tapers[0]);
+            let stated = angle(document, "Side2TaperAngle", tapers[1]).stated();
+            let case = format!("{first} {second} {tapers:?}");
+            let stored = |side: usize| (tapers[side] != 0.0).then(|| negated(side));
+            let [end, start] = if first_ends { [0, 1] } else { [1, 0] };
+            assert_eq!(
+                extrude(&stated).draft,
+                Some(ExtrudeDraft {
+                    end: stored(end),
+                    start: stored(start),
+                    neutral: Some(DraftNeutral::Origin),
+                    holes: Some(HoleDraft::WithRegion),
+                }),
+                "{case}"
+            );
+            assert!(!stated.lost("the taper"), "{case}");
+            assert!(!stated.noted(ASSUMED), "{case}");
+            assert_eq!(stated.noted(SHAPE), same, "{case}");
+        }
+    }
+}
+
+/// The wall of each side goes to the limit at the target of that side. Where
+/// both targets lie on one side of the start, this reading is charged.
+#[test]
+fn the_wall_of_a_side_follows_its_target() {
+    for (first, second, first_ends, same) in TWO_TARGETS {
+        let mut document = to_two_targets(first, second);
+        let stored = document.records.design_parameter_scopes[0]
+            .extrude_mut()
+            .unwrap();
+        stored.extrude_walls = Some(DesignExtrudeWalls {
+            thin: true,
+            thin_offset: 0,
+            sides: [20, 30].map(
+                |owner| crate::records::feature::extrude::DesignExtrudeWall {
+                    location: DesignExtrudeWallLocation::Center,
+                    location_offset: 0,
+                    owner: Some(owner),
+                },
+            ),
+        });
+        let document = wall(document, "Side1WallThickness", 20, 1.0);
+        let stated = wall(document, "Side2WallThickness", 30, 2.0).stated();
+        let case = format!("{first} {second}");
+        let [end, start] = if first_ends { [0, 1] } else { [1, 0] };
+        assert_eq!(
+            body(&stated),
+            Some(&BodyForm::Thin(ThinWall {
+                start: Some(Thickness::Symmetric(parameter(start))),
+                ..ThinWall::new(Thickness::Symmetric(parameter(end)))
+            })),
+            "{case}"
+        );
+        assert!(!stated.lost("the wall thickness"), "{case}");
+        assert!(!stated.noted(ASSUMED), "{case}");
+        assert_eq!(stated.noted(SHAPE), same, "{case}");
+    }
+}
+
+/// Two targets on one side of the start of a solid without a taper state no
+/// shape that is assumed.
+#[test]
+fn a_straight_solid_to_two_targets_charges_no_shape() {
+    for (first, second, _, _) in TWO_TARGETS {
+        let stated = to_two_targets(first, second).stated();
+        assert_eq!(extrude(&stated).draft, None);
+        assert_eq!(body(&stated), Some(&BodyForm::Solid));
+        assert!(!stated.noted(SHAPE), "{first} {second}");
+    }
+}
+
 /// Two targets that are not both read as planes parallel to the profile plane
 /// keep the stored direction reversal.
 #[test]
