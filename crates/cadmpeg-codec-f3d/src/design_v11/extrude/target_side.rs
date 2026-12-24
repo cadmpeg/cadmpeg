@@ -5,7 +5,7 @@ use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{absent_start_group, Group, Measure, Measures, EPS_PARALLEL};
+use super::{absent_start_group, in_profile_frame, Group, Measure, Measures, EPS_PARALLEL};
 use crate::design::extrude_travel::{LimitGroups, Sides, StoredEnd, StoredExtent, StoredSides};
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
@@ -238,7 +238,7 @@ impl<'a, 'b> Heights<'a, 'b> {
 /// A point and the profile normal of the profile plane: the plane of the
 /// profile sketch, or of the one plane face that is the profile where the
 /// prologue states that the profile normal is its outward normal.
-fn profile_plane(
+pub(super) fn profile_plane(
     prologue: DesignExtrudePrologue,
     source: &Source<'_>,
 ) -> Option<(Point3, Vector3)> {
@@ -272,28 +272,22 @@ fn stored(measure: Option<&Measure>, role: &'static str, source: &Source<'_>) ->
         .or_else(|| source.held(role).is_empty().then_some(0.0))
 }
 
-/// A point and the normal of the construction plane that `group` selects in the
-/// component of the profile, or a point and the outward normal of the
-/// plane face that it selects in the bodies of that component.
+/// A point and the normal of the construction plane that `group` selects, or a
+/// point and the outward normal of the plane face that it selects, where it has
+/// the frame of the profile sketch.
 fn limit_plane(group: &Group, source: &Source<'_>) -> Option<(Point3, Vector3)> {
     let [member] = group.members() else {
         return None;
     };
-    let read = source.read;
-    match read.plane(source.scope, member.value) {
-        Some(plane) => {
-            // An origin plane belongs to the component of the extrusion.
-            let owner = read
-                .named_work_plane(source.scope, member.value)
-                .unwrap_or(source.scope);
-            read.shares_profile_component(source.scope, owner)
-                .then(|| point_and_normal(&plane))
-        }
-        // The input state holds the bodies of the component of the extrusion.
-        None if read.shares_profile_component(source.scope, source.scope) => read
+    if !in_profile_frame(group, source) {
+        return None;
+    }
+    match source.read.plane(source.scope, member.value) {
+        Some(plane) => Some(point_and_normal(&plane)),
+        None => source
+            .read
             .face_plane(source.scope, group)
             .map(|plane| point_and_normal(&plane)),
-        None => None,
     }
 }
 

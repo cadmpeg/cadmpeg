@@ -82,6 +82,7 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         thin_walls: Vec::new(),
         reference_lists: Vec::new(),
         chamfers: Vec::new(),
+        combine_words: Vec::new(),
         mesh_sources: Vec::new(),
         mirrors: Vec::new(),
         starts: Vec::new(),

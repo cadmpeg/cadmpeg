@@ -115,9 +115,19 @@ pub(crate) enum F3dLossCode {
     /// The pose of a table of an unsettled form that names containing occurrences is read in the root component frame, and the stored placement does not confirm it.
     /// Also charged where the containing occurrence stands at a component-path record that no usable direct table of its own confirms.
     OperationPoseFrameAssumed,
-    /// A scope namespace has no unique neutral product definition.
+    /// A scope namespace has no unique neutral product definition. The group of
+    /// fallback-owned bodies that holds every output body of the scope is assumed
+    /// to own its feature where the scope names a component without a definition.
     ScopeOwnerUnresolved,
-    /// A history output body belongs to another product definition.
+    /// Scopes whose owner collection names no single component: their features
+    /// take the last component stored before them, that of the scope that creates
+    /// the body of their history, or the one that owns the bodies that they change.
+    ScopeOwnerPositionAssumed,
+    /// Feature kinds whose component is read from the owner collection by the
+    /// rule that other kinds settle.
+    ScopeOwnerKindAssumed,
+    /// A history output body belongs to another product definition, and no record
+    /// of the scope names it.
     ScopeOutputOwnerMismatch,
     /// Unadmitted or assumed output membership prevents a unique history product owner.
     ScopeOutputOwnerUnresolved,
@@ -284,7 +294,9 @@ pub(crate) enum F3dLossCode {
     /// definition states.
     ComponentPropertiesUnplaced,
     /// Registered component entities with no context-UUID binding in this
-    /// document; their naming spaces are dropped.
+    /// document; their naming spaces are dropped, and the root definition is
+    /// assumed to stand for the one bound component of a stream whose root
+    /// instance names no other component.
     ComponentNamingSpaceUnbound,
     ComponentReferenceContextAssumed,
     /// An empty-path root frame has no decoded component-definition reference.
@@ -363,6 +375,9 @@ pub(crate) enum F3dLossCode {
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
     AssemblyJointStateNative,
+    /// Rigid groups whose motion record stores the light-bulb byte `0`, read as
+    /// the light bulb of the group by the rule of a joint.
+    AssemblyRigidGroupLightBulbAssumed,
     /// Occurrences without a stated grounding, because their document has a
     /// pin feature whose occurrence stays native, or a pin on an occurrence
     /// inside a linked design, whose grounding does not include the pin.
@@ -407,6 +422,12 @@ pub(crate) enum F3dLossCode {
     /// Joint motion records whose members do not follow the member grammar.
     /// Their freedom entries are found by their bytes.
     AssemblyJointMotionRecordAssumed,
+    /// Joint motion records without a joint among their parents whose base level
+    /// names no joint that is read, or one for which they store different
+    /// freedoms or states. Also joint motion records that store a limit, a
+    /// freedom value or a state for a joint of another document. The freedoms
+    /// and the state of these records are not read.
+    AssemblyJointMotionRecordUnbound,
     /// Projected Design assembly joints whose operand paths carry occurrence
     /// identity pairs of unknown effect on the joint, retained natively.
     AssemblyOperandPathPairsNative,
@@ -1003,6 +1024,10 @@ pub(crate) enum F3dLossCode {
     /// A fillet with no bound history takes the one history, among several
     /// that hold its state pair, in which every edge group resolves.
     HistoricalEdgeHistoryInferred,
+    /// A derived base scope takes a history among several that neither its
+    /// persistent identities select nor the body map names for all its saved
+    /// result bodies, or a sole history where the body map names another blob.
+    DerivedBaseHistoryAssumed,
     /// A scope takes the unique history whose blob agrees with its edge recipe faces.
     HistoricalEdgeRecipeHistoryInferred,
     /// A body-recipe operand takes an assumed history: the unique one whose BREP
@@ -1106,9 +1131,15 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
-    /// An Extrude assumes the travel reading of its stored start-face offset.
+    /// An Extrude states the offset of a start face that is not a plane across
+    /// the travel as a distance along the travel, or the offset of a start plane
+    /// that is not known to be parallel to the profile plane along the normal of
+    /// the plane, or states no travel direction for the offset of a start face, or
+    /// starts at a face that does not have the frame of its profile sketch.
     FeatureExtrudeStartOffsetDirectionAssumed,
-    /// An Extrude reads the offset of a target along the outward normal of the target face.
+    /// An Extrude reads the offset of a target plane that is not known to face along
+    /// the profile normal along the normal of the plane, or states the offset of a
+    /// target face where the direction that its sign is relative to is open.
     FeatureExtrudeTargetOffsetAssumed,
     /// The places of the start and the targets of an Extrude do not settle its direction (DR-461).
     FeatureExtrudeTargetDirectionAssumed,
@@ -1546,9 +1577,13 @@ pub(crate) enum F3dLossCode {
     /// poses; the stored placement stays in place.
     LocalOccurrencePathPoseDisagrees,
     /// Component-path carriers store an occurrence chain that the component
-    /// structure does not contain. The poses are assumed to be older than the
-    /// present container and stay native.
+    /// structure does not contain. The poses are older than the present
+    /// container and stay native; the message says where that age is assumed.
     LocalOccurrencePathPoseSuperseded,
+    /// Component-path carriers close with references or occurrence numbers that
+    /// give no chain of local occurrences to their target. Their elements
+    /// select the occurrence, and the chain is assumed not to be superseded.
+    LocalOccurrencePathChainUnresolved,
     /// Component-path carriers that each name several expanded local
     /// occurrences take the one assignment to distinct occurrences under which
     /// every definition-local pose agrees. The assignment is an inference;
@@ -1852,6 +1887,8 @@ impl F3dLossCode {
             Self::SceneOverrideUnbound => "scene.override-unbound",
             Self::SceneOverrideDocumentUnread => "scene.override-document-unread",
             Self::ScopeOwnerUnresolved => "scope.owner-unresolved",
+            Self::ScopeOwnerPositionAssumed => "scope.owner-position-assumed",
+            Self::ScopeOwnerKindAssumed => "scope.owner-kind-assumed",
             Self::ScopeOutputOwnerMismatch => "scope.output-owner-mismatch",
             Self::ScopeOutputOwnerUnresolved => "scope.output-owner-unresolved",
             Self::ScopeSketchOwnerMismatch => "scope.sketch-owner-mismatch",
@@ -1983,6 +2020,7 @@ impl F3dLossCode {
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyMotionLinkDirectionAssumed => "assembly.motion-link-direction-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
+            Self::AssemblyRigidGroupLightBulbAssumed => "assembly.rigid-group-light-bulb-assumed",
             Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
             Self::AssemblyOccurrencePinStateAssumed => "assembly.occurrence-pin-state-assumed",
             Self::AssemblyOccurrencePinFrameNative => "assembly.occurrence-pin-frame-native",
@@ -1996,6 +2034,7 @@ impl F3dLossCode {
             Self::AssemblyJointLimitsAssumed => "assembly.joint-limits-assumed",
             Self::AssemblyJointDriveNative => "assembly.joint-drive-native",
             Self::AssemblyJointMotionRecordAssumed => "assembly.joint-motion-record-assumed",
+            Self::AssemblyJointMotionRecordUnbound => "assembly.joint-motion-record-unbound",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
             Self::AssemblyOperandDescentAmbiguous => "assembly.operand-descent-ambiguous",
@@ -2365,6 +2404,7 @@ impl F3dLossCode {
                 "history.edge-face-member-changed-face-assumed"
             }
             Self::HistoricalEdgeHistoryInferred => "history.edge-history-inferred",
+            Self::DerivedBaseHistoryAssumed => "history.derived-base-history-assumed",
             Self::HistoricalEdgeRecipeHistoryInferred => "history.edge-recipe-history-inferred",
             Self::HistoricalBodyRecipeHistoryInferred => "history.body-recipe-history-inferred",
             Self::HistoricalFilletEdgeAmbiguous => "history.fillet-edge-ambiguous",
@@ -2800,6 +2840,9 @@ impl F3dLossCode {
             Self::LocalOccurrencePathPoseSuperseded => {
                 "assembly.local-occurrence-path-pose-superseded"
             }
+            Self::LocalOccurrencePathChainUnresolved => {
+                "assembly.local-occurrence-path-chain-unresolved"
+            }
             Self::LocalOccurrencePathPoseInferred => "assembly.local-occurrence-path-pose-inferred",
             Self::LocalOccurrenceMarkedPreludeAssumed => {
                 "assembly.local-occurrence-marked-prelude-assumed"
@@ -3014,6 +3057,8 @@ impl F3dLossCode {
             Self::WriterDesignRecordOmitted => Severity::Warning,
             Self::WriterAppearanceGuidAllocated => Severity::Warning,
             Self::ScopeOwnerUnresolved
+            | Self::ScopeOwnerPositionAssumed
+            | Self::ScopeOwnerKindAssumed
             | Self::ScopeOutputOwnerUnresolved
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
@@ -3157,6 +3202,7 @@ impl F3dLossCode {
             | Self::AssemblyJointLimitsAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
+            | Self::AssemblyJointMotionRecordUnbound
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -3169,6 +3215,7 @@ impl F3dLossCode {
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyRigidGroupLightBulbAssumed
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
             | Self::AssemblyOccurrencePinFrameNative
@@ -3387,6 +3434,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
+            | Self::DerivedBaseHistoryAssumed
             | Self::HistoricalEdgeRecipeHistoryInferred
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
@@ -3652,6 +3700,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseUnresolved
             | Self::LocalOccurrencePathPoseDisagrees
             | Self::LocalOccurrencePathPoseSuperseded
+            | Self::LocalOccurrencePathChainUnresolved
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
@@ -3819,6 +3868,8 @@ impl F3dLossCode {
             | Self::KernelCarrierUnparseable
             | Self::TsplineRecordUntyped => LossTaxonomy::RecordNotTyped,
             Self::ScopeOwnerUnresolved
+            | Self::ScopeOwnerPositionAssumed
+            | Self::ScopeOwnerKindAssumed
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
@@ -3861,6 +3912,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseUnresolved
             | Self::LocalOccurrencePathPoseDisagrees
             | Self::LocalOccurrencePathPoseSuperseded
+            | Self::LocalOccurrencePathChainUnresolved
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
@@ -4110,6 +4162,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
+            | Self::DerivedBaseHistoryAssumed
             | Self::HistoricalEdgeRecipeHistoryInferred
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
@@ -4351,6 +4404,7 @@ impl F3dLossCode {
             | Self::AssemblyJointLimitsAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
+            | Self::AssemblyJointMotionRecordUnbound
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -4363,6 +4417,7 @@ impl F3dLossCode {
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyRigidGroupLightBulbAssumed
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
             | Self::AssemblyOccurrencePinFrameNative
@@ -4673,6 +4728,8 @@ mod tests {
                 "assembly.operation-table-version-assumed",
                 "assembly.operation-table-frame-assumed",
                 "scope.owner-unresolved",
+                "scope.owner-position-assumed",
+                "scope.owner-kind-assumed",
                 "scope.output-owner-mismatch",
                 "scope.output-owner-unresolved",
                 "scope.sketch-owner-mismatch",
@@ -4780,6 +4837,7 @@ mod tests {
                 "assembly.rigid-group-component-omitted",
                 "assembly.rigid-group-origin-unplaced",
                 "assembly.joint-state-native",
+                "assembly.rigid-group-light-bulb-assumed",
                 "assembly.occurrence-pin-native",
                 "assembly.occurrence-pin-state-assumed",
                 "assembly.occurrence-pin-frame-native",
@@ -4793,6 +4851,7 @@ mod tests {
                 "assembly.joint-limits-assumed",
                 "assembly.joint-drive-native",
                 "assembly.joint-motion-record-assumed",
+                "assembly.joint-motion-record-unbound",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
                 "assembly.operand-descent-ambiguous",
@@ -5049,6 +5108,7 @@ mod tests {
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
+                "history.derived-base-history-assumed",
                 "history.edge-recipe-history-inferred",
                 "history.body-recipe-history-inferred",
                 "history.fillet-edge-ambiguous",
@@ -5329,6 +5389,7 @@ mod tests {
                 "assembly.local-occurrence-path-pose-unresolved",
                 "assembly.local-occurrence-path-pose-disagrees",
                 "assembly.local-occurrence-path-pose-superseded",
+                "assembly.local-occurrence-path-chain-unresolved",
                 "assembly.local-occurrence-path-pose-inferred",
                 "assembly.local-occurrence-marked-prelude-assumed",
                 "assembly.local-occurrence-object-prelude-assumed",
