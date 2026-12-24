@@ -16,11 +16,11 @@ use crate::test_support::test_archive::{
 const VIEWS: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-views.FCStd");
 
-/// Decodes the views fixture with `from` replaced by `to` in each named
-/// property, given as object and property name.
+/// The archive with `from` replaced by `to` in each named property, given as
+/// object and property name.
 #[track_caller]
-fn decode_edited(edits: &[(&str, &str, &str, &str)]) -> DecodeResult {
-    let bytes = rewrite_entry(VIEWS, "Document.xml", |bytes| {
+fn edited(archive: &[u8], edits: &[(&str, &str, &str, &str)]) -> Vec<u8> {
+    rewrite_entry(archive, "Document.xml", |bytes| {
         let mut document = std::str::from_utf8(bytes).expect("XML text").to_owned();
         for (object, property, from, to) in edits {
             let mut start = 0;
@@ -37,8 +37,13 @@ fn decode_edited(edits: &[(&str, &str, &str, &str)]) -> DecodeResult {
             document.replace_range(start..end, &edited);
         }
         document.into_bytes()
-    });
-    let result = decode(bytes);
+    })
+}
+
+/// Decodes the views fixture with `edits` applied.
+#[track_caller]
+fn decode_edited(edits: &[(&str, &str, &str, &str)]) -> DecodeResult {
+    let result = decode(edited(VIEWS, edits));
     assert_valid_document(result.ir());
     result
 }
@@ -270,5 +275,31 @@ fn a_view_with_a_value_that_is_not_finite_keeps_the_rest_and_names_the_property(
             FreecadLossCode::DrawingFactUnstated,
             &format!("#{name}:entity does not state {property}"),
         );
+    }
+}
+
+#[test]
+fn a_symbol_text_without_markup_is_an_option_and_a_picture_stays_a_loss() {
+    let fixture =
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw_annotations.FCStd");
+    let markup = edited(
+        fixture,
+        &[("Symbol", "Symbol", "cc0_template.svg", "&lt;svg/&gt;")],
+    );
+    for (bytes, option) in [
+        (fixture.to_vec(), Some(literal("text", "cc0_template.svg"))),
+        (markup, None),
+    ] {
+        let result = decode(bytes);
+        assert_valid_document(result.ir());
+        let (annotation, _) = crate::test_support::presentation(result.ir(), "Symbol");
+        let options = json::to_value(&annotation.native_options).expect("options");
+        assert_eq!(options.get("fcstd:Symbol"), option.as_ref());
+        let named = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.ends_with("does not state Symbol"));
+        assert_eq!(named, option.is_none());
     }
 }

@@ -157,7 +157,7 @@ fn a_cosmetic_vertex_is_options_of_its_view_and_a_loss() {
     let (_, options, _) = decoded(&document("CosmeticVertexes", "CosmeticVertex", &broken, 1));
     assert_eq!(
         options["fcstd:CosmeticVertexes.Point"],
-        list(&[literal("text", "nan 3 0".into())])
+        list(&[literal("text", "nan 3 0")])
     );
 }
 

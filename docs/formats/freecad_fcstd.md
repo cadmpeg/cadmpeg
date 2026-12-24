@@ -2115,7 +2115,9 @@ balloon's text is `Text`, and a weld symbol's `TailText`. `Font` is the family o
 A file that an annotation includes (a picture, the files of a symbol) is an asset, which the
 presentation names. A file that a drawing record includes (a template's file, the pattern of a
 hatch) is an asset, which the drawing names. A file that the archive does not hold, or that is
-inline, is not an asset and stays with its property. A symbol's `Symbol` text is named in `drawing.fact-unstated`.
+inline, is not an asset and stays with its property. A symbol's `Symbol` text
+that holds SVG markup is named in `drawing.fact-unstated`. A text without markup, such as
+`cc0_template.svg` in `techdraw_annotations.FCStd`, is a native option.
 
 Neither a persisted TechDraw dimension nor its presentation has a scalar measurement property; the
 measurement is computed from the references, so decode does not select `Value`, `Measurement`,
