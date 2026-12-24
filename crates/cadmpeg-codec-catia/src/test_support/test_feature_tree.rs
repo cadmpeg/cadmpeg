@@ -238,6 +238,8 @@ pub(crate) enum Named {
     One(u8),
     List(Vec<u8>),
     Roster(Vec<u8>),
+    /// A list of one member with its persistent identity.
+    Member(u8, u32),
     FieldOf(u8, &'static str),
 }
 
@@ -271,6 +273,12 @@ impl NamedEntity {
 
     pub(crate) fn list(mut self, field: &'static str, entities: &[u8]) -> Self {
         self.fields.push((field, Named::List(entities.to_vec())));
+        self
+    }
+
+    /// A list of the one entity `member`, stated with `identity`.
+    pub(crate) fn member(mut self, field: &'static str, member: u8, identity: u32) -> Self {
+        self.fields.push((field, Named::Member(member, identity)));
         self
     }
 
@@ -348,6 +356,10 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
                         payload.push(0x81 + member);
                         payload.extend(escaped(0x1000 + u32::from(*member)));
                     }
+                }
+                Named::Member(member, identity) => {
+                    payload.extend([0x82, 0x81, 0x81 + member]);
+                    payload.extend(escaped(*identity));
                 }
                 Named::FieldOf(entity_id, of) => {
                     payload.extend([0xfd, 0x81 + entity_id, names.token(of)]);
