@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
-use super::shared_frames::extrude_operation_at;
+use super::shared_frames::{extrude_operation_at, MARKED_REFERENCE_LEN};
 use crate::bytes::{f64s_at, local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::records::feature::extrude::{
@@ -58,7 +58,11 @@ pub(super) fn nullable_slots(
     at: usize,
     typed: bool,
 ) -> Option<([Option<u32>; 7], usize)> {
-    let width = if typed { TYPED_LOCAL_REFERENCE_LEN } else { 11 };
+    let width = if typed {
+        TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        MARKED_REFERENCE_LEN
+    };
     let mut cursor = at;
     let mut slots = [None; 7];
     for slot in &mut slots {
