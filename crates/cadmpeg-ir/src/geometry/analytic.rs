@@ -1677,3 +1677,4 @@ impl Serialize for OrderedMajorRadius {
 mod tests;
 
 mod identity_rewrite;
+mod offset;
