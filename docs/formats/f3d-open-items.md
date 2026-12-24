@@ -2377,11 +2377,11 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 ### DR-390. Fillet set flag of the compact form and compact flag run
 
-**Question.** Does the flag byte of the compact fillet set form encode tangent chain, does that form store curvature continuity, and what do the `00 01` tail of the current flag run and the compact flag-run form encode?
+**Question.** Does the flag byte of the compact fillet set form encode tangent chain, does that form store curvature continuity, and what do the flag byte after the zero byte of the current flag run and the compact flag-run form encode?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of the compact form as the set's `tangent_chain`, reads no curvature continuity in that form, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The decoder reads a nonzero value there as padding and reports `feature.fillet-padding-assumed`.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of the compact form as the set's `tangent_chain`, reads no curvature continuity in that form, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The decoder reads a nonzero value there as padding and reports `feature.fillet-padding-assumed`. The flag byte of the current flag run is `0` or `1`, and sets with tangent chain on and off occur with `1`. The decoder reads the same list for both values and reports `feature.fillet-run-flag-unread` for `0`.
 
-**Need.** Compact Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
+**Need.** Compact Fillet saves with tangent chain off, with curvature continuity, and with setback corners. Two saves of one Fillet that differ only in the flag byte of the current flag run.
 
 **Conflict.** None.
 
@@ -2409,11 +2409,11 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** What do the four bytes after the `Radius` owner reference and the four bytes after the `TangencyWeight` owner reference of a current-form Fillet set store, and what do the last nine bytes of the current flag run store?
 
-**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" and "A parameter-owned `Fillet` scope names its fillet sets in a prefix" give their positions. The compact form leaves unset the four bytes after each of the same two references and the last eight bytes of its flag run. The nine bytes of the current flag run store zeros, 16-byte-aligned addresses, or text fragments.
+**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" and "A parameter-owned `Fillet` scope names its fillet sets in a prefix" give their positions. The compact form leaves unset the four bytes after each of the same two references and the last eight bytes of its flag run. The nine bytes of the current flag run store zeros, 16-byte-aligned addresses, text fragments, or one nonzero byte `80`.
 
 **Need.** Current-form Fillets that store nonzero bytes there, with their settings.
 
-**Note.** The decoder reads the bytes of a set as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero. It refuses a current flag run whose last nine bytes are not zero, and the set list stays native.
+**Note.** The decoder reads the bytes of a set and of the current flag run as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
 
 ### DR-460. Chamfer set entries, fixed byte, and auxiliary record
 
