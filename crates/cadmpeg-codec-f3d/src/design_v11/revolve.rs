@@ -4,10 +4,11 @@
 use cadmpeg_ir::design::construction::{
     AxisValue, Construction, ConstructionInput, InputReference, Relation, Subject,
 };
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
@@ -18,6 +19,7 @@ use super::extrude::{body_form, plane, profile, targets};
 use super::read::Read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
+use crate::records::feature::swept_selection::DesignAxisSense;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 const TARGET: &str = "the target of the extent";
@@ -32,20 +34,32 @@ pub(super) fn revolve(
         source.members(axis, "the axis selection"),
         Some((Subject::Whole, Relation::Coincident)),
     );
-    let axis = source
-        .scope
-        .swept_selection
-        .as_ref()
-        .and_then(|selected| selected.axis.clone());
+    let selected = source.scope.swept_selection.as_ref();
+    let axis = selected.and_then(|selected| selected.axis.clone());
+    let sense = selected.and_then(|selected| selected.axis_sense);
+    let mut native_options = NativeOptions::new();
     match &axis {
         None => source.unstated("the axis"),
         Some(value) => {
             line.reversed = opposes(&line, value, source.read).then_some(true);
             // The side of the profile directs the axis.
             if !stored.turns_full() {
-                source.mark("value.axis.resolved.direction", Exactness::Derived);
+                let exactness = match sense {
+                    Some(_) => Exactness::Inferred,
+                    None => Exactness::Derived,
+                };
+                source.mark("value.axis.resolved.direction", exactness);
                 if line.reversed.is_some() {
-                    source.mark("value.axis.inputs.0.reversed", Exactness::Derived);
+                    source.mark("value.axis.inputs.0.reversed", exactness);
+                }
+            }
+            if let Some(sense) = sense {
+                assume_sense(sense, stored, source);
+                if let Some(against) = stored.starts_against() {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("f3d:turns_against_normal"),
+                        NativeOption::Bool(Dimension::Literal(against)),
+                    );
                 }
             }
         }
@@ -60,9 +74,48 @@ pub(super) fn revolve(
         span: Some(span),
         fit: None,
         output: output(stored.operation, body, targets),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
+}
+
+fn assume_sense(
+    sense: DesignAxisSense,
+    stored: &DesignRevolveConstruction,
+    source: &mut Source<'_>,
+) {
+    let basis = match sense {
+        DesignAxisSense::NamedCurves => {
+            "the side of the axis with most of the curves that the profile selection names"
+        }
+        DesignAxisSense::SketchCurves => {
+            "the side of the axis with most of the curves of the profile sketch"
+        }
+        DesignAxisSense::SelectedLine => "the direction of the selected line",
+    };
+    let start = stored.starts_against().map(|against| {
+        let toward = if against { "against" } else { "toward" };
+        let (turn, body) = match (stored.travel, stored.second_side) {
+            (DesignRevolveTravel::Angle(travel), Some(second))
+                if second.symmetric || second.angle == travel =>
+            {
+                (
+                    "side one of the turn",
+                    "; both directions sweep the same body",
+                )
+            }
+            (_, Some(_)) => ("side one of the turn", ""),
+            (_, None) => ("the turn", ""),
+        };
+        format!(", and {turn} starts {toward} the normal of the profile plane{body}")
+    });
+    let start = start.unwrap_or_default();
+    source.assume(
+        F3dLossCode::FeatureRevolveAxisSenseAssumed,
+        format_args!(
+            "the direction of the axis is open, because the profile shows no side of the axis; it follows {basis}{start}"
+        ),
+    );
 }
 
 /// Whether `axis` points against the one line that `line` selects.
