@@ -129,10 +129,12 @@ fn line(source: &Source<'_>, record: u32) -> Line {
             DesignWorkPlaneInput::Recipe(_) | DesignWorkPlaneInput::SketchProfile(_) => None,
         }
     };
-    let (Some((pick, [start, end])), Some(plane)) = (named(), work_plane(source.scope)) else {
+    let tolerances = source.read.tolerances;
+    let (Some((pick, [start, end])), Some(plane)) =
+        (named(), work_plane(source.scope, &tolerances))
+    else {
         return Line::Unresolved;
     };
-    let tolerances = source.read.tolerances;
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
     let (origin, normal) = (plane.origin.get(), Vector3::from(plane.normal));
     let between =
