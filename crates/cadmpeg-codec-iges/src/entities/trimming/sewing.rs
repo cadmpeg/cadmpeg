@@ -38,6 +38,12 @@ const SPLIT_SCAN_SAMPLES: usize = 32;
 /// the length of the chord.
 const SCAN_CHORD_BULGE: f64 = 0.25;
 const PCURVE_SCAN_SAMPLES: usize = 32;
+/// The least scan steps in one span of a spline. An arc in one span turns by less
+/// than half a turn.
+const CURVE_SPAN_STEPS: usize = 2;
+/// The least scan steps between two turns of a parameter curve. A straight one
+/// can run a full turn around its surface.
+const PCURVE_SPAN_STEPS: usize = 8;
 
 fn count_to_f64(count: usize) -> Result<f64, CodecError> {
     u32::try_from(count)
@@ -628,12 +634,19 @@ fn split_edges_at_shared_vertices(
                 };
                 let [t0, t1] = range.get();
                 let is_line = matches!(curve.geometry.solved(), Some(SolvedCurveGeometry::Line(_)));
-                let scan_count = if is_line { 1 } else { SPLIT_SCAN_SAMPLES };
+                let steps = if is_line {
+                    ScanSteps { whole: 1, span: 1 }
+                } else {
+                    ScanSteps {
+                        whole: SPLIT_SCAN_SAMPLES,
+                        span: CURVE_SPAN_STEPS,
+                    }
+                };
                 let knots = match curve.geometry.solved().map(SolvedCurveGeometry::unplaced) {
                     Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.knots(),
                     _ => &[][..],
                 };
-                let parameters = scan_parameters([t0, t1], scan_count, knots)?;
+                let parameters = scan_parameters([t0, t1], &steps, knots)?;
                 let mut samples = Vec::with_capacity(parameters.len());
                 for t in parameters {
                     let Some(pt) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
@@ -656,7 +669,11 @@ fn split_edges_at_shared_vertices(
                     carrier_index,
                 };
                 let turns = pcurve_turns(eval_target)?;
-                let parameters = scan_parameters([0.0, 1.0], SPLIT_SCAN_SAMPLES, &turns)?;
+                let steps = ScanSteps {
+                    whole: SPLIT_SCAN_SAMPLES,
+                    span: PCURVE_SPAN_STEPS,
+                };
+                let parameters = scan_parameters([0.0, 1.0], &steps, &turns)?;
                 let mut samples = Vec::with_capacity(parameters.len());
                 for frac in parameters {
                     let Some(pt) = eval_edge_point(eval_target, frac, ctx)? else {
@@ -958,26 +975,46 @@ fn split_edges_at_shared_vertices(
     Ok(())
 }
 
-/// The parameters at which a scan samples a curve over `range`: the ends of
-/// `steps` equal steps, and the `knots` between them. A chord cuts off a corner
-/// of the curve that lies between two samples, and a spline has its corners at
-/// its knots.
-fn scan_parameters(range: [f64; 2], steps: usize, knots: &[f64]) -> Result<Vec<f64>, CodecError> {
-    let [start, end] = range;
+/// How finely a scan samples a curve.
+struct ScanSteps {
+    /// The equal steps over the whole range that bound the length of each step.
+    whole: usize,
+    /// The least steps between two neighbouring knots.
+    span: usize,
+}
+
+/// The parameters at which a scan samples a curve over `range`, in the direction
+/// of the range: its ends, the `knots` inside it, and the equal steps between
+/// them. A chord cuts off a corner of the curve that lies between two samples,
+/// and a spline has its corners at its knots. The pieces of a joined curve can
+/// have parameter ranges of very different lengths, so each has its own steps.
+fn scan_parameters(
+    [start, end]: [f64; 2],
+    steps: &ScanSteps,
+    knots: &[f64],
+) -> Result<Vec<f64>, CodecError> {
     let (low, high) = (start.min(end), start.max(end));
     let margin = EPS_PCURVE_SPAN_COMPARE * (high - low);
-    let count = count_to_f64(steps)?;
-    let mut parameters = (0..=steps)
-        .map(|step| Ok(start + (end - start) * count_to_f64(step)? / count))
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    parameters.extend(
-        knots
-            .iter()
-            .copied()
-            .filter(|&knot| knot > low + margin && knot < high - margin),
-    );
-    parameters.sort_by(f64::total_cmp);
-    parameters.dedup_by(|next, kept| *next - *kept <= margin);
+    let mut stops = vec![low];
+    let inside = |knot: &f64| *knot > low + margin && *knot < high - margin;
+    stops.extend(knots.iter().copied().filter(inside));
+    stops.sort_by(f64::total_cmp);
+    stops.dedup_by(|next, kept| *next - *kept <= margin);
+    stops.push(high);
+
+    let longest = (high - low) / count_to_f64(steps.whole)?;
+    let mut parameters = Vec::new();
+    for span in stops.windows(2) {
+        let length = span[1] - span[0];
+        let mut count = steps.span;
+        while length / count_to_f64(count)? > longest {
+            count *= 2;
+        }
+        for step in 0..count {
+            parameters.push(span[0] + length * count_to_f64(step)? / count_to_f64(count)?);
+        }
+    }
+    parameters.push(high);
     if end < start {
         parameters.reverse();
     }
@@ -1143,7 +1180,11 @@ fn partition_pcurves(
         let Some([u0, u1]) = pcurve_use_range(pcurve_use, pcurve) else {
             return Ok(None);
         };
-        let parameters = scan_parameters([u0, u1], PCURVE_SCAN_SAMPLES, pcurve.geometry.breaks())?;
+        let steps = ScanSteps {
+            whole: PCURVE_SCAN_SAMPLES,
+            span: PCURVE_SPAN_STEPS,
+        };
+        let parameters = scan_parameters([u0, u1], &steps, pcurve.geometry.breaks())?;
         let mut samples = Vec::with_capacity(parameters.len());
         for u in parameters {
             let Some(point) = eval_pcurve_pos(target_ctx, pcurve, u)? else {
