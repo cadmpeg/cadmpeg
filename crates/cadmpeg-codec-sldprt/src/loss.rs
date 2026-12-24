@@ -122,6 +122,10 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftImplicitNominalUnresolved,
     /// A SWIFT geometric tolerance has no magnitude of at least 0.
     PmiSwiftToleranceMagnitudeUnread,
+    /// A SWIFT geometric tolerance names a datum that does not transfer.
+    PmiSwiftDatumSystemUnresolved,
+    /// A SWIFT dimension stores a lower deviation above its upper deviation; the two are exchanged.
+    PmiSwiftReversedDeviationsAssumed,
     /// A SWIFT position retains a source `ShapeAspect` when its target is unresolved.
     PmiSwiftPositionTargetUnresolved,
     /// Counted spherical-diameter text selects a second sphere by equal radius.
@@ -934,6 +938,9 @@ pub(crate) enum SldprtLossCode {
     /// Features whose object names their bodies and stores feature-local body
     /// identifiers or body paths beside them, read as naming the same bodies.
     DesignBodySelectionAssumed,
+    /// Body deletions without a compact mode field that are taken to delete
+    /// their selected bodies, as no other field states whether they keep them.
+    DesignBodyRetentionAssumed,
     /// Extrudes of two directions whose second direction is blind and has no
     /// dimension, read as ending on the start plane.
     DesignExtrudeSecondDepthAssumed,
@@ -1201,6 +1208,8 @@ impl SldprtLossCode {
             Self::PmiSwiftFeatureWalkCapped => "pmi.swift-feature-walk-capped",
             Self::PmiSwiftImplicitNominalUnresolved => "pmi.swift-implicit-nominal-unresolved",
             Self::PmiSwiftToleranceMagnitudeUnread => "pmi.swift-tolerance-magnitude-unread",
+            Self::PmiSwiftDatumSystemUnresolved => "pmi.swift-datum-system-unresolved",
+            Self::PmiSwiftReversedDeviationsAssumed => "pmi.swift-reversed-deviations-assumed",
             Self::PmiSwiftPositionTargetUnresolved => "pmi.swift-position-target-unresolved",
             Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed => {
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed"
@@ -1535,6 +1544,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
+            Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
@@ -1684,6 +1694,8 @@ impl SldprtLossCode {
             | Self::PmiSwiftFeatureWalkCapped
             | Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
+            | Self::PmiSwiftDatumSystemUnresolved
+            | Self::PmiSwiftReversedDeviationsAssumed
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -1906,6 +1918,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
@@ -2131,6 +2144,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
@@ -2248,6 +2262,8 @@ impl SldprtLossCode {
             Self::MaterialMetadataNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
+            | Self::PmiSwiftDatumSystemUnresolved
+            | Self::PmiSwiftReversedDeviationsAssumed
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -2585,6 +2601,8 @@ mod tests {
                 "pmi.swift-feature-walk-capped",
                 "pmi.swift-implicit-nominal-unresolved",
                 "pmi.swift-tolerance-magnitude-unread",
+                "pmi.swift-datum-system-unresolved",
+                "pmi.swift-reversed-deviations-assumed",
                 "pmi.swift-position-target-unresolved",
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed",
                 "pmi.swift-spherical-diameter-target-unresolved",
@@ -2873,6 +2891,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.body-selection-assumed",
+                "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
                 "design.extrude-termination-unread",

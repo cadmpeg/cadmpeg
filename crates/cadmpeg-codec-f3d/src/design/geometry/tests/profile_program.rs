@@ -1525,7 +1525,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
             .collect::<Vec<_>>()
     };
     let selected = member_selection(&sketch, &entities, &[ring()]).unwrap();
-    assert!(selected.crossing_runs_assumed());
+    assert!(selected.assumptions.crossing_runs);
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1554,7 +1554,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
         ]],
     )
     .unwrap();
-    assert!(!exact.crossing_runs_assumed());
+    assert!(!exact.assumptions.crossing_runs);
     let mut reversed = ring();
     reversed[0].1 = true;
     assert!(member_selection(&sketch, &entities, &[reversed]).is_none());
@@ -1608,7 +1608,7 @@ fn counted_rings_can_mix_exact_fragments_and_pruned_crossing_runs() {
         ],
     )
     .unwrap();
-    assert!(selected.crossing_runs_assumed());
+    assert!(selected.assumptions.crossing_runs);
     assert_eq!(selected.regions.len(), 2);
     for region in selected.regions {
         let SketchProfileRegion::Trimmed {
@@ -1641,7 +1641,7 @@ fn a_pruned_crossing_run_can_span_the_start_of_the_boundary_cycle() {
         ]],
     )
     .unwrap();
-    assert!(selected.crossing_runs_assumed());
+    assert!(selected.assumptions.crossing_runs);
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1721,7 +1721,7 @@ fn crossing_run_matching_preserves_the_exact_arrangement_budget() {
         )
         .unwrap()
         .unwrap();
-        assert!(selected.crossing_runs_assumed());
+        assert!(selected.assumptions.crossing_runs);
         assert_eq!(selected.regions.len(), 2);
         assert_eq!(
             crossing.arrangement.consumed(),
@@ -1780,7 +1780,7 @@ fn an_exhausted_crossing_match_budget_keeps_a_later_exact_reading() {
         )
         .unwrap()
         .unwrap();
-        assert!(!selected.crossing_runs_assumed());
+        assert!(!selected.assumptions.crossing_runs);
         assert!(!work.arrangement.exhausted());
     });
 }

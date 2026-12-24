@@ -3,8 +3,8 @@ use super::*;
 use crate::feature::maps::{BodyDecision, BodyOperand, ProfileRead};
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PatternLaw, Seed, Side, SplitTool,
-    Termination, TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, MirrorPlane, Operation, PatternLaw, Seed, Side,
+    SplitTool, Termination, TrimSide,
 };
 use crate::feature::result::FeatureResult;
 use crate::test_support::design_node;
@@ -259,10 +259,27 @@ fn body_scope_requires_one_document_root_and_one_named_carrier_segment() {
         .admits(&wrapper, "seg"));
     }
     assert!(!Scope {
-        metadata: &[meta],
-        roots: &[root]
+        metadata: std::slice::from_ref(&meta),
+        roots: std::slice::from_ref(&root)
     }
     .admits(&wrapper, "other"));
+
+    // A root that names a repeated segment name selects no segment, so it is
+    // no second document root.
+    let repeated = |token: &str, segment_id: &str| {
+        let mut other = meta.clone();
+        other.token = token.into();
+        other.segment_id = segment_id.into();
+        other.display_name = "repeated".into();
+        other
+    };
+    let mut unresolved = root.clone();
+    unresolved.edit(|record| record.brep_segment = "repeated".into());
+    assert!(Scope {
+        metadata: &[meta.clone(), repeated("a", "a"), repeated("b", "b")],
+        roots: &[root, unresolved]
+    }
+    .admits(&wrapper, "seg"));
 }
 
 pub(crate) fn carrier() -> ActiveCarrierRecord {
@@ -816,10 +833,13 @@ fn a_composite_member_link_join_does_not_count_as_a_second_wrapper() {
 #[test]
 fn body_mirror_pattern_seeds_resolve_with_the_wrapper_joins_and_stay_local_without_them() {
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-    let law = || PatternLaw::Mirror {
-        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
-        normal: NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("normal"),
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    let law = || {
+        PatternLaw::Mirror(MirrorPlane {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
+            normal: UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).expect("normal"),
+            record: "plane".into(),
+        })
     };
     let source = Operation::Pattern {
         seeds: vec![Seed::Bodies(BodyOperand::local(

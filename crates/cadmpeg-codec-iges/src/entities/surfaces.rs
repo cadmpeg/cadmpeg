@@ -45,7 +45,7 @@ use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
-const EPS_SURFACES_SIMILARITY_ORIENTATION_E10: f64 = 1.0e-10;
+const EPS_PLACEMENT_SIMILARITY: f64 = 1.0e-10;
 
 // resource-cap: MAX_SURFACE_POLES = 2
 const MAX_SURFACE_POLES: usize = 1_000_000;
@@ -167,41 +167,10 @@ fn tabulated_directrix_type_allowed(
     )
 }
 
+/// The sign of the determinant of a placement that is a similarity.
 fn similarity_orientation(transform: cadmpeg_ir::transform::Transform) -> Option<f64> {
-    let rows = transform.affine_rows();
-    let scale = rows
-        .iter()
-        .flat_map(|row| &row[..3])
-        .fold(0.0_f64, |scale, value| scale.max(value.abs()));
-    if scale == 0.0 {
-        return None;
-    }
-    let column = |index| {
-        Vector3::new(
-            rows[0][index] / scale,
-            rows[1][index] / scale,
-            rows[2][index] / scale,
-        )
-    };
-    let [x, y, z] = [column(0), column(1), column(2)];
-    let squared_scale = x.dot(x);
-    if !squared_scale.is_finite() || squared_scale <= 0.0 {
-        return None;
-    }
-    let tolerance = squared_scale * EPS_SURFACES_SIMILARITY_ORIENTATION_E10;
-    if (y.dot(y) - squared_scale).abs() > tolerance
-        || (z.dot(z) - squared_scale).abs() > tolerance
-        || x.dot(y).abs() > tolerance
-        || x.dot(z).abs() > tolerance
-        || y.dot(z).abs() > tolerance
-    {
-        return None;
-    }
-    let determinant = x.dot(y.cross(z));
-    let determinant_tolerance =
-        squared_scale.sqrt() * squared_scale * EPS_SURFACES_SIMILARITY_ORIENTATION_E10;
-    (determinant.is_finite() && determinant.abs() > determinant_tolerance)
-        .then(|| determinant.signum())
+    let similarity = transform.similarity(EPS_PLACEMENT_SIMILARITY)?;
+    Some(if similarity.mirrored { -1.0 } else { 1.0 })
 }
 
 fn constant_speed_curve(geometry: &CurveGeometry) -> bool {

@@ -21,6 +21,7 @@ fn state(faces: &[(i64, u32)]) -> AsmHistoricalTopology {
                     selector: 1,
                     token: "6".into(),
                     token_integer,
+                    discriminator: 0,
                     design_references: vec![304],
                     ordinal,
                 },

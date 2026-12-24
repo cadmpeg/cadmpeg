@@ -1222,7 +1222,7 @@ mod tests {
             assert!(index.record(7, 1 - row).is_none());
             assert!(std::ptr::eq(
                 index.typed("Test", TYPE)[0].design_type,
-                &meta.types[row]
+                &raw const meta.types[row]
             ));
         }
     }

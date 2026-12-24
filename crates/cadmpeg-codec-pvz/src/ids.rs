@@ -8,7 +8,7 @@
 //! names the same entities in every decode.
 
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, IdentityKey, OccurrenceId, ProductDefinitionId,
+    AppearanceBindingId, AppearanceId, AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId,
 };
 use cadmpeg_ir::tessellation::TessellationId;
 
@@ -42,6 +42,14 @@ pub(crate) fn definition(index: usize) -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "definition"),
         index,
+    )
+}
+
+/// The attribute of property `property` of the definition at `definition`.
+pub(crate) fn definition_attribute(definition: usize, property: usize) -> AttributeId {
+    AttributeId::compose(
+        &cadmpeg_ir::identity_namespace!("pvz", "model", "definition-attribute"),
+        IdentityKey::from(definition).dash(property),
     )
 }
 

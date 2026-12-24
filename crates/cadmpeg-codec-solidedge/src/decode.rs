@@ -15,8 +15,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
-    assembly, brep, container, dialect, embedded, features, loss::SolidEdgeLossCode, partition,
-    parts_lite, settings, sheet_metal,
+    assembly, brep, container, dialect, embedded, features, loss::SolidEdgeLossCode, material,
+    partition, parts_lite, settings, sheet_metal,
 };
 use cadmpeg_container::compound::ledger::unopened;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
@@ -100,6 +100,7 @@ pub(crate) fn decode(
             )?;
         }
         sheet_metal::complete_scope(&mut ir);
+        let mut mass_per_volume = None;
         let displays = match member.stream(parts_lite::STREAM) {
             Some(entry) => match member.open(ctx, entry) {
                 Ok(stream) => {
@@ -108,6 +109,7 @@ pub(crate) fn decode(
                             "PartsLiteData is present but empty; body display states are unread",
                         ));
                     }
+                    mass_per_volume = material::mass_per_volume(stream.window());
                     parts_lite::entries(stream.window())
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -223,6 +225,15 @@ pub(crate) fn decode(
                     displays.len(),
                 )));
         }
+        material::project(
+            ctx,
+            &member,
+            mass_per_volume,
+            &design_bodies,
+            &definition,
+            &mut ir,
+            &mut body.losses,
+        )?;
         if let Ok(cluster) = cluster {
             if design {
                 stored_bodies.sole =
@@ -469,7 +480,7 @@ impl Partitions {
                 cadmpeg_core::decode::u64_from_index(candidate.geometry.entity_count()),
                 "admit Solid Edge partition entities",
             )?;
-            let bodies = candidate
+            let bodies: Vec<_> = candidate
                 .geometry
                 .bodies
                 .iter()
@@ -483,11 +494,14 @@ impl Partitions {
                 |_| Ok(Ok::<_, CodecError>(())),
             )??;
             let (design, construction) = brep::body_roles(&records, displays);
-            if !primary && design > 0 {
-                partition_losses.push(SolidEdgeLossCode::BodyConstruction.note(
-                    "a construction partition holds a body without the construction role; each \
-                     of its bodies is a construction body, not design geometry",
-                ));
+            if !primary {
+                brep::construction_partition_losses(
+                    &records,
+                    stream,
+                    displays,
+                    &bodies,
+                    &mut partition_losses,
+                );
             }
             Ok::<_, CodecError>(Admitted {
                 keys: brep::body_keys(&records, stream),

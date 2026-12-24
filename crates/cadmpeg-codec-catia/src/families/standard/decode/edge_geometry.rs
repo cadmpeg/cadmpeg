@@ -3,11 +3,13 @@
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::document::procedural::ProceduralAdmission;
+use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 
 pub(super) mod arc_bounds;
 pub(super) mod cylindrical_arcs;
 pub(super) mod display_samples;
+mod loop_winding;
 pub(super) mod sphere_lunes;
 
 use super::{
@@ -287,38 +289,11 @@ pub(super) fn standard_pcurve_geometry(
     ) {
         return Ok(None);
     }
-    let Some(start_uv) = analytic_surface_uv(surface, start) else {
-        return Ok(None);
-    };
-    let Some(end_uv) = analytic_surface_uv(surface, end) else {
+    let Some(mut uv) = end_parameters(surface, [start, end]) else {
         return Ok(None);
     };
     if !point_on_surface(ctx, start, surface)? || !point_on_surface(ctx, end, surface)? {
         return Ok(None);
-    }
-    let mut uv = [start_uv, end_uv];
-    if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) = surface {
-        let origin = cone_surface.origin().get();
-        let axis = cone_surface.frame().axis().as_raw();
-        let radius = cone_surface.radius().get();
-        let half_angle = cone_surface.half_angle().get();
-        let tangent = half_angle.tan();
-        if tangent.is_finite() && tangent != 0.0 {
-            let apex_offset = -radius / tangent;
-            if apex_offset.is_finite() {
-                let apex = Point3::new(
-                    origin.x + apex_offset * axis.x,
-                    origin.y + apex_offset * axis.y,
-                    origin.z + apex_offset * axis.z,
-                );
-                if start.distance_squared(apex) <= EPS_STANDARD_DECODE_COARSE_GEOMETRY {
-                    uv[0].u = uv[1].u;
-                }
-                if end.distance_squared(apex) <= EPS_STANDARD_DECODE_COARSE_GEOMETRY {
-                    uv[1].u = uv[0].u;
-                }
-            }
-        }
     }
     if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) = surface {
         snap_sphere_pole_azimuths(sphere_surface, start, end, &mut uv);
@@ -368,7 +343,7 @@ pub(super) fn standard_pcurve_geometry(
         if !contained_carrier {
             return Ok(None);
         }
-        let Some(center_uv) = analytic_surface_uv(surface, center) else {
+        let Some(center_uv) = analytic_surface_parameters(surface, center) else {
             return Ok(None);
         };
         let (range, reversed) = if start == end {
@@ -378,7 +353,7 @@ pub(super) fn standard_pcurve_geometry(
             let range = uv.map(|point| (point.v - center_uv.v).atan2(point.u - center_uv.u));
             let short_end = unwrap_angle(range[1], range[0]);
             let end = witness
-                .and_then(|point| analytic_surface_uv(surface, point.get()))
+                .and_then(|point| analytic_surface_parameters(surface, point.get()))
                 .and_then(|point| {
                     let angle = (point.v - center_uv.v).atan2(point.u - center_uv.u);
                     witness_arc_end(range[0], short_end, angle)
@@ -488,7 +463,7 @@ pub(super) fn witnessed_surface_circle_end(
     uv: [Point2; 2],
     witness: Point3,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(witness_uv) = analytic_surface_uv(surface, witness) else {
+    let Some(witness_uv) = analytic_surface_parameters(surface, witness) else {
         return Ok(None);
     };
     let lanes: &[usize] = match surface {
@@ -533,73 +508,6 @@ pub(super) fn witnessed_surface_circle_end(
         }
     }
     Ok(selected_candidate)
-}
-
-pub(super) fn analytic_surface_uv(surface: &SurfaceGeometry, point: Point3) -> Option<Point2> {
-    match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            let u_axis = plane_surface.frame().reference().as_raw();
-            let offset = point.vector_from(origin);
-            let v_axis = (*normal).cross(*u_axis);
-            Some(Point2::new(offset.dot(*u_axis), offset.dot(v_axis)))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let offset = point.vector_from(origin);
-            let tangent = (*axis).cross(*ref_direction);
-            Some(Point2::new(
-                offset.dot(tangent).atan2(offset.dot(*ref_direction)),
-                offset.dot(*axis),
-            ))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let ratio = cone_surface.ratio().get();
-            let offset = point.vector_from(origin);
-            let tangent = (*axis).cross(*ref_direction);
-            Some(Point2::new(
-                (offset.dot(tangent) / ratio).atan2(offset.dot(*ref_direction)),
-                offset.dot(*axis),
-            ))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            let radius = sphere_surface.radius().get();
-            let offset = point.vector_from(center);
-            let tangent = (*axis).cross(*ref_direction);
-            Some(Point2::new(
-                offset.dot(tangent).atan2(offset.dot(*ref_direction)),
-                (offset.dot(*axis) / radius).clamp(-1.0, 1.0).asin(),
-            ))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let offset = point.vector_from(center);
-            let tangent = (*axis).cross(*ref_direction);
-            let u = offset.dot(tangent).atan2(offset.dot(*ref_direction));
-            let radial = Vector3::new(
-                u.cos() * ref_direction.x + u.sin() * tangent.x,
-                u.cos() * ref_direction.y + u.sin() * tangent.y,
-                u.cos() * ref_direction.z + u.sin() * tangent.z,
-            );
-            Some(Point2::new(
-                u,
-                offset.dot(*axis).atan2(offset.dot(radial) - major_radius),
-            ))
-        }
-        _ => None,
-    }
 }
 
 pub(super) fn unwrap_standard_uv(surface: &SurfaceGeometry, value: &mut Point2, reference: Point2) {
@@ -2611,6 +2519,29 @@ pub(super) fn plane_for_face(
             Some((origin, *normal))
         }
         _ => None,
+    }
+}
+
+/// The parameters of the two ends of an edge. The apex of a cone has no
+/// azimuth: an end there takes the azimuth of the other end.
+fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point2; 2]> {
+    let apex_height = |end: Point3| {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = surface else {
+            return None;
+        };
+        let height = -cone.radius().get() / cone.half_angle().get().tan();
+        let axis = *cone.frame().axis().as_raw();
+        let apex = cone.origin().get().translated(axis, height);
+        (end.distance_squared(apex) <= EPS_STANDARD_DECODE_COARSE_GEOMETRY).then_some(height)
+    };
+    let beside = |own: Option<Point2>, height: f64, other: Point2| {
+        Point2::new(other.u, own.map_or(height, |own| own.v))
+    };
+    let [start, end] = ends.map(|end| Some(analytic_surface_parameters(surface, end)?.get()));
+    match ends.map(apex_height) {
+        [Some(height), _] => end.map(|end| [beside(start, height, end), end]),
+        [None, Some(height)] => start.map(|start| [start, beside(end, height, start)]),
+        [None, None] => start.zip(end).map(|(start, end)| [start, end]),
     }
 }
 

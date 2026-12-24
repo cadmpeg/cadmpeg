@@ -8,7 +8,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::{curve_ends, CurveEnds, PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
 use crate::loss::InventorLossCode;
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState};
+use crate::rse::RseInventory;
 
 pub(crate) fn is_non_geometric(entity: &PmDcSketchEntity) -> bool {
     matches!(
@@ -194,12 +194,7 @@ pub(crate) fn member_losses(
             .segments
             .iter()
             .filter_map(|segment| {
-                let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-                    return None;
-                };
-                let RecordFrameState::Framed(table) = &bulk.records else {
-                    return None;
-                };
+                let table = segment.record_table()?;
                 Some(table.records.iter().map(move |record| {
                     (
                         segment.pair.token.key().as_str(),

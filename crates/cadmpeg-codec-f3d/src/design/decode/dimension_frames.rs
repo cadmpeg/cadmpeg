@@ -649,6 +649,7 @@ struct ScannedRecipeReferenceOperand<'a> {
     token_at: usize,
     references_at: usize,
     reference_count: usize,
+    discriminator: u32,
     next: usize,
 }
 
@@ -659,7 +660,9 @@ fn scan_recipe_reference_operand<'a>(
 ) -> Option<ScannedRecipeReferenceOperand<'a>> {
     let selector = View::u32_le_at(prefix, at).filter(|value| *value != 0)?;
     let token_encoding_at = at.checked_add(4)?;
-    let finish = |token: &'a str, token_at: usize, integer_at: usize| {
+    // A standard length-prefixed name closes with its discriminator, and every
+    // other name with zero or with its last reference.
+    let finish = |token: &'a str, token_at: usize, integer_at: usize, standard: bool| {
         let token_integer = View::u32_le_at(prefix, integer_at)?;
         let count_at = integer_at.checked_add(4)?;
         let references_at = count_at.checked_add(4)?;
@@ -669,13 +672,12 @@ fn scan_recipe_reference_operand<'a>(
             prefix.len().checked_sub(references_at)?,
         )?;
         let references_end = references_at.checked_add(reference_count.checked_mul(4)?)?;
-        let next = match token_frame {
-            RecipeReferenceTokenFrame::Packed => references_end,
+        let (discriminator, next) = match token_frame {
+            RecipeReferenceTokenFrame::Packed => (0, references_end),
             RecipeReferenceTokenFrame::Either | RecipeReferenceTokenFrame::LengthPrefixed => {
-                if View::u32_le_at(prefix, references_end) != Some(0) {
-                    return None;
-                }
-                references_end.checked_add(4)?
+                let word = View::u32_le_at(prefix, references_end)
+                    .filter(|word| standard || *word == 0)?;
+                (word, references_end.checked_add(4)?)
             }
         };
         for ordinal in 0..reference_count {
@@ -689,6 +691,7 @@ fn scan_recipe_reference_operand<'a>(
             token_at,
             references_at,
             reference_count,
+            discriminator,
             next,
         })
     };
@@ -697,7 +700,8 @@ fn scan_recipe_reference_operand<'a>(
             lp_ascii_filtered_view(prefix, token_encoding_at, 0..=2000, u8::is_ascii_graphic)
                 .filter(|(token, _)| is_decimal_integer_token(token.as_bytes()))
         {
-            if let Some(operand) = finish(token, token_encoding_at + 4, integer_at) {
+            let standard = matches!(token_frame, RecipeReferenceTokenFrame::Either);
+            if let Some(operand) = finish(token, token_encoding_at + 4, integer_at, standard) {
                 return Some(operand);
             }
         }
@@ -720,6 +724,7 @@ fn scan_recipe_reference_operand<'a>(
             std::str::from_utf8(token).ok()?,
             token_encoding_at,
             integer_at,
+            false,
         ) else {
             continue;
         };
@@ -768,6 +773,7 @@ fn decode_recipe_reference_operand(
             selector_offset,
             token: token_copy,
             token_integer: scanned.token_integer,
+            discriminator: scanned.discriminator,
             token_offset,
             design_reference: i64::from(design_reference),
             design_reference_offset,
@@ -863,17 +869,20 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
 
 /// Keep tag order within a Design reference and count a repeated reference
 /// in a single tag only once.
-#[derive(Default)]
-pub(crate) struct RecipeTags<'a>(
-    crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
-);
+pub(crate) struct RecipeTags<'a> {
+    by_reference: crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
+    discriminated: HashSet<&'a str>,
+}
 
 impl<'a> RecipeTags<'a> {
     pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            by_reference: crate::history_records::fast_map::FastMap::default(),
+            discriminated: crate::records::sketch_links::discriminated_attributes(tags),
+        };
         for tag in tags {
             for &id in &tag.design_references {
-                let group = index.0.entry(id).or_default();
+                let group = index.by_reference.entry(id).or_default();
                 if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
                     group.push(tag);
                 }
@@ -882,11 +891,41 @@ impl<'a> RecipeTags<'a> {
         index
     }
 
-    pub(crate) fn matching(
+    fn matching(&self, id: i64) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
+        self.by_reference.get(&id).into_iter().flatten().copied()
+    }
+
+    /// The active faces that the recipe of `owner` with the Design reference
+    /// `id` and the bound prefix `names` joins by that reference alone. The
+    /// attributes with a nonzero discriminator supply faces only where no
+    /// other attribute does, and then the faces that `names` select.
+    pub(crate) fn recipe_faces(
         &self,
         id: i64,
-    ) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
-        self.0.get(&id).into_iter().flatten().copied()
+        names: &[crate::records::dimensions::DesignRecipeReference],
+        owner: &str,
+    ) -> Vec<cadmpeg_ir::ids::FaceId> {
+        let mut faces = Vec::new();
+        let mut named = Vec::new();
+        for tag in self
+            .matching(id)
+            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, owner))
+        {
+            let cadmpeg_ir::attributes::AttributeTarget::Face(face) = &tag.target else {
+                continue;
+            };
+            if !self.discriminated.contains(tag.attribute_id()) {
+                faces.push(face.clone());
+            } else if names.iter().any(|name| name.candidate_faces.contains(face)) {
+                named.push(face.clone());
+            }
+        }
+        if faces.is_empty() {
+            faces = named;
+        }
+        faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        faces.dedup();
+        faces
     }
 
     pub(crate) fn bind(
@@ -932,6 +971,7 @@ pub(crate) fn bind_recipe_reference_candidates<'a>(
     for tag in tags.into_iter().filter(|tag| {
         tag.token.as_str() == reference.token
             && tag.token_integer == reference.token_integer
+            && tag.discriminator == reference.discriminator
             && tag.design_references.contains(&reference.design_reference)
             && owner_id.is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id))
     }) {

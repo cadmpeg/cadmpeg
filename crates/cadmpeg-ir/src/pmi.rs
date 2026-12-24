@@ -625,6 +625,17 @@ pub struct LimitsAndFits {
     pub source: Option<FitStandard>,
 }
 
+impl LimitsAndFits {
+    /// Whether the fundamental deviation holds capital letters only.
+    #[must_use]
+    pub fn is_in_capitals(&self) -> bool {
+        self.form_variance
+            .as_str()
+            .bytes()
+            .all(|letter| letter.is_ascii_uppercase())
+    }
+}
+
 /// The feature a limits-and-fits designation applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
