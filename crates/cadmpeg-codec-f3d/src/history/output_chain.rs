@@ -97,9 +97,9 @@ impl OutputChain {
         })
     }
 
-    pub(super) fn outputs(
+    pub(super) fn outputs<S: std::hash::BuildHasher>(
         &self,
-        states: &HashMap<(usize, i64), Option<Vec<i64>>>,
+        states: &HashMap<(usize, i64), Option<Vec<i64>>, S>,
     ) -> Option<Vec<i64>> {
         let mut outputs = BTreeSet::new();
         for state in &self.states {

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamId};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -11,7 +12,7 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 
-use crate::container::streams::Streams;
+use crate::container::streams::stream_part;
 
 const BYTE_ORDER_LE: u16 = 0xfffe;
 // resource-cap: MAX_STREAM_SIZE = 2
@@ -182,7 +183,7 @@ pub(crate) fn is_property_set_name(path: &str) -> bool {
 pub(crate) fn inventory<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
-    streams: &mut Streams<'a>,
+    streams: &mut StreamLedger<'a>,
 ) -> Result<Vec<PropertySetDescriptor<'a>>, CodecError> {
     let mut property_sets = Vec::new();
     for entry in snapshot.entries() {
@@ -211,49 +212,54 @@ pub(crate) fn inventory<'a>(
             streams.inventory(
                 snapshot,
                 stream,
-                "property-set",
-                Some(property_set_too_large()),
+                stream_part(stream, "property-set"),
+                Some(&property_set_too_large()),
             )?;
             PropertySetState::Unread
         } else {
             let mut sections = Vec::new();
-            let parsed = streams.read(ctx, snapshot, stream, "property-set", |view| {
-                let owner = cadmpeg_ir::stream_name!("inventor:").with_suffix(stream.path());
-                let id = Identity::new(format!(
-                    "inventor:property:set#{}",
-                    stream.id().directory_id()
-                ))?;
-                walk_property_set(view, |fmtid, offset, slot, frame| {
-                    let bytes = frame.as_ref().map_or(slot, |view| view.window());
-                    let part = Part::at(
-                        "inventor",
-                        "property-section",
-                        u64_from_index(offset),
-                        bytes,
-                        [ArenaClass::Model],
-                    )
-                    .in_stream(owner.clone())
-                    .contained_in(id.clone());
-                    let (outcome, parsed) = match frame {
-                        Ok(section) => match ctx.run_part(|| parse_section(ctx, section, fmtid))? {
-                            Ok(parsed) => (PartOutcome::admitted(part), Some(parsed)),
-                            Err(error) => {
-                                (PartOutcome::refused(part, Cause::Unreadable, &error), None)
-                            }
-                        },
-                        Err(error) => (PartOutcome::damaged(part, &error), None),
-                    };
-                    sections.push(outcome);
-                    Ok(parsed)
-                })
-            });
+            let parsed = streams.read(
+                ctx,
+                snapshot,
+                stream,
+                stream_part(stream, "property-set"),
+                |view| {
+                    let owner = cadmpeg_ir::stream_name!("inventor:").with_suffix(stream.path());
+                    let id = Identity::new(format!(
+                        "inventor:property:set#{}",
+                        stream.id().directory_id()
+                    ))?;
+                    walk_property_set(view, |fmtid, offset, slot, frame| {
+                        let bytes = frame.as_ref().map_or(slot, |view| view.window());
+                        let part = Part::at(
+                            "inventor",
+                            "property-section",
+                            u64_from_index(offset),
+                            bytes,
+                            [ArenaClass::Model],
+                        )
+                        .in_stream(owner.clone())
+                        .contained_in(id.clone());
+                        let (outcome, parsed) = match frame {
+                            Ok(section) => match ctx
+                                .run_part(|| parse_section(ctx, section, fmtid))?
+                            {
+                                Ok(parsed) => (PartOutcome::admitted(part), Some(parsed)),
+                                Err(error) => {
+                                    (PartOutcome::refused(part, Cause::Unreadable, &error), None)
+                                }
+                            },
+                            Err(error) => (PartOutcome::damaged(part, &error), None),
+                        };
+                        sections.push(outcome);
+                        Ok(parsed)
+                    })
+                },
+            )?;
             match parsed {
                 Ok(property_set) => {
                     streams.add(sections);
                     PropertySetState::Parsed(property_set)
-                }
-                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                    return Err(error);
                 }
                 Err(_) => PropertySetState::Unread,
             }
@@ -1104,7 +1110,7 @@ mod tests {
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
                 .expect("compound input fits service policy");
         let snapshot = CompoundSnapshot::new(&setup, root).expect("synthetic compound parses");
-        let inventory = super::inventory(&setup, &snapshot, &mut super::Streams::default())
+        let inventory = super::inventory(&setup, &snapshot, &mut super::StreamLedger::default())
             .expect("malformed property set remains an inventory entry");
         assert!(matches!(
             inventory.first().map(|entry| &entry.state),

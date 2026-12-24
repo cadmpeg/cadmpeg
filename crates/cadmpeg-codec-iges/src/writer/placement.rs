@@ -15,9 +15,10 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
-    LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
+    LineCurve, ParabolaCurve, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
+use cadmpeg_ir::geometry::placement::{composed, placed_plane};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::sampled::GeometryLayoutError;
 use cadmpeg_ir::geometry::{
@@ -1877,17 +1878,12 @@ pub(super) fn restated_placed_surface(
     basis: &SolvedSurfaceGeometry,
     transform: Transform,
 ) -> Result<SolvedSurfaceGeometry, &'static str> {
-    let (mut basis, mut composed) = (basis, transform);
-    while let SolvedSurfaceGeometry::Transformed(placed) = basis {
-        composed = composed
-            .compose(*placed.transform())
-            .map_err(|_| "is under a placement that composes to a non-finite transform")?;
-        basis = placed.basis();
-    }
+    let composed = composed(std::iter::once(&transform).chain(basis.placements()))
+        .ok_or("is under a placement that composes to a non-finite transform")?;
     if Linear::of(composed).singular() {
         return Err("is under a singular transform");
     }
-    match placed_solved_surface(basis, composed) {
+    match placed_solved_surface(basis.unplaced(), composed) {
         Ok((solved, map)) if map == UvMap::IDENTITY => Ok(solved),
         _ => Err("is under a placement that changes the parameters of its basis"),
     }
@@ -1921,22 +1917,16 @@ fn placed_solved_surface(
             placed_solved_surface(placed.basis(), composed)
         }
         SolvedSurfaceGeometry::Plane(plane) => {
-            let origin = placed_point(transform, plane.origin())?;
-            let u_image = linear.apply(*plane.frame().reference().as_raw());
-            let v_image = linear.apply(*plane.frame().binormal().as_raw());
-            let u_length = u_image.norm();
-            let reference = u_image.scale(1.0 / u_length);
-            let shear = v_image.dot(reference);
-            let across = v_image - reference.scale(shear);
-            let (axis, reference) = unit_frame(reference.cross(across), reference)?;
-            let plane = PlaneSurface::try_new(origin, axis, reference).map_err(invalid)?;
+            let (plane, map) =
+                placed_plane(transform, plane).ok_or("has no plane as its placed form")?;
+            let [[length, shear, _], [_, height, _]] = map.affine_rows();
             Ok((
                 SolvedSurfaceGeometry::Plane(plane),
                 UvMap {
-                    a: snapped(u_length, 1.0),
+                    a: snapped(length, 1.0),
                     b: snapped(shear, 0.0),
                     c: 0.0,
-                    d: snapped(across.norm(), 1.0),
+                    d: snapped(height, 1.0),
                 },
             ))
         }

@@ -4,12 +4,13 @@
 mod presentation_native_projection;
 mod rse_native_projection;
 
-use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_asm::brep::annotations::annotate;
+use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
@@ -900,18 +901,18 @@ fn decode_container<'a>(
         .iter()
         .filter_map(|record| record.asm_face_key.map(|key| (record.face.clone(), key)))
         .collect::<HashMap<_, _>>();
-    let (
-        _,
-        AsmTransferRemainder {
-            unknowns: mut kernel_unknowns,
-            stats: kernel_stats,
-            annotation_records: mut kernel_annotations,
-            unbounded_faces: mut kernel_unbounded_faces,
-            withheld: _,
-            undecoded_procedural_curve_edges: _,
-            approximated_procedural_curve_edges: _,
-        },
-    ) = transfer_into_ir(ctx, &mut ir, token, kernel_brep)?;
+    let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, kernel_brep)?;
+    let kernel_losses = remainder
+        .losses()
+        .iter()
+        .filter_map(kernel_loss)
+        .collect::<Vec<_>>();
+    let AsmTransferRemainder {
+        unknowns: mut kernel_unknowns,
+        stats: kernel_stats,
+        annotation_records: mut kernel_annotations,
+        ..
+    } = remainder;
     let history_framing = match &container.rse.active_carrier {
         ActiveCarrierState::Selected(carrier) if delivered >= DecodeDepth::Design => {
             crate::feature::history_states::frame_carrier(ctx, carrier)?
@@ -1360,10 +1361,9 @@ fn decode_container<'a>(
             &mut given_up,
         )? {
             geometry_transferred = true;
+            losses.extend(remainder.losses().iter().filter_map(kernel_loss));
             kernel_unknowns.extend(remainder.unknowns);
             kernel_annotations.extend(remainder.annotation_records);
-            kernel_unbounded_faces.extend(remainder.unbounded_faces);
-            losses.extend(kernel_stats_losses(&remainder.stats));
             changed_solid_stats = Some(remainder.stats);
         }
     }
@@ -1428,15 +1428,7 @@ fn decode_container<'a>(
                 )?);
             }
         }
-        losses.extend(kernel_stats_losses(&kernel_stats));
-        for face in &kernel_unbounded_faces {
-            losses.push(InventorLossCode::TopologyFaceBoundaryUnstated.note(format!(
-                "ASM face record {} states no loop on a {}, which no face covers whole: face {} is stated partial.",
-                face.record_index,
-                face.surface_kind,
-                face.face.as_str()
-            )));
-        }
+        losses.extend(kernel_losses);
         let mut untyped_sections = Vec::new();
         for section in meta_sections {
             if section.untyped_payload.is_some() && !untyped_sections.contains(&section.number) {
@@ -2053,10 +2045,7 @@ fn decode_container<'a>(
     let preview_asset_count = ir.model.assets.len();
     let mut source_fidelity = SourceFidelity::for_root(root);
     let mut annotations = AnnotationBuilder::new();
-    let mut streams = AnnotationStreams::default();
-    for record in kernel_annotations {
-        admit_kernel_annotation(&mut annotations, &mut streams, &record)?;
-    }
+    annotate(&mut annotations, &kernel_annotations, kernel_stream_name)?;
     for appearance in &ir.model.appearances {
         cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
     }
@@ -2087,7 +2076,13 @@ fn decode_container<'a>(
             }
         }
     }
-    retain_kernel_unknowns(ctx, &mut ir, &mut source_fidelity, kernel_unknowns)?;
+    retain_records(
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        "inventor",
+        kernel_unknowns,
+    )?;
     let kernel_unknown_record_count = ir.native_unknowns("inventor")?.len();
     for part in given_up {
         losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
@@ -3012,39 +3007,6 @@ fn colour_faces(
     }
 }
 
-/// Retain the undecoded kernel records `records` in the document's unknown
-/// arena.
-fn retain_kernel_unknowns(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    source_fidelity: &mut SourceFidelity,
-    records: Vec<UnknownRecord>,
-) -> Result<(), CodecError> {
-    if records.is_empty() {
-        return Ok(());
-    }
-    // Topology-only vertex and edge records carry nothing the arenas lack.
-    let untyped = records
-        .iter()
-        .filter(|record| {
-            let id = record.id().as_str();
-            !id.contains(":brep:tvertex#") && !id.contains(":brep:tedge#")
-        })
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
-    source_fidelity
-        .attach_native_unknown_records(ir, "inventor", records, ctx)
-        .map_err(|error| {
-            CodecError::malformed(format_args!(
-                "Inventor kernel unknown retention failed: {error}"
-            ))
-        })?;
-    for id in untyped {
-        source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
-    }
-    Ok(())
-}
-
 pub(crate) fn retain_history_unknowns(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -3065,16 +3027,15 @@ pub(crate) fn retain_history_unknowns(
         }
     }
     let mut provenance = AnnotationBuilder::new();
-    let mut streams = AnnotationStreams::default();
-    for (ordinal, record) in &state_unknowns {
-        for located in located
-            .get(&(*ordinal, record.id().as_str()))
-            .into_iter()
+    annotate(
+        &mut provenance,
+        state_unknowns
+            .iter()
+            .filter_map(|(ordinal, record)| located.get(&(*ordinal, record.id().as_str())))
             .flatten()
-        {
-            admit_kernel_annotation(&mut provenance, &mut streams, located)?;
-        }
-    }
+            .copied(),
+        kernel_stream_name,
+    )?;
     source_fidelity
         .annotations
         .provenance
@@ -3083,48 +3044,12 @@ pub(crate) fn retain_history_unknowns(
         .into_iter()
         .map(|(_, record)| record)
         .collect();
-    retain_kernel_unknowns(ctx, ir, source_fidelity, records)?;
-    Ok(())
+    retain_records(ctx, ir, source_fidelity, "inventor", records)
 }
 
-/// The stream handle of the kernel stream that the previous annotation named,
-/// shared by the annotations that name the same stream.
-#[derive(Default)]
-struct AnnotationStreams(Option<(String, StreamHandle)>);
-
-impl AnnotationStreams {
-    fn handle(&mut self, stream: &str) -> Result<StreamHandle, CodecError> {
-        if let Some((name, handle)) = &self.0 {
-            if name == stream {
-                return Ok(handle.clone());
-            }
-        }
-        let name = cadmpeg_ir::StreamName::try_from(format!("inventor:{stream}"))
-            .map_err(CodecError::malformed)?;
-        let handle = StreamHandle::new(name);
-        self.0 = Some((stream.to_owned(), handle.clone()));
-        Ok(handle)
-    }
-}
-
-fn admit_kernel_annotation(
-    annotations: &mut AnnotationBuilder,
-    streams: &mut AnnotationStreams,
-    record: &cadmpeg_asm::brep::annotations::AnnotationRecord,
-) -> Result<(), CodecError> {
-    let stream = streams.handle(&record.stream)?;
-    annotations.note(
-        &record.id,
-        &stream,
-        record.offset,
-        Some(record.tag.as_str()),
-    );
-    for field in &record.derived_fields {
-        annotations
-            .derived(&record.id, field)
-            .map_err(CodecError::from)?;
-    }
-    Ok(())
+/// The document stream name of the kernel stream `stream`.
+fn kernel_stream_name(stream: &str) -> cadmpeg_ir::StreamName {
+    cadmpeg_ir::stream_name!("inventor:").with_suffix(stream)
 }
 
 fn project_property_set_issue(
@@ -3610,7 +3535,7 @@ fn version_record(version: VersionTuple) -> VersionTupleRecord {
 
 fn apply_kernel_header(
     ir: &mut CadIr,
-    family: crate::kernel::KernelFamily,
+    family: cadmpeg_asm::kernel_header::KernelFamily,
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
@@ -3668,7 +3593,7 @@ fn apply_kernel_header(
     }
     source.attributes.insert(
         cadmpeg_core::nonblank_literal!("kernel_family"),
-        family.label().to_string(),
+        family.token().to_owned(),
     );
 }
 
@@ -4179,39 +4104,51 @@ fn state_helix_losses(
         })
 }
 
-fn kernel_stats_losses(stats: &cadmpeg_asm::brep::stats::Stats) -> Vec<LossNote> {
-    let mut losses = Vec::new();
-    if stats.unknown_surface_faces() != 0 {
-        losses.push(
-            InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
-                "{} face(s) use procedural surfaces without a decoded carrier.",
-                stats.unknown_surface_faces()
-            )),
-        );
-    }
-    if stats.helix_axes_assumed != 0 {
-        losses.push(InventorLossCode::GeometryHelixAxisAssumed.note(format!(
-            "{} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
-            stats.helix_axes_assumed
-        )));
-    }
-    if stats.tcoedge_extensions_unsettled() != 0 {
-        losses.push(
-            InventorLossCode::GeometryTolerantCoedgeExtensionUnsettled.note(format!(
-                "{} tolerant coedge record(s) of save format 213 or 215 keep their parameter interval; their extension fields are not read because the layout of that save format is unsettled.",
-                stats.tcoedge_extensions_unsettled()
-            )),
-        );
-    }
-    if stats.tcoedge_extension_tails_unread() != 0 {
-        losses.push(
-            InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread.note(format!(
-                "{} tolerant coedge record(s) keep their parameter interval; their extension fields are not read because the save format states no settled layout or the stored fields do not match it.",
-                stats.tcoedge_extension_tails_unread()
-            )),
-        );
-    }
-    losses
+/// The loss that the report states for `loss`, if the format has a code for
+/// it.
+fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+    let code = match loss {
+        AsmLoss::FaceBoundaryUnstated(_) => {
+            return Some(InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}.")))
+        }
+        AsmLoss::SurfaceUndecoded { faces } => {
+            return Some(
+                InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
+                    "{} face(s) use procedural surfaces without a decoded carrier.",
+                    faces.values().sum::<usize>()
+                )),
+            )
+        }
+        AsmLoss::HelixAxisAssumed { curves } => {
+            return Some(InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+                "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
+            )))
+        }
+        AsmLoss::SurfaceDelegatedToMesh { .. } => {
+            InventorLossCode::GeometryProceduralSurfaceNotTransferred
+        }
+        AsmLoss::CurveUndecoded { .. } => InventorLossCode::GeometryProceduralCurveUndecoded,
+        AsmLoss::CurveApproximated(_) => InventorLossCode::GeometryProceduralCurveApproximated,
+        AsmLoss::PcurveUndecoded { .. } => InventorLossCode::GeometryPcurveUndecoded,
+        AsmLoss::UseCurveIntervalInvalid { .. } => {
+            InventorLossCode::GeometryUseCurveIntervalInvalid
+        }
+        AsmLoss::TolerantCoedgeExtensionUnsettled { .. } => {
+            InventorLossCode::GeometryTolerantCoedgeExtensionUnsettled
+        }
+        AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+            InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread
+        }
+        // The coverage of the report counts the retained records.
+        AsmLoss::RecordRetained(_) => return None,
+        // The solved surface of each construction is in the document. No code
+        // of this format counts unread record kinds.
+        AsmLoss::SurfaceCacheUntyped { .. }
+        | AsmLoss::SurfaceFieldsUnprojected { .. }
+        | AsmLoss::BlendSupportPartial { .. }
+        | AsmLoss::RecordsUnread { .. } => return None,
+    };
+    Some(code.note(format!("{loss}.")))
 }
 
 #[cfg(test)]

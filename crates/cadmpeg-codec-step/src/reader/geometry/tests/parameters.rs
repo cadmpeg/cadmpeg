@@ -2,14 +2,12 @@
 use crate::geometry::knot_domain;
 use crate::parse::Value;
 use crate::reader::geometry::{
-    conic_irreducible_offset, curve_endpoint_seed, decode_pcurve_geometry,
-    directrix_geometry_parameter_scale, edge_parameter_range, infer_edge_parameter_ranges,
-    pcurve_trim_parameter, si_prefix, surface_parameter_scales_for_step, surface_periodic_domains,
-    trimmed_curve_parameter_range, trimmed_pcurve_parameterization, unit_scale_mm,
-    unit_scale_radians,
+    conic_irreducible_offset, decode_pcurve_geometry, directrix_geometry_parameter_scale,
+    edge_parameter_range, infer_edge_parameter_ranges, pcurve_trim_parameter, si_prefix,
+    surface_parameter_scales_for_step, surface_periodic_domains, trimmed_curve_parameter_range,
+    trimmed_pcurve_parameterization, unit_scale_mm, unit_scale_radians,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::nurbs_curve_parameter_near_point;
 
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
@@ -23,8 +21,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::transform::{Transform, Transform2};
 use std::collections::{BTreeMap, BTreeSet};
-
-const EPS_ENDPOINT_WITNESS: f64 = 1.0e-6;
 
 fn parameter_inference_ir(with_edge: bool) -> CadIr {
     use cadmpeg_ir::geometry::analytic::LineCurve;
@@ -96,6 +92,29 @@ fn streamed_parameter_inference_finds_the_stored_line_endpoints() {
 }
 
 #[test]
+fn an_edge_over_a_trimmed_circle_spans_the_trim() {
+    use cadmpeg_test_support::arcs::{Arc, ArcCurve};
+
+    for arc in Arc::all().filter(|arc| arc.curve == ArcCurve::Trimmed) {
+        let mut ir = arc.wire();
+        crate::test_support::with_service_context(b"", |_, ctx| {
+            super::super::infer_edge_parameter_ranges(&mut ir, ctx, &mut Vec::new())
+                .expect("a circle inverts its vertices");
+        });
+        let range = ir.geometry.edges[0]
+            .param_range()
+            .map(cadmpeg_ir::units::FiniteVector::get);
+        if arc.against {
+            assert_eq!(range, None, "{arc:?}");
+        } else {
+            let [start, end] = range.expect("a range on the trimmed curve");
+            assert!(start.abs() < 1.0e-12, "{arc:?}: {start}");
+            assert!((end - arc.sweep).abs() < 1.0e-12, "{arc:?}: {end}");
+        }
+    }
+}
+
+#[test]
 fn periodic_nurbs_surface_parameter_periods_keep_usize_counts() {
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], true),
@@ -150,10 +169,12 @@ fn periodic_edge_range_keeps_a_finite_sweep_across_a_wide_seam() {
         true,
     )
     .expect("wide periodic curve");
-    let start = FiniteReal::new(max * 0.5).expect("finite start");
-    let end = FiniteReal::new(-max).expect("finite end");
     assert_eq!(
-        edge_parameter_range(&SolvedCurveGeometry::Nurbs(curve), start, end, false),
+        edge_parameter_range(
+            SolvedCurveGeometry::Nurbs(curve).period(),
+            [max * 0.5, -max],
+            false
+        ),
         Some([max * 0.5, max])
     );
 }
@@ -186,17 +207,28 @@ fn edge_parameter_range_rejects_reversed_nonperiodic_interval() {
         )
         .unwrap(),
     ));
-    let [two, five] = [2.0, 5.0].map(|value| FiniteReal::new(value).expect("finite parameter"));
     assert_eq!(
-        edge_parameter_range(line.solved().expect("solved carrier"), two, five, false),
+        edge_parameter_range(
+            line.solved().expect("solved carrier").period(),
+            [2.0, 5.0],
+            false
+        ),
         Some([2.0, 5.0])
     );
     assert_eq!(
-        edge_parameter_range(line.solved().expect("solved carrier"), five, two, false),
+        edge_parameter_range(
+            line.solved().expect("solved carrier").period(),
+            [5.0, 2.0],
+            false
+        ),
         None
     );
     assert_eq!(
-        edge_parameter_range(line.solved().expect("solved carrier"), two, two, false),
+        edge_parameter_range(
+            line.solved().expect("solved carrier").period(),
+            [2.0, 2.0],
+            false
+        ),
         None
     );
 }
@@ -213,11 +245,13 @@ fn a_closed_edge_spans_one_period_of_a_periodic_carrier() {
         .expect("finite circle"),
     );
     let tau = std::f64::consts::TAU;
-    let at = |value: f64| FiniteReal::new(value).expect("finite parameter");
-    let range = edge_parameter_range(&circle, at(1.0), at(1.0), true).expect("one period");
+    let range = edge_parameter_range(circle.period(), [1.0, 1.0], true).expect("one period");
     assert!((range[0] - 1.0).abs() < 1.0e-12 && (range[1] - (1.0 + tau)).abs() < 1.0e-12);
-    assert_eq!(edge_parameter_range(&circle, at(1.0), at(1.0), false), None);
-    let arc = edge_parameter_range(&circle, at(1.0), at(2.0), true).expect("an arc");
+    assert_eq!(
+        edge_parameter_range(circle.period(), [1.0, 1.0], false),
+        None
+    );
+    let arc = edge_parameter_range(circle.period(), [1.0, 2.0], true).expect("an arc");
     assert!((arc[0] - 1.0).abs() < 1.0e-12 && (arc[1] - 2.0).abs() < 1.0e-12);
     let line = SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -226,7 +260,7 @@ fn a_closed_edge_spans_one_period_of_a_periodic_carrier() {
         )
         .expect("finite line"),
     );
-    assert_eq!(edge_parameter_range(&line, at(2.0), at(2.0), true), None);
+    assert_eq!(edge_parameter_range(line.period(), [2.0, 2.0], true), None);
 }
 
 #[test]
@@ -240,13 +274,16 @@ fn edge_parameter_range_normalizes_periodic_interval_in_constant_time() {
         )
         .unwrap(),
     ));
-    let [start, end] = [
+    let parameters = [
         1.5 + 20_000.0 * std::f64::consts::TAU,
         0.5 - 20_000.0 * std::f64::consts::TAU,
-    ]
-    .map(|value| FiniteReal::new(value).expect("finite parameter"));
-    let range = edge_parameter_range(circle.solved().expect("solved carrier"), start, end, false)
-        .expect("periodic interval");
+    ];
+    let range = edge_parameter_range(
+        circle.solved().expect("solved carrier").period(),
+        parameters,
+        false,
+    )
+    .expect("periodic interval");
     assert!((range[0] - 1.5).abs() < 1.0e-10);
     assert!((range[1] - (0.5 + std::f64::consts::TAU)).abs() < 1.0e-10);
 }
@@ -262,81 +299,11 @@ fn periodic_edge_range_reduces_finite_endpoints_separately_when_difference_overf
         )
         .expect("finite circle"),
     );
-    let start = FiniteReal::new(-f64::MAX).expect("finite start");
-    let end = FiniteReal::new(f64::MAX).expect("finite end");
-    let range = edge_parameter_range(&circle, start, end, false).expect("finite cyclic sweep");
+    let range = edge_parameter_range(circle.period(), [-f64::MAX, f64::MAX], false)
+        .expect("finite cyclic sweep");
     assert!(range[0].is_finite() && range[1].is_finite());
     assert!(range[1] > range[0]);
     assert!(range[1] - range[0] < std::f64::consts::TAU);
-}
-
-#[test]
-fn nonperiodic_nurbs_endpoint_seed_selects_the_terminal_branch() {
-    let nurbs = NurbsCurve::from_lanes(
-        3,
-        vec![0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-            Point3::new(3.0, 0.0, 0.0),
-            Point3::new(4.0, 0.0, 0.0),
-            Point3::new(5.0, 0.0, 0.0),
-            Point3::new(3.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .unwrap();
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs.clone()));
-    let start_point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &nurbs,
-        0.0,
-    )
-    .expect("start point");
-    let end_point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &nurbs,
-        1.0,
-    )
-    .expect("end point");
-    let start_seed = curve_endpoint_seed(geometry.solved().expect("solved carrier"), false, 0.0);
-    let start = nurbs_curve_parameter_near_point(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &nurbs,
-        start_point.get(),
-        EPS_ENDPOINT_WITNESS,
-        start_seed,
-    )
-    .expect("find the NURBS curve parameter near the point")
-    .expect("start witness")
-    .get();
-    let start_seed_end = nurbs_curve_parameter_near_point(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &nurbs,
-        end_point.get(),
-        EPS_ENDPOINT_WITNESS,
-        start,
-    )
-    .expect("find the NURBS curve parameter near the point")
-    .expect("unanchored end witness")
-    .get();
-    assert!((start_seed_end - 1.0).abs() > 0.1);
-    let end_seed = curve_endpoint_seed(geometry.solved().expect("solved carrier"), true, start);
-    let end = nurbs_curve_parameter_near_point(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &nurbs,
-        end_point.get(),
-        EPS_ENDPOINT_WITNESS,
-        end_seed,
-    )
-    .expect("find the NURBS curve parameter near the point")
-    .expect("end witness")
-    .get();
-
-    assert!(start.abs() < 1.0e-12);
-    assert!((end - 1.0).abs() < 1.0e-12);
 }
 
 #[test]
@@ -1063,12 +1030,9 @@ fn numerical_followup_periodic_edge_preserves_small_domain_phase() {
             true,
         )
         .unwrap();
-        let [start, end] =
-            [0.8 * d, 0.9 * d].map(|value| FiniteReal::new(value).expect("finite parameter"));
         let range = super::super::edge_parameter_range(
-            &SolvedCurveGeometry::Nurbs(curve),
-            start,
-            end,
+            SolvedCurveGeometry::Nurbs(curve).period(),
+            [0.8 * d, 0.9 * d],
             false,
         )
         .unwrap();

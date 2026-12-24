@@ -100,8 +100,6 @@ fn parameter_slots_preserve_bindings_and_unit_dimensions() {
     let mut read = ReadParameter {
         id: id.clone(),
         owner: None,
-        source_ordinal: 1,
-        closure_ordinal: 1,
         name: "synthetic".to_owned(),
         expression: "1".to_owned(),
         dependencies: Vec::new(),

@@ -364,20 +364,21 @@ where
                 };
                 let (profile, fitted) =
                     self.directrix_or_profile_curve(ir, profile_idx, support, true, &mut state)?;
-                let ang_rad = chart.ang_bounds.map(|a| a / chart.angular_scale);
-                let axis = *chart.axis.as_raw();
+                let turn = crate::nurbs::bounded_arc(
+                    chart.ang_bounds.map(|bound| bound / chart.angular_scale),
+                    chart.ang_bounds,
+                )?;
                 let surface = crate::families::b5::transfer::surfaces::revolve_nurbs(
                     &profile,
-                    [chart.origin.x, chart.origin.y, chart.origin.z],
-                    [axis.x, axis.y, axis.z],
-                    [ang_rad, chart.ang_bounds],
+                    (chart.origin, chart.axis),
+                    turn,
                     &self.records[support].byte_offset(),
                     refusal,
                 )?;
-                Some(if fitted {
-                    Carrier::Extrusion(Box::new(surface))
-                } else {
-                    Carrier::OwnedTensor(Box::new(surface))
+                Some(Carrier::Revolution {
+                    surface: Box::new(surface),
+                    turn,
+                    fitted,
                 })
             }
             (Family::B, 0x3d) => {
@@ -798,9 +799,10 @@ where
                 tr[2] + p.x * img0[2] + p.y * img1[2] + p.z * img2[2],
             )
         };
-        let mut surface = match base {
-            Carrier::Tensor(surface) | Carrier::CachedTensor(surface) => surface.clone(),
-            Carrier::OwnedTensor(surface) | Carrier::Extrusion(surface) => *surface,
+        let (mut surface, turn) = match base {
+            Carrier::Tensor(surface) | Carrier::CachedTensor(surface) => (surface.clone(), None),
+            Carrier::OwnedTensor(surface) | Carrier::Extrusion(surface) => (*surface, None),
+            Carrier::Revolution { surface, turn, .. } => (*surface, Some(turn)),
             _ => return None,
         };
         surface
@@ -809,7 +811,15 @@ where
             })
             .ok()?;
         refusal.push_surface_copy_assumed(self.records[support].byte_offset());
-        Some(Carrier::OwnedTensor(Box::new(surface)))
+        let surface = Box::new(surface);
+        Some(match turn {
+            Some(turn) => Carrier::Revolution {
+                surface,
+                turn,
+                fitted: false,
+            },
+            None => Carrier::OwnedTensor(surface),
+        })
     }
 
     fn mapped_rolling_carrier(
@@ -3598,6 +3608,14 @@ fn fit_ring(
                 {
                     return true;
                 }
+                // Between the ends of a span, V is not in proportion to the angle.
+                if matches!(carrier, Carrier::Revolution { .. })
+                    && trim
+                        .uv(trim.range[0])
+                        .is_some_and(|start| start[1] != uv[1])
+                {
+                    return true;
+                }
                 if !matches!(*trim.pcurve, PcurveGeometry::Nurbs { .. })
                     || chart(uv) == Some(carrier.point(uv))
                 {
@@ -3680,7 +3698,10 @@ fn fit_ring(
             + match carrier {
                 Carrier::OwnedRollingBall { .. } | Carrier::OffsetTensor(..) => 4,
                 Carrier::CachedTensor(..) => 3,
-                Carrier::Tensor(..) | Carrier::OwnedTensor(..) | Carrier::Extrusion(_) => 2,
+                Carrier::Tensor(..)
+                | Carrier::OwnedTensor(..)
+                | Carrier::Extrusion(_)
+                | Carrier::Revolution { .. } => 2,
                 Carrier::Ruled(..) => 2,
                 Carrier::Plane(..) => 1,
                 _ => 0,

@@ -2372,10 +2372,10 @@ mod tests {
             entity_ref,
             selector: 1,
             ordinal: 0,
-            token: token.to_owned(),
+            token: token.into(),
             token_integer: token.parse().unwrap_or(0),
             discriminator: 0,
-            design_references: vec![design_ref],
+            design_references: vec![design_ref].into(),
         }
     }
 
@@ -2485,14 +2485,14 @@ mod tests {
             Point3::new(0.0, 10.0, 0.0),
             Point3::new(0.0, 0.0, 10.0),
         ];
-        let sample = |edge, x, y, z| AsmHistoricalEdgeSample {
-            edge,
-            interior: Point3::new(x, y, z),
-            tangent: Point3::new(x, y, z)
-                .vector_from(Point3::new(0.0, 0.0, 0.0))
-                .unit(),
-            bounds: None,
-            carrier: None,
+        let sample = |edge, x, y, z| {
+            AsmHistoricalEdgeSample::compact(
+                edge,
+                Point3::new(x, y, z),
+                Point3::new(x, y, z)
+                    .vector_from(Point3::new(0.0, 0.0, 0.0))
+                    .unit(),
+            )
         };
         AsmHistoricalTopology {
             vertex_points: [(1000, 50), (1001, 51), (1002, 52), (1003, 53)]
@@ -3168,13 +3168,11 @@ mod tests {
                     })
                     .to_vec()
                     .into();
-                topology.edge_samples = vec![AsmHistoricalEdgeSample {
-                    edge: 100,
-                    interior: Point3::new(2.5, shift, 5.0),
-                    tangent: None,
-                    bounds: None,
-                    carrier: None,
-                }]
+                topology.edge_samples = vec![AsmHistoricalEdgeSample::compact(
+                    100,
+                    Point3::new(2.5, shift, 5.0),
+                    None,
+                )]
                 .into();
                 topology.edge_curves = vec![AsmHistoricalOptionalCarrierBinding {
                     entity: 100,

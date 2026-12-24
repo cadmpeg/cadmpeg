@@ -19,7 +19,6 @@ use super::model_surface_point;
 use super::offset;
 use super::placed_reach;
 use super::placed_vectors;
-use super::record_u_interval;
 use super::refusal_of;
 use super::revision_surface_tail_has_current_cache;
 use super::rolling_ball_jet_point;
@@ -321,7 +320,7 @@ pub(super) fn model_surface_point_by_id_inner<'ir>(
                 Err(limit) => return Some(refused(limit)),
             };
         let carrier_interval =
-            procedural.and_then(|procedural| record_u_interval(procedural.record_bounds()));
+            procedural.and_then(crate::geometry::ProceduralSurface::directrix_carrier_interval);
         let result = match procedural.map(crate::geometry::ProceduralSurface::definition) {
             Some(ProceduralSurfaceDefinition::AxisRevolution(definition_payload)) if normal => {
                 jet_evaluation(model_axis_revolution_jet(

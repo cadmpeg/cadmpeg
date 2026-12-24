@@ -12,6 +12,7 @@ use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
 use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
 use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
@@ -33,7 +34,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::topology::Point;
+use cadmpeg_ir::topology::{IncreasingParameterInterval, Point};
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
@@ -264,35 +265,21 @@ pub(super) fn infer_edge_parameter_ranges(
         // degeneracy where no angle exists.
         let start_offset = conic_irreducible_offset(solved, start, tolerance);
         let end_offset = conic_irreducible_offset(solved, end, tolerance);
-        let start_seed = curve_endpoint_seed(solved, false, 0.0);
-        let Some(start_parameter) =
-            cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                ctx,
-                &model_index,
-                curve,
-                start,
-                start_seed,
-                tolerance + start_offset.unwrap_or(0.0),
-            )?
-        else {
-            continue;
-        };
-        let end_seed = curve_endpoint_seed(solved, true, start_parameter.get());
-        let Some(end_parameter) =
-            cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                ctx,
-                &model_index,
-                curve,
-                end,
-                end_seed,
-                tolerance + end_offset.unwrap_or(0.0),
-            )?
+        let Some(parameters) = vertex_parameters(
+            ctx,
+            &model_index,
+            curve,
+            [
+                (start, tolerance + start_offset.unwrap_or(0.0)),
+                (end, tolerance + end_offset.unwrap_or(0.0)),
+            ],
+        )?
         else {
             continue;
         };
         let closed = ends.start == ends.end;
-        let Some(range) = edge_parameter_range(solved, start_parameter, end_parameter, closed)
-        else {
+        let period = model_curve_period(&model_index, curve);
+        let Some(range) = edge_parameter_range(period, parameters, closed) else {
             continue;
         };
         // Report only what the document's own accuracy does not already cover:
@@ -396,91 +383,26 @@ fn conic_irreducible_offset(
     offset.is_finite().then_some(offset)
 }
 
-fn curve_endpoint_seed(geometry: &SolvedCurveGeometry, upper: bool, fallback: f64) -> f64 {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
-            nurbs_curve_parameter_domain(nurbs)
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-                .map_or(
-                    fallback,
-                    |[lower, upper_bound]| {
-                        if upper {
-                            upper_bound
-                        } else {
-                            lower
-                        }
-                    },
-                )
-        }
-        SolvedCurveGeometry::Transformed(placed) => {
-            curve_endpoint_seed(placed.basis(), upper, fallback)
-        }
-        _ => fallback,
-    }
-}
-
+/// The range of an edge between the `parameters` of its start and its end on a
+/// curve that repeats with `period`. A `closed` edge spans one period, and an
+/// open edge whose ends have one parameter has no range.
 fn edge_parameter_range(
-    geometry: &SolvedCurveGeometry,
-    start: FiniteReal,
-    end: FiniteReal,
+    period: Option<IncreasingParameterInterval>,
+    parameters: [f64; 2],
     closed: bool,
 ) -> Option<[f64; 2]> {
-    let periodic_domain = match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
-            nurbs_curve_parameter_domain(nurbs)
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-        }
-        SolvedCurveGeometry::Transformed(placed) => {
-            return edge_parameter_range(placed.basis(), start, end, closed);
-        }
-        _ => None,
+    let Some(period) = period else {
+        return (parameters[1] > parameters[0]).then_some(parameters);
     };
-    let (start, end) = (start.get(), end.get());
-    let Some([lower, upper]) = periodic_domain else {
-        return (end > start).then_some([start, end]);
-    };
-    let period = upper - lower;
-    if period <= 0.0 {
-        return None;
+    let [lower, upper] = period.endpoints();
+    // Half the bounds first: the difference of two finite bounds can overflow.
+    let seam = (0.5 * upper - 0.5 * lower) * (2.0 * EPS_GEOMETRY_READ_GEOMETRY);
+    let [start, end] = forward_range(parameters, period, seam)?;
+    let turn = upper + (start - lower);
+    if closed && (end - start <= seam || turn - end <= seam) {
+        return forward_range([start; 2], period, seam);
     }
-    if !period.is_finite() {
-        let start = cadmpeg_ir::math::wrap_parameter(start, lower, upper)?.get();
-        let end = cadmpeg_ir::math::wrap_parameter(end, lower, upper)?.get();
-        let sweep = if end >= start {
-            end - start
-        } else {
-            (upper - start) + (end - lower)
-        };
-        return (sweep > 0.0)
-            .then_some(start + sweep)
-            .filter(|end| end.is_finite())
-            .map(|end| [start, end]);
-    }
-    let raw_span = end - start;
-    let sweep = if raw_span.is_finite() {
-        raw_span.rem_euclid(period)
-    } else {
-        (end.rem_euclid(period) - start.rem_euclid(period)).rem_euclid(period)
-    };
-    let tolerance = period * EPS_GEOMETRY_READ_GEOMETRY;
-    let sweep = if closed && (sweep <= tolerance || period - sweep <= tolerance) {
-        period
-    } else {
-        sweep
-    };
-    if sweep <= 0.0 || sweep > period + tolerance {
-        return None;
-    }
-    let normalized_start = cadmpeg_ir::math::wrap_parameter(start, lower, upper)?.get();
-    let normalized_start = if (normalized_start - upper).abs() <= tolerance {
-        lower
-    } else {
-        normalized_start
-    };
-    Some([normalized_start, normalized_start + sweep.min(period)])
+    (closed || end < turn).then_some([start, end])
 }
 
 pub(super) struct UnitScales {
@@ -1131,18 +1053,7 @@ pub(super) fn decode(
             continue;
         }
         let record_scale = unit_scales.length([id]).get();
-        let parameter_offset = if curve_kind == LeafCurveEntity::Ellipse {
-            let first_radius = named_parameter(record, "ELLIPSE", 2).and_then(Value::number);
-            let second_radius = named_parameter(record, "ELLIPSE", 3).and_then(Value::number);
-            first_radius
-                .zip(second_radius)
-                .filter(|(first, second)| first.is_finite() && second.is_finite())
-                .and_then(|(first, second)| {
-                    (first < second).then_some(-std::f64::consts::FRAC_PI_2)
-                })
-        } else {
-            None
-        };
+        let mut parameter_offset = 0.0;
         let mut rejected = None;
         let geometry = match curve_kind {
             LeafCurveEntity::Line => named_parameter(record, "LINE", 1)
@@ -1177,35 +1088,17 @@ pub(super) fn decode(
                 .zip(named_parameter(record, "ELLIPSE", 3).and_then(Value::number))
                 .and_then(
                     |(((center, axis, reference_direction), first_radius), second_radius)| {
-                        let first_radius = first_radius * record_scale;
-                        let second_radius = second_radius * record_scale;
-                        let (major_direction, major_radius, minor_radius) =
-                            if first_radius >= second_radius {
-                                (*reference_direction.as_raw(), first_radius, second_radius)
-                            } else {
-                                // STEP ELLIPSE stores two ordered semiaxes;
-                                // neither position is required to be the
-                                // longer one. The IR ellipse is canonicalized
-                                // around its semi-major direction.
-                                (
-                                    axis.as_raw().cross(*reference_direction.as_raw()),
-                                    second_radius,
-                                    first_radius,
-                                )
-                            };
-                        let major_direction = UnitVector3::new(major_direction)?;
-                        let frame = OrthonormalFrame3::from_units(axis, major_direction)?;
-                        let major_radius = PositiveLength::new(major_radius)?;
-                        let minor_radius = PositiveLength::new(minor_radius)?;
-                        cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
-                            center,
-                            frame,
-                            major_radius,
-                            minor_radius,
-                        )
-                        .ok()
-                        .map(SolvedCurveGeometry::Ellipse)
-                        .map(CurveGeometry::Solved)
+                        let frame = OrthonormalFrame3::from_units(axis, reference_direction)?;
+                        let radii = [
+                            PositiveLength::new(first_radius * record_scale)?,
+                            PositiveLength::new(second_radius * record_scale)?,
+                        ];
+                        let (ellipse, shift) =
+                            cadmpeg_ir::geometry::analytic::EllipseCurve::from_semiaxes(
+                                center, frame, radii,
+                            );
+                        parameter_offset = shift;
+                        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)))
                     },
                 ),
             LeafCurveEntity::Parabola => named_parameter(record, "PARABOLA", 1)
@@ -1256,8 +1149,8 @@ pub(super) fn decode(
             }
         };
         if let Some(geometry) = geometry {
-            if let Some(offset) = parameter_offset {
-                curve_parameter_offsets.insert(id, offset);
+            if parameter_offset != 0.0 {
+                curve_parameter_offsets.insert(id, parameter_offset);
             }
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
@@ -4469,7 +4362,16 @@ fn trim_parameter(
     value: &Value,
     context: &mut TrimParameterContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    let (parameter, cartesian) = match value {
+    let (parameter, cartesian) = trim_selectors(value);
+    // A point gives a parameter only on a solved curve.
+    let cartesian = cartesian.filter(|_| context.geometry.is_some());
+    select_trim_parameter(parameter, cartesian, context)
+}
+
+/// The parameter value and the point reference that one trim of a
+/// `TRIMMED_CURVE` states, alone or in a list.
+pub(super) fn trim_selectors(value: &Value) -> (Option<&Value>, Option<&Value>) {
+    match value {
         Value::List(values) => (
             values.iter().find(|value| is_parameter_trim_value(value)),
             values
@@ -4479,10 +4381,7 @@ fn trim_parameter(
         value if is_parameter_trim_value(value) => (Some(value), None),
         Value::Reference(_) => (None, Some(value)),
         _ => (None, None),
-    };
-    // A point gives a parameter only on a solved curve.
-    let cartesian = cartesian.filter(|_| context.geometry.is_some());
-    select_trim_parameter(parameter, cartesian, context)
+    }
 }
 
 fn trimmed_curve_parameter_range(
@@ -4491,7 +4390,10 @@ fn trimmed_curve_parameter_range(
     end: f64,
     sense: bool,
 ) -> [f64; 2] {
-    directed_parameter_range(curve_periodic_domain(geometry), start, end, sense).0
+    let period = geometry
+        .period()
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+    directed_parameter_range(period, start, end, sense).0
 }
 
 /// Orders a directed STEP trim. A closed basis may cross its parameter seam, so
@@ -4516,19 +4418,6 @@ fn directed_parameter_range(
         ([from, to], true)
     } else {
         ([to, from], false)
-    }
-}
-
-fn curve_periodic_domain(geometry: &SolvedCurveGeometry) -> Option<[f64; 2]> {
-    match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        SolvedCurveGeometry::Nurbs(curve) if curve.periodic() => {
-            let [lower, upper] = nurbs_curve_parameter_domain(curve)?.endpoints();
-            (upper > lower).then_some([lower, upper])
-        }
-        _ => None,
     }
 }
 
@@ -5774,10 +5663,7 @@ fn surface_geometry_parameter_scales<'a>(
     ctx: &DecodeContext<'_>,
 ) -> Result<SurfaceScaleStep<'a>, CodecError> {
     let _depth = ctx.enter_nested("step_surface_geometry_scale_walk")?;
-    let mut geometry = geometry;
-    while let SolvedSurfaceGeometry::Transformed(placed) = geometry {
-        geometry = placed.basis();
-    }
+    let geometry = geometry.unplaced();
     let scales = match geometry {
         SolvedSurfaceGeometry::Plane(_) => Some([length_scale, length_scale]),
         SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {

@@ -6,7 +6,7 @@ use super::{
     AsBuiltJoints, FREEDOM_ENTRY_PREFIX, JOINT_TYPE_GUID, LOCKED_FREEDOM_ENTRY_PREFIX,
     MOTION_TYPE_GUID, OCCURRENCE_TYPE_GUID, ZERO_LANE_FREEDOM_ENTRY_PREFIX,
 };
-use crate::records::feature::scope_joint::JointForm;
+use cadmpeg_ir::design::ops::shared::JointMotion;
 
 fn decode_stream(
     bytes: &[u8],
@@ -147,7 +147,7 @@ fn as_built_motion_binds_the_registered_joint_after_occurrence_parents() {
     }
     freedom(&mut bytes, 8);
     let mut as_built = AsBuiltJoints {
-        types: HashMap::from([
+        types: crate::design::decode::meta::StreamTypes::from_iter([
             (10, (JOINT_TYPE_GUID, 5)),
             (12, (OCCURRENCE_TYPE_GUID, 2)),
             (13, (OCCURRENCE_TYPE_GUID, 2)),
@@ -404,10 +404,12 @@ fn malformed_rest_lanes_keep_limits() {
         },
         scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload},
     };
+    let first_limits =
+        |bytes: &[u8], end| super::JointRecord::read(bytes, 0, end, 10).first_limits();
     let mut bytes = Vec::new();
     joint(&mut bytes, 10, Some((1.5, -1.5)));
     let end = bytes.len();
-    let valid = super::joint_limits(&bytes, 0, end, 10).unwrap();
+    let valid = first_limits(&bytes, end).unwrap();
     assert!(!valid.rest_malformed);
     assert!(json::to_value(&valid)
         .unwrap()
@@ -425,7 +427,7 @@ fn malformed_rest_lanes_keep_limits() {
     for (flag, value, joint_end) in cases {
         bytes[flag_at] = flag;
         bytes[value_at..value_at + 8].copy_from_slice(&value.to_le_bytes());
-        let lanes = super::joint_limits(&bytes, 0, joint_end, 10).unwrap();
+        let lanes = first_limits(&bytes, joint_end).unwrap();
         assert_eq!((lanes.first_flag, lanes.second_flag), (1, 1));
         assert_eq!((lanes.minimum, lanes.maximum), (-1.5, 1.5));
         assert_eq!(lanes.flags_offset, valid.flags_offset);
@@ -501,8 +503,8 @@ fn malformed_rest_lanes_keep_limits() {
             );
             assert_eq!(projection.joints.len(), 1);
             assert!(matches!(
-                (code, &projection.joints[0].form),
-                (2, JointForm::Revolute { .. }) | (8, JointForm::Slider { .. })
+                (code, &projection.joints[0].motion().kind),
+                (2, JointMotion::Revolute { .. }) | (8, JointMotion::Slider { .. })
             ));
             assert_eq!(
                 crate::test_support::loss_codes(&projection.losses),
@@ -516,7 +518,7 @@ fn malformed_rest_lanes_keep_limits() {
                 .contains("stored rest that is malformed"));
         }
     }
-    assert!(super::joint_limits(&bytes, 0, flag_at, 10).is_none());
+    assert!(first_limits(&bytes, flag_at).is_none());
 }
 
 /// Joint record `index` that stores its freedoms in lanes: each lane is u32
@@ -534,6 +536,28 @@ fn lane_joint(out: &mut Vec<u8>, index: u32, lanes: &[([u8; 3], u32)]) {
         out.extend_from_slice(&code.to_le_bytes());
     }
     out.extend_from_slice(&[0; 8]);
+}
+
+/// A self-reference that opens no lane does not state limits where another
+/// self-reference opens one.
+#[test]
+fn the_limits_are_those_of_a_lane() {
+    let mut bytes = Vec::new();
+    header(&mut bytes, *b"331", 10);
+    bytes.extend_from_slice(&[0; 20]);
+    reference(&mut bytes, 10);
+    bytes.extend_from_slice(&[0; 60]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    reference(&mut bytes, 10);
+    bytes.extend_from_slice(&[1, 1, 0]);
+    bytes.extend_from_slice(&[0; 9]);
+    for value in [1.5_f64, -1.5, 0.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    let joint = super::JointRecord::read(&bytes, 0, bytes.len(), 10);
+    let limits = joint.first_limits().expect("the limits of the lane");
+    assert_eq!((limits.maximum, limits.minimum), (1.5, -1.5));
 }
 
 /// A lane that fails a gate leaves the lanes that read, and the record is
@@ -718,10 +742,15 @@ fn a_registered_motion_record_outside_the_grammar_is_named_by_a_loss() {
             },
         )
     };
-    let decoded = read(HashMap::from([(21, (MOTION_TYPE_GUID, 3))]));
+    let decoded = read(crate::design::decode::meta::StreamTypes::from_iter([(
+        21,
+        (MOTION_TYPE_GUID, 3),
+    )]));
     assert_eq!(decoded.motions.len(), 1);
     assert_eq!(decoded.ungrammatical, [21]);
-    assert!(read(HashMap::new()).ungrammatical.is_empty());
+    assert!(read(crate::design::decode::meta::StreamTypes::default())
+        .ungrammatical
+        .is_empty());
 
     let skipped = [super::SkippedMotion {
         stream: "f3d:Design/BulkStream.dat".to_owned(),
@@ -839,7 +868,10 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     bytes.extend_from_slice(&[0; 58]);
     header(&mut bytes, *b"350", 21);
 
-    let types = HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
+        (10, (JOINT_TYPE_GUID, 5)),
+        (20, (MOTION_TYPE_GUID, 3)),
+    ]);
     let assemble = AsBuiltJoints {
         types: types.clone(),
         ..AsBuiltJoints::default()

@@ -7,7 +7,7 @@
 //! entities.
 
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
-use crate::math::Vector3;
+use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
@@ -549,6 +549,19 @@ impl SolvedCurveGeometry {
             _ => None,
         }
     }
+
+    /// The point of a degenerate curve, at any placement.
+    #[must_use]
+    pub fn single_point(&self) -> Option<Point3> {
+        match self {
+            Self::Degenerate(degenerate) => Some(degenerate.point().get()),
+            Self::Transformed(placed) => placed
+                .transform()
+                .apply_point(placed.basis().single_point()?)
+                .map(FinitePoint3::get),
+            _ => None,
+        }
+    }
 }
 
 /// Exact affine placement of an inline basis curve.
@@ -1074,6 +1087,27 @@ impl ProceduralSurface {
     #[must_use]
     pub const fn record_bounds(&self) -> Option<RecordBounds> {
         self.record_bounds
+    }
+
+    /// The interval of the surface parameter `u` that maps affinely onto the
+    /// directrix interval of an extrusion or a revolution.
+    ///
+    /// `None` for a construction that states a cache contract: its `u` is the
+    /// directrix parameter, and its record bounds trim the surface.
+    #[must_use]
+    pub fn directrix_carrier_interval(&self) -> Option<[FiniteReal; 2]> {
+        let revision_form = match &self.definition {
+            ProceduralSurfaceDefinition::Extrusion(extrusion) => extrusion.revision_form(),
+            ProceduralSurfaceDefinition::Revolution(revolution) => revolution.revision_form(),
+            _ => return None,
+        };
+        if revision_form.is_some() || self.definition.legacy_cache().is_some() {
+            return None;
+        }
+        let [Some(start), Some(end), _, _] = self.record_bounds?.finite_values() else {
+            return None;
+        };
+        Some([start, end])
     }
 
     /// Borrow the neutral construction definition.
