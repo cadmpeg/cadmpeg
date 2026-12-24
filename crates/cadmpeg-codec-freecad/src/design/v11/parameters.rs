@@ -29,7 +29,7 @@ use cadmpeg_ir::design::spreadsheet::CellAddress;
 use crate::design::cell_content::formula::{
     self, Kind, Origin, Path, Python, Reference, Scope, Unparsed, Value,
 };
-use crate::design::cell_content::{self, CellContent, CellKind};
+use crate::design::cell_content::{self, neutral, CellContent, CellKind};
 use crate::design::stored::{StoredParameter, StoredValue};
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
@@ -748,6 +748,7 @@ impl Lookup<'_, '_> {
             Some(StoredValue::Angle(_)) => (Kind::Quantity(Quantity::ANGLE), Python::Object),
             Some(StoredValue::Real(_)) => (Kind::Quantity(Quantity::REAL), Python::Unsettled),
             Some(StoredValue::Integer(_)) => (Kind::Quantity(Quantity::REAL), Python::Int),
+            Some(StoredValue::Boolean(_)) => (Kind::Boolean, Python::Int),
             Some(StoredValue::String(_)) => (Kind::Text, Python::Object),
             None => (Kind::Unknown, Python::Object),
         };
@@ -988,6 +989,10 @@ fn kind_and_value(value: Option<&StoredValue>) -> (Option<ValueKind>, Option<Par
             Some(ValueKind::Integer),
             Some(ParameterValue::Integer(*value)),
         ),
+        Some(StoredValue::Boolean(value)) => (
+            Some(ValueKind::Boolean),
+            Some(ParameterValue::Boolean(*value)),
+        ),
         Some(StoredValue::String(value)) => (
             Some(ValueKind::Text),
             Some(ParameterValue::Text(value.clone())),
@@ -1103,7 +1108,10 @@ fn carrier_unit(value: &StoredValue, carrier: Option<&str>) -> Option<CarrierUni
             to_canonical: same,
             from_canonical: same,
         }),
-        StoredValue::Angle(_) | StoredValue::Integer(_) | StoredValue::String(_) => None,
+        StoredValue::Angle(_)
+        | StoredValue::Integer(_)
+        | StoredValue::Boolean(_)
+        | StoredValue::String(_) => None,
     }
 }
 
@@ -1140,7 +1148,7 @@ fn stored_literal(value: &StoredValue, carrier: Option<&str>) -> Option<Node<Par
         StoredValue::Length(value) => value.get(),
         StoredValue::Angle(value) => value.get(),
         StoredValue::Real(value) => value.get(),
-        StoredValue::Integer(_) | StoredValue::String(_) => return None,
+        StoredValue::Integer(_) | StoredValue::Boolean(_) | StoredValue::String(_) => return None,
     };
     literal_in((unit.from_canonical)(canonical), &unit)
 }
@@ -1203,13 +1211,25 @@ fn translated(
                 Target::Parameter(id, _) => {
                     bind(&mut spans, &path.span, id);
                 }
-                Target::Property(_) | Target::Outside => {
-                    dropped.push(&text[path.span.clone()]);
+                Target::Property(_) => {
+                    dropped.push(format!(
+                        "{} (a property that no parameter holds)",
+                        &text[path.span.clone()]
+                    ));
                 }
+                Target::Outside => dropped.push(format!(
+                    "{} (in another document or a sub-object)",
+                    &text[path.span.clone()]
+                )),
                 // A bound expression states a name that reads nothing.
                 Target::Unresolved => {
                     if property(parameter, "expression_native_ref").is_some() {
-                        dropped.push(&text[path.span.clone()]);
+                        let why = if path.indexed {
+                            "an indexed value"
+                        } else {
+                            "no single property of the document"
+                        };
+                        dropped.push(format!("{} ({why})", &text[path.span.clone()]));
                     }
                 }
             },
@@ -1230,7 +1250,7 @@ fn translated(
                     if let Some(id) = id {
                         bind(&mut spans, span, id);
                     } else if address.is_none() {
-                        dropped.push(&text[span.clone()]);
+                        dropped.push(format!("{} (no cell)", &text[span.clone()]));
                     }
                 }
                 let [from, to] = range.endpoints;
@@ -1239,7 +1259,10 @@ fn translated(
                     .range(owner, from, to)
                     .is_some_and(|mut members| members.any(|id| !ids.contains(&Some(id))))
                 {
-                    dropped.push(&text[range.spans[0].start..range.spans[1].end]);
+                    dropped.push(format!(
+                        "{} (cells between its endpoints)",
+                        &text[range.spans[0].start..range.spans[1].end]
+                    ));
                 }
             }
         }
@@ -1264,7 +1287,13 @@ fn translated(
         tokens.push(ExpressionToken::Text(text[at..].to_owned()));
     }
     let mut refs = Vec::new();
-    let tree = neutral_text(node, &mut |path| {
+    let mut lookup = Lookup {
+        catalog: context.catalog,
+        values: context.values,
+        owner,
+        assumed: false,
+    };
+    let tree = neutral::text(node, &mut lookup, &mut |path| {
         let (_, reference) = spans.get(&path.span.start)?;
         let index = refs
             .iter()
@@ -1276,6 +1305,11 @@ fn translated(
         Some(format!("${index}"))
     })
     .and_then(|neutral| Some((expr::parse(&neutral, &refs, &[]).ok()?, neutral)));
+    if let Some(tree) = tree.as_ref().and_then(|(tree, _)| {
+        neutral::unquantified(tree, stated, || node.value(&mut lookup).python, kind)
+    }) {
+        return Expression::Neutral(Neutral(tree));
+    }
     if let (Some((tree, neutral)), Kind::Quantity(quantity)) = (tree, stated) {
         let Some(kind) = kind else {
             return Expression::Neutral(Neutral(tree));

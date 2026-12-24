@@ -22,8 +22,9 @@ use super::source::{self, Graph};
 use crate::design::cell_content::formula::{
     self, Kind, Origin, Path, Python, Reference, Scope, Value,
 };
+use crate::design::cell_content::neutral;
 use crate::design::v11::parameters::{
-    decimal, neutral_text, property_kind, property_python, property_quantity, source as source_text,
+    decimal, property_kind, property_python, property_quantity, source as source_text,
 };
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, ObjectRecord, PropertyRecord};
@@ -686,7 +687,12 @@ impl<'a> Parameters<'a> {
             }
         }
         let mut refs: Vec<ParamRef> = Vec::new();
-        let neutral = neutral_text(&node, &mut |path| {
+        let mut lookup = Lookup {
+            parameters: self,
+            object,
+        };
+        let kind = node.kind(&mut lookup);
+        let neutral = neutral::text(&node, &mut lookup, &mut |path| {
             let (_, (reference, operand)) = spans.get(&path.span.start)?;
             let index = refs
                 .iter()
@@ -699,10 +705,6 @@ impl<'a> Parameters<'a> {
                 Some(unit) => format!("(${index} / {})", unit.one()),
                 None => format!("${index}"),
             })
-        });
-        let kind = node.kind(&mut Lookup {
-            parameters: self,
-            object,
         });
         let whole = spans.values().all(|(_, (_, operand))| operand.whole);
         let options = self
