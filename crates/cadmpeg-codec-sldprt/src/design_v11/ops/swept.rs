@@ -25,7 +25,7 @@ use super::super::swept::profile;
 use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{sketch_chain, Out, Reader};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::{classify, makes_curve, FeatureClass};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::lofts::MIN_SECTIONS;
@@ -358,17 +358,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     // The path that the walk read: a curve feature, or the one chain that the curves of a sketch
     // make. Another sketch can hold more than the path.
     let curve = walked_path
-        .filter(|record| {
-            matches!(
-                classify(record),
-                Some(
-                    FeatureClass::Helix
-                        | FeatureClass::ProjectedCurve
-                        | FeatureClass::CompositeCurve
-                        | FeatureClass::EquationCurve
-                )
-            )
-        })
+        .filter(|record| makes_curve(record))
         .and_then(|record| reader.chain(&record.id))
         .or_else(|| reader.sketch_path(&walked_path?.id));
     let path = match (path, curve) {
