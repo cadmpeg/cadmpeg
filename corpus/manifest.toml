@@ -706,6 +706,18 @@ notes = "A tool controller whose tool was removed, and fixture steps whose Activ
 # nist-pmi/definitions/.
 
 [[file]]
+filename = "freecad_fcstd/fixtures/edge_axes.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4 revision 20260928"
+generator = "freecad_fcstd/author_axis_line_fixture.py"
+license = "CC0-1.0"
+sha256 = "c2bf1566159f395ac0cbe7ae500257a84059127c1d67a9ac5a5e72bfad613642"
+notes = "Deterministic patterns whose axis is an edge: straight edges of a box, and circle edges of a tilted cylinder."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/sketch_axis_lines.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -714,8 +726,32 @@ authoring_app = "FreeCAD"
 authoring_app_version = "1.1.4 revision 20260928"
 generator = "freecad_fcstd/author_axis_line_fixture.py"
 license = "CC0-1.0"
-sha256 = "ef28e7dc6a8181ae75e07d285ae934dc76b4175dc8f12928569e8325558a84e8"
-notes = "Deterministic features whose axis is a sketch construction line or an edge: a polar and a linear pattern, a mirrored feature, a second direction, a MultiTransform stage, a revolution, a groove, a helix, straight edges of a box and of a sketch, and circle edges of a tilted cylinder."
+sha256 = "12acb494d598867d9252188740d1ae1988976b7b3650ef5691c68fa2afe2cc39"
+notes = "Deterministic patterns whose axis is a line of a sketch: a polar pattern, a linear pattern, and a mirrored feature on construction lines, and a linear pattern on a drawn line."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/sketch_axis_stages.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4 revision 20260928"
+generator = "freecad_fcstd/author_axis_line_fixture.py"
+license = "CC0-1.0"
+sha256 = "e77b30efe8e4fa58896ddf30d4f954e45cba43354f48977af8ff4ab63d93c658"
+notes = "Deterministic patterns on construction lines of a sketch: a linear pattern with a second direction, and a MultiTransform stage."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/sketch_axis_turns.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4 revision 20260928"
+generator = "freecad_fcstd/author_axis_line_fixture.py"
+license = "CC0-1.0"
+sha256 = "b512788ef262a775846aad2c8b14b0397d6480cfeb8d539d05c623f226575188"
+notes = "Deterministic features about construction lines of a sketch: a revolution, a groove, and a helix."
 
 [[file]]
 filename = "nist-pmi/step/nist_ctc_01_asme1_ap242-e1.stp"

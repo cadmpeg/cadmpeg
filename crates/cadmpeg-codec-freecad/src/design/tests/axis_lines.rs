@@ -501,10 +501,16 @@ fn a_draft_pull_along_a_selected_line_states_that_the_reading_is_assumed() {
     assert_eq!(assumed.len(), 1, "{assumed:?}");
 }
 
-const FIXTURE: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../corpus/freecad_fcstd/fixtures/sketch_axis_lines.FCStd"
-));
+macro_rules! fixture {
+    ($name:literal) => {
+        cached_full_decode(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/freecad_fcstd/fixtures/",
+            $name
+        )))
+        .expect("decode the fixture")
+    };
+}
 
 /// The start and the length along each axis of the construction lines A, B,
 /// and C of the fixture sketches.
@@ -523,10 +529,6 @@ fn along(number: usize) -> [f64; 3] {
     let [u, v] = AUTHORED[number].1;
     let length = u.hypot(v);
     [u / length, v / length, 0.0]
-}
-
-fn fixture() -> std::sync::Arc<DecodeResult> {
-    cached_full_decode(FIXTURE).expect("decode the fixture")
 }
 
 /// Asserts the pick and the resolved axis of the feature `name`.
@@ -548,31 +550,34 @@ fn assert_axis(
 }
 
 #[test]
-fn the_fixture_counts_construction_lines_from_zero_in_stored_order() {
-    let result = fixture();
+fn the_fixtures_count_construction_lines_from_zero_in_stored_order() {
+    let lines = fixture!("sketch_axis_lines.FCStd");
+    let turns = fixture!("sketch_axis_turns.FCStd");
     let origin = |number: usize| {
         let [x, y] = AUTHORED[number].0;
         Some([x, y, 0.0])
     };
-    for (name, sub, number, records) in [
-        ("PolarPattern1", "Axis1", 1, RECORDS),
-        ("LinearPattern2", "Axis2", 2, RECORDS),
-        ("Revolution1", "Axis1", 1, PROFILE_RECORDS),
-        ("Groove2", "Axis2", 2, PROFILE_RECORDS),
+    for (result, name, sub, number, records) in [
+        (&lines, "PolarPattern1", "Axis1", 1, RECORDS),
+        (&lines, "LinearPattern2", "Axis2", 2, RECORDS),
+        (&turns, "Revolution1", "Axis1", 1, PROFILE_RECORDS),
+        (&turns, "Groove2", "Axis2", 2, PROFILE_RECORDS),
     ] {
         let pick = (sub, Some(records[number]));
-        assert_axis(&result, name, pick, origin(number), along(number));
+        assert_axis(result, name, pick, origin(number), along(number));
     }
     // The plane holds the line and the sketch normal.
     let [u, v, _] = along(0);
     let pick = ("Axis0", Some(RECORDS[0]));
-    assert_axis(&result, "Mirrored0", pick, origin(0), [-v, u, 0.0]);
-    assert!(messages(&result, ASSUMED).is_empty());
+    assert_axis(&lines, "Mirrored0", pick, origin(0), [-v, u, 0.0]);
+    for result in [&lines, &turns] {
+        assert!(messages(result, ASSUMED).is_empty());
+    }
 }
 
 #[test]
-fn the_fixture_reads_a_second_direction_a_stage_and_a_helix() {
-    let result = fixture();
+fn the_fixtures_read_a_second_direction_a_stage_and_a_helix() {
+    let result = fixture!("sketch_axis_stages.FCStd");
     let FeatureOperation::Pattern(grid) = operation(&result, "LinearGrid") else {
         panic!("a pattern")
     };
@@ -597,6 +602,7 @@ fn the_fixture_reads_a_second_direction_a_stage_and_a_helix() {
     );
     assert_vector(*direction.resolved.expect("a direction").as_raw(), along(1));
 
+    let result = fixture!("sketch_axis_turns.FCStd");
     let FeatureOperation::HelicalSweep(helix) = operation(&result, "Helix") else {
         panic!("a helical sweep")
     };
@@ -606,8 +612,8 @@ fn the_fixture_reads_a_second_direction_a_stage_and_a_helix() {
 }
 
 #[test]
-fn the_fixture_reads_an_edge_along_its_stored_curve() {
-    let result = fixture();
+fn the_fixtures_read_an_edge_along_its_stored_curve() {
+    let result = fixture!("edge_axes.FCStd");
     for (name, sub, y) in [
         ("LinearPatternForwardEdge", "Edge1", -7.0),
         ("PolarPatternReversedEdge", "Edge3", 8.0),
@@ -619,12 +625,13 @@ fn the_fixture_reads_an_edge_along_its_stored_curve() {
     let length = u.hypot(v);
     let direction = [u / length, v / length, 0.0];
     let pick = ("Edge1", Some(1));
+    let result = fixture!("sketch_axis_lines.FCStd");
     assert_axis(&result, "LinearPatternSketchEdge", pick, None, direction);
 }
 
 #[test]
-fn the_fixture_turns_about_the_axis_of_a_circle_edge() {
-    let result = fixture();
+fn the_fixtures_turn_about_the_axis_of_a_circle_edge() {
+    let result = fixture!("edge_axes.FCStd");
     let (sine, cosine) = 10.0_f64.to_radians().sin_cos();
     for (name, sub, height) in [
         ("PolarForwardCircle", "Edge2", 0.0),
