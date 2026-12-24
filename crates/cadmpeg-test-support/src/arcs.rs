@@ -261,14 +261,14 @@ impl Arc {
                 let turn = circle(self.axis())
                     .to_nurbs([seam, seam + TAU], 8)
                     .expect("one turn of the circle");
-                let points = turn.control_points().iter().map(|point| point.get());
+                let points = turn.control_points();
                 let weights = turn
                     .weights()
                     .map(|weights| weights.iter().map(|weight| weight.get()).collect());
                 let periodic = NurbsCurve::from_lanes(
                     turn.degree(),
                     turn.knots().as_slice().to_vec(),
-                    points.collect(),
+                    points.iter().map(|point| point.get()).collect(),
                     weights,
                     true,
                 )
