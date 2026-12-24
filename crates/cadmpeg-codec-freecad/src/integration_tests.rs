@@ -12,6 +12,7 @@ mod body_ownership;
 mod brep_counts;
 mod component_copies;
 mod design_v11;
+mod display_precedence;
 mod distance_joints;
 mod drawing_facts;
 mod free_vertex_incidence;

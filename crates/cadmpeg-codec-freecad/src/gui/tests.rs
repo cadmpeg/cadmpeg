@@ -80,7 +80,7 @@ fn conflicting_producer_alias_keeps_canonical_transparency_interpretation() {
             .code));
 }
 
-fn assert_untransferred_primitive_size_reports_loss(style: super::PrimitiveStyle) {
+fn assert_untransferred_primitive_size_reports_loss(style: super::primitive_style::PrimitiveStyle) {
     use cadmpeg_ir::ids::{EdgeId, PointId, VertexId};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, Vertex};
 
@@ -97,21 +97,21 @@ fn assert_untransferred_primitive_size_reports_loss(style: super::PrimitiveStyle
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
         tolerance: None,
     });
-    let mut plan = super::AppearancePlan::default();
+    let mut plan = super::plan::AppearancePlan::default();
     let mut losses = Vec::new();
-    super::transfer_primitive_appearance(
+    super::primitive_style::transfer_primitive_appearance(
         &ir,
-        &super::GuiLookups {
-            shapes: super::ShapeIndex::new(&[], &[], &[]),
-            topology: super::TopologyIndex::new(&ir),
+        &super::shape_index::GuiLookups {
+            shapes: super::shape_index::ShapeIndex::new(&[], &[], &[]),
+            topology: super::shape_index::TopologyIndex::new(&ir),
             unbound: std::collections::HashMap::new(),
         },
         &mut plan,
         &mut losses,
-        super::PrimitiveAppearanceSource {
+        super::primitive_style::PrimitiveAppearanceSource {
             provider_name: "Model",
             object_id: "fcstd:object#Model",
-            packed_color: 0xff00_00ff,
+            base_color: Some(cadmpeg_ir::topology::Color::from_rgba8(0xff, 0, 0, 0xff)),
             style,
             payload_ids: &["shape"],
             provenance: cadmpeg_ir::SourceProvenance::in_stream(
@@ -139,8 +139,8 @@ fn assert_untransferred_primitive_size_reports_loss(style: super::PrimitiveStyle
 
 #[test]
 fn a_negative_line_width_records_an_appearance_loss() {
-    assert_untransferred_primitive_size_reports_loss(super::PrimitiveStyle::Line(
-        super::PrimitiveSize::Admitted(
+    assert_untransferred_primitive_size_reports_loss(super::primitive_style::PrimitiveStyle::Line(
+        super::primitive_style::PrimitiveSize::Admitted(
             cadmpeg_ir::scalar::FiniteReal::new(-1.0).expect("finite width"),
         ),
     ));
@@ -148,21 +148,23 @@ fn a_negative_line_width_records_an_appearance_loss() {
 
 #[test]
 fn a_negative_point_size_records_an_appearance_loss() {
-    assert_untransferred_primitive_size_reports_loss(super::PrimitiveStyle::Point(
-        super::PrimitiveSize::Admitted(
-            cadmpeg_ir::scalar::FiniteReal::new(-1.0).expect("finite size"),
+    assert_untransferred_primitive_size_reports_loss(
+        super::primitive_style::PrimitiveStyle::Point(
+            super::primitive_style::PrimitiveSize::Admitted(
+                cadmpeg_ir::scalar::FiniteReal::new(-1.0).expect("finite size"),
+            ),
         ),
-    ));
+    );
 }
 
 #[test]
 fn a_nonfinite_line_width_records_an_appearance_loss() {
     assert!(matches!(
-        super::PrimitiveSize::from_source(Some("not a number")),
-        super::PrimitiveSize::Absent
+        super::primitive_style::PrimitiveSize::from_source(Some("not a number")),
+        super::primitive_style::PrimitiveSize::Absent
     ));
-    assert_untransferred_primitive_size_reports_loss(super::PrimitiveStyle::Line(
-        super::PrimitiveSize::from_source(Some("NaN")),
+    assert_untransferred_primitive_size_reports_loss(super::primitive_style::PrimitiveStyle::Line(
+        super::primitive_style::PrimitiveSize::from_source(Some("NaN")),
     ));
 }
 
@@ -197,25 +199,31 @@ fn negative_primitive_sizes_keep_native_values_and_report_neutral_losses() {
         )),
         tolerance: None,
     });
-    let mut plan = super::AppearancePlan::default();
+    let mut plan = super::plan::AppearancePlan::default();
     let mut losses = Vec::new();
     for style in [
-        super::PrimitiveStyle::Line(super::PrimitiveSize::Admitted(FiniteReal::ONE.negated())),
-        super::PrimitiveStyle::Point(super::PrimitiveSize::Admitted(FiniteReal::ONE.negated())),
+        super::primitive_style::PrimitiveStyle::Line(
+            super::primitive_style::PrimitiveSize::Admitted(FiniteReal::ONE.negated()),
+        ),
+        super::primitive_style::PrimitiveStyle::Point(
+            super::primitive_style::PrimitiveSize::Admitted(FiniteReal::ONE.negated()),
+        ),
     ] {
-        super::transfer_primitive_appearance(
+        super::primitive_style::transfer_primitive_appearance(
             &ir,
-            &super::GuiLookups {
-                shapes: super::ShapeIndex::new(&[], &[], &[]),
-                topology: super::TopologyIndex::new(&ir),
+            &super::shape_index::GuiLookups {
+                shapes: super::shape_index::ShapeIndex::new(&[], &[], &[]),
+                topology: super::shape_index::TopologyIndex::new(&ir),
                 unbound: std::collections::HashMap::new(),
             },
             &mut plan,
             &mut losses,
-            super::PrimitiveAppearanceSource {
+            super::primitive_style::PrimitiveAppearanceSource {
                 provider_name: "Model",
                 object_id: "shape",
-                packed_color: 0x1122_3344,
+                base_color: Some(cadmpeg_ir::topology::Color::from_rgba8(
+                    0x11, 0x22, 0x33, 0x44,
+                )),
                 style,
                 payload_ids: &["shape"],
                 provenance: cadmpeg_ir::SourceProvenance::in_stream(
@@ -517,7 +525,10 @@ fn keeps_registered_non_presentation_properties_native() {
         native_arena::<crate::native::GuiPropertyRecord>(result.ir(), "gui_properties");
     assert_eq!(properties.len(), 20);
     assert!(properties.iter().all(|property| {
-        crate::gui::has_registered_property_grammar(&property.name, &property.type_name)
+        crate::gui::property_value::has_registered_property_grammar(
+            &property.name,
+            &property.type_name,
+        )
     }));
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
 }
@@ -1001,7 +1012,10 @@ fn validates_dynamic_gui_property_registry_and_side_lists() {
         .expect("GUI properties");
     assert_eq!(properties.len(), 12);
     assert!(properties.iter().all(|property| {
-        crate::gui::has_registered_property_grammar(&property.name, &property.type_name)
+        crate::gui::property_value::has_registered_property_grammar(
+            &property.name,
+            &property.type_name,
+        )
     }));
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
 
@@ -1307,7 +1321,10 @@ fn validates_the_complete_loaded_dynamic_gui_registry() {
         .expect("GUI properties");
     assert_eq!(properties.len(), 14);
     assert!(properties.iter().all(|property| {
-        crate::gui::has_registered_property_grammar(&property.name, &property.type_name)
+        crate::gui::property_value::has_registered_property_grammar(
+            &property.name,
+            &property.type_name,
+        )
     }));
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
 
@@ -1539,8 +1556,20 @@ fn gui_document_given_up(
 
 mod give_up_cause;
 
+mod line_styles;
+
+mod link_overrides;
+
+mod list_counts;
+
+mod materials;
+
 mod metadata_recovery;
 
+mod physical_materials;
+
 mod retired_appearances;
+
+mod tip_colors;
 
 mod topology_appearance;
