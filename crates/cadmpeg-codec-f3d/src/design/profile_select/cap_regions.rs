@@ -741,8 +741,9 @@ struct Sampled<'a> {
 pub(super) enum CapPlane {
     /// The plane at this height.
     At(f64),
-    /// The plane of the inserted faces that lie farthest from the sketch, and
-    /// no farther than `reach`.
+    /// The plane of the inserted faces that lie farthest from the sketch and no
+    /// farther than `reach`. Where every face lies beyond `reach`, the heights
+    /// are not those of the travel, and the plane is that of the farthest.
     Farthest { reach: Option<f64> },
 }
 
@@ -2144,11 +2145,17 @@ fn far_caps(
     }
     let far = match plane {
         CapPlane::At(height) => height,
-        CapPlane::Farthest { reach } => caps
-            .iter()
-            .map(|(height, _)| *height)
-            .filter(|height| reach.is_none_or(|reach| height.abs() <= reach + tolerance))
-            .max_by(|a, b| a.abs().total_cmp(&b.abs()).then(a.total_cmp(b)))?,
+        CapPlane::Farthest { reach } => {
+            let farthest = |reach: f64| {
+                caps.iter()
+                    .map(|(height, _)| *height)
+                    .filter(|height| height.abs() <= reach + tolerance)
+                    .max_by(|a, b| a.abs().total_cmp(&b.abs()).then(a.total_cmp(b)))
+            };
+            reach
+                .and_then(farthest)
+                .or_else(|| farthest(f64::INFINITY))?
+        }
     };
     let caps: Vec<Cap> = caps
         .into_iter()
