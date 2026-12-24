@@ -960,8 +960,9 @@ const MAX_PCURVE_SPLIT_DEPTH: u32 = 4;
 // resource-cap: MAX_REFINED_PCURVE_PIECES = 4
 const MAX_REFINED_PCURVE_PIECES: usize = 1 << 10;
 /// Samples of a refined pcurve that its departure is measured at: several
-/// between each two nodes.
-const REFINED_PCURVE_CHECK_SAMPLES: usize = 4 * REFINED_PCURVE_NODES;
+/// between each two nodes, at uneven places, so that few of them are places
+/// where the pcurve was fitted.
+const REFINED_PCURVE_CHECK_SAMPLES: usize = 4 * REFINED_PCURVE_NODES - 5;
 /// Gauss-Newton steps that move a refined pcurve node to the surface point
 /// nearest its chart point.
 const REFINED_PCURVE_FOOT_STEPS: usize = 16;
