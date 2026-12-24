@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical bounds and the historical body index.
 
+use super::topology_cache::FaceBoundaries;
 use super::topology_rows::KeyedRows;
-use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology};
+use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
 /// The keyed rows that decide the solidity and extent of one state's bodies.
 pub(super) struct HistoricalBodyIndex<'a> {
@@ -11,9 +12,7 @@ pub(super) struct HistoricalBodyIndex<'a> {
     pub(super) shell_faces: KeyedRows<'a, AsmHistoricalRelation>,
     pub(super) shell_wire_edges: KeyedRows<'a, AsmHistoricalRelation>,
     pub(super) shell_free_vertices: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) face_loops: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) loop_coedges: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) coedges: KeyedRows<'a, AsmHistoricalCoedge>,
+    pub(super) boundaries: FaceBoundaries<'a>,
 }
 
 impl<'a> HistoricalBodyIndex<'a> {
@@ -24,9 +23,7 @@ impl<'a> HistoricalBodyIndex<'a> {
             shell_faces: KeyedRows::new(&topology.shell_faces),
             shell_wire_edges: KeyedRows::new(&topology.shell_wire_edges),
             shell_free_vertices: KeyedRows::new(&topology.shell_free_vertices),
-            face_loops: KeyedRows::new(&topology.face_loops),
-            loop_coedges: KeyedRows::new(&topology.loop_coedges),
-            coedges: KeyedRows::new(&topology.coedge_topology),
+            boundaries: FaceBoundaries::new(topology),
         }
     }
 
@@ -50,17 +47,6 @@ impl<'a> HistoricalBodyIndex<'a> {
             })
     }
 
-    /// The edge of each coedge in the loops of `face`, once per coedge.
-    pub(super) fn face_edges(&self, face: i64) -> impl Iterator<Item = i64> + '_ {
-        self.face_loops
-            .members(face)
-            .unwrap_or_default()
-            .iter()
-            .flat_map(move |&loop_| self.loop_coedges.members(loop_).unwrap_or_default())
-            .filter_map(move |&coedge| self.coedges.get(coedge))
-            .map(|coedge| coedge.edge)
-    }
-
     /// The edges of a solid `body`, or `None` when the body has no shell or
     /// has a shell that is not closed.
     pub(super) fn solid_edges(&self, body: i64) -> Option<Vec<i64>> {
@@ -80,7 +66,7 @@ impl<'a> HistoricalBodyIndex<'a> {
             }
             let mut coedge_edges = faces
                 .iter()
-                .flat_map(|&face| self.face_edges(face))
+                .flat_map(|&face| self.boundaries.stated_edges(face))
                 .collect::<Vec<_>>();
             coedge_edges.sort_unstable();
             if coedge_edges
@@ -129,20 +115,20 @@ impl<'a> HistoricalBodyIndex<'a> {
                     return false;
                 }
                 for &face in faces {
-                    let Some(loops) = self.face_loops.members(face) else {
+                    let Some(loops) = self.boundaries.face_loops.members(face) else {
                         return false;
                     };
                     if loops.is_empty() {
                         return false;
                     }
                     for &loop_ in loops {
-                        let Some(coedges) = self.loop_coedges.members(loop_) else {
+                        let Some(coedges) = self.boundaries.loop_coedges.members(loop_) else {
                             return false;
                         };
                         if coedges.is_empty()
                             || coedges
                                 .iter()
-                                .any(|&coedge| self.coedges.get(coedge).is_none())
+                                .any(|&coedge| self.boundaries.coedges.get(coedge).is_none())
                         {
                             return false;
                         }

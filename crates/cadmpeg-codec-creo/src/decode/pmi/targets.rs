@@ -8,7 +8,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{EdgeId, FaceId, SurfaceId};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::report::loss::LossNote;
@@ -24,7 +24,8 @@ use super::{elements::Element, Tolerance};
 const DISPLAY_VALUE_MATCH_TOLERANCE: f64 = 1.0e-9;
 const SURFACE_ATTACHMENT: u32 = 0x25;
 const CARRIER_COINCIDENCE_TOLERANCE_MM: f64 = 1.0e-6;
-const AXIS_PARALLEL_TOLERANCE: f64 = 1.0e-9;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const AXIS_PARALLEL_SINE: f64 = 4.472_135_953_881_546e-5;
 const VISIBLE_SURFACE_PREFIX: &str = "creo:visibgeom:surface#";
 const EDGE_ATTACHMENT: u32 = 1;
 const DIMENSION_PLACEMENT: u32 = 1;
@@ -381,17 +382,11 @@ impl<'a> TargetIndex<'a> {
 
 /// Whether two cylinders share their axis line and radius.
 fn same_cylinder(first: &CylinderSurface, second: &CylinderSurface) -> bool {
-    let axis = <[f64; 3]>::from(*first.frame().axis().as_raw());
-    let other_axis = <[f64; 3]>::from(*second.frame().axis().as_raw());
-    let origin = <[f64; 3]>::from(first.origin().get());
-    let other_origin = <[f64; 3]>::from(second.origin().get());
-    let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
-    let delta = [0, 1, 2].map(|index| other_origin[index] - origin[index]);
-    let along = dot(delta, axis);
-    let offset = [0, 1, 2].map(|index| delta[index] - axis[index] * along);
+    let axis_line =
+        |cylinder: &CylinderSurface| (cylinder.origin().get(), *cylinder.frame().axis());
     (first.radius().get() - second.radius().get()).abs() <= CARRIER_COINCIDENCE_TOLERANCE_MM
-        && (dot(axis, other_axis).abs() - 1.0).abs() <= AXIS_PARALLEL_TOLERANCE
-        && dot(offset, offset).sqrt() <= CARRIER_COINCIDENCE_TOLERANCE_MM
+        && parallel::lines(axis_line(first), axis_line(second), AXIS_PARALLEL_SINE)
+            .is_some_and(|(_, distance)| distance <= CARRIER_COINCIDENCE_TOLERANCE_MM)
 }
 
 fn edge_faces(index: &TargetIndex<'_>, id: u32) -> Option<BTreeSet<FaceId>> {

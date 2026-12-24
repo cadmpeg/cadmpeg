@@ -22,7 +22,8 @@ use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
-use super::{entity_matches_slot, id_names_brep, resolve, resolve_with_head_consumed, Inputs};
+use self::marked_fields::{resolve, resolve_with_head_consumed};
+use super::{entity_matches_slot, id_names_brep, Inputs};
 use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::Mark;
 use crate::design_v11::records::Records;
@@ -1349,6 +1350,7 @@ mod tail_bodies {
 }
 
 mod loft_sections;
+mod marked_fields;
 mod remove_body_tail;
 mod reverse_normal;
 mod stored_body_identity;

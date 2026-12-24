@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use super::legacy_operand_paths::exact_legacy_class_388_scope;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
-use crate::bytes::f64s_at;
 use crate::layout::assembly_class_383_258_scope_1011 as class_383_scope;
 use crate::layout::assembly_class_388_266_scope_968 as class_388_assemble;
 use crate::layout::assembly_class_406_261_scope_671 as class_406_assemble;
@@ -214,13 +213,7 @@ pub(super) fn exact_assembly_operand_frames(
     }
     let frame = |reference_at: usize, transform_at: usize| {
         let reference_record_index = marked_record_reference(bytes, reference_at)?;
-        let values = f64s_at::<16>(bytes, transform_at)?;
-        let mut transform = [[0.0; 4]; 4];
-        for (ordinal, value) in values.into_iter().enumerate() {
-            transform[ordinal / 4][ordinal % 4] = value;
-        }
-        let transform =
-            crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform).ok()?;
+        let transform = rigid_transform_at(bytes, transform_at)?;
         Some(DesignAssemblyOperandFrame {
             reference_record_index,
             reference_offset: u64_from_index(reference_at + 1),

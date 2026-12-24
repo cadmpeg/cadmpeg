@@ -27,9 +27,10 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, PcurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, IncreasingParameterInterval, LoopBoundary, LoopRing,
-    ParameterInterval, PcurveUse, Sense, ShellMember,
+    Body, BodyKind, IncreasingParameterInterval, LoopBoundary, LoopRing, ParameterInterval,
+    PcurveUse, Sense, ShellMember,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
@@ -1223,7 +1224,7 @@ fn placed(
         };
         let reflected = Linear::of(transform).determinant < 0.0;
         if reflected != (map.determinant() < 0.0) {
-            face.sense = opposite(face.sense);
+            face.sense = face.sense.reversed();
         }
         for loop_ in face
             .loops
@@ -1247,84 +1248,45 @@ fn placed(
         }
     }
     let against = against_edge_chains(ctx, &index, &reflected_loops)?;
-    let unparametric = |uses: &mut [PcurveUse]| {
-        for use_ in uses {
-            if pcurve_maps
-                .get(use_.pcurve.as_str())
-                .is_some_and(|(map, _)| !map.is_diagonal())
-            {
-                use_.isoparametric = None;
-            }
+    let unparametric = |use_: &mut PcurveUse| {
+        if pcurve_maps
+            .get(use_.pcurve.as_str())
+            .is_some_and(|(map, _)| !map.is_diagonal())
+        {
+            use_.isoparametric = None;
         }
     };
+    let unstated = |use_: &PcurveUse| {
+        let range = index
+            .pcurves
+            .get(use_.pcurve.as_str())
+            .copied()
+            .and_then(Pcurve::parameter_range)
+            .ok_or_else(|| format!("uses pcurve {} with no parameter range", use_.pcurve))?;
+        DirectedParameterRange::new(range.get())
+            .map(Some)
+            .map_err(|error| error.to_string())
+    };
     for loop_ in &mut placed.geometry.loops {
-        let reflected = reflected_loops.get(loop_.id.as_str()).copied();
-        let id = loop_.id.as_str().to_owned();
-        let flip = |uses: &[PcurveUse], body: &str| {
-            flipped(&index, uses)
-                .map_err(|reason| failure(&id, body, format!("reflected loop {id} {reason}")))
-        };
-        match &mut loop_.boundary {
-            LoopBoundary::Vertex { pcurves, .. } => {
-                unparametric(pcurves.as_mut_slice());
-                if let Some(body) = reflected {
-                    *pcurves = flip(pcurves.as_slice(), body)?;
-                }
-            }
-            LoopBoundary::Ring(ring) => {
-                let coedges = ring.coedges().to_vec();
-                let mut vertex_uses = ring.vertex_uses().to_vec();
-                for vertex_use in &mut vertex_uses {
-                    unparametric(vertex_use.pcurves.as_mut_slice());
-                }
-                let (coedges, vertex_uses) = match reflected {
-                    None => (coedges, vertex_uses),
-                    Some(body) => {
-                        // The pole after coedge `i` lies after coedge `i + 1` in the
-                        // reversed ring.
-                        let count = coedges.len();
-                        let mut anchored = Vec::new();
-                        for position in (0..count).rev() {
-                            for vertex_use in vertex_uses
-                                .iter()
-                                .rev()
-                                .filter(|vertex_use| vertex_use.after == coedges[position])
-                            {
-                                anchored.push(AnchoredVertexUse {
-                                    vertex: vertex_use.vertex.clone(),
-                                    after: coedges[(position + 1) % count].clone(),
-                                    pcurves: flip(vertex_use.pcurves.as_slice(), body)?,
-                                });
-                            }
-                        }
-                        (coedges.into_iter().rev().collect(), anchored)
-                    }
-                };
-                *ring = LoopRing::new(coedges, vertex_uses).map_err(|error| {
-                    failure(
-                        &id,
-                        reflected.unwrap_or_default(),
-                        format!("placed loop {id} is invalid: {error}"),
-                    )
-                })?;
-            }
+        loop_.boundary.vertex_pcurves_mut().for_each(unparametric);
+        if let Some(&body) = reflected_loops.get(loop_.id.as_str()) {
+            loop_.boundary.reverse(unstated).map_err(|reason| {
+                let id = loop_.id.as_str();
+                failure(id, body, format!("reflected loop {id} {reason}"))
+            })?;
         }
     }
     for coedge in &mut placed.geometry.coedges {
-        unparametric(coedge.pcurves.as_mut_slice());
+        coedge.pcurves.iter_mut().for_each(unparametric);
         let Some(&body) = reflected_loops.get(coedge.owner_loop.as_str()) else {
             continue;
         };
-        coedge.sense = opposite(coedge.sense);
+        coedge.sense = coedge.sense.reversed();
         if against.contains(coedge.id.as_str()) {
-            let pcurves = flipped(&index, &coedge.pcurves).map_err(|reason| {
-                failure(
-                    coedge.id.as_str(),
-                    body,
-                    format!("reflected coedge {} {reason}", coedge.id),
-                )
+            reverse_uses(&mut coedge.pcurves, unstated).map_err(|reason| {
+                let id = coedge.id.as_str();
+                failure(id, body, format!("reflected coedge {id} {reason}"))
             })?;
-            coedge.pcurves = pcurves;
         }
     }
     for pcurve in &mut placed.geometry.pcurves {
@@ -1439,32 +1401,6 @@ fn against_edge_chains<'a>(
     Ok(against)
 }
 
-/// `uses` traversed the other way: in reverse order, each use directed
-/// against its previous direction.
-fn flipped(index: &TopologyIndex<'_>, uses: &[PcurveUse]) -> Result<Vec<PcurveUse>, String> {
-    uses.iter()
-        .rev()
-        .map(|use_| {
-            let [start, end] = match use_.parameter_range {
-                Some(range) => range.endpoints(),
-                None => index
-                    .pcurves
-                    .get(use_.pcurve.as_str())
-                    .copied()
-                    .and_then(Pcurve::parameter_range)
-                    .ok_or_else(|| format!("uses pcurve {} with no parameter range", use_.pcurve))?
-                    .get(),
-            };
-            Ok(PcurveUse {
-                parameter_range: Some(
-                    DirectedParameterRange::new([end, start]).map_err(|error| error.to_string())?,
-                ),
-                ..use_.clone()
-            })
-        })
-        .collect()
-}
-
 /// The placed composite parameter of each composite parameter, which runs
 /// over the reference spans of the children in turn.
 fn composite_map(
@@ -1497,13 +1433,6 @@ fn composite_map(
         ]);
     }
     Ok(ParameterMap::Piecewise(breaks))
-}
-
-pub(super) const fn opposite(sense: Sense) -> Sense {
-    match sense {
-        Sense::Forward => Sense::Reversed,
-        Sense::Reversed => Sense::Forward,
-    }
 }
 
 /// `value`, or `target` where the two agree within the similarity bound.

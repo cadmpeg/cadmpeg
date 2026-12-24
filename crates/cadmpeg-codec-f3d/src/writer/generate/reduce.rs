@@ -18,7 +18,6 @@
 //! records it names and each record that needs them, then the next part of
 //! the design scope's form, then the design scope.
 
-use cadmpeg_ir::disjoint_set;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -27,8 +26,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edge_ranges::{open_edge_ranges, vertex_positions};
 use cadmpeg_ir::codec::write::subset_lowering::UnloweredSubset;
 use cadmpeg_ir::codec::write::{
-    output_empty, partial_topology_omitted, record_invalid, MissingStateForm, NativeDisposition,
-    NativeDispositions,
+    leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
+    NativeDisposition, NativeDispositions,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -46,9 +45,9 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
-    BodyKind, Color, EdgeCarrier, EdgeEnds, FaceLoops, LoopBoundary, Point, Shell, ShellMember,
-    Vertex,
+    BodyKind, Color, EdgeCarrier, EdgeEnds, FaceLoops, LoopBoundary, Point, ShellMember, Vertex,
 };
 use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::units::FinitePoint3;
@@ -1284,117 +1283,13 @@ impl<'a> Reduction<'a> {
         let faces = unwritable
             .values()
             .flatten()
-            .map(|(face, _)| face.clone())
+            .map(|(face, _)| face.as_str())
             .collect::<HashSet<_>>();
-        let geometry = &self.ir.geometry;
-        let loops = geometry
-            .loops
-            .iter()
-            .filter(|row| faces.contains(row.face.as_str()))
-            .map(|row| row.id.to_string())
-            .chain(
-                geometry
-                    .faces
-                    .iter()
-                    .filter(|face| faces.contains(face.id.as_str()))
-                    .flat_map(|face| face.loops.stated())
-                    .map(ToString::to_string),
-            )
-            .collect::<HashSet<_>>();
-        let coedges = geometry
-            .coedges
-            .iter()
-            .filter(|coedge| loops.contains(coedge.owner_loop.as_str()))
-            .map(|coedge| coedge.id.to_string())
-            .collect::<HashSet<_>>();
-        let radial = geometry
-            .coedges
-            .iter()
-            .map(|coedge| (coedge.id.as_str(), &coedge.radial_next))
-            .collect::<HashMap<_, _>>();
-        let closed = geometry
-            .coedges
-            .iter()
-            .enumerate()
-            .filter(|(_, coedge)| {
-                !coedges.contains(coedge.id.as_str())
-                    && coedges.contains(coedge.radial_next.as_str())
-            })
-            .map(|(index, coedge)| {
-                let mut next = &coedge.radial_next;
-                for _ in 0..=coedges.len() {
-                    if !coedges.contains(next.as_str()) {
-                        break;
-                    }
-                    match radial.get(next.as_str()) {
-                        Some(&following) => next = following,
-                        None => break,
-                    }
-                }
-                let next = if coedges.contains(next.as_str()) {
-                    coedge.id.clone()
-                } else {
-                    next.clone()
-                };
-                (index, next)
-            })
-            .collect::<Vec<_>>();
-        let touched = geometry
-            .faces
-            .iter()
-            .filter(|face| faces.contains(face.id.as_str()))
-            .map(|face| face.shell.to_string())
-            .collect::<BTreeSet<_>>();
-
-        let geometry = &mut self.ir.to_mut().geometry;
-        for (index, next) in closed {
-            geometry.coedges[index].radial_next = next;
-        }
-        geometry
-            .faces
-            .retain(|face| !faces.contains(face.id.as_str()));
-        geometry
-            .loops
-            .retain(|row| !loops.contains(row.id.as_str()));
-        geometry
-            .coedges
-            .retain(|coedge| !coedges.contains(coedge.id.as_str()));
-        let occupied = geometry
-            .faces
-            .iter()
-            .map(|face| face.shell.to_string())
-            .collect::<HashSet<_>>();
-        let empty_shells = geometry
-            .shells
-            .iter()
-            .filter(|shell| {
-                touched.contains(shell.id.as_str())
-                    && !occupied.contains(shell.id.as_str())
-                    && shell.members.is_empty()
-            })
-            .map(|shell| shell.id.to_string())
-            .collect::<HashSet<_>>();
-        geometry
-            .shells
-            .retain(|shell| !empty_shells.contains(shell.id.as_str()));
-        let mut empty_regions = HashSet::new();
-        for region in &mut geometry.regions {
-            let before = region.stated_shells().count();
-            region.retain_stated_shells(|shell| !empty_shells.contains(shell.as_str()));
-            if region.stated_shells().next().is_none() && before != 0 {
-                empty_regions.insert(region.id.to_string());
-            }
-        }
-        geometry
-            .regions
-            .retain(|region| !empty_regions.contains(region.id.as_str()));
-        let omitted = faces
-            .into_iter()
-            .chain(loops)
-            .chain(coedges)
-            .chain(empty_shells)
-            .chain(empty_regions)
-            .collect::<BTreeSet<_>>();
+        let left_out = leave_out(
+            &mut self.ir.to_mut().geometry,
+            |face| faces.contains(face.id.as_str()),
+            |_| false,
+        );
 
         let bodies = self
             .ir
@@ -1405,16 +1300,17 @@ impl<'a> Reduction<'a> {
             .collect::<Vec<_>>();
         let kept = bodies.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let unreachable = retain_bodies(self.ctx, self.ir.to_mut(), &kept)?;
-        split_disconnected_shells(&mut self.ir.to_mut().geometry, &touched);
-        let kinds = super::preconditions::derived_body_kinds(&self.ir.geometry);
-        for (body, kind) in self.ir.to_mut().geometry.bodies.iter_mut().zip(kinds) {
-            if unwritable.contains_key(body.id.as_str()) {
+        let geometry = &mut self.ir.to_mut().geometry;
+        split_shells(geometry, &left_out.opened_shells);
+        let kinds = super::preconditions::derived_body_kinds(geometry);
+        for (body, kind) in geometry.bodies.iter_mut().zip(kinds) {
+            if left_out.opened_bodies.contains(&body.id) {
                 body.kind = kind;
             }
         }
         self.charge_removed(
             &unreachable,
-            &omitted,
+            &left_out.ids().map(str::to_owned).collect(),
             "their faces are on carriers F3D has no form for",
         );
         for (body, faces) in unwritable {
@@ -2383,122 +2279,34 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
     unwritable
 }
 
-/// Split each of `shells` into the face sets that share no edge or vertex.
-/// The set holding the shell's first face keeps the shell; each other set
-/// takes a new shell in the same region, listed after it.
-fn split_disconnected_shells(
-    geometry: &mut cadmpeg_ir::document::Topology,
-    shells: &BTreeSet<String>,
-) {
-    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-    enum Incidence<'a> {
-        Edge(&'a str),
-        Vertex(&'a str),
-    }
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect::<HashMap<_, _>>();
-    let coedge_edges = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge.edge.as_str()))
-        .collect::<HashMap<_, _>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .map(|row| (row.id.as_str(), row))
-        .collect::<HashMap<_, _>>();
+/// Splits each of `shells` into the face sets that share no edge or vertex.
+fn split_shells(geometry: &mut cadmpeg_ir::document::Topology, shells: &BTreeSet<ShellId>) {
     let mut used = geometry
         .shells
         .iter()
-        .map(|shell| shell.id.to_string())
+        .map(|shell| shell.id.clone())
         .collect::<HashSet<_>>();
-    let mut moves = Vec::new();
-    let mut created = Vec::new();
-    for shell in geometry
-        .shells
-        .iter()
-        .filter(|shell| shells.contains(shell.id.as_str()))
-    {
-        let members = geometry
-            .faces
-            .iter()
-            .enumerate()
-            .filter(|(_, face)| face.shell == shell.id)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        if members.len() < 2 {
-            continue;
-        }
-        let mut parents = (0..members.len()).collect::<Vec<_>>();
-        let mut first = HashMap::new();
-        for (local, &index) in members.iter().enumerate() {
-            for row in geometry.faces[index]
-                .loops
-                .stated()
-                .filter_map(|id| loops.get(id.as_str()))
-            {
-                let mut incidences = row
-                    .vertices()
-                    .map(|vertex| Incidence::Vertex(vertex.as_str()))
-                    .collect::<Vec<_>>();
-                for coedge in row.coedges() {
-                    let Some(&edge) = coedge_edges.get(coedge.as_str()) else {
-                        continue;
-                    };
-                    incidences.push(Incidence::Edge(edge));
-                    if let Some(edge) = edges.get(edge) {
-                        incidences.extend(
-                            edge.vertices()
-                                .map(|vertex| Incidence::Vertex(vertex.as_str())),
-                        );
-                    }
-                }
-                for incidence in incidences {
-                    let owner = *first.entry(incidence).or_insert(local);
-                    disjoint_set::union_to_least(&mut parents, owner, local);
-                }
+    ShellArenas {
+        faces: &mut geometry.faces,
+        loops: &geometry.loops,
+        coedges: &geometry.coedges,
+        edges: &geometry.edges,
+        shells: &mut geometry.shells,
+        regions: &mut geometry.regions,
+    }
+    .split_shells(
+        Join::EdgeOrVertex,
+        |shell| shells.contains(&shell.id),
+        |shell, mut ordinal, _| loop {
+            let id = ShellId::from(Identity::from(shell).with_key_tail(
+                &IdentityKeyTail::percent_encode(&format!("/component-{ordinal}")),
+            ));
+            if used.insert(id.clone()) {
+                break id;
             }
-        }
-        let mut components = HashMap::new();
-        let mut ordinal = 0usize;
-        let mut after = shell.id.clone();
-        for (local, &index) in members.iter().enumerate() {
-            let root = disjoint_set::root(&mut parents, local);
-            if root == 0 {
-                continue;
-            }
-            let id = if let Some(id) = components.get(&root) {
-                ShellId::clone(id)
-            } else {
-                let id = loop {
-                    ordinal += 1;
-                    let candidate = ShellId::from(Identity::from(shell.id.clone()).with_key_tail(
-                        &IdentityKeyTail::percent_encode(&format!("/component-{ordinal}")),
-                    ));
-                    if used.insert(candidate.to_string()) {
-                        break candidate;
-                    }
-                };
-                created.push((id.clone(), shell.region.clone(), after));
-                after = id.clone();
-                components.insert(root, id.clone());
-                id
-            };
-            moves.push((index, id));
-        }
-    }
-    for (index, shell) in moves {
-        geometry.faces[index].shell = shell;
-    }
-    for (id, region, after) in created {
-        if let Some(row) = geometry.regions.iter_mut().find(|row| row.id == region) {
-            row.insert_shell_after(&after, id.clone());
-        }
-        geometry.shells.push(Shell::new(id, region));
-    }
+            ordinal += 1;
+        },
+    );
 }
 
 /// A hyphenated GUID allocated from `id`: the first 16 bytes of its SHA-256.

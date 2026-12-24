@@ -51,7 +51,7 @@ pub(crate) fn checked_solved_frame(
         ),
         _ => return None,
     };
-    crate::design::datum::Frame::from(matrix).plane()?;
+    crate::design::datum::Frame::from(matrix).origin()?;
     Some(Located {
         value: matrix,
         offset,
