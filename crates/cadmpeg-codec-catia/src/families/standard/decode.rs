@@ -67,8 +67,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::assemble::cgm_source;
 use crate::assemble::{
     annotate, build_geometry_report, circle_parameter_range_from_surface_branch,
-    link_payload_carriers, neutral_model_is_admissible, ordered_range, preserve_raw_payload,
-    rational_pcurve_arc, unwrap_angle, TypedCounts,
+    clear_trial_topology, give_up_faces, link_payload_carriers, neutral_model_is_admissible,
+    ordered_range, preserve_raw_payload, rational_pcurve_arc, unwrap_angle, TypedCounts,
 };
 use crate::container::{self, ContainerScan};
 use crate::coverage::{self};
@@ -3092,14 +3092,7 @@ fn try_decode_standard_population<'a>(
         // constructions, and native edge-support carriers.
         // Restore the source carriers for the analytic fallback by discarding
         // those candidate-owned rows before moving the model back.
-        topology_ir.geometry.bodies.clear();
-        topology_ir.geometry.regions.clear();
-        topology_ir.geometry.shells.clear();
-        topology_ir.geometry.faces.clear();
-        topology_ir.geometry.loops.clear();
-        topology_ir.geometry.coedges.clear();
-        topology_ir.geometry.edges.clear();
-        topology_ir.geometry.pcurves.clear();
+        clear_trial_topology(&mut topology_ir);
         topology_ir.geometry.curves.retain(|curve| {
             !curve.id.as_str().starts_with("catia:standard:curve#")
         });
@@ -3365,15 +3358,11 @@ scan,
         },
 topology_failure.map(StandardTopologyFailure::message));
     if let Some(failure) = topology_failure {
-        let code = CatiaLossCode::TopologyBoundaryGraphNotEmitted.kind();
-        report.losses.extend(given_up_faces.into_iter().map(|face| {
-            cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                face,
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!("{code}: {}", failure.message()),
-            )
-            .loss()
-        }));
+        report.losses.extend(give_up_faces(
+            given_up_faces,
+            CatiaLossCode::TopologyBoundaryGraphNotEmitted,
+            failure.message(),
+        ));
     }
     if crate::families::standard::records::roster_uses_ffff_freeform(brep, &records) {
         report.losses.push(CatiaLossCode::GeometryFreeformCoreMidBytesAssumed.note(
@@ -4930,9 +4919,7 @@ fn attach_standard_topology(
             ir,
             annotations,
             body_kind,
-            &topology
-                .face_components()
-                .map_err(StandardTopologyError::Codec)?,
+            &topology.face_components(),
             admission,
         )
         .map_err(StandardTopologyError::Codec)?
