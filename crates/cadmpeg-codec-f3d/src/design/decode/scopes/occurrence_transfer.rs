@@ -348,8 +348,8 @@ pub(super) fn exact_occurrence_transfer(
         return None;
     }
     let component =
-        occurrence_carrier_component(bytes, records, types, occurrence_index, relation_at, start)?
-            .component_record_index?;
+        (*carrier_components(bytes, records, types, occurrence_index, relation_at, start)
+            .first()?)?;
     let prefix = read_prefix(bytes.get(..paired_at)?, start, Some(table_at));
     if !prefix.complete || prefix.relation_record_index != Some(relation_index) {
         return None;
@@ -487,22 +487,12 @@ pub(crate) fn occurrence_transfer_intent(
         })
     });
     let carrier = relation_links.as_ref().and_then(|links| {
-        start.and_then(|scope_at| {
-            occurrence_carrier_component(
-                bytes,
-                records,
-                types,
-                links.occurrence_record_index,
-                links.byte_offset,
-                scope_at,
-            )
-            .map(|carrier| {
-                (
-                    links.occurrence_record_index,
-                    carrier.component_record_index,
-                )
-            })
-        })
+        let index = links.occurrence_record_index;
+        let at = links.byte_offset;
+        match carrier_components(bytes, records, types, index, at, at)[..] {
+            [component] => Some((index, component)),
+            _ => None,
+        }
     });
     let occurrence_record_index = carrier.as_ref().map(|(index, _)| *index);
     let component_record_index = carrier.and_then(|(_, component)| component);
@@ -759,62 +749,48 @@ fn relation_targets(
     found
 }
 
-struct CarrierComponent {
-    component_record_index: Option<u64>,
-}
-
-fn occurrence_carrier_component(
+/// The component that each record of the occurrence carrier names, for the
+/// records before `relation_at` that read, in stream order. `None` stands for a
+/// reference that names no component record before `component_limit`.
+fn carrier_components(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &std::collections::HashMap<u64, (&str, u32)>,
     occurrence_record_index: u32,
     relation_at: usize,
-    scope_at: usize,
-) -> Option<CarrierComponent> {
-    if !types
-        .get(&u64::from(occurrence_record_index))
-        .is_some_and(|(type_guid, _)| {
-            type_guid.eq_ignore_ascii_case(
-                crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
-            )
+    component_limit: usize,
+) -> Vec<Option<u64>> {
+    let is = |record: u32, guid: &str| {
+        types
+            .get(&u64::from(record))
+            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(guid))
+    };
+    if !is(
+        occurrence_record_index,
+        crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+    ) {
+        return Vec::new();
+    }
+    records
+        .offsets(occurrence_record_index)
+        .iter()
+        .take_while(|&&carrier_at| carrier_at < relation_at)
+        .filter_map(|carrier_at| {
+            let mut carrier = View::over_retained(bytes);
+            carrier.seek(carrier_at.checked_add(indexed_header::LEN)?)?;
+            zeros(&mut carrier, 8)?;
+            if carrier.u8()? != 1 || carrier.u32_le()? != 1 {
+                return None;
+            }
+            let component = reference(&mut carrier).filter(|&component| {
+                is(component, COMPONENT_TYPE)
+                    && records
+                        .first_at_or_after(0, component)
+                        .is_some_and(|component_at| component_at < component_limit)
+            });
+            Some(component.map(u64::from))
         })
-    {
-        return None;
-    }
-    let mut found = None;
-    for carrier_at in records.offsets(occurrence_record_index).iter().copied() {
-        if carrier_at >= relation_at || carrier_at >= scope_at {
-            continue;
-        }
-        let mut carrier = View::over_retained(bytes);
-        if carrier.seek(carrier_at.checked_add(11)?).is_none()
-            || zeros(&mut carrier, 8).is_none()
-            || carrier.u8() != Some(1)
-            || carrier.u32_le() != Some(1)
-        {
-            continue;
-        }
-        let component = reference_field(&mut carrier)
-            .and_then(|(index, valid)| valid.then_some(index).flatten())
-            .filter(|component| {
-                let Some(component_at) = records.first_at_or_after(0, *component) else {
-                    return false;
-                };
-                types
-                    .get(&u64::from(*component))
-                    .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(COMPONENT_TYPE))
-                    && component_at < relation_at
-                    && component_at < scope_at
-            })
-            .map(u64::from);
-        if found.is_some() {
-            return None;
-        }
-        found = Some(CarrierComponent {
-            component_record_index: component,
-        });
-    }
-    found
+        .collect()
 }
 
 fn component_owner(
@@ -935,15 +911,16 @@ fn cut_source_owner_component(
         if source_relation.byte_offset >= target_relation.byte_offset
             || source_relation.occurrence_record_index != occurrence_record_index
             || source_relation.owner_collection != Some(source_collection)
-            || occurrence_carrier_component(
+            || carrier_components(
                 bytes,
                 records,
                 types,
                 occurrence_record_index,
                 source_relation.byte_offset,
-                scope_at,
+                source_relation.byte_offset,
             )
-            .is_none()
+            .len()
+                != 1
         {
             continue;
         }

@@ -176,6 +176,7 @@ pub(crate) fn legacy_symmetric_extrude_scope(
             at(layout::SECOND_SIDE_EXTENT),
         ],
         extent: Some(DesignExtrudeExtent::SymmetricDistance),
+        distance_tail: None,
         direction_face_extend_offsets: [at(prefix::DIRECTION), at(prefix::FACE_EXTEND)],
         direction_reversed: false,
         direction_reversed_offset: at(prefix::DIRECTION_REVERSED),

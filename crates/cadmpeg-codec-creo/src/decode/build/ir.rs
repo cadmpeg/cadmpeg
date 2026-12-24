@@ -713,7 +713,8 @@ pub(in super::super) fn build_ir(
         &brep_diagnostics,
         &mut transfer_losses,
     )?;
-    if length_scale_mm.is_none()
+    let length_unit_conflict = scan.framing.unit_heap_conflict.as_ref();
+    if (length_scale_mm.is_none() || length_unit_conflict.is_some())
         && (!ir.geometry.vertices.is_empty()
             || !ir.geometry.curves.is_empty()
             || !ir.geometry.surfaces.is_empty()
@@ -725,11 +726,15 @@ pub(in super::super) fn build_ir(
                 .iter()
                 .any(|occurrence| occurrence.transform.is_some()))
     {
-        transfer_losses.push(
-            crate::loss::CreoLossCode::GeometryLengthUnitAssumed.note(
-                "The model length unit is unread; length values are interpreted as millimetres",
+        let message = match length_unit_conflict {
+            Some(conflict) => format!(
+                "The model length unit has conflicting readings: {}; length values use the stored scale",
+                conflict.disagreement()
             ),
-        );
+            None => "The model length unit is unread; length values are interpreted as millimetres"
+                .to_owned(),
+        };
+        transfer_losses.push(crate::loss::CreoLossCode::GeometryLengthUnitAssumed.note(message));
     }
     collect_feature_coverage(
         scan,

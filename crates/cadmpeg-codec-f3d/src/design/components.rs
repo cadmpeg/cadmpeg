@@ -3066,6 +3066,7 @@ mod tests {
                     definitions: projection.definitions.clone(),
                     occurrences: projection.occurrences.clone(),
                     placements: projection.placements.clone(),
+                    at_current_pose: projection.at_current_pose.clone(),
                     losses: Vec::new(),
                 }),
             );

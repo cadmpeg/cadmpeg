@@ -21,11 +21,6 @@ use crate::test_support::tokens_fixture::{
 /// [`generated_curve_block`].
 const GENERATED_CURVE_ENDS: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
-/// Vertex points with edge 10 running from the start to the end of the
-/// solved curve the analytic offset record caches.
-const ANALYTIC_OFFSET_CACHE_ENDS: [[f64; 3]; 3] =
-    [[0.25, 0.5, 0.75], [1.5, 0.0, 1.0], [0.0, 1.0, 0.0]];
-
 /// The offset of the solved curve cache, the last `nubs` block of `bytes`.
 fn solved_cache(bytes: &[u8]) -> usize {
     bytes
@@ -319,7 +314,7 @@ pub(crate) fn synthetic_geometry_with_embedded_offset_supports_smbh() -> Vec<u8>
 
 pub(crate) fn synthetic_geometry_with_analytic_offset_supports_smbh() -> Vec<u8> {
     with_edge_intcurve(
-        synthetic_geometry_smbh_with_points(ANALYTIC_OFFSET_CACHE_ENDS),
+        synthetic_geometry_smbh_with_points(GENERATED_CURVE_ENDS),
         "off_int_cur",
         |curve| {
             t_ident(curve, "cone");

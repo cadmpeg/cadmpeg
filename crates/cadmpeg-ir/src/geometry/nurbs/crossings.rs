@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 use std::f64::consts::FRAC_PI_2;
 
-use super::bezier::homogeneous_spans;
+use super::bezier::{homogeneous_spans, level, split, value};
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
 use crate::math::portable::Portable;
@@ -342,10 +342,10 @@ impl PlanarSpans {
         let [a, b] = piece.range;
         let alpha = ((t - a) / (b - a)).clamp(0.0, 1.0);
         let mut oriented = if ascending {
-            let (_, right) = split_bezier_at(&piece.controls, alpha);
+            let [_, right] = split(&piece.controls, alpha);
             right
         } else {
-            let (mut left, _) = split_bezier_at(&piece.controls, alpha);
+            let [mut left, _] = split(&piece.controls, alpha);
             left.reverse();
             left
         };
@@ -577,11 +577,11 @@ impl Piece {
         }
         let mut controls = Cow::Borrowed(&self.controls);
         if from > first {
-            let (_, right) = split_bezier_at(&controls, (from - first) / (last - first));
+            let [_, right] = split(&controls, (from - first) / (last - first));
             controls = Cow::Owned(right);
         }
         if to < last {
-            let (left, _) = split_bezier_at(&controls, (to - from) / (last - from));
+            let [left, _] = split(&controls, (to - from) / (last - from));
             controls = Cow::Owned(left);
         }
         Self::new([from, to], controls.into_owned()).map(Cow::Owned)
@@ -590,7 +590,7 @@ impl Piece {
     fn halves(&self) -> Option<[Self; 2]> {
         let [first, last] = self.range;
         let middle = f64::midpoint(first, last);
-        let (left, right) = split_bezier_at(&self.controls, 0.5);
+        let [left, right] = split(&self.controls, 0.5);
         Some([
             Self::new([first, middle], left)?,
             Self::new([middle, last], right)?,
@@ -598,7 +598,7 @@ impl Piece {
     }
 
     fn at(&self, fraction: f64) -> Point2 {
-        let [u, v, weight] = bezier_eval(&self.controls, fraction);
+        let [u, v, weight] = value(&self.controls, fraction.clamp(0.0, 1.0));
         Point2::new(u / weight, v / weight)
     }
 
@@ -843,31 +843,6 @@ fn point_in_box(point: Point2, bounds: [Point2; 2], tolerance: f64) -> bool {
         && point.v <= bounds[1].v + tolerance
 }
 
-/// The two Bezier polygons that meet at `alpha`.
-fn split_bezier_at(controls: &[[f64; 3]], alpha: f64) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
-    let count = controls.len();
-    let mut left = Vec::with_capacity(count);
-    let mut right = controls.to_vec();
-    left.push(right[0]);
-    for step in 1..count {
-        lower_degree(&mut right[..=count - step], alpha);
-        left.push(right[0]);
-    }
-    (left, right)
-}
-
-/// One de Casteljau step: each row but the last becomes the point at `alpha`
-/// between it and the next.
-fn lower_degree(rows: &mut [[f64; 3]], alpha: f64) {
-    let beta = 1.0 - alpha;
-    for at in 1..rows.len() {
-        let next = rows[at];
-        for (value, next) in rows[at - 1].iter_mut().zip(next) {
-            *value = beta * *value + alpha * next;
-        }
-    }
-}
-
 /// Twice the signed area under a Bezier piece about the origin.
 fn bezier_doubled_area(controls: &[[f64; 3]]) -> f64 {
     let Some(degree) = controls.len().checked_sub(1).and_then(f64_from_index) else {
@@ -878,7 +853,7 @@ fn bezier_doubled_area(controls: &[[f64; 3]]) -> f64 {
         rows.clear();
         rows.extend_from_slice(controls);
         for count in (3..=controls.len()).rev() {
-            lower_degree(&mut rows[..count], alpha);
+            level(&mut rows[..count], alpha);
         }
         let [first, second, ..] = rows[..] else {
             return 0.0;
@@ -897,20 +872,6 @@ fn bezier_doubled_area(controls: &[[f64; 3]]) -> f64 {
 fn projected([u, v, weight]: [f64; 3]) -> Option<Point2> {
     let point = Point2::new(u / weight, v / weight);
     (weight > 0.0 && point.is_finite()).then_some(point)
-}
-
-fn bezier_eval(controls: &[[f64; 3]], alpha: f64) -> [f64; 3] {
-    if alpha <= 0.0 {
-        return controls[0];
-    }
-    if alpha >= 1.0 {
-        return controls[controls.len() - 1];
-    }
-    let mut rows = controls.to_vec();
-    for count in (2..=rows.len()).rev() {
-        lower_degree(&mut rows[..count], alpha);
-    }
-    rows[0]
 }
 
 fn distance(a: Point2, b: Point2) -> f64 {

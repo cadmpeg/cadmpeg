@@ -183,7 +183,7 @@ The decoder states solid output by exclusion for these exact unread attribute sh
 | `EXTRUDESKETCHOPERATION` | 10 | 1 = 0 or 1; 4, 5, 6, 8 = null; 7 = 2; 9 = false |
 | `REVOLVESKETCHOPERATION` | 10 | 1 = 0; 4, 5 = null; 6 = 2; 9 = false |
 
-The reader already reads attribute 0 of extrusion and revolution for dimension annotations, 2 and 3 for extrusion, 2, 3, 7 and 8 for revolution, and 2 and 3 for sweep. Sweep attribute 0 must be an empty list. An extrusion, revolution, loft, or sweep preceded only by datum and sketch states creates a new body. When a state before it does not read (`alibre/history.state-unread`), the decoder states no Boolean for it. A chamfer with no second distance or angle uses equal distances. A second distance gives two setbacks. An angle gives a distance-angle chamfer. The chamfer retains all operation attributes as native options and reports `alibre/history.chamfer-settings-unmapped` for its unresolved side and controls.
+The reader already reads attribute 0 of extrusion and revolution for dimension annotations, 2 and 3 for extrusion, 2, 3, 7 and 8 for revolution, and 2 and 3 for sweep. Sweep attribute 0 must be an empty list. An extrusion, revolution, loft, or sweep preceded only by datum, sketch, and 3D sketch states creates a new body. When a state before it does not read (`alibre/history.state-unread`), the decoder states no Boolean for it. A chamfer with no second distance or angle uses equal distances. A second distance gives two setbacks. An angle gives a distance-angle chamfer. The chamfer retains all operation attributes as native options and reports `alibre/history.chamfer-settings-unmapped` for its unresolved side and controls.
 
 `OFFSETPLANEPRODUCER` holds an `OPERATIONTARGETPROXY` of the base plane (0) and the offset `DOUBLEPARAMETER` (1). The plane of an associated plane lies at the offset along the normal of the base plane. `OPERATIONTARGETPROXY` attribute 1 references the target: a `DESIGNPRIMARYPLANE`, a `DESIGNASSOCIATEDPLANE`, a `DESIGNPRIMARYAXIS`, or a `TOPOLOGYSIGNATURE`.
 
@@ -431,6 +431,9 @@ A decode reports these losses, each with the code `alibre/<code>`:
 | Code | Meaning |
 | --- | --- |
 | `geometry.procedural-surface-fields-unprojected` | A revision-0 blend construction decodes without its native integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans. One loss counts these constructions. |
+| `geometry.procedural-curve-undecoded` | The curve record of an edge holds no curve that the decoder reads. The edge keeps its vertices and its parameter range and has no curve. One loss counts these edges. |
+| `geometry.procedural-curve-approximated` | An edge whose construction stores no curve has a curve that the decoder fits to the intersection of the two surfaces of the edge. One loss counts these edges. |
+| `geometry.use-curve-interval-invalid` | The parameter interval of a coedge on its own curve is not a valid interval. The coedge has no curve of its own. One loss counts these coedges. |
 | `assembly.member-unavailable` | No component extension opens through the companion source, the source is absent or refuses access, or the stored file name is not a bare name. |
 | `assembly.member-document-mismatch` | The file beside the assembly is a different document than the inclusion references. |
 | `assembly.member-undecoded` | A component file is available and does not decode. |

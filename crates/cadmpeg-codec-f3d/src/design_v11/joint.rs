@@ -36,7 +36,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
 
-use crate::design::assembly::operand_keys::{KeyedChildren, KeyedOccurrences, OperandKeys};
 use crate::design::assembly::{
     conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
 };
@@ -45,10 +44,12 @@ use crate::records::feature::assembly::{
     DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
 };
 use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion, FreeAxis};
+use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::feature::scope_joint::{
     first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
     ScopeMotion,
 };
+use crate::tree::operand_keys::{KeyedChildren, KeyedOccurrences, Named, OperandKeys};
 
 mod geometric_relationship;
 
@@ -189,7 +190,8 @@ impl<'a> Places<'a> {
         let mut at = start;
         let mut below = Vec::new();
         for key in keys {
-            let Some(Some(child)) = self.by_definition.step(&&at.prototype, key.as_ref()) else {
+            let Some(Named::Child(child)) = self.by_definition.step(&&at.prototype, key.as_ref())
+            else {
                 break;
             };
             at = &self.occurrences[child];
@@ -428,16 +430,22 @@ pub(super) fn project(
     let mut assumed_senses = Vec::new();
     let mut driven = Vec::new();
     for feature in features.iter_mut() {
-        if !matches!(
-            feature.definition.operation,
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Joint,
-                ..
-            }
-        ) {
+        let link = is_motion_link(&feature.definition.operation);
+        if !link
+            && !matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved {
+                    family: OperationFamily::Joint,
+                    ..
+                }
+            )
+        {
             continue;
         }
         let Some(joint) = inputs.bound(feature) else {
+            if link {
+                continue;
+            }
             if let Some(scope) = inputs.geometric.scope(feature) {
                 match geometric_relationship::project_feature(
                     feature,
@@ -683,6 +691,15 @@ pub(super) fn motion_suppression(
     }
 }
 
+/// Whether `operation` is a motion link that no coupling states yet.
+fn is_motion_link(operation: &FeatureOperation) -> bool {
+    matches!(
+        operation,
+        FeatureOperation::Native { kind, .. }
+            if kind.as_str().strip_prefix("f3d:") == Some(DesignFeatureKind::MotionLink.as_str())
+    )
+}
+
 /// The loss that names each of `joints` whose scope has no joint feature in
 /// `design`, the design's features.
 pub(super) fn unbound<'a>(
@@ -898,6 +915,17 @@ impl<'a> Site<'_, 'a> {
                     coupling: Coupling::Gear {
                         ratio: Some(Dimension::Literal(*ratio)),
                         radii: [None, None],
+                    },
+                    joints: Some(self.coupled(joints)?),
+                },
+                NativeOptions::new(),
+                NativeOptions::new(),
+            ),
+            JointForm::RackPinion { ratio, joints } => (
+                JointKind::Coupling {
+                    coupling: Coupling::RackPinion {
+                        ratio: Some(Dimension::Literal(*ratio)),
+                        pitch_radius: None,
                     },
                     joints: Some(self.coupled(joints)?),
                 },
@@ -1238,7 +1266,7 @@ fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperatio
                 _ => false,
             })
     };
-    // The limits after the first self-reference are those of a sole freedom.
+    // The limits of the joint record are those of a sole freedom.
     let sole = motion.freedoms.len() == 1 && motion.limits.is_some();
     motion
         .freedoms

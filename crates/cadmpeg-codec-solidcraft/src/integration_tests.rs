@@ -10,10 +10,10 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_test_support::appearance::{shown_color, stated_color};
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 use cadmpeg_test_support::EditableDecodeResult;
 
-use crate::loss::SolidcraftLossCode;
 use crate::test_support::{blob_name, box_document, container, import_container, STEP_TEXT};
 use crate::SolidcraftCodec;
 
@@ -313,7 +313,7 @@ fn a_sketch_and_its_extrude_resolve_through_the_parameters() {
     );
     assert_eq!(
         extrude["span"],
-        json!({"kind": "symmetric", "amount": literal(40.0), "measure": "total"})
+        json!({"kind": "symmetric", "amount": literal(20.0), "measure": "per_side"})
     );
     assert_eq!(extrude["output"]["boolean"]["op"]["kind"], "join");
     let result = SolidcraftCodec
@@ -538,10 +538,10 @@ fn the_operation_families_carry_their_semantics() {
         operation(4)["layout"]["value"]["second"]["run"]["sides"]["kind"],
         "symmetric"
     );
-    // Four copies a quarter turn apart.
+    // Four copies over the stored full turn.
     assert_eq!(
         operation(5)["layout"]["value"]["angular"]["spacing"]["value"],
-        json!({"count": literal(4), "pitch": literal(std::f64::consts::TAU / 4.0)})
+        json!({"count": literal(4), "span": literal(std::f64::consts::TAU)})
     );
     let mirror = &operation(7)["layout"]["value"]["plane"];
     assert_eq!(
@@ -720,70 +720,6 @@ fn a_thread_maps_to_a_thread_with_its_designation() {
         other["value"]["native_options"]["solidcraft:designation"]["value"],
         literal("1/4-20 UNC")
     );
-}
-
-#[test]
-fn an_occurrence_whose_transform_does_not_read_states_no_placement() {
-    let perspective = json!([
-        [1.0, 0.0, 0.0, 0.5],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [10.0, 20.0, 30.0, 1.0]
-    ]);
-    let three_columns = json!([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0]
-    ]);
-    let mirrored = json!([
-        [-1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [10.0, 20.0, 30.0, 1.0]
-    ]);
-    let document = json!({
-        "format": "solidcraft/57",
-        "name": "Placements",
-        "units": "mm",
-        "params": [],
-        "components": [{"id": 1, "name": "Leaf", "parent": 0}],
-        "occurrences": [
-            {"id": 2, "component": 1, "parent": 0, "name": "Leaf:1", "transform": perspective},
-            {"id": 3, "component": 1, "parent": 0, "name": "Leaf:2", "transform": three_columns},
-            {"id": 4, "component": 1, "parent": 0, "name": "Leaf:3"},
-            {"id": 5, "component": 1, "parent": 0, "name": "Leaf:4", "transform": mirrored}
-        ],
-        "features": []
-    });
-    let result = SolidcraftCodec
-        .decode(
-            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let transforms: Vec<_> = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| {
-            occurrence
-                .transform
-                .map(|transform| transform.affine_rows())
-        })
-        .collect();
-    let mirror = [
-        [-1.0, 0.0, 0.0, 10.0],
-        [0.0, 1.0, 0.0, 20.0],
-        [0.0, 0.0, 1.0, 30.0],
-    ];
-    assert_eq!(transforms, [None, None, None, Some(mirror)]);
-    let losses = cadmpeg_test_support::losses::charged_kind(
-        &result.report().losses,
-        &SolidcraftLossCode::AssemblyPlacementUnread.kind(),
-    );
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].starts_with("3 occurrences"));
 }
 
 #[test]
@@ -1187,7 +1123,7 @@ fn body_and_face_looks_colour_the_cached_body() {
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
     let geometry = &result.ir().geometry;
-    let body = geometry.bodies[0].color.unwrap();
+    let body = shown_color(result.ir(), &geometry.bodies[0].id).unwrap();
     assert_eq!(
         (body.r(), body.g(), body.b(), body.a()),
         (1.0, 0.0, 0.0, 0.5)
@@ -1195,7 +1131,7 @@ fn body_and_face_looks_colour_the_cached_body() {
     let coloured: Vec<_> = geometry
         .faces
         .iter()
-        .filter_map(|face| face.color)
+        .filter_map(|face| stated_color(result.ir(), &face.id))
         .collect();
     assert_eq!(coloured.len(), 1);
     assert_eq!((coloured[0].r(), coloured[0].b()), (0.0, 1.0));
@@ -1227,6 +1163,7 @@ fn body_and_face_looks_colour_the_cached_body() {
 
 mod joints;
 mod looks;
+mod occurrences;
 mod parameters;
 mod suppressed_body;
 
@@ -2024,5 +1961,6 @@ fn generated_primitive_keeps_its_parameter_binding() {
 }
 
 mod live_chain;
+mod patterns;
 mod sketch_constructs;
 pub(crate) mod sketch_writer;

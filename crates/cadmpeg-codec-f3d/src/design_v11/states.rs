@@ -90,6 +90,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -592,6 +593,9 @@ impl Role {
 fn role(operation: &FeatureOperation) -> Role {
     match operation {
         FeatureOperation::RigidGroup(_) | FeatureOperation::Decal(_) => Role::Inert,
+        FeatureOperation::Joint(joint) if matches!(joint.kind, JointKind::Coupling { .. }) => {
+            Role::Inert
+        }
         FeatureOperation::Joint(_)
         | FeatureOperation::Place(_)
         | FeatureOperation::PlaceSet(_)
@@ -1018,10 +1022,11 @@ fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) ->
 
 /// Binds to one of `histories`, whose heads are `heads`, the state of each
 /// item of `entries` that its scope tail does not place, walking latest
-/// first from each head. An item with no scope tail that is the one such
+/// first from the last state of each history: its head, or the state before
+/// a head of identity `0`. An item with no scope tail that is the one such
 /// item between two items of a history whose stored states do not meet, or
-/// between the last item of a history and a head above its state, takes
-/// that gap. An item whose state id several histories store takes a unique
+/// between the last item of a history and a last state above its state,
+/// takes that gap. An item whose state id several histories store takes a unique
 /// compatible history. A later cursor at the item's state takes precedence
 /// over a forward gap, also for an item whose contested binding keeps its
 /// history. The walk
@@ -1035,7 +1040,21 @@ fn resolve(
     heads: &[Option<i64>],
     histories: &[History<'_>],
 ) -> Vec<(usize, String)> {
-    let mut at = heads.to_vec();
+    // An item stores the identity of the state that it commits, so a head
+    // without one is the state of no item.
+    let mut at = histories
+        .iter()
+        .zip(heads)
+        .map(|(history, head)| {
+            history
+                .states
+                .keys()
+                .rev()
+                .find(|state| **state != stored_states::UNNUMBERED_HEAD)
+                .copied()
+                .or(*head)
+        })
+        .collect::<Vec<_>>();
     let mut tailless = vec![Vec::<usize>::new(); heads.len()];
     let mut later = vec![None::<usize>; heads.len()];
     let mut stopped = BTreeSet::new();
@@ -1163,6 +1182,10 @@ fn resolve(
                                 entries[next].feature,
                                 entries[next].feature,
                                 entries[index].feature
+                            ),
+                            None if heads[history] != Some(gap) => format!(
+                                "it is the one item with {stores} after feature {}, the last item of {stream}, whose state {state} is below state {gap}, the last one before the head of identity 0; its state is state {gap}, and the state before it is the state after feature {}",
+                                entries[index].feature, entries[index].feature
                             ),
                             None => format!(
                                 "it is the one item with {stores} after feature {}, the last item of {stream}, whose state {state} is below the head {gap}; its state is the head, and the state before it is the state after feature {}",
@@ -1875,7 +1898,7 @@ fn tails_assumed(
         let later = history
             .states
             .range((std::ops::Bound::Excluded(state), std::ops::Bound::Unbounded))
-            .map(|(later, _)| later.to_string())
+            .map(|(later, _)| stored_states::stored_id(*later).to_string())
             .collect::<Vec<_>>();
         if later.is_empty() {
             continue;
@@ -2407,7 +2430,8 @@ struct History<'s> {
     name: &'s str,
     /// The prefix of the record ids of the blob.
     space: String,
-    /// The native id of each stored state, by state id.
+    /// The native id of each stored state, by state id. The head has the
+    /// highest key.
     states: BTreeMap<i64, String>,
 }
 
@@ -3012,7 +3036,7 @@ impl<'r> Reader<'r, '_> {
                 if Some(read.head) != heads[index] {
                     return Err(format!(
                         "its walk starts at state {}, which is not its latest state",
-                        read.head
+                        stored_states::stored_id(read.head)
                     ));
                 }
                 if stepper.head_differs() {
@@ -3491,9 +3515,10 @@ impl<'r> Reader<'r, '_> {
                         )))
                     }
                 };
-                let name = target
-                    .as_ref()
-                    .map_or_else(|| "empty".to_owned(), |target| target.state.to_string());
+                let name = target.as_ref().map_or_else(
+                    || "empty".to_owned(),
+                    |target| stored_states::stored_id(target.state).to_string(),
+                );
                 let next = match steps.pop_front() {
                     Some(Change::Stepped(mut change, next)) => {
                         merge(&mut delta, &mut change);
@@ -4402,6 +4427,18 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     let history = match stored.as_slice() {
+        [] if state == 0
+            && histories.iter().any(|history| {
+                history
+                    .states
+                    .contains_key(&stored_states::UNNUMBERED_HEAD)
+            }) =>
+        {
+            return Kind::Unresolved(
+                "it stores the state id 0, which is the identity of a history head that no item is taken to commit"
+                    .to_owned(),
+            )
+        }
         [] => return Kind::Unresolved(format!("the file stores no state {state}")),
         [one] => Some(*one),
         _ => scope_history(histories, tail, stored.iter().copied()),
@@ -4469,11 +4506,7 @@ impl<'a> HistoryBreps<'a> {
             .filter_map(|history| {
                 Some((
                     crate::history::history_stream(&history.id)?,
-                    history
-                        .states()
-                        .iter()
-                        .map(|state| (state.state_id, state.id.clone()))
-                        .collect(),
+                    stored_states::ordered_states(history),
                 ))
             })
             .collect();

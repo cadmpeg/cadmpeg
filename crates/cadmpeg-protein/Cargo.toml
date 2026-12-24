@@ -18,11 +18,8 @@ cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-ir.workspace = true
-# Select flate2's default Rust backend when this crate is built in isolation.
-flate2.workspace = true
 roxmltree.workspace = true
 serde.workspace = true
-zip.workspace = true
 
 [dev-dependencies]
 cadmpeg-test-features.workspace = true
@@ -30,6 +27,7 @@ serde_json.workspace = true
 # Raw ZIP fixture assembly: `zip`'s writer cannot emit method 93 without its `zstd` feature
 # (see the workspace manifest).
 cadmpeg-test-support.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

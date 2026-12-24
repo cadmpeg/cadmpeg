@@ -20,6 +20,8 @@ use crate::xref::{
     IDENTITY_ROWS,
 };
 
+pub(crate) mod insertion_frame;
+
 /// Repeat external placements below each instance of their local owner.
 pub(crate) fn project_occurrences(
     table: &XrefTable,
@@ -60,6 +62,7 @@ pub(crate) fn project_occurrences(
         definitions: Vec::new(),
         occurrences: Vec::new(),
         placements: Vec::new(),
+        at_current_pose: BTreeSet::new(),
         losses: table.identity_losses.clone(),
     };
     for reference in &table.references {
@@ -84,15 +87,15 @@ pub(crate) fn project_occurrences(
     }
     // An occurrence at the document root takes its current pose: the world
     // transform its component-path carrier stores.
-    let mut current_poses = 0usize;
+    let mut current_poses = BTreeSet::new();
     let mut native_poses = 0usize;
     let place_at = |mut occurrence: Occurrence,
                     pose: Option<[[f64; 4]; 4]>,
-                    current_poses: &mut usize|
+                    current_poses: &mut BTreeSet<_>|
      -> Result<Occurrence, CodecError> {
         if let Some(rows) = pose {
             occurrence.transform = Some(neutral_transform(rows)?);
-            *current_poses += 1;
+            current_poses.insert(occurrence.id.clone());
         }
         Ok(occurrence)
     };
@@ -222,11 +225,13 @@ pub(crate) fn project_occurrences(
             projection.occurrences.push(child);
         }
     }
-    if current_poses != 0 {
+    if !current_poses.is_empty() {
         projection.losses.push(F3dLossCode::XrefPlacementCurrentPose.note(format!(
-            "{current_poses} external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames"
+            "{} external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames",
+            current_poses.len()
         )));
     }
+    projection.at_current_pose = current_poses;
     if native_poses != 0 {
         projection.losses.push(F3dLossCode::XrefCurrentPoseNative.note(format!(
             "{native_poses} external placement(s) below a local owner have a component-path carrier whose occurrence chain names no owner; the world pose of that carrier stays native"
@@ -1004,6 +1009,10 @@ pub(crate) mod operation_pose {
         Ok(projection)
     }
 
+    /// The native arenas whose records a projection pass gives the pose of
+    /// their table.
+    pub(crate) const POSED_ARENAS: [&str; 2] = ["xref_references", "design_component_occurrences"];
+
     /// What one projection pass did, with its definitions by native record.
     #[derive(Default)]
     pub(crate) struct Projection {
@@ -1381,7 +1390,7 @@ pub(crate) mod operation_pose {
         }
         crate::design::assembly::release_joint_placed(losses, left_identity);
         let ns = ir.native.own_mut(token);
-        for name in ["xref_references", "design_component_occurrences"] {
+        for name in POSED_ARENAS {
             if let Some(records) = ns.arenas_mut().get_mut(name) {
                 for r in records {
                     if !applied.contains(r.id()) {

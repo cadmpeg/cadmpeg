@@ -366,10 +366,7 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
                 lengths_along_normal: Some(Dimension::Literal(false)),
             }),
             origin: Some(ExtrudeOrigin::ProfilePlane),
-            span: Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(literal(Length::new(*depth))?)),
-            }),
+            span: Some(Span::one_side(Limit::Amount(literal(Length::new(*depth))?))),
             draft: None,
             fit: None,
             outside: None,
@@ -384,10 +381,7 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
             profile: profile_pick(*area),
             loops: None,
             axis: Some(fixed_axis(axis)?),
-            span: Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(literal(Angle::new(*angle))?)),
-            }),
+            span: Some(Span::one_side(Limit::Amount(literal(Angle::new(*angle))?))),
             fit: None,
             output: new_solid(),
             native_options: NativeOptions::new(),

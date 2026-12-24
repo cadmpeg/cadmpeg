@@ -5,11 +5,11 @@ use super::draft::contains_consecutive_guid_pair;
 use super::parameter_scope::parameter_scope_payload_length;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::bytes::lp_utf16_bounded;
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::take_reference;
 use crate::bytes::Reference;
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
-use crate::design::decode::property_block::PropertyBlock;
-use crate::design::decode::text::fixed_guid_end;
+use crate::design::decode::text::{fixed_guid_end, unbraced_guid};
 use crate::metastream::IndexedRecordOffsets;
 
 use crate::design::design_feature_family;
@@ -1075,21 +1075,29 @@ pub(super) fn take_external_selector_head(
         }
         Some(values)
     }
-    fn take_guid(bytes: &[u8], cursor: &mut usize) -> Option<Located<DesignRelaxedGuidText>> {
-        let offset = u64::try_from(cursor.checked_add(4)?).ok()?;
-        let (text, end) = lp_utf16_bounded(bytes, *cursor, 1..=256)?;
+    fn take_guid(
+        bytes: &[u8],
+        cursor: &mut usize,
+        braces: bool,
+    ) -> Option<Located<DesignRelaxedGuidText>> {
+        let units_at = cursor.checked_add(4)?;
+        let (text, end) = lp_utf16_bounded(bytes, *cursor, 36..=if braces { 38 } else { 36 })?;
+        let (guid, at) = unbraced_guid(text, units_at)?;
+        if guid.len() != 36 {
+            return None;
+        }
         *cursor = end;
         Some(Located {
-            value: DesignRelaxedGuidText::try_from(text).ok()?,
-            offset,
+            value: DesignRelaxedGuidText::try_from(guid).ok()?,
+            offset: u64::try_from(at).ok()?,
         })
     }
     let (nested, _) = take_reference(bytes, cursor)?.local()?;
     if nested != u64::from(nested_record_index) || take_u32s(bytes, cursor)? != [1] {
         return None;
     }
-    let asset_id = take_guid(bytes, cursor)?;
-    let context_id = take_guid(bytes, cursor)?;
+    let asset_id = take_guid(bytes, cursor, false)?;
+    let context_id = take_guid(bytes, cursor, true)?;
     if take_u32s(bytes, cursor)? != [2, 0, 1] {
         return None;
     }

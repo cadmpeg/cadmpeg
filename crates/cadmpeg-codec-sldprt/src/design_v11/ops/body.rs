@@ -327,19 +327,25 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
 pub(super) fn delete_bodies(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.body_selection().cloned();
     let mode = match body_retention_mode(reader.record) {
-        None | Some(BodyRetention::Unresolved) => stored.as_ref().and_then(|stored| stored.mode),
+        None | Some(BodyRetention::Unresolved) => reader.context.read.body_retention(reader.record),
         stated => stated,
     };
+    let bodies = reader.bodies(stored.as_ref());
     let retain = match mode {
         Some(BodyRetention::DeleteSelected) => Some(Retention::DeleteSelected),
         Some(BodyRetention::KeepSelected) => Some(Retention::KeepSelected),
+        None if bodies.picks != Picks::Unread => {
+            reader.inferred("definition.operation.value.retain");
+            reader.out.body_deletions.push(reader.feature.id.clone());
+            Some(Retention::DeleteSelected)
+        }
         Some(BodyRetention::Unresolved) | None => {
             reader.unread("which bodies a body deletion keeps");
             None
         }
     };
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: reader.bodies(stored.as_ref()),
+        bodies,
         retain,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

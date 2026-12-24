@@ -18,11 +18,11 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::Native;
 
 use super::member_source;
-use crate::design::assembly::operand_keys::KeyedChildren;
 use crate::f3z::merge::{extend_native, occurrence_key, OccurrenceScope};
 use crate::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::test_support::unplaced_xref_reference;
+use crate::tree::operand_keys::KeyedChildren;
 
 #[test]
 fn member_definition_preserves_the_body_transform_inside_each_placement() {
@@ -148,6 +148,7 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             failed: std::collections::BTreeSet::new(),
             scene_sources: &mut crate::scene::Sources::new(),
             operation_poses: std::collections::BTreeMap::new(),
+            insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames::default(),
             operation_protected: std::collections::BTreeSet::new(),
             component_path_tables: Vec::new(),
             linked_assets: std::collections::BTreeMap::new(),
@@ -1143,6 +1144,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             failed: std::collections::BTreeSet::new(),
             scene_sources: &mut scene_sources,
             operation_poses: std::collections::BTreeMap::new(),
+            insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames::default(),
             operation_protected: std::collections::BTreeSet::new(),
             component_path_tables: Vec::new(),
             linked_assets: std::collections::BTreeMap::new(),

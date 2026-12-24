@@ -19,7 +19,6 @@ use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::xref::{XrefOwnedPose, XrefReference};
 use crate::tree::{pose_below, InstanceTree};
 use crate::xref::operation_pose::agree;
-use crate::xref::{OccurrencePlacementFailure, XrefTable};
 use crate::xref_compose::operation_pose::Projection;
 
 /// The local owners of an instance, innermost first.
@@ -40,7 +39,7 @@ impl Owners {
 /// The instance tree of a document and the record of each local occurrence.
 struct Tree<'a> {
     occurrences: &'a [Occurrence],
-    tree: InstanceTree,
+    instances: InstanceTree,
     records: HashMap<String, u64>,
 }
 
@@ -48,7 +47,7 @@ impl<'a> Tree<'a> {
     fn new(model: &'a Model, records: HashMap<String, u64>) -> Self {
         Self {
             occurrences: &model.occurrences,
-            tree: InstanceTree::new(
+            instances: InstanceTree::new(
                 &model.product_definitions,
                 &model.occurrences,
                 &BTreeMap::new(),
@@ -62,18 +61,21 @@ impl<'a> Tree<'a> {
         let mut owners = Owners {
             records: Vec::new(),
             complete: true,
-            world: self.tree.owner_world(self.occurrences, position, None)?,
+            world: self
+                .instances
+                .owner_world(self.occurrences, position, None)?,
         };
         let mut listed = true;
-        for at in self.tree.owners(position) {
+        for at in self.instances.owners(position) {
             let native_ref = self.occurrences[at].native_ref.as_ref();
             match native_ref.and_then(|id| self.records.get(id.as_str())) {
                 Some(record) if listed => owners.records.push(*record),
                 record => {
                     listed = false;
                     // The root occurrence has no record.
-                    owners.complete &=
-                        record.is_none() && native_ref.is_none() && self.tree.parent(at).is_none();
+                    owners.complete &= record.is_none()
+                        && native_ref.is_none()
+                        && self.instances.parent(at).is_none();
                 }
             }
         }
@@ -102,7 +104,7 @@ struct Placed {
 
 /// Places the external occurrences at the poses of their own component paths,
 /// then the members of the rigid groups. `operations` is what the operation
-/// tables placed.
+/// tables placed. Returns the occurrences that a stored pose places.
 pub(crate) fn place_with_rigid_groups(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -110,7 +112,7 @@ pub(crate) fn place_with_rigid_groups(
     joints: &mut [ScopeJoint],
     operations: Projection,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<OccurrenceId>, CodecError> {
     let mut placed = place(ctx, token, ir, operations.occurrences, losses)?;
     placed.own.extend(operations.own_placed);
     keep_own_poses(ir, &BTreeMap::new(), &placed.own, |ir| {
@@ -123,7 +125,8 @@ pub(crate) fn place_with_rigid_groups(
             &BTreeMap::new(),
             losses,
         )
-    })
+    })?;
+    Ok(placed.protected)
 }
 
 /// Runs `place_groups`, which places the members of the rigid groups. An
@@ -312,59 +315,4 @@ fn at_chain_pose(reference: &XrefReference, instance: &Occurrence, owners: &Owne
     owners.complete
         && owners.records.is_empty()
         && super::stands_at_chain_pose(reference, instance.transform)
-}
-
-/// The compact legacy placements of `table` whose own component paths all name
-/// owners and leave an instance at the insertion frame.
-pub(crate) fn unreached_placements<'t>(
-    model: &Model,
-    table: &'t XrefTable,
-    carriers: &[DesignComponentOccurrence],
-) -> Result<Vec<&'t OccurrencePlacementFailure>, CodecError> {
-    if table.path_posed.is_empty() {
-        return Ok(Vec::new());
-    }
-    let records = carriers
-        .iter()
-        .map(|carrier| (carrier.id.clone(), u64::from(carrier.record_index)))
-        .collect();
-    let tree = Tree::new(model, records);
-    let mut unreached = Vec::new();
-    for (stream, failure) in &table.path_posed {
-        let reference = table.references.iter().find(|reference| {
-            reference.placement_source.as_ref().is_some_and(|source| {
-                source.stream == *stream
-                    && Some(source.carrier_record_index) == failure.carrier_record_index
-            })
-        });
-        let Some(reference) = reference.filter(|reference| {
-            reference.current_pose.is_none() && super::chain_poses(reference).next().is_some()
-        }) else {
-            continue;
-        };
-        for (position, instance) in model
-            .occurrences
-            .iter()
-            .enumerate()
-            .filter(|(_, instance)| {
-                let native_ref = instance.native_ref.as_ref();
-                native_ref.is_some_and(|id| id.as_str() == reference.id)
-            })
-        {
-            let owners = tree.owners(position)?;
-            let reached = reference
-                .owned_poses
-                .iter()
-                .any(|pose| owners.reached_by(pose))
-                || reference
-                    .contained_poses
-                    .iter()
-                    .any(|pose| owners.records.starts_with(&pose.owner_record_indices));
-            if !reached && !at_chain_pose(reference, instance, &owners) {
-                unreached.push(failure);
-                break;
-            }
-        }
-    }
-    Ok(unreached)
 }

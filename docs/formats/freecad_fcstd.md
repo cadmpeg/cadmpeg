@@ -668,8 +668,20 @@ object named `name`, or else the object whose label is `name` when exactly one o
 
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
-`.Placement.Base.<axis>` binds the matching component of the owning object. A qualified
-object-name reference `object.Placement.Base.<axis>` identifies the named object's component.
+`.Placement.Base.<axis>` binds the matching component of the owning object. A reference
+`object.Placement.Base.<axis>` identifies the component of the object that `object` names, by name
+or by label. A path whose component is a link property goes on at the linked object: where `Next` of
+`Vars` links to `Pad`, `Vars.Next.Length` is `Pad.Length`. A path that ends in `.Value` is the number
+of a quantity in the unit in which FreeCAD stores it: `mm`, `kg`, `deg`, `s`, and their powers.
+
+A property takes a number without a unit in the stored unit of its quantity. An integer property
+takes the result rounded to an integer, and a Boolean property is true where that integer is not 0.
+CADIR decision: the neutral expression states each of these conversions (`$0 * 1[mm]`, `$0 / 1[mm]`,
+`round($0 / 3[mm])`, `round($0) != 0`). A formula whose neutral form does not agree with the kind of
+its parameter or of one of its operands stays the source's text, and so does a formula of an integer
+property whose stored value no double holds. CADIR decision: the reader parses a formula of at most
+1024 tokens and 64 nesting levels. A longer or deeper formula of a property stays the source's text
+without references, and its parameter emits `parameter.dependency-dropped`.
 
 Spreadsheet sheets are equation-tree nodes. Every persisted used cell becomes an ordered design
 parameter whose identity includes its sheet and address. Address and alias remain separate;
@@ -684,8 +696,8 @@ Other content is text, including `3 bolts`, `2*3`, `-5 mm`, and `2 mm^2`.
 A text cell's value is its text. A value cell's value
 is a length in millimetres, an angle in radians, or a dimensionless real; a value of another
 quantity has no legacy value. A formula states its own value where it is a number with an optional
-length unit (`nm`, `um`, `mm`, `cm`, `dm`, `m`, `km`, `in`, `"`, `ft`, `'`, `thou`, `mil`, `yd`) or
-angle unit (`deg`, `°`, `rad`). Other formula content remains an expression without a value.
+sign and an optional unit of length or angle. Other formula content remains an expression without a
+value.
 Content without a leading `=` references nothing.
 Same-sheet aliases and qualified `Sheet.alias` references connect spreadsheet and feature
 parameters without evaluating arbitrary formulas in the decoder. Cell counts are bounded and must
@@ -1111,7 +1123,10 @@ the number of copies. The array states its copies in one of two carriers:
   `i` in the frame of the array. It replaces the placement of the base: the first entry of a new
   array is equal to that placement. `ScaleList`, `VisibilityList`, and `LinkTransform` have their
   link-array meaning.
-- An array that copies the shape of its base stores no placement in `PlacementList`. Its `Shape`
+- An array that copies the shape of its base stores it in `Shape`. Its `PlacementList` is empty,
+  or holds the full placement of each copy of the `Shape`, in the same order, as in
+  `corpus/freecad_fcstd/fixtures/polar_arrays.FCStd`. A list that places other copies than the
+  `Shape` leaves the copies unstated. The `Shape`
   is a forward compound whose children are forward uses of one shape. The location of each child
   is a factor chain that starts with the placement of the base and the inverse of that placement,
   and the remaining factors move the copy. The chain proves that the shape is in the frame of the
@@ -1136,21 +1151,22 @@ motion composed before the placement of copy 0:
   then Y, then X. Stored lists of arrays with two directions above one copy settle this order for
   each pair of directions.
 - A polar array has the count `NumberPolar`, `Angle` in degrees, `Axis`, and `Center`. The copy at
-  step i is turned about the line through `Center` along `Axis` by i · `Angle` / (`NumberPolar` − 1),
-  positive by the right-hand rule. The stored lists with an `Angle` of 180 and two copies settle the
-  divisor. A half turn gives the same placement in both senses, so the sense is inferred from the
-  rounding residue of those lists: the sine of π leaves an offset and a quaternion scalar whose signs
-  are those of a right-hand turn. The step of an `Angle` of 360 is an
-  [open item](freecad_fcstd-open-items.md) (AR-01).
+  step i is turned about the line through `Center` along `Axis` by i · `Angle` / d, positive by the
+  right-hand rule. For an `Angle` of 360 the divisor d is `NumberPolar`, so the steps are equal. For
+  any other `Angle`, -360 included, d is `NumberPolar` − 1, so the last copy stands `Angle` from the
+  first. The arrays of `corpus/freecad_fcstd/fixtures/polar_arrays.FCStd` show both divisors and the
+  sense: four copies at 360 stand at 0, 90, 180, and 270 degrees, three at 360 at 0, 120, and 240,
+  four at -360 at 0, -120, -240, and -360, and four at 180 at 0, 60, 120, and 180.
 
 An array is a `ComponentPattern` only where these motions give the stored placement of each copy, in
-order, within 1e-9 in each rotation entry and 1e-7 mm in each position. A reading that is inferred
-is thus tested on each array of three or more copies. Copy 0 is the seed. It is an occurrence of the
+order, within 1e-9 in each rotation entry and 1e-7 mm in each position. Copy 0 is the seed. It is an occurrence of the
 definition of the array that no feature creates, as `Base` stays an object of its own. The other
 copies are the instances, and the feature names the definition of the array as its `component`, so
 that the layout is in the frame of the copies. Each ortho direction with more than one copy, or with
 a count that an expression binds, is a run in the order X, Y, Z. Two runs are a linear layout, and a
-third is a second linear stage. A polar layout is a circular layout with a `Span`.
+third is a second linear stage. A polar layout is a circular layout with a `Span`. A `Span` of a
+full turn has equal steps (CADIR §6.5), so an array with an `Angle` of -360, whose last copy stands
+on its first, is not a `ComponentPattern`: its copies stay placed, and one loss names the reason.
 
 An expression that binds a count, an angle, a component of an interval, or a component of the axis or
 the center is a parameter of the feature, and the layout names it. A pitch follows the component of an
@@ -1165,10 +1181,10 @@ not zero; its copies are scaled; or its numbers do not give a stored placement.
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
 true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;
-`Count` is absent or different from the number of placements; the array stores both carriers or
-neither; a value does not read; the stored compound does not have the form above; another object
-takes the stored shape as an operand; the chain of bases returns to the array; or the base is
-such an array and stores no shape.
+`Count` is absent or different from the number of placements; the array stores neither carrier, or a
+`PlacementList` and a `Shape` that place different copies; a value does not read; the stored compound
+does not have the form above; another object takes the stored shape as an operand; the chain of
+bases returns to the array; or the base is such an array and stores no shape.
 
 A `Part::Mirroring` whose `Source` is an `App::Part`, an assembly, or an array of its own container
 is a mirrored product where `MirrorPlane` selects nothing, `Placement` is the identity, and no
@@ -1384,6 +1400,43 @@ A base wall or a fold of the sheet metal add-on (§8, "Sheet metal base walls an
 properties are read has a sheet metal operation, or `feature.sheet-metal-not-transferred` in place of
 `feature.native-kind-retained`.
 A sheet-metal wall is the exception: §8 gives its neutral operation.
+
+A Draft text outline is a `Part::Part2DObjectPython` object whose `Proxy` property is an
+`App::PropertyPythonObject` with `module` `draftobjects.shapestring` and `class` `ShapeString`.
+The object stores the text in `String`, `FontFile`, `Size`, and `Tracking`, and the filled faces
+of the outline in `Shape`. The faces are in the XY plane of the object `Placement`, which is also
+the root location of the shape. A face can have its own location under the root location; the
+decoder applies it to the surface and the curves of the face.
+
+CADIR decision: a text that a PartDesign extrusion or revolution takes whole as its `Profile`,
+and that precedes that feature in the same Body, is a `Sketch` feature. The sketch frame is the
+`Placement` of the text. The sketch states each edge of the stored faces as a line or a B-spline,
+each face loop as an entry of `loops`, and each face as one `SketchLoopRegion` with its holes. The
+regions are the profile of the feature. The names `H_Axis`, `V_Axis`, and `N_Axis` in a link to
+the text select the X, Y, and Z axes of the sketch frame. The decoder does not read the font file.
+The stored scalars of the text, such as `String`, `FontFile`, `Size`, and `Tracking`, and the Proxy
+`class` and `module` are native options `fcstd:<name>` of the sketch, as they are of a native
+operation; `Size` names its design parameter. A value that an option cannot hold emits
+`feature.native-value-omitted` with its name. A `MapMode` with no support is the source setting
+`fcstd:MapMode` of the sketch, as for any other sketch, and not also a native option.
+`design.text-outline-as-curves` reports that the text is not editable as text.
+
+The stored shape makes a sketch when these conditions are true:
+
+- The shape contains only filled faces, and each face is planar.
+- Each vertex and each pole is in the plane of its face and in the XY plane of the text, and each
+  loop is closed. The tolerance is the largest of the stored tolerances that apply.
+- Each edge is a bounded line, or a B-spline used from its first pole to its last, and ends on its
+  vertices.
+- No edge is in two loops. In a face with more than one loop, exactly one loop can contain all
+  others.
+- The root location of the shape puts the vertices at the same points as the `Placement`.
+- The text has at most 4096 faces and 65536 edges.
+
+If a condition is false, the text keeps its native kind, and `design.text-outline-unstated` names
+the condition. A text that such a feature takes whole as its `Profile` without preceding it in one
+Body also keeps its native kind and emits `design.text-outline-unstated`. A text that no extrusion
+or revolution takes as its `Profile` keeps its native kind without this loss.
 A native member can be the Tip. Intermediate shapes follow the same state and native-payload
 rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
@@ -1423,7 +1476,9 @@ against current geometry for `Anchor::Current` selections whose referenced
 sub-elements all exist in the scope's current or unproduced bodies. Reference
 links to `App::Origin` entities, `PartDesign::CoordinateSystem` axes or planes,
 and sketch frame axes (`H_Axis`, `V_Axis`, `N_Axis`) project as `Principal`,
-`Datum` part, and `SketchFrame` picks when dependency order permits. When no
+`Datum` part, and `SketchFrame` picks when dependency order permits. A
+`MirrorPlane` that names a whole sketch, its `N_Axis`, or a whole
+`PartDesign::CoordinateSystem` projects as the XY plane of that frame. When no
 stored state holds a native edge or face pick, the selection keeps its anchor
 and carries fallback `Witness` geometry from the referenced shape payload when
 available. The witness is in the coordinates of that shape: the locations of the
@@ -1533,9 +1588,9 @@ indices for its second direction. Extent divides the total `Length` or `Angle` a
 Spacing uses each explicit per-gap value, then a repeating multi-value `SpacingPattern`, then
 the `Offset` fallback. The suffixed properties provide the same rules for the second linear
 direction. A PolarPattern in Extent mode whose `Angle` is 360 degrees divides the turn into
-`Occurrences` gaps, so no instance repeats the first; it projects as a fit of the count into
-the whole turn, and the native option `fcstd:Angle` holds the angle. Below 360 degrees the angle is the span from the first instance to the last,
-divided into `Occurrences` minus one gaps. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
+`Occurrences` gaps, so no instance repeats the first. Below 360 degrees the angle is the span
+from the first instance to the last, divided into `Occurrences` minus one gaps. Both project as
+a `Span` of `Angle`, whose full turn is periodic. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
 greater than one; a persisted Mode2 has no effect when that occurrence count is one. Linear and
 polar `Occurrences` use an `App::PropertyIntegerConstraint` carrier with direct `Integer` values
 and absent defaults `2` and `3`, respectively. Their `Reversed` carrier is an
@@ -2265,8 +2320,10 @@ FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
-A primitive with `MapMode` can use `Support` in place of `AttachmentSupport`, with the same
-carrier grammar. Simultaneous support names retain the primitive natively in the feature arena and
+FreeCAD before 1.0 names the property `Support`. An object with `MapMode` can use that name in
+place of `AttachmentSupport`, with the same carrier grammar or as an `App::PropertyLinkSub`
+with one `LinkSub` value, which is a list of one link. An object that has both keeps
+`AttachmentSupport`; both names on a primitive retain it natively in the feature arena and
 emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `MapMode` is an
 `App::PropertyEnumeration` with one `Integer` value; its zero-based index selects, in order,
@@ -2412,9 +2469,10 @@ property carrier names it. Forward links have the same meaning as backward links
 `Group` or legacy `Model` links carry structural membership. Body child lists are not construction
 inputs. A native dependency, parent, or expression graph can contain cycles.
 The dependency envelope has no neutral cycle ordinal or edge-discard field.
-CADIR decision: when acyclic admission cannot progress, the remaining cycle-affected objects receive
-ordinals in persisted object order for stable identity. The design operation of each is typed,
-and an operand of an object in a dependency cycle names its source with no resolved entity. The
+CADIR decision: each object receives an ordinal after those of the objects that it depends on, and a
+cycle opens at its first object in persisted object order. The design operation of each is typed,
+and an operand of an object in a dependency cycle names its source with no resolved entity. An
+object that depends on a cycle and is in none keeps its operands. The
 exact ObjectDeps, parent-membership, property-link, and expression records remain
 in the native graph, and each feature of an object in a dependency cycle reports blocking loss
 `feature.cyclic-history`. The decoder does not choose a source-order cycle break or assign a

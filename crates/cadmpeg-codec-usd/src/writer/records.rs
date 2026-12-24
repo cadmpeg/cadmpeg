@@ -10,6 +10,7 @@ use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -363,107 +364,34 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
     }
 }
 
-/// The record parameter of `position` on analytic record `curve`, from its
-/// coordinates in the record frame: the axial distance on a line, the angle
-/// on a circle or ellipse, `y / 2f` on a parabola, and `asinh(y / b)` on a
-/// hyperbola.
-fn analytic_parameter(curve: &AnalyticCurve, position: [f64; 3]) -> f64 {
-    let frame = &curve.frame;
-    let offset = [0, 1, 2].map(|k| position[k] - frame.position[k]);
-    let x = dot(offset, frame.ref_direction);
-    let y = dot(offset, cross(frame.axis, frame.ref_direction));
-    let z = dot(offset, frame.axis);
-    let param = |at: usize| curve.params.get(at).copied().unwrap_or(1.0);
-    match curve.kind {
-        CurveKind::Line => z,
-        CurveKind::Circle => y.portable_atan2(x),
-        CurveKind::Ellipse => (y / param(1)).portable_atan2(x / param(0)),
-        CurveKind::Parabola => y / (2.0 * param(0)),
-        CurveKind::Hyperbola => (y / param(1)).portable_asinh(),
-    }
-}
-
-/// How a wire curve is bounded when it states no parameter range: by its
-/// end vertex positions, as one whole closed curve, or not at all.
-#[derive(Clone, Copy)]
-pub(super) enum WireEnds {
-    /// The positions of its start and end vertex, and whether the two are
-    /// one vertex.
-    Vertices([f64; 3], [f64; 3], bool),
-    /// The whole curve: a closed edge with no vertex, or a free curve.
-    Whole,
-    /// No bound: a vertex that does not resolve.
-    Unbounded,
-}
-
 /// The NURBS form of a curve carrier that [`solved_curve`] reads, on its IR
 /// parameter range `range`, with its range on that form.
 ///
-/// A NURBS record keeps its form, on `range` or its whole domain. An
-/// analytic record has the exact form of [`analytic_curve`]. With no
-/// `range`, its range comes from `ends`: the parameters of the two vertex
-/// positions, each of which the written curve must reach within `tolerance`,
-/// increasing by one turn on a circle or ellipse, and one full turn from the
-/// vertex when the ends are one vertex; or one full turn from angle 0 for a
-/// whole circle or ellipse. A circle or ellipse spans at most one turn, and
-/// every control point and weight is finite.
+/// A NURBS record keeps its form. An analytic record has the exact form of
+/// [`analytic_curve`](crate::brep::convert::analytic_curve). A circle or
+/// ellipse spans at most one turn, and every control point and weight is
+/// finite.
 pub(super) fn wire_nurbs(
     geometry: &SolvedCurveGeometry,
-    range: Option<[f64; 2]>,
-    ends: WireEnds,
-    tolerance: f64,
+    range: [f64; 2],
 ) -> Option<(NurbsCurveRecord<3>, [f64; 2])> {
     let (record, map) = solved_curve(geometry)?;
     let ordered =
         |[start, end]: [f64; 2]| start.partial_cmp(&end) == Some(std::cmp::Ordering::Less);
+    let range = range.map(|value| map.apply(value));
     let (curve, range) = match record {
-        CurveRecord::Nurbs(curve) => {
-            let domain = [
-                *curve.knots.get(curve.order.checked_sub(1)?)?,
-                *curve.knots.get(curve.points.len())?,
-            ];
-            let range = range.map_or(domain, |range| range.map(|value| map.apply(value)));
-            (curve, range)
-        }
+        CurveRecord::Nurbs(curve) => (curve, range),
         CurveRecord::Analytic(curve) => {
-            let turn = std::f64::consts::TAU;
+            let sweep = range[1] - range[0];
             let periodic = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse);
-            let (range, reached) = match (range, ends) {
-                (Some(range), _) => (range.map(|value| map.apply(value)), None),
-                (None, WireEnds::Vertices(from, to, same)) => {
-                    let start = analytic_parameter(&curve, from);
-                    let mut end = analytic_parameter(&curve, to);
-                    match (periodic, same) {
-                        (true, true) => end = start + turn,
-                        (true, false) => {
-                            while end <= start {
-                                end += turn;
-                            }
-                        }
-                        (false, true) => return None,
-                        (false, false) => {}
-                    }
-                    ([start, end], Some([from, to]))
-                }
-                (None, WireEnds::Whole) if periodic => ([0.0, turn], None),
-                (None, _) => return None,
-            };
-            if !ordered(range) || (periodic && range[1] - range[0] > turn) {
+            if !ordered(range)
+                || (periodic && sweep > std::f64::consts::TAU && !is_full_turn(sweep))
+            {
                 return None;
             }
             let (curve, form) =
                 crate::brep::convert::analytic_curve(&curve, range[0], range[1]).ok()?;
-            let range = range.map(|value| form.apply(value));
-            if let Some(ends) = reached {
-                for (at, position) in range.into_iter().zip(ends) {
-                    let point = crate::brep::convert::evaluate(&curve, at)?;
-                    let gap = [0, 1, 2].map(|k| point[k] - position[k]);
-                    if dot(gap, gap).sqrt() > tolerance {
-                        return None;
-                    }
-                }
-            }
-            (curve, range)
+            (curve, range.map(|value| form.apply(value)))
         }
     };
     let finite = curve.points.iter().flatten().all(|value| value.is_finite())
@@ -949,11 +877,15 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .param_range()
             .map(cadmpeg_ir::units::FiniteVector::finite_components)
             .map(|range| [range[0].get(), range[1].get()]);
-        let closed = edge.start() == edge.end();
+        let whole = edge
+            .curve()
+            .filter(|_| edge.start() == edge.end())
+            .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex))
+            .and_then(|curve| whole_range(self.index, curve));
         let ends = curve.and_then(|(reference, map)| {
-            let ends = match range {
-                Some([start, end]) => [map.apply(start), map.apply(end)],
-                None => self.derived_range(reference, vertices, closed, map.scale > 0.0)?,
+            let ends = match range.or(whole) {
+                Some(range) => range.map(|value| map.apply(value)),
+                None => self.nearest_ends(reference, vertices)?,
             };
             (ends[0] != ends[1]).then_some((reference, map, ends))
         });
@@ -966,11 +898,11 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.edge_ranges.insert(id.clone(), range);
         }
         let record = match ends {
-            Some((reference, map, ends)) => EdgeRecord {
+            Some((reference, _, ends)) => EdgeRecord {
                 vertices,
                 curve: Some(reference),
                 range: [ends[0].min(ends[1]), ends[0].max(ends[1])],
-                same_sense: map.scale > 0.0,
+                same_sense: ends[0] < ends[1],
                 tolerance: None,
             },
             None => {
@@ -1057,10 +989,10 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     /// tolerance and the edge tolerance of that vertex. Such an edge gets the
     /// record of an edge with no curve.
     fn point_edge(&self, edge: &Edge, vertices: [usize; 2]) -> bool {
-        let Some(SolvedCurveGeometry::Degenerate(degenerate)) = edge
+        let Some(single) = edge
             .curve()
             .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex))
-            .and_then(|curve| curve.geometry.solved())
+            .and_then(|curve| curve.geometry.solved()?.single_point())
         else {
             return false;
         };
@@ -1068,65 +1000,26 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return false;
         };
         let reach = self.point_reach(edge);
-        let offset = [0, 1, 2].map(|axis| point(degenerate.point().get())[axis] - vertex[axis]);
+        let offset = [0, 1, 2].map(|axis| point(single)[axis] - vertex[axis]);
         vertices[0] == vertices[1] && dot(offset, offset).sqrt() <= reach
     }
 
-    /// The record parameters at the start and end vertex of an edge with no
-    /// IR range, ordered so that the edge runs toward increasing record
-    /// parameter when `increasing`.
-    fn derived_range(
-        &self,
-        reference: Reference,
-        vertices: [usize; 2],
-        closed: bool,
-        increasing: bool,
-    ) -> Option<[f64; 2]> {
-        let positions = vertices.map(|vertex| self.brep.vertices[vertex]);
-        let (start, period) = match reference {
-            (Catalog::Analytic, index) => {
-                let curve = &self.brep.analytic_curves[index];
-                let period = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse)
-                    .then_some(std::f64::consts::TAU);
-                let ends = positions.map(|position| analytic_parameter(curve, position));
-                (ends, period)
-            }
-            (Catalog::Nurbs, index) => {
-                let record = &self.brep.nurbs_curves[index];
-                let curve = Nurbs::<3> {
-                    degree: record.order - 1,
-                    knots: record.knots.clone(),
-                    points: record.points.clone(),
-                    weights: record.weights.clone(),
-                };
-                let [low, high] = curve.domain()?;
-                if closed {
-                    return Some(if increasing { [low, high] } else { [high, low] });
-                }
-                let period = (record.form != Form::Open).then_some(high - low);
-                (
-                    [curve.nearest(positions[0])?, curve.nearest(positions[1])?],
-                    period,
-                )
-            }
+    /// The record parameters nearest the start and end vertex of an open edge
+    /// on a NURBS record, for a curve that misses a vertex by more than the
+    /// allowance of the edge.
+    fn nearest_ends(&self, reference: Reference, vertices: [usize; 2]) -> Option<[f64; 2]> {
+        let (Catalog::Nurbs, index) = reference else {
+            return None;
         };
-        let [first, mut last] = start;
-        match period {
-            Some(period) => {
-                if closed {
-                    last = first;
-                }
-                while increasing && last <= first {
-                    last += period;
-                }
-                while !increasing && last >= first {
-                    last -= period;
-                }
-            }
-            None if closed => return None,
-            None => {}
+        let record = self.brep.nurbs_curves.get(index)?;
+        let curve = Nurbs::from_record(record)?;
+        let [low, high] = curve.domain()?;
+        let start = curve.nearest(self.brep.vertices[vertices[0]])?;
+        let mut end = curve.nearest(self.brep.vertices[vertices[1]])?;
+        if record.form == Form::Periodic && end <= start {
+            end += high - low;
         }
-        Some([first, last])
+        Some([start, end])
     }
 
     /// The oriented edge of pole `pole` (spec §17.2): a use of an edge whose

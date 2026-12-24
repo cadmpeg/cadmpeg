@@ -23,12 +23,12 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
 
-use crate::design::assembly::operand_keys::{
-    carrier_key, insert_key, reference_key, KeyedChildren,
-};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::scene::{DisplayPose, SceneBinding};
+
+pub(crate) mod operand_keys;
+use operand_keys::{carrier_key, insert_key, reference_key, KeyedChildren, Named};
 
 /// The root definition of a decoded file where no one root component record
 /// stands for it: the root component whose record is not read, or the
@@ -996,7 +996,8 @@ pub(crate) fn own_once(
                     let key = native_key(nodes[at].canonical)?;
                     let identity = &identities[&nodes[at].canonical];
                     let named = keyed.step(&definition_id(nodes[at].owner), &key);
-                    (named == Some(Some(identity))).then(|| identity_segment(identity).to_owned())
+                    (named == Some(Named::Child(identity)))
+                        .then(|| identity_segment(identity).to_owned())
                 })
                 .collect::<Option<Vec<_>>>();
             if let Some(keys) = keys {

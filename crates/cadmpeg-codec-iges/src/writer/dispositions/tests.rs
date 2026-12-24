@@ -551,28 +551,14 @@ fn numbered_color(level: u32) -> String {
 }
 
 /// The decode of `file` with the colour of its Type 314 changed after the
-/// decode to the red, green, and blue `edited` on the appearance and on the
-/// body and the face it colours.
+/// decode to the red, green, and blue `edited`.
 fn recolored(file: &str, [red, green, blue]: [f64; 3]) -> cadmpeg_ir::CadIr {
     let mut ir = IgesCodec
         .decode(&mut Cursor::new(file.as_bytes()), &DecodeOptions::default())
         .unwrap()
         .ir()
         .clone();
-    let edited = cadmpeg_ir::topology::Color::new(red, green, blue, 1.0);
-    let appearance = &mut ir.model.appearances[0];
-    let source = appearance.base_color;
-    appearance.base_color = edited;
-    for body in &mut ir.geometry.bodies {
-        if body.color == source {
-            body.color = edited;
-        }
-    }
-    for face in &mut ir.geometry.faces {
-        if face.color == source {
-            face.color = edited;
-        }
-    }
+    ir.model.appearances[0].base_color = cadmpeg_ir::topology::Color::new(red, green, blue, 1.0);
     ir
 }
 

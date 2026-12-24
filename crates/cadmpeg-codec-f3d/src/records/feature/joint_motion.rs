@@ -54,8 +54,9 @@ pub(crate) struct DesignJointMotion {
     /// lanes that read are kept in `freedoms`; the motion is not decoded.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) lanes_malformed: bool,
-    /// The limit lanes after the joint record's first self-reference: those
-    /// of the first freedom.
+    /// The limit lanes after the first self-reference of the joint record that
+    /// opens a lane, or after the first one where none does: those of the first
+    /// freedom.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

@@ -324,10 +324,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .termination_unread
             .push(reader.feature.id.clone());
         reader.unread("where an extrude ends");
-        Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Unread),
-        }
+        Span::one_side(Limit::Unread)
     } else {
         reader.span(termination, &mut native_options)
     };
@@ -845,10 +842,7 @@ impl Reader<'_> {
                 };
             }
             Some(Termination::ThroughAllBoth) => {
-                return Span::Between {
-                    start: Box::new(Limit::ThroughAll),
-                    end: Box::new(Limit::ThroughAll),
-                }
+                return Span::between(Limit::ThroughAll, Limit::ThroughAll)
             }
             Some(Termination::BlindTwoDirections { depth_m, second }) => {
                 let parameters = &self.record.parameters;
@@ -865,10 +859,7 @@ impl Reader<'_> {
                     SecondDirection::ThroughAll => Some(Limit::ThroughAll),
                     SecondDirection::Unresolved => None,
                 };
-                return Span::Between {
-                    start: Box::new(self.limit(start)),
-                    end: Box::new(self.limit(end.map(Limit::Amount))),
-                };
+                return Span::between(self.limit(start), self.limit(end.map(Limit::Amount)));
             }
             Some(termination) => self.end(termination, 0, true, native_options),
             None => match condition {
@@ -907,10 +898,7 @@ impl Reader<'_> {
                 }
                 SecondEnd::Unread => None,
             };
-            return Span::Between {
-                start: Box::new(self.limit(start)),
-                end: Box::new(self.limit(end)),
-            };
+            return Span::between(self.limit(start), self.limit(end));
         }
         let start = match second.as_deref() {
             Some("ThroughAll") => Some(Limit::ThroughAll),
@@ -918,10 +906,7 @@ impl Reader<'_> {
             Some(_) => None,
             None => Some(Limit::AtOrigin),
         };
-        Span::Between {
-            start: Box::new(self.limit(start)),
-            end: Box::new(self.limit(end)),
-        }
+        Span::between(self.limit(start), self.limit(end))
     }
 
     /// The limit of the direction `side` that `termination` ends. `sole` states

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `IronCAD` compound directory access.
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundDeviation, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
-    CompoundStreamEntry, CompoundStreamId,
+    CompoundStreamEntry,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::outcome::PartOutcome;
-use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{GivenUpPart, Part};
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::dialect;
@@ -76,89 +76,52 @@ pub(crate) fn open<'a>(
     Ok(snapshot)
 }
 
-#[derive(Default)]
-pub(crate) struct Streams<'a> {
-    outcomes: Vec<(CompoundStreamId, PartOutcome<'a>)>,
+/// Reads the root stream `name`. `None` for a stream that is absent or given up.
+pub(crate) fn read<'a, T>(
+    streams: &mut StreamLedger<'a>,
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    name: &str,
+    read: impl FnOnce(View<'a>) -> Result<T, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    let Some(entry) = snapshot.stream(name) else {
+        return Ok(None);
+    };
+    let result = streams.read(
+        ctx,
+        snapshot,
+        entry,
+        |bytes| stream_part(entry, bytes),
+        read,
+    )?;
+    Ok(result.ok())
 }
 
-impl<'a> Streams<'a> {
-    pub(crate) fn read<T>(
-        &mut self,
-        ctx: &DecodeContext<'a>,
-        snapshot: &CompoundSnapshot<'a>,
-        name: &str,
-        read: impl FnOnce(View<'a>) -> Result<T, CodecError>,
-    ) -> Result<Option<T>, CodecError> {
-        let Some(entry) = snapshot.stream(name) else {
-            return Ok(None);
-        };
-        let (outcome, value) = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
-            Ok(stream) => {
-                let part = stream_part(entry, stream.window()).digest_only();
-                match ctx.run_part(|| read(stream))? {
-                    Ok(value) => (PartOutcome::admitted(part), Some(value)),
-                    Err(error) => (PartOutcome::refused(part, Cause::Unreadable, &error), None),
-                }
-            }
-            Err(error) => {
-                let part = stream_part(entry, &[])
-                    .digest_chunks(snapshot.stream_chunks(entry)?.map(View::window));
-                let outcome = match Cause::Unreadable.of(&error) {
-                    Cause::Unreadable => PartOutcome::damaged(part, &error),
-                    Cause::Undecoded => PartOutcome::refused(part, Cause::Undecoded, &error),
-                };
-                (outcome, None)
-            }
-        };
-        self.outcomes.push((entry.id(), outcome));
-        Ok(value)
-    }
-
-    pub(crate) fn inventory(&mut self, snapshot: &CompoundSnapshot<'a>) -> Result<(), CodecError> {
-        for entry in snapshot.entries() {
-            let CompoundEntry::Stream(entry) = entry else {
-                continue;
-            };
-            if self.outcomes.iter().any(|(id, _)| *id == entry.id()) {
-                continue;
-            }
-            let part = stream_part(entry, &[])
-                .digest_chunks(snapshot.stream_chunks(entry)?.map(View::window));
-            let outcome = match snapshot.validate_stream(entry) {
-                Ok(()) => PartOutcome::inventory(part),
-                Err(error) => PartOutcome::damaged(part, &error),
-            };
-            self.outcomes.push((entry.id(), outcome));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn reports(
-        &self,
-        ctx: &DecodeContext<'_>,
-        snapshot: &CompoundSnapshot<'_>,
-    ) -> Result<(Vec<LossNote>, Vec<GivenUpPart>), CodecError> {
-        let losses = snapshot
-            .deviations()
-            .filter(|deviation| {
-                !matches!(deviation, CompoundDeviation::StreamChainBroken(id)
-                    if self.outcomes.iter().any(|(stream, outcome)| stream == id && outcome.framing_failed()))
-            })
-            .map(|deviation| IronCadLossCode::ContainerNoncanonical.note(deviation.description()))
-            .collect();
-        let mut parts = Vec::new();
-        for (_, outcome) in &self.outcomes {
-            parts.extend(outcome.give_up(ctx, true)?);
-        }
-        Ok((losses, parts))
-    }
+/// Lists the streams that no reader took. States the deviations of the
+/// container and the streams given up.
+pub(crate) fn reports<'a>(
+    mut streams: StreamLedger<'a>,
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+) -> Result<(Vec<LossNote>, Vec<GivenUpPart>), CodecError> {
+    streams.inventory_rest(snapshot, stream_part)?;
+    let damaged = streams.damaged().collect::<Vec<_>>();
+    let losses = snapshot
+        .deviations()
+        .filter(|deviation| {
+            !matches!(deviation, CompoundDeviation::StreamChainBroken(id) if damaged.contains(id))
+        })
+        .map(|deviation| IronCadLossCode::ContainerNoncanonical.note(deviation.description()))
+        .collect();
+    Ok((losses, streams.give_ups(ctx, true)?))
 }
 
 fn stream_part<'a>(entry: &CompoundStreamEntry, bytes: &'a [u8]) -> Part<'a> {
     let path = entry.path();
     let part = Part::at("ironcad", "stream", 0, bytes, [ArenaClass::Model])
         .named(path)
-        .in_stream(cadmpeg_ir::stream_name!("ironcad:").with_suffix(path));
+        .in_stream(cadmpeg_ir::stream_name!("ironcad:").with_suffix(path))
+        .digest_only();
     if path.eq_ignore_ascii_case(DOCUMENT_DATA) {
         part.costing("the root definition states no units")
     } else if path.eq_ignore_ascii_case(PUBLIC_ACCESS) {
@@ -173,9 +136,7 @@ pub(crate) fn summary(
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let mut streams = Streams::default();
-    streams.inventory(&snapshot)?;
-    let (mut losses, parts) = streams.reports(ctx, &snapshot)?;
+    let (mut losses, parts) = reports(StreamLedger::default(), ctx, &snapshot)?;
     losses.extend(parts.iter().map(GivenUpPart::loss));
     Ok(ContainerSummary::classified(
         dialect::layers(),
