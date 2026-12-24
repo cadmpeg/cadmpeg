@@ -263,6 +263,14 @@ Built through the Fusion API in Fusion `2706.1.17` for a `Hole` placed on an edg
 
 Built through the Fusion API in Fusion `2706.1.17` for the Combine setting of a body `Mirror` (`mirror_body_combine.f3d`). Boxes `P1` (`x = 0..20 mm`) and `P2` (`x = 30..50 mm`) both span `y = 0..20`, `z = 0..10 mm`. `Mirror1` reflects `P1` across its face at `x = 20 mm` with `isCombine` set. `P1` then spans `x = 0..40 mm` with volume `8000 mm³` and 6 faces, and `P2` stays a separate body of `4000 mm³`.
 
+### Silhouette splits
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
+
+| File | Description |
+| --- | --- |
+| `silhouette_split_solid.f3d` | Sphere of radius `8 mm` at the origin; a Silhouette Split of type Solid Body along the X origin axis into two bodies of `1072.3303 mm³` |
+
 ### Removed bodies
 
 Built through the Fusion API in Fusion `2706.1.17` (`component_only_body_removed.f3d`). Component `C` holds one box, extruded by `10 mm`. A `Remove` deletes the box, so that `C:1` stays in the design without a body.
@@ -288,6 +296,15 @@ Built through the Fusion API in Fusion `2706.1.17`. The face `x = 40 mm` of a `4
 ### Mesh Tessellate with quads
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `tessellate_quads.f3d` tessellates one cylinder (`20 mm` diameter, `20 mm` height) with the medium refinement and quads. Fusion read back `300` nodes, `596` triangles, and `260` quads.
+
+### Mesh operations
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design imports a mesh cube `M` of `20 mm` with a corner at the origin. Fusion read back the box and the volume of each mesh body.
+
+| File | Description |
+| --- | --- |
+| `mesh_cut_flip.f3d` | `Mesh Plane Cut` of `M`, Trim with Flip on and Minimal fill, at a work plane `8 mm` above the XY plane; `M` keeps `0 ≤ z ≤ 8` (`3200 mm³`) |
+| `mesh_separate_shells.f3d` | A `20 × 20 × 30 mm` box at `(10, 10, 0) mm` is tessellated into `M2`; `Mesh Combine` merges `M2` into `M`, then `Mesh Separate` by shells gives two mesh bodies (`8000` and `12000 mm³`) |
 
 ### Shells
 
@@ -663,6 +680,24 @@ Built through the Fusion API in Fusion `2706.1.17`. A `40 × 40 × 5 mm` plate h
 | `circular_compute_optimized.f3d` | `360°`, `Compute Optimized` |
 | `circular_compute_identical.f3d` | `360°`, `Compute Identical` |
 | `circular_symmetric_optimized.f3d` | `90°` total, `Symmetric`, `Compute Optimized` |
+
+#### Circular edge axis, sketch arc axis and negative angle
+
+Built through the Fusion API in Fusion `2706.1.17` on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(20, 40) mm`, which the pattern repeats, and exported without a cloud save. Fusion read back the centre of each hole.
+
+| File | Pattern | Holes of the pattern (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `circular_axis_edge.f3d` | `2` over `180°` about the top circular edge of a boss (`12 mm` diameter, `4 mm` high) at `(40, 40) mm` | `(20, 40)`, `(60, 40)` | `32263.89` |
+| `circular_axis_sketch_arc.f3d` | `2` over `180°` about a sketch arc of `10 mm` radius about `(40, 40) mm` on the top face; the plate has the same boss | `(20, 40)`, `(60, 40)` | `32263.89` |
+| `circular_negative_angle.f3d` | `3` over `−90°` about an upward construction axis through `(40, 40) mm` | `(20, 40)`, `(25.86, 54.14)`, `(40, 60)` | `31748.67` |
+
+#### Sense of a positive circular angle
+
+Built through the Fusion API in Fusion `2706.1.17` on a `5 mm` plate about the origin with a `4 mm` hole at `(30, 0) mm`, which the pattern repeats `3` times over `90°`, and exported without a cloud save. Fusion read back the axis entity and the centre of each hole.
+
+| File | Axis | Holes of the pattern (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `circular_axis_sketch_circle_down.f3d` | Sketch circle about the origin; the normal of its Sketch is `−Z` | `(30, 0)`, `(21.21, −21.21)`, `(0, −30)` | `31811.50` |
 
 #### Suppressed circular instances
 

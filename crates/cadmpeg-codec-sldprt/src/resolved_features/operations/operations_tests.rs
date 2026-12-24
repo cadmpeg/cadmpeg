@@ -287,7 +287,7 @@ fn extrusion_form_codes_are_scoped_to_their_native_classes() {
             Some((Stated::Join, false))
         );
     }
-    for code in [0, 2, 5, 7, 10, 11, 14, 15, 22_993] {
+    for code in [0, 2, 7, 10, 11, 14, 15, 22_993] {
         assert_eq!(
             extrusion_operation(Some("moICE_c"), code),
             Some((Stated::Cut, false))
@@ -299,10 +299,12 @@ fn extrusion_form_codes_are_scoped_to_their_native_classes() {
     for class in ["moCutThin_c", "moBossThin_c", "moExtruRefSurface_c"] {
         assert_eq!(extrusion_operation(Some(class), 11), None);
     }
-    assert_eq!(
-        extrusion_operation(Some("moICE_c"), 1),
-        Some((Stated::Cut, true))
-    );
+    for code in [1, 5] {
+        assert_eq!(
+            extrusion_operation(Some("moICE_c"), code),
+            Some((Stated::Cut, true))
+        );
+    }
     for code in [6, 21, u32::MAX] {
         assert_eq!(extrusion_operation(Some("moICE_c"), code), None);
     }
