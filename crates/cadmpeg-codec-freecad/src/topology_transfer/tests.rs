@@ -1249,7 +1249,17 @@ Co 1001000 +2 0 *
     assert_eq!(first.radial_next, second.id);
     assert_eq!(second.radial_next, first.id);
     assert_ne!(first.pcurves, second.pcurves);
-    assert!(!first.pcurves.is_empty() && !second.pcurves.is_empty());
+    assert_ne!(first.sense, second.sense);
+    for coedge in [first, second] {
+        let expected = match coedge.sense {
+            cadmpeg_ir::topology::Sense::Forward => [0.0, 1.0],
+            cadmpeg_ir::topology::Sense::Reversed => [1.0, 0.0],
+        };
+        let range = coedge.pcurves[0]
+            .parameter_range
+            .expect("the edge states its range");
+        assert_eq!(range.endpoints(), expected, "{:?}", coedge.sense);
+    }
     let errors = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings

@@ -663,8 +663,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                3.0
+                3.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Body:Shape:Body.Shape.brp:5%3A2%3A1"
             }
@@ -711,8 +711,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                5.0
+                5.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Body:Shape:Body.Shape.brp:3%3A2%3A1"
             }

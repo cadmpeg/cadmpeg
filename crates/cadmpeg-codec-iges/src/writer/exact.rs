@@ -3,8 +3,8 @@
 
 use super::rational_support::{face_sides, v_periodic, LoopSpan};
 use super::{
-    edge_span, effective_topology_tolerance, flatten_curve, lifted_pcurve, reverse_nurbs,
-    solved_curve, topology_edge_explicit_tolerance, TopologyIndex,
+    edge_span, effective_topology_tolerance, flatten_curve, reverse_nurbs, solved_curve,
+    topology_edge_explicit_tolerance, TopologyIndex,
 };
 use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use cadmpeg_core::decode::DecodeContext;
@@ -21,7 +21,7 @@ use cadmpeg_ir::ids::{CoedgeId, PcurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, LoopBoundaryRole, PcurveUse, Sense};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -552,7 +552,7 @@ fn piece_pcurves(index: &TopologyIndex<'_>, piece: &Piece<'_>) -> Option<Vec<Pcu
         Some(Pcurve {
             id,
             geometry: PcurveGeometry::Nurbs {
-                nurbs: planar_lanes(nurbs)?,
+                nurbs: PcurveNurbs::project(nurbs, |point| Point2::new(point.x, point.y)).ok()?,
             },
             metadata: PcurveMetadata::general(None, Some(range), None),
         })
@@ -571,31 +571,6 @@ fn piece_pcurves(index: &TopologyIndex<'_>, piece: &Piece<'_>) -> Option<Vec<Pcu
         )?);
     }
     Some(pcurves)
-}
-
-/// The parameter curve form whose `(u, v)` control points are the `x`, `y`
-/// coordinates of `nurbs`.
-fn planar_lanes(nurbs: &NurbsCurve) -> Option<PcurveNurbs> {
-    let points = nurbs
-        .control_points()
-        .into_iter()
-        .map(|point| {
-            let point = point.get();
-            Point2::new(point.x, point.y)
-        })
-        .collect();
-    let weights = nurbs.weights().map(|weights| {
-        weights
-            .into_iter()
-            .map(cadmpeg_ir::scalar::NonZeroReal::get)
-            .collect()
-    });
-    let knots = nurbs
-        .knots()
-        .finite_knots()
-        .map(FiniteReal::get)
-        .collect::<Vec<_>>();
-    PcurveNurbs::from_lanes(nurbs.degree(), knots, points, weights, nurbs.periodic()).ok()
 }
 
 /// The document with the reversed-normal flag of each B-spline support
@@ -854,27 +829,18 @@ fn exchanged_pcurve(pcurve: &Pcurve) -> Option<Pcurve> {
     if pcurve.uv_offset().is_some() {
         return None;
     }
-    let lifted = match &pcurve.geometry {
-        PcurveGeometry::Nurbs { nurbs } => nurbs
-            .lift(|point| Point3::new(point.v, point.u, 0.0))
-            .ok()?,
-        PcurveGeometry::Line(_) => {
-            let mut lifted = lifted_pcurve(pcurve, pcurve.parameter_range()?).ok()?;
-            lifted
-                .try_map_control_points(|_, point| {
-                    let point = point.get();
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(point.y, point.x, 0.0))
-                        .ok_or(())
-                })
-                .ok()?;
-            lifted
-        }
+    let mut nurbs = match &pcurve.geometry {
+        PcurveGeometry::Nurbs { nurbs } => nurbs.clone(),
+        line @ PcurveGeometry::Line(_) => line.to_nurbs(pcurve.parameter_range()?.get(), 0).ok()?,
         _ => return None,
     };
+    nurbs
+        .try_map_control_points_in_place(|point| {
+            FinitePoint2::new(Point2::new(point.v, point.u)).ok_or(())
+        })
+        .ok()?;
     Some(Pcurve {
-        geometry: PcurveGeometry::Nurbs {
-            nurbs: planar_lanes(&lifted)?,
-        },
+        geometry: PcurveGeometry::Nurbs { nurbs },
         ..pcurve.clone()
     })
 }

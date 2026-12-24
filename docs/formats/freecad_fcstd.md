@@ -481,7 +481,9 @@ representation. Face access selects the restored representation on its surface a
 native location. A closed-surface representation supplies its second pcurve when the edge use is
 reversed. A primary and secondary pcurve in one closed-surface representation are one paired edge
 representation, not duplicate matching pcurves for one face use. Polygon carriers are separate
-representation families and are not implied by pcurve multiplicity.
+representation families and are not implied by pcurve multiplicity. The
+parameter range of a representation runs in the direction of the edge. A reversed edge use
+states it from its end to its start.
 
 The neutral analytic-surface frame uses the cross product of its axis and reference direction.
 If the persisted plane frame has the opposite V direction, the pcurve V parameter is negated. If a persisted cylinder, cone, sphere, or torus frame has the

@@ -295,7 +295,7 @@ fn inconsistent_explicit_pcurve_is_written_and_named_invalid() {
         losses
             .iter()
             .any(|loss| loss.starts_with("export/record.invalid")
-                && loss.contains("does not exactly match")),
+                && loss.contains("misses edge curve")),
         "{losses:?}"
     );
 }
@@ -778,7 +778,7 @@ fn large_domain_trim_finding(
 ) -> Option<String> {
     use crate::writer::{
         model::{WritableEdge, WritableEdgeCurve, WritablePcurve},
-        validate_nurbs_trim,
+        trims::validate_trim,
     };
     use cadmpeg_ir::geometry::{
         nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
@@ -831,9 +831,9 @@ fn large_domain_trim_finding(
         domain,
         reversed: false,
     };
-    validate_nurbs_trim(
+    validate_trim(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
+        super::trim_domain::nurbs_face(&surface),
         0.001,
         &edge,
         &std::cell::OnceCell::new(),

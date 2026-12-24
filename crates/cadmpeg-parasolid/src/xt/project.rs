@@ -15,6 +15,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::canonical_periodic_range;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
@@ -4091,20 +4092,11 @@ pub(crate) fn edge_range_allowance(tolerances: [Option<f64>; 4], document_tolera
 pub(crate) fn orient_range_by_ends(
     range: [f64; 2],
     at: [Point3; 2],
-    [start_position, end_position]: [Point3; 2],
+    positions: [Point3; 2],
     allowance: f64,
 ) -> Option<([f64; 2], bool)> {
-    if Point3::distance(at[0], start_position) <= allowance
-        && Point3::distance(at[1], end_position) <= allowance
-    {
-        Some((range, false))
-    } else if Point3::distance(at[1], start_position) <= allowance
-        && Point3::distance(at[0], end_position) <= allowance
-    {
-        Some((range, true))
-    } else {
-        None
-    }
+    let order = EndMisses::new(at, positions).within(allowance)?;
+    Some((range, order == EndOrder::Against))
 }
 
 /// The sub-range of a degree-1 polynomial B-curve between the edge vertex
