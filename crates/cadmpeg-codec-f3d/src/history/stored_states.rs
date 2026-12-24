@@ -500,6 +500,8 @@ pub(crate) trait Sink {
         None
     }
     /// Commits a pre-computed compact step produced by [`Self::step_compactor`].
+    /// The step into `want` must be the sink's next one: the sink takes any
+    /// other `want` as a state that is not read.
     fn commit_compact_step(&mut self, _want: &Want, _step: CompactStep) {}
 }
 
