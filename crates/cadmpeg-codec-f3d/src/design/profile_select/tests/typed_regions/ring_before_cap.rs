@@ -91,12 +91,11 @@ fn scope(ring: &[Member]) -> DesignParameterScope {
     scope
 }
 
-/// The bound profile, its losses, and the losses of the profile geometry.
+/// The bound profile and its losses.
 pub(super) struct Bound {
     pub(super) profile: ProfileRef,
     pub(super) inferred: bool,
     pub(super) losses: Vec<LossNote>,
-    pub(super) assumptions: Vec<LossNote>,
 }
 
 /// Bind an Extrude that stores `ring` in a Sketch of `shapes`, of which
@@ -195,7 +194,6 @@ pub(super) fn bind(
         profile: extrusion.profile,
         inferred: extrusion.inferred,
         losses,
-        assumptions: work.losses(),
     }
 }
 

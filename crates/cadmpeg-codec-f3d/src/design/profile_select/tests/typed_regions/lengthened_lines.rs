@@ -179,7 +179,7 @@ fn assert_sector(bound: &Bound, middle: f64, half: f64) {
         F3dLossCode::FeatureProfileLengthenedLineAssumed
     ));
     assert!(holds(
-        &bound.assumptions,
+        &bound.losses,
         F3dLossCode::FeatureProfileCoincidentDirectionAssumed
     ));
 }
@@ -189,7 +189,7 @@ fn lengthened_lines_bound_a_part_between_two_pairs_of_coincident_circles() {
     let bound = sector(AROUND_ZERO, &SECTOR);
     assert_sector(&bound, 0.0, 0.6_f64.asin());
     assert!(holds(
-        &bound.assumptions,
+        &bound.losses,
         F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed
     ));
 }
@@ -206,7 +206,7 @@ fn a_circle_piece_that_a_node_at_angle_zero_explains_assumes_no_node_at_pi() {
     let bound = sector([(16.0, 12.0), (-16.0, 12.0)], &ring);
     assert_sector(&bound, std::f64::consts::FRAC_PI_2, 0.8_f64.asin());
     assert!(!holds(
-        &bound.assumptions,
+        &bound.losses,
         F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed
     ));
 }
