@@ -3912,6 +3912,7 @@ name of the wrapped list:
 |---:|---|---|---|---|
 | 52 | `moCirPatternSurfIdRep_c` | instance *k* | `moCirPattern_c` | `Instance` `[k]` of *n* |
 | 53 | `moCopySurfIdRep_c` | step *k* | `moMoveCopyBody_c` whose `Copies` is not zero | `Instance` `[k]` of *n* |
+| 53 | `moCopySurfIdRep_c` | body *k* | `moSplit_c` | `Split` of *n* by the feature, with *k* as `piece` |
 | 56 | `moIndirectSurfIdRep_c` | none | `moMirrorSolid_c` | `Instance` `[1]` of *n* |
 | 55 | `moDerivedSurfIdRep_c` | one word | any | `Generated`, role `Other("sldprt:55")`, with the generator *n* and the word as `index` |
 | 57 | `moLPatternSurfIdRep_c` | *i*, *j* | `moLPattern_c` | `Instance` `[i, j]` of *n*, or `[i]` for a pattern of one direction |
@@ -3919,6 +3920,10 @@ name of the wrapped list:
 | 62 | `moPLineSurfIdRep_c` | one word | any | `Generated`, role `Other("sldprt:62")`, with the generator *n* and the word as `index` |
 | 65 | `moShellSurfIdRep_c` | none | `moShell_c` | `Generated` with the generator *n*, no role |
 | 124 | `moCirPatternSurfIdRep2_c` | *k*, *m* | `moCirPattern_c` | `Instance` `[k]` of *n*, or `[-m]` where *k* is zero |
+
+A `moSplit_c` parts new bodies from the body that it divides. A face of a new
+body wraps the list of the face that it had on the divided body, and a face of
+the body that stays keeps its own list.
 
 A list of one of these classes that another feature writes, and a list of
 another wrapping class, gives no name. The body that a `moMirrorSolid_c` makes

@@ -342,11 +342,8 @@ impl Read<'_> {
     }
 
     /// The `FACE_ID_2001` list of the one face of this part that the object
-    /// of the reference plane `record` refers to.
-    pub(in crate::design_v11) fn plane_reference_face(
-        &self,
-        record: &records::Feature,
-    ) -> Option<Vec<u32>> {
+    /// of `record` refers to.
+    pub(in crate::design_v11) fn object_face(&self, record: &records::Feature) -> Option<Vec<u32>> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.sole_face(&lane.id, &span)
