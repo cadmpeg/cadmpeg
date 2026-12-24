@@ -34,8 +34,7 @@ fn selectors_preserve_name_and_millimetres() {
         for n in [0, 1] {
             let object = drawing_sheet(1, d, n, "Sheet α");
             let (cluster, map) = cluster_and_map(&[object]);
-            let map = SpaceMap::parse(&map).unwrap();
-            let maps = [(0, map)];
+            let maps = [(0, SpaceMap::parse(&map).unwrap())];
             let cluster = Cluster::parse_many(&cluster, &maps).unwrap();
             let mut losses = Vec::new();
             let (name, size) = sheet(cluster.object(1).unwrap().bytes, &mut losses);
@@ -62,8 +61,7 @@ fn group_order_and_missing_target_keep_resolved_sheets() {
         drawing_group(&[2, 99, 1]),
     ];
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(
         &["JSheets Object", "JSheet Object", "CLSID_JSheetGroup"],
@@ -107,8 +105,7 @@ fn truncated_name_keeps_dimensions() {
     let mut object = drawing_sheet(1, 1, 1, "Name");
     object.body.pop();
     let (bytes, map) = cluster_and_map(&[object]);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let mut losses = Vec::new();
     let (name, size) = sheet(cluster.object(1).unwrap().bytes, &mut losses);
@@ -128,8 +125,7 @@ fn reordered_group_sets_tab_numbers() {
         group,
     ];
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let table = type_table(
         &["JSheets Object", "JSheet Object", "CLSID_JSheetGroup"],
@@ -238,8 +234,7 @@ fn transfer_view_form_at(
         body,
     });
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).expect("space map");
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).expect("space map"))];
     let cluster = Cluster::parse_many(&bytes, &maps).expect("cluster");
     let table = type_table(
         &[
@@ -416,8 +411,7 @@ fn transfer_owned_views(lists: &[&[u32]]) -> (CadIr, Vec<LossNote>) {
         });
     }
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).expect("space map");
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).expect("space map"))];
     let cluster = Cluster::parse_many(&bytes, &maps).expect("cluster");
     let table = type_table(
         &[
@@ -689,8 +683,7 @@ fn transfer_attached_dimension_table(
         body,
     });
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).expect("space map");
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).expect("space map"))];
     let cluster = Cluster::parse_many(&bytes, &maps).expect("cluster");
     let table = type_table(
         &[
@@ -915,8 +908,7 @@ fn curve_owners_pair_counts_and_keep_direct_route() {
             });
         }
         let (bytes, map) = cluster_and_map(&objects);
-        let map = SpaceMap::parse(&map).expect("map");
-        let maps = [(0, map)];
+        let maps = [(0, SpaceMap::parse(&map).expect("map"))];
         let cluster = Cluster::parse_many(&bytes, &maps).expect("cluster");
         let types = TypeTable::parse(&type_table(
             &["CLSID_JDrawingView3d", "CLSID_ViewTable"],
@@ -1005,8 +997,7 @@ fn view_table_orientation_transfers_model_axes() {
             },
         ];
         let (bytes, map) = cluster_and_map(&objects);
-        let map = SpaceMap::parse(&map).expect("map");
-        let maps = [(0, map)];
+        let maps = [(0, SpaceMap::parse(&map).expect("map"))];
         let cluster = Cluster::parse_many(&bytes, &maps).expect("cluster");
         let types = TypeTable::parse(&type_table(
             &["CLSID_JDrawingView3d", "CLSID_ViewTable"],
@@ -1577,8 +1568,7 @@ fn typed_relations_keep_unique_models_and_class_qualify_endpoints() {
         relation(11, 99, 3),
     ];
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(
         &[
@@ -1620,8 +1610,7 @@ fn document_projection_is_transferred_to_working_sheets() {
         },
     ];
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(
         &[
@@ -1657,8 +1646,7 @@ fn view_keeps_model_target_when_document_path_is_unread() {
         body: vec![0; header::LEN],
     }];
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(&["CLSID_JDrawingView3d"], &[])).unwrap();
     let product = ProductDefinitionId::compose(
@@ -1837,8 +1825,7 @@ fn unreadable_drawing_stream_keeps_the_decode() {
 fn synthetic_annotation(balloon: bool) -> Vec<u8> {
     let object = crate::test_support::drawing_text(1, balloon, "Note α\r\nSecond line");
     let (bytes, map) = cluster_and_map(&[object]);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     cluster.object(1).unwrap().bytes.to_vec()
 }
@@ -1910,8 +1897,7 @@ fn transfer_text(lists: &[&[u32]], texts: Vec<Object>) -> (CadIr, Vec<LossNote>)
         objects.push(text);
     }
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let table = type_table(
         &[
