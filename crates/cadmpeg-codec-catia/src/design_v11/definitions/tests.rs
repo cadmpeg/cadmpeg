@@ -275,7 +275,7 @@ fn a_point_lies_at_its_coordinates() {
     let result = point(definition().one("RefAxis", 40), more);
     let (stated, _) = plane(&result, ELEMENT);
     near(vector(&stated[0]["resolved"]), [8.0, 1.0, 3.0]);
-    assert!(assumed(&result));
+    assert!(!assumed(&result));
 }
 
 /// An axis system has the origin and the directions that it stores. A
@@ -311,9 +311,9 @@ fn an_axis_system_has_its_stored_frame() {
     near(vector(&frame["resolved"]["z_axis"]), [0.0, -1.0, 0.0]);
 }
 
-/// An axis that selects a point passes through it. The reading is assumed.
+/// An axis that selects a point runs from the origin of the system to it.
 #[test]
-fn an_axis_of_a_system_passes_through_its_point() {
+fn an_axis_of_a_system_runs_to_its_point() {
     let (ids, mut records) = coordinates(
         20,
         "Real",
@@ -329,50 +329,125 @@ fn an_axis_of_a_system_passes_through_its_point() {
     let result = part(&[ELEMENT, 40], records);
     let (frame, _) = plane(&result, 40);
     assert_eq!(relations(&frame)[0], roles(&[("y_axis", "coincident")])[0]);
-    assert!(has_loss(
-        &result,
-        CatiaLossCode::DesignDatumDefinitionAssumed,
-        ""
-    ));
+    assert!(!assumed(&result));
 }
 
-/// The coordinates of a point on a plane are in a frame on that plane.
+/// The coordinates of a point on a plane are in a frame on that plane. The
+/// second coordinate is along the stored direction. Without that direction,
+/// and from a reference point, the reading is assumed.
 #[test]
 fn a_point_on_a_plane_has_two_coordinates() {
-    let (ids, mut records) = coordinates(10, "LENGTH", &[4.0, 5.0]);
-    let (ratios, components) = coordinates(20, "Real", &[0.0, 2.0, 7.0]);
-    records.extend(components);
-    records.extend([
-        element("GSMPoint"),
-        NamedEntity::new(DEFINITION, "GSMPointOnPlane")
+    let point = |second: Option<[f64; 3]>, from: Option<u8>| {
+        let (ids, mut records) = coordinates(10, "LENGTH", &[4.0, 5.0]);
+        let (ratios, components) = coordinates(20, "Real", &[0.0, 2.0, 7.0]);
+        records.extend(components);
+        let mut definition = NamedEntity::new(DEFINITION, "GSMPointOnPlane")
             .one("Support", XY_PLANE)
             .one("Direction", 9)
-            .list("Values", &ids),
-        NamedEntity::new(9, "GSMDirection")
-            .one("RatioX", ratios[0])
-            .one("RatioY", ratios[1])
-            .one("RatioZ", ratios[2]),
+            .list("Values", &ids);
+        if let Some(second) = second {
+            definition = definition.property("Position", Property::Reals(second.to_vec()));
+        }
+        if let Some(from) = from {
+            definition = definition.one("RefPoint", from);
+        }
+        records.extend([
+            element("GSMPoint"),
+            definition,
+            NamedEntity::new(9, "GSMDirection")
+                .one("RatioX", ratios[0])
+                .one("RatioY", ratios[1])
+                .one("RatioZ", ratios[2]),
+            xy_plane(),
+            NamedEntity::new(40, "GSMPoint"),
+        ]);
+        part(&[ELEMENT], records)
+    };
+    let in_plane = [
+        ("whole", "coincident"),
+        ("origin", "projection"),
+        ("x_axis", "projection"),
+    ];
+    let stored = [&in_plane[..], &[("y_axis", "coordinates")]].concat();
+    for (second, at, frame, open) in [
+        (Some([-1.0, 0.0, 0.0]), [-5.0, 4.0, 0.0], &stored[..], false),
+        (Some([1.0, 0.0, 0.0]), [5.0, 4.0, 0.0], &stored, false),
+        (None, [-5.0, 4.0, 0.0], &in_plane, true),
+        (Some([0.0; 3]), [-5.0, 4.0, 0.0], &in_plane, true),
+    ] {
+        let result = point(second, None);
+        let (stated, unstated) = plane(&result, ELEMENT);
+        assert!(!unstated);
+        let stated = &stated[0];
+        assert_eq!(
+            relations(stated),
+            roles(&[("whole", "coincident"), ("whole", "coordinates")])
+        );
+        near(vector(&stated["resolved"]), at);
+        let measured = &stated["inputs"][1]["reference"]["value"];
+        assert_eq!(relations(measured), roles(frame));
+        assert_eq!(assumed(&result), open);
+    }
+    assert!(assumed(&point(Some([-1.0, 0.0, 0.0]), Some(40))));
+}
+
+/// A plane through a point and parallel to a plane has the frame of that plane
+/// at the point.
+#[test]
+fn a_parallel_plane_passes_through_its_point() {
+    let (ids, mut records) = coordinates(10, "LENGTH", &[1.0, 2.0, 3.0]);
+    records.extend([
+        element("GSMPlane"),
+        NamedEntity::new(DEFINITION, "GSMPlaneOffsetPt")
+            .one("RefPlane", XY_PLANE)
+            .one("RefPoint", 40),
         xy_plane(),
+        NamedEntity::new(40, "GSMPoint").one("TypeObject", 41),
+        NamedEntity::new(41, "GSMPointCoord").list("Values", &ids),
     ]);
-    let result = part(&[ELEMENT], records);
+    let result = part(&[40, ELEMENT], records);
     let (stated, unstated) = plane(&result, ELEMENT);
-    assert!(!unstated);
-    let stated = &stated[0];
     assert_eq!(
-        relations(stated),
-        roles(&[("whole", "coincident"), ("whole", "coordinates")])
+        relations(&stated),
+        roles(&[("whole", "parallel"), ("whole", "coincident")])
     );
-    near(vector(&stated["resolved"]), [-5.0, 4.0, 0.0]);
-    let frame = &stated["inputs"][1]["reference"]["value"];
-    assert_eq!(
-        relations(frame),
-        roles(&[
-            ("whole", "coincident"),
-            ("origin", "projection"),
-            ("x_axis", "projection"),
-        ])
-    );
-    assert!(assumed(&result));
+    near(vector(&stated["resolved"]["origin"]), [1.0, 2.0, 3.0]);
+    near(vector(&stated["resolved"]["normal"]), [0.0, 0.0, 1.0]);
+    near(vector(&stated["resolved"]["x_axis"]), [1.0, 0.0, 0.0]);
+    assert!(!unstated && !assumed(&result) && !unplaced(&result));
+}
+
+/// A point at the center of an edge, and a plane with the normal of an equation
+/// through a vertex, have a settled reading also without a position. The
+/// constant of an equation has none.
+#[test]
+fn a_center_and_an_equation_through_a_point_are_settled() {
+    let equation = || {
+        NamedEntity::new(DEFINITION, "GSMPlaneEquation")
+            .list("Ratio", &[20, 21, 22])
+            .one("Length", 8)
+    };
+    for (class, definition, open) in [
+        (
+            "GSMPoint",
+            NamedEntity::new(DEFINITION, "GSMPointCenter").one("Curve", 40),
+            false,
+        ),
+        ("GSMPlane", equation().one("RefPoint", 41), false),
+        ("GSMPlane", equation(), true),
+    ] {
+        let (_, mut records) = coordinates(20, "Real", &[0.0, 0.0, 1.0]);
+        records.extend([
+            element(class),
+            definition,
+            scalar(8, "LENGTH", 6.0),
+            NamedEntity::new(40, "FeatureREDGE"),
+            NamedEntity::new(41, "FeatureFVERTEX"),
+        ]);
+        let result = part(&[ELEMENT], records);
+        assert_eq!(assumed(&result), open, "{class}");
+        assert_eq!(unplaced(&result), !open, "{class}");
+    }
 }
 
 /// A line between two points ends at them, or past them by its extensions.
@@ -612,21 +687,28 @@ fn stored_geometry_places_an_element_without_a_definition() {
 /// that of a settled definition does not.
 #[test]
 fn stored_geometry_ranks_between_a_settled_and_an_assumed_definition() {
-    let (ids, values) = coordinates(10, "LENGTH", &[7.0, 8.0, 9.0]);
-    for (frame, placed) in [(None, [7.0, 8.0, 9.0]), (Some(XY_PLANE), [1.0, 2.0, 3.0])] {
-        let definition = NamedEntity::new(DEFINITION, "GSMPointCoord").list("Values", &ids);
-        let mut records = vec![
-            element("GSMPoint"),
-            match frame {
-                Some(frame) => definition.one("RefPoint", frame),
-                None => definition,
-            },
-            NamedEntity::new(XY_PLANE, "GSMPoint"),
-        ];
-        records.extend(values.iter().cloned());
+    let (ids, _) = coordinates(50, "LENGTH", &[7.0, 8.0, 9.0]);
+    for (definition, placed, open) in [
+        (
+            NamedEntity::new(DEFINITION, "GSMPointCoord").list("Values", &ids),
+            [7.0, 8.0, 9.0],
+            false,
+        ),
+        (
+            NamedEntity::new(DEFINITION, "GSMPointBetween")
+                .one("FirstPoint", 40)
+                .one("SecondPoint", 41)
+                .one("Ratio", 8),
+            [1.0, 2.0, 3.0],
+            true,
+        ),
+    ] {
+        let mut records = two_points();
+        records.extend([element("GSMPoint"), definition, scalar(8, "Real", 0.25)]);
+        records.extend(coordinates(50, "LENGTH", &[7.0, 8.0, 9.0]).1);
         let result = stored_part(records, &[(ELEMENT, 20)]);
         near(vector(&plane(&result, ELEMENT).0[0]["resolved"]), placed);
-        assert_eq!(assumed(&result), frame.is_some());
+        assert_eq!(assumed(&result), open);
     }
 }
 
