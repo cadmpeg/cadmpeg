@@ -26,13 +26,13 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::{
     is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
     lp_utf16_bounded_view, matrix_rows_at, take_owned_reference, take_reference, Reference,
 };
 use crate::container::ContainerScan;
-use crate::design::decode::property_block::PropertyBlock;
 use crate::layout::component_insert_grouped_identity_carrier as grouped_identity_layout;
 use crate::layout::legacy_attributed_external_placement_empty_attributes as legacy_empty_attributes;
 use crate::layout::legacy_attributed_external_placement_identity_control as legacy_identity_control;

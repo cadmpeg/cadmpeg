@@ -39,7 +39,7 @@ impl Owners {
 /// The instance tree of a document and the record of each local occurrence.
 struct Tree<'a> {
     occurrences: &'a [Occurrence],
-    tree: InstanceTree,
+    instances: InstanceTree,
     records: HashMap<String, u64>,
 }
 
@@ -47,7 +47,7 @@ impl<'a> Tree<'a> {
     fn new(model: &'a Model, records: HashMap<String, u64>) -> Self {
         Self {
             occurrences: &model.occurrences,
-            tree: InstanceTree::new(
+            instances: InstanceTree::new(
                 &model.product_definitions,
                 &model.occurrences,
                 &BTreeMap::new(),
@@ -61,18 +61,21 @@ impl<'a> Tree<'a> {
         let mut owners = Owners {
             records: Vec::new(),
             complete: true,
-            world: self.tree.owner_world(self.occurrences, position, None)?,
+            world: self
+                .instances
+                .owner_world(self.occurrences, position, None)?,
         };
         let mut listed = true;
-        for at in self.tree.owners(position) {
+        for at in self.instances.owners(position) {
             let native_ref = self.occurrences[at].native_ref.as_ref();
             match native_ref.and_then(|id| self.records.get(id.as_str())) {
                 Some(record) if listed => owners.records.push(*record),
                 record => {
                     listed = false;
                     // The root occurrence has no record.
-                    owners.complete &=
-                        record.is_none() && native_ref.is_none() && self.tree.parent(at).is_none();
+                    owners.complete &= record.is_none()
+                        && native_ref.is_none()
+                        && self.instances.parent(at).is_none();
                 }
             }
         }

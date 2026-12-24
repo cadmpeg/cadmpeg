@@ -5,10 +5,10 @@ use super::draft::contains_consecutive_guid_pair;
 use super::parameter_scope::parameter_scope_payload_length;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::bytes::lp_utf16_bounded;
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::take_reference;
 use crate::bytes::Reference;
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
-use crate::design::decode::property_block::PropertyBlock;
 use crate::design::decode::text::{fixed_guid_end, unbraced_guid};
 use crate::metastream::IndexedRecordOffsets;
 

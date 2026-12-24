@@ -7,12 +7,12 @@ use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::native::NativeToken;
 use std::collections::BTreeMap;
 
-use crate::design::assembly::operand_keys::{
-    carrier_key, insert_key, reference_key, KeyedChildren, KeyedOccurrences,
-};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
+use crate::tree::operand_keys::{
+    carrier_key, insert_key, reference_key, KeyedChildren, KeyedOccurrences,
+};
 
 /// Which joints of a document `rebind_joint_descent` rewrites.
 #[derive(Clone, Copy, PartialEq, Eq)]

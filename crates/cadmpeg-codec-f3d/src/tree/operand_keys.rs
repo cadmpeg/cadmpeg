@@ -70,7 +70,7 @@ impl<'a> OperandKeys<'a> {
     ) -> KeyedChildren<P, C> {
         let mut index = KeyedChildren::new();
         for (parent, value, child) in children {
-            let segment = crate::tree::identity_segment(&child.id);
+            let segment = super::identity_segment(&child.id);
             for key in std::iter::once(segment).chain(self.native(child)) {
                 index.insert(parent.clone(), key, value);
             }
@@ -92,10 +92,17 @@ impl<'a> OperandKeys<'a> {
     }
 }
 
-/// The child that each key names below each parent, without regard to case. A
-/// key that two children of one parent share names neither.
+/// What a key names below one parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Named<C> {
+    Child(C),
+    /// Two children have the key.
+    Shared,
+}
+
+/// What each key names below each parent, without regard to case.
 #[derive(Clone)]
-pub(crate) struct KeyedChildren<P, C>(HashMap<P, HashMap<String, Option<C>>>);
+pub(crate) struct KeyedChildren<P, C>(HashMap<P, HashMap<String, Named<C>>>);
 
 /// The child occurrences of each occurrence.
 pub(crate) type KeyedOccurrences<'o> = KeyedChildren<OccurrenceId, &'o OccurrenceId>;
@@ -111,16 +118,15 @@ impl<P: Eq + Hash, C: Copy + Eq> KeyedChildren<P, C> {
             .or_default()
             .entry(key.to_ascii_lowercase())
             .and_modify(|named| {
-                if *named != Some(child) {
-                    *named = None;
+                if *named != Named::Child(child) {
+                    *named = Named::Shared;
                 }
             })
-            .or_insert(Some(child));
+            .or_insert(Named::Child(child));
     }
 
-    /// The child that `key` names below `parent`; `Some(None)` where two
-    /// children share the key.
-    pub(crate) fn step(&self, parent: &P, key: &str) -> Option<Option<C>> {
+    /// What `key` names below `parent`; `None` where no child has the key.
+    pub(crate) fn step(&self, parent: &P, key: &str) -> Option<Named<C>> {
         self.0.get(parent)?.get(&key.to_ascii_lowercase()).copied()
     }
 
@@ -156,11 +162,11 @@ impl<'o> KeyedOccurrences<'o> {
         };
         for key in keys {
             match self.step(descent.occurrence, key) {
-                Some(Some(child)) => {
+                Some(Named::Child(child)) => {
                     descent.occurrence = child;
                     descent.consumed += 1;
                 }
-                Some(None) => {
+                Some(Named::Shared) => {
                     descent.ambiguous = Some(key);
                     break;
                 }

@@ -12,7 +12,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
 use cadmpeg_ir::CadIr;
 
-use super::operand_keys::{KeyedOccurrences, OperandKeys};
 use super::{release_joint_placed, rigid_as_built_scope};
 use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
@@ -22,6 +21,7 @@ use crate::records::feature::scope_joint::{
     first_by_scope, Connector, Operand, OperandContainer, ScopeJoint,
 };
 use crate::records::xref::XrefReference;
+use crate::tree::operand_keys::{KeyedOccurrences, OperandKeys};
 use crate::tree::{pose_below, InstanceTree, OwnerPoseError};
 
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
