@@ -44,8 +44,7 @@ use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
 use geometry::{
     decode_circle_or_arc, decode_clip, decode_ellipse, decode_line, decode_nurbs_curve,
-    decode_poly_polyline, decode_poly_record, make_curve, nonzero_angle, rewalk, Affine2D,
-    DecodedClip,
+    decode_poly_polyline, decode_poly_record, make_curve, nonzero_angle, Affine2D, DecodedClip,
 };
 use text::{apply_colour, decode_alignment, format_named_style, text_rotation};
 
@@ -946,7 +945,7 @@ impl<'a, 't, 'c> Collector<'a, 't, 'c> {
                 self.note_entities(1)?;
             }
             RecordKind::Image(span) => {
-                if let Some(Record::Image(image)) = rewalk(self.tree, span) {
+                if let Some(Record::Image(image)) = self.tree.parse_record(span) {
                     match self.decode_image_asset(&image)? {
                         Some(id) => {
                             assets.push(id);

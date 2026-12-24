@@ -55,7 +55,7 @@ use super::tree::{
     apply_text_font, decode_text, for_each_option, image_media_type, latin1, slot_segment,
     ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, SlotKind,
 };
-use super::walk::{Image, Record, Walker};
+use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
 
 /// Identity 4x3 row-vector matrix.
@@ -1520,8 +1520,7 @@ fn find_texture_image_name(tree: &SegmentTree<'_>, seg_id: SegmentId) -> Option<
     let segment = tree.segment(seg_id)?;
     for record in &segment.records {
         if let RecordKind::Texture(span) = record.kind {
-            let mut walker = Walker::new(View::over_retained(tree.slice(span)), tree.grammar);
-            if let Ok(Record::Texture(tex)) = walker.next() {
+            if let Some(Record::Texture(tex)) = tree.parse_record(span) {
                 if !tex.image.is_empty() {
                     return Some(latin1(tex.image));
                 }
@@ -1740,8 +1739,7 @@ fn collect_images<'a>(tree: &SegmentTree<'a>) -> ImageTable<'a> {
     for (&id, reopened) in &tree.reopened {
         for record in &reopened.records {
             if let RecordKind::Image(span) = record.kind {
-                let mut walker = Walker::new(View::over_retained(tree.slice(span)), tree.grammar);
-                if let Ok(Record::Image(image)) = walker.next() {
+                if let Some(Record::Image(image)) = tree.parse_record(span) {
                     let name = latin1(image.name);
                     if !name.is_empty() {
                         by_name

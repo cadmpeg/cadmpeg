@@ -20,7 +20,7 @@ use cadmpeg_ir::units::{FinitePoint2, FiniteVector, UnitVector2};
 use super::super::mesh_decode::{dequantize_code, read_quantized_code};
 use super::super::shape::MILLIMETRES_PER_METRE;
 use super::super::tree::SegmentTree;
-use super::super::walk::{AxisQuantization, PolyPolyline, Record, Walker};
+use super::super::walk::{AxisQuantization, PolyPolyline, Record};
 
 /// Relative tolerance for circumcircle radius agreement across the three points
 /// of a circle or circular arc record.
@@ -169,17 +169,6 @@ pub(super) struct DecodedClip {
     pub(super) approximated: bool,
 }
 
-/// Re-parses a single bulk record span with the stream's walker.
-pub(super) fn rewalk<'a>(
-    tree: &SegmentTree<'a>,
-    span: super::super::tree::Span,
-) -> Option<Record<'a>> {
-    let slice = tree.stream.get(span.start..span.end).unwrap_or(&[]);
-    Walker::new(View::over_retained(slice), tree.grammar)
-        .next()
-        .ok()
-}
-
 /// Reads an array of `f32` XYZ triples from `bytes` as `[f64; 2]` XY pairs in metres.
 pub(super) fn read_xy_f32(bytes: &[u8]) -> Option<Vec<[f64; 2]>> {
     if !bytes.len().is_multiple_of(12) {
@@ -204,7 +193,7 @@ pub(super) fn decode_clip(
     span: super::super::tree::Span,
     transform: Affine2D,
 ) -> Result<Option<DecodedClip>, CodecError> {
-    let Some(Record::ClipRegion { count, points, .. }) = rewalk(tree, span) else {
+    let Some(Record::ClipRegion { count, points, .. }) = tree.parse_record(span) else {
         return Ok(None);
     };
     if count < 3 {
@@ -303,7 +292,7 @@ pub(super) fn decode_poly_record(
     span: super::super::tree::Span,
     transform: Affine2D,
 ) -> Result<Option<DrawingCurveGeometry>, CodecError> {
-    let Some(record) = rewalk(tree, span) else {
+    let Some(record) = tree.parse_record(span) else {
         return Ok(None);
     };
     let (points, closed) = match record {
@@ -345,7 +334,7 @@ pub(super) fn decode_poly_polyline(
     span: super::super::tree::Span,
     transform: Affine2D,
 ) -> Result<Option<Vec<DrawingCurveGeometry>>, CodecError> {
-    let Some(Record::PolyPolyline(batch)) = rewalk(tree, span) else {
+    let Some(Record::PolyPolyline(batch)) = tree.parse_record(span) else {
         return Ok(None);
     };
     decode_poly_polyline_batch(ctx, &batch, transform)
@@ -668,7 +657,7 @@ pub(super) fn decode_nurbs_curve(
         count,
         control_points,
         rest,
-    }) = rewalk(tree, span)
+    }) = tree.parse_record(span)
     else {
         return Ok(None);
     };

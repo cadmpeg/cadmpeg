@@ -43,7 +43,7 @@ use super::tree::{
     parse_unit_float, segment_path, ClaimedSide, RecordKind, SegmentId, SegmentTree, SlotKind,
     Span,
 };
-use super::walk::{Image, Material, MaterialValue, Record, RenderingOptions, Texture, Walker};
+use super::walk::{Image, Material, MaterialValue, Record, RenderingOptions, Texture};
 use crate::loss::EdrawingsLossCode;
 use materials_xml::{MaterialsXml, XmlMaterial};
 
@@ -1438,26 +1438,24 @@ fn rendering_locks_face_colour(ro: &RenderingOptions<'_>) -> bool {
 }
 
 fn parse_texture(tree: &SegmentTree<'_>, span: Span) -> Option<(String, String)> {
-    let mut walker = Walker::new(View::over_retained(tree.slice(span)), tree.grammar);
-    let Ok(Record::Texture(Texture { name, image, .. })) = walker.next() else {
+    let Some(Record::Texture(Texture { name, image, .. })) = tree.parse_record(span) else {
         return None;
     };
     Some((latin1(name), latin1(image)))
 }
 
 fn parse_image<'a>(
-    tree: &'a SegmentTree<'a>,
+    tree: &SegmentTree<'a>,
     span: Span,
     reopened_id: Option<u32>,
 ) -> Option<ParsedImage<'a>> {
-    let mut walker = Walker::new(View::over_retained(tree.slice(span)), tree.grammar);
-    let Ok(Record::Image(Image {
+    let Some(Record::Image(Image {
         name,
         compression,
         data,
         alpha,
         ..
-    })) = walker.next()
+    })) = tree.parse_record(span)
     else {
         return None;
     };
@@ -1485,10 +1483,7 @@ fn build_active_state_map(
 ) -> (BTreeMap<usize, DisplayOverride>, usize) {
     let mut map = BTreeMap::new();
     let mut ambiguous = 0_usize;
-    let Some(current) = structure.current_state.as_deref() else {
-        return (map, ambiguous);
-    };
-    let Some(current_idx) = structure.states.iter().position(|s| s.segment == current) else {
+    let Some(current_idx) = structure.current_state_idx else {
         return (map, ambiguous);
     };
     for component in &structure.components {
