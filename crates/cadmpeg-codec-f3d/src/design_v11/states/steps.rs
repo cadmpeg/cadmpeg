@@ -274,6 +274,10 @@ impl Sink for Stepper<'_, '_> {
             && !self.pending.contains_key(want)
     }
 
+    fn stands_at(&self) -> Option<i64> {
+        self.previous.0.as_ref().map(|want| want.state)
+    }
+
     fn must_save_revisions(&self, want: &Want) -> bool {
         if self.uses.get(want).copied().unwrap_or(0) != 1 {
             return true;
