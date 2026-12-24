@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned `native.iges` physical cards and entity records.
 
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use cadmpeg_ir::native::{NativeConvertError, NativeToken};
+use cadmpeg_ir::native::NativeToken;
 
 use crate::card::{CardScan, ScannedLine, Section};
 
 use crate::directory::{DirectoryEntry, SourceStatus, UseFlag};
 use crate::entities::drawing::drawing_property_value;
-use crate::entities::geometry::{
-    resolve_transform, BoundaryEndpoint, BoundaryVertexDerivation, TransformResolutionError,
-};
+use crate::entities::geometry::{entry_transform, BoundaryEndpoint, BoundaryVertexDerivation};
 use crate::entities::structure::{
     array_base_type, flow_join_target_valid, placement_affine, signal_string_geometry_target,
     PlacementRejection,
@@ -1151,6 +1150,7 @@ struct NativeUnitsData {
 /// be set independently: [`NativeProductOccurrence::new`] derives both from the
 /// instance path and the optional member, and the id from the same path.
 mod occurrence {
+    use cadmpeg_core::text::write_separated;
     use serde::{Serialize, Serializer};
 
     /// What one product occurrence record is: the assembly root, a nested
@@ -1191,13 +1191,9 @@ mod occurrence {
 
     impl std::fmt::Display for OccurrencePath<'_> {
         fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            for (index, sequence) in self.0.iter().enumerate() {
-                if index != 0 {
-                    formatter.write_str("/")?;
-                }
-                write!(formatter, "{sequence}")?;
-            }
-            Ok(())
+            write_separated(formatter, self.0, "/", |formatter, sequence| {
+                write!(formatter, "{sequence}")
+            })
         }
     }
 
@@ -1486,12 +1482,9 @@ impl OverdeclaredCounts {
         index: usize,
         stride: usize,
     ) -> usize {
-        self.admit(
-            sequence,
-            record.map_or(DefaultTailCount::Unreadable, |record| {
-                record.count_with_stride_before_default_tail(index, stride, end)
-            }),
-        )
+        self.admit(sequence, record, |record| {
+            record.count_with_stride_before_default_tail(index, stride, end)
+        })
     }
 
     fn counted_tail_at(
@@ -1503,12 +1496,9 @@ impl OverdeclaredCounts {
         item_start: usize,
         stride: usize,
     ) -> usize {
-        self.admit(
-            sequence,
-            record.map_or(DefaultTailCount::Unreadable, |record| {
-                record.count_with_stride_before_default_tail_at(index, item_start, stride, end)
-            }),
-        )
+        self.admit(sequence, record, |record| {
+            record.count_with_stride_before_default_tail_at(index, item_start, stride, end)
+        })
     }
 
     fn counted_complete(
@@ -1520,16 +1510,18 @@ impl OverdeclaredCounts {
         item_start: usize,
         stride: usize,
     ) -> usize {
-        self.admit(
-            sequence,
-            record.map_or(DefaultTailCount::Unreadable, |record| {
-                record.count_with_stride_at_complete(index, item_start, stride, end)
-            }),
-        )
+        self.admit(sequence, record, |record| {
+            record.count_with_stride_at_complete(index, item_start, stride, end)
+        })
     }
 
-    fn admit(&mut self, sequence: u32, verdict: DefaultTailCount) -> usize {
-        match verdict {
+    fn admit(
+        &mut self,
+        sequence: u32,
+        record: Option<&ParameterRecord>,
+        verdict: impl FnOnce(&ParameterRecord) -> DefaultTailCount,
+    ) -> usize {
+        match record.map_or(DefaultTailCount::Unreadable, verdict) {
             DefaultTailCount::Held(count) => count,
             DefaultTailCount::Overdeclared(count) => {
                 self.0.entry(sequence).or_insert(count);
@@ -1963,28 +1955,6 @@ fn binary_integer(value: Option<i64>) -> Option<bool> {
     }
 }
 
-fn member_affine(
-    entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-    length_factor: f64,
-    precision: RealPrecision,
-    ctx: &DecodeContext<'_>,
-) -> Result<Transform, TransformResolutionError> {
-    if entry.transform == 0 {
-        return Ok(Transform::identity());
-    }
-    resolve_transform(
-        entry.transform,
-        entries,
-        records,
-        length_factor,
-        precision,
-        &mut std::collections::BTreeSet::new(),
-        ctx,
-    )
-}
-
 struct OccurrenceExpansion<'a, 'ctx> {
     entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
@@ -2092,7 +2062,7 @@ impl OccurrenceExpansion<'_, '_> {
                 malformed_placement_sequences.insert(instance_sequence);
                 continue;
             };
-            let member_local = match member_affine(
+            let member_local = match entry_transform(
                 member_entry,
                 self.entries,
                 self.records,
@@ -2150,60 +2120,14 @@ struct ColonsAsUnderscores<'a>(&'a str);
 
 impl std::fmt::Display for ColonsAsUnderscores<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, part) in self.0.split(':').enumerate() {
-            if index != 0 {
-                formatter.write_str("_")?;
-            }
-            formatter.write_str(part)?;
-        }
-        Ok(())
+        write_separated(formatter, self.0.split(':'), "_", |formatter, part| {
+            formatter.write_str(part)
+        })
     }
 }
 
-/// Most records one fork of [`set_arena_forked`] serializes.
+/// Most records one fork of the decode context serializes.
 const SERIALIZE_CHUNK: usize = 1024;
-
-/// [`NativeNamespace::set_arena_from`] of `records`, with chunks of records
-/// serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so charges
-/// and refusals are those of serializing them in order. Each chunk is sorted
-/// stably by identity; a stable sort of the chunks joined in order gives the
-/// order a stable sort of all records gives. A refused record is reported
-/// at its ordinal among all `records`; a resource refusal reaches the caller
-/// as a [`CodecError::ResourceLimit`] through the arena wrapper.
-///
-/// [`NativeNamespace::set_arena_from`]: cadmpeg_ir::native::NativeNamespace::set_arena_from
-fn set_arena_forked<T: Serialize + Sync>(
-    namespace: &mut cadmpeg_ir::native::NativeNamespace,
-    ctx: &DecodeContext<'_>,
-    name: &str,
-    records: &[T],
-) -> Result<(), NativeConvertError> {
-    let chunks = records.chunks(SERIALIZE_CHUNK).collect::<Vec<_>>();
-    let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
-        cadmpeg_ir::native::arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
-    });
-    let mut arena = Vec::with_capacity(records.len());
-    for (index, chunk) in converted.into_iter().enumerate() {
-        let source = match chunk {
-            Ok(chunk) => {
-                arena.extend(chunk);
-                continue;
-            }
-            Err(NativeConvertError::WriteRecord { ordinal, source }) => {
-                NativeConvertError::WriteRecord {
-                    ordinal: index * SERIALIZE_CHUNK + ordinal,
-                    source,
-                }
-            }
-            Err(source) => source,
-        };
-        return Err(NativeConvertError::Arena {
-            arena: name.to_owned(),
-            source: Box::new(source),
-        });
-    }
-    namespace.set_arena_records(name, arena)
-}
 
 fn collect_native_items<I, T>(
     entries: I,
@@ -5558,13 +5482,12 @@ pub(crate) fn store(
             }
         }
         let transform = if let Some(length_factor) = occurrence_length_factor {
-            match resolve_transform(
-                entry.transform,
+            match entry_transform(
+                entry,
                 &entries,
                 &by_directory,
                 length_factor,
                 global.real_precision(),
-                &mut BTreeSet::new(),
                 ctx,
             ) {
                 Ok(transform) => transform,
@@ -5889,14 +5812,19 @@ pub(crate) fn store(
     }
     let namespace = ir.native.own_mut(token);
     namespace.set_arena_from(ctx, "cards", cards)?;
-    set_arena_forked(namespace, ctx, "entities", &entities)?;
+    namespace.set_arena_forked(ctx, "entities", &entities, SERIALIZE_CHUNK)?;
     drop(entities);
     namespace.set_arena_from(ctx, "directions", directions)?;
     namespace.set_arena_from(ctx, "flashes", flashes)?;
     namespace.set_arena_from(ctx, "transformations", transforms)?;
     namespace.set_arena_from(ctx, "copious_data", copious_data)?;
     namespace.set_arena_from(ctx, "colors", colors)?;
-    set_arena_forked(namespace, ctx, "display_attributes", &display_attributes)?;
+    namespace.set_arena_forked(
+        ctx,
+        "display_attributes",
+        &display_attributes,
+        SERIALIZE_CHUNK,
+    )?;
     drop(display_attributes);
     namespace.set_arena_from(ctx, "line_fonts", line_fonts)?;
     namespace.set_arena_from(ctx, "text_templates", text_templates)?;

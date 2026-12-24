@@ -415,7 +415,7 @@ pub(super) fn edge_recipe_reference_context<'a>(
     )
 }
 
-pub(super) fn edge_recipe_reference_context_by<'a>(
+pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
     reference_ordinal: u32,
     (lane, names): (
         &[crate::records::dimensions::DesignRecipeReference],
@@ -423,7 +423,7 @@ pub(super) fn edge_recipe_reference_context_by<'a>(
     ),
     result: EdgeBoundaryContext<'a, '_>,
     preceding: EdgeBoundaryContext<'a, '_>,
-    changed_edges: &HashSet<i64>,
+    changed_edges: &HashSet<i64, S>,
     topology_queries: &mut TopologyQueryCache<'a>,
     face_boundaries: &mut FaceBoundaryArena,
 ) -> crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {

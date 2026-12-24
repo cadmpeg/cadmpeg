@@ -2,7 +2,8 @@
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
-use crate::bytes::{f64s_at, lp_utf16_bounded};
+use crate::bytes::lp_utf16_bounded;
+use crate::design::decode::scopes::prologue_fields::{unit_normal_at, FieldOffsets, Fields};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::layout::class_349_two_sided_through_all_extrude_frame as layout;
 use crate::records::feature::extrude::{
@@ -10,26 +11,91 @@ use crate::records::feature::extrude::{
 };
 use crate::records::feature::scope::DesignParameterScope;
 
-const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
-
-pub(crate) fn matches_frame(
-    length: u64,
-    reference_count_offset: u64,
-    reference_count: usize,
-) -> bool {
-    length == u64_from_index(layout::LEN)
-        && reference_count_offset == u64_from_index(layout::REFERENCE_COUNT)
-        && u32::try_from(reference_count) == Ok(layout::REFERENCE_COUNT_VALUE)
+/// The fixed content of one two-sided through-all frame, as frame offsets with
+/// the value that each holds.
+pub(super) struct FixedFrame<'a> {
+    pub(super) words: &'a [(usize, u32)],
+    pub(super) flags: &'a [(usize, u8)],
+    pub(super) runs: &'a [(usize, &'a [u8])],
+    /// Each marked reference with the ordinal of the member that it names.
+    pub(super) references: &'a [(usize, usize)],
+    pub(super) profile_normal: usize,
 }
 
-pub(crate) fn matches_scope(scope: &DesignParameterScope) -> bool {
-    if super::compact_through_all::matches_scope(scope) {
-        return true;
+impl FixedFrame<'_> {
+    pub(super) fn admit(&self, bytes: &[u8], start: usize, references: &[u32]) -> Option<()> {
+        for &(offset, expected) in self.words {
+            if View::u32_le_at(bytes, start.checked_add(offset)?)? != expected {
+                return None;
+            }
+        }
+        for &(offset, expected) in self.flags {
+            if bytes.get(start.checked_add(offset)?).copied()? != expected {
+                return None;
+            }
+        }
+        for &(offset, expected) in self.runs {
+            let at = start.checked_add(offset)?;
+            if bytes.get(at..at.checked_add(expected.len())?)? != expected {
+                return None;
+            }
+        }
+        for &(offset, ordinal) in self.references {
+            if marked_record_reference(bytes, start.checked_add(offset)?)?
+                != *references.get(ordinal)?
+            {
+                return None;
+            }
+        }
+        unit_normal_at(bytes, start.checked_add(self.profile_normal)?)
     }
+}
+
+/// The prologue that an admitted through-all frame states: a solid Cut from the
+/// profile plane whose direction is not reversed.
+pub(super) fn fixed_prologue(
+    start: usize,
+    offsets: FieldOffsets,
+    direction_face_extend_values: [u32; 2],
+    [first_side_extent, second_side_extent]: [usize; 2],
+    side_extent_discriminators: [u32; 2],
+) -> Option<DesignExtrudePrologue> {
+    let fields = Fields {
+        operation_offset: start.checked_add(offsets.operation)?,
+        operation: DesignExtrudeOperation::Cut,
+        direction_face_extend_offsets: [
+            start.checked_add(offsets.direction)?,
+            start.checked_add(offsets.face_extend)?,
+        ],
+        direction_face_extend_values,
+        direction_reversed_offset: start.checked_add(offsets.direction_reversed)?,
+        direction_reversed: false,
+        solid_operation_offset: start.checked_add(offsets.geometry_kind)?,
+        solid_operation: true,
+        start_offset: start.checked_add(offsets.start_support)?,
+        start: DesignExtrudeStart::ProfilePlane,
+    };
+    Some(fields.legacy_shifted(
+        [
+            start.checked_add(first_side_extent)?,
+            start.checked_add(second_side_extent)?,
+        ],
+        side_extent_discriminators,
+        DesignExtrudeExtent::TwoSidedThroughAll,
+    ))
+}
+
+/// Whether `scope` holds a through-all prologue with its operation at
+/// `operation` in a frame that `matches_frame` admits.
+pub(super) fn states_fixed_prologue(
+    scope: &DesignParameterScope,
+    operation: usize,
+    matches_frame: fn(u64, u64, usize) -> bool,
+) -> bool {
     if !matches!(scope.extrude_prologue(), Some(DesignExtrudePrologue::LegacyShifted {
         operation_prefix_marker_offset: None, operation_offset,
         extent: Some(DesignExtrudeExtent::TwoSidedThroughAll), ..
-    }) if scope.byte_offset().checked_add(u64_from_index(layout::OPERATION)) == Some(operation_offset))
+    }) if scope.byte_offset().checked_add(u64_from_index(operation)) == Some(operation_offset))
     {
         return false;
     }
@@ -45,92 +111,89 @@ pub(crate) fn matches_scope(scope: &DesignParameterScope) -> bool {
         })
 }
 
+pub(crate) fn matches_frame(
+    length: u64,
+    reference_count_offset: u64,
+    reference_count: usize,
+) -> bool {
+    length == u64_from_index(layout::LEN)
+        && reference_count_offset == u64_from_index(layout::REFERENCE_COUNT)
+        && u32::try_from(reference_count) == Ok(layout::REFERENCE_COUNT_VALUE)
+}
+
+pub(crate) fn matches_scope(scope: &DesignParameterScope) -> bool {
+    if super::compact_through_all::matches_scope(scope) {
+        return true;
+    }
+    states_fixed_prologue(scope, layout::OPERATION, matches_frame)
+}
+
 pub(super) fn exact(
     bytes: &[u8],
     start: usize,
     references: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    for (offset, expected) in [
-        (layout::PREFIX_CONSTANT, layout::PREFIX_CONSTANT_VALUE),
-        (layout::OPERATION, layout::OPERATION_VALUE),
-        (layout::DIRECTION, layout::DIRECTION_VALUE),
-        (layout::FACE_EXTEND, layout::FACE_EXTEND_VALUE),
-        (layout::FIRST_SIDE_EXTENT, layout::FIRST_SIDE_EXTENT_VALUE),
-        (layout::SECOND_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT_VALUE),
-        (
-            layout::PROFILE_GROUP_COUNT,
-            layout::PROFILE_GROUP_COUNT_VALUE,
-        ),
-        (layout::BODY_GROUP_COUNT, layout::BODY_GROUP_COUNT_VALUE),
-        (layout::REFERENCE_COUNT, layout::REFERENCE_COUNT_VALUE),
-    ] {
-        if View::u32_le_at(bytes, start.checked_add(offset)?)? != expected {
-            return None;
-        }
+    FixedFrame {
+        words: &[
+            (layout::PREFIX_CONSTANT, layout::PREFIX_CONSTANT_VALUE),
+            (layout::OPERATION, layout::OPERATION_VALUE),
+            (layout::DIRECTION, layout::DIRECTION_VALUE),
+            (layout::FACE_EXTEND, layout::FACE_EXTEND_VALUE),
+            (layout::FIRST_SIDE_EXTENT, layout::FIRST_SIDE_EXTENT_VALUE),
+            (layout::SECOND_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT_VALUE),
+            (
+                layout::PROFILE_GROUP_COUNT,
+                layout::PROFILE_GROUP_COUNT_VALUE,
+            ),
+            (layout::BODY_GROUP_COUNT, layout::BODY_GROUP_COUNT_VALUE),
+            (layout::REFERENCE_COUNT, layout::REFERENCE_COUNT_VALUE),
+        ],
+        flags: &[
+            (layout::DIRECTION_REVERSED, layout::DIRECTION_REVERSED_VALUE),
+            (layout::GEOMETRY_KIND, layout::GEOMETRY_KIND_VALUE),
+            (layout::START_SUPPORT, layout::START_SUPPORT_VALUE),
+        ],
+        runs: &[
+            (layout::ZERO_RUN_9, layout::ZERO_RUN_9_VALUE.as_slice()),
+            (layout::ZERO_RUN_3, layout::ZERO_RUN_3_VALUE.as_slice()),
+            (
+                layout::NORMAL_PADDING,
+                layout::NORMAL_PADDING_VALUE.as_slice(),
+            ),
+            (layout::ABSENT_SLOTS, layout::ABSENT_SLOTS_VALUE.as_slice()),
+            (
+                layout::EXTENT_SEPARATOR,
+                layout::EXTENT_SEPARATOR_VALUE.as_slice(),
+            ),
+            (
+                layout::SECOND_TAPER_PADDING,
+                layout::SECOND_TAPER_PADDING_VALUE.as_slice(),
+            ),
+            (
+                layout::PROFILE_GROUP_PADDING,
+                layout::PROFILE_GROUP_PADDING_VALUE.as_slice(),
+            ),
+            (
+                layout::BODY_GROUP_PADDING,
+                layout::BODY_GROUP_PADDING_VALUE.as_slice(),
+            ),
+            (
+                layout::REFERENCE_COUNT_PADDING,
+                layout::REFERENCE_COUNT_PADDING_VALUE.as_slice(),
+            ),
+        ],
+        references: &[
+            (layout::TRAILING_REFERENCE, 10),
+            (layout::SECOND_BODY_GROUP_REFERENCE, 7),
+            (layout::FIRST_TAPER_REFERENCE, 6),
+            (layout::FIRST_BODY_GROUP_REFERENCE, 4),
+            (layout::SECOND_TAPER_REFERENCE, 9),
+            (layout::PROFILE_GROUP_REFERENCE, 2),
+            (layout::BODY_GROUP_REFERENCE, 0),
+        ],
+        profile_normal: layout::PROFILE_NORMAL,
     }
-    for (offset, expected) in [
-        (layout::DIRECTION_REVERSED, layout::DIRECTION_REVERSED_VALUE),
-        (layout::GEOMETRY_KIND, layout::GEOMETRY_KIND_VALUE),
-        (layout::START_SUPPORT, layout::START_SUPPORT_VALUE),
-    ] {
-        if bytes.get(start.checked_add(offset)?).copied()? != expected {
-            return None;
-        }
-    }
-    for (offset, expected) in [
-        (layout::ZERO_RUN_9, layout::ZERO_RUN_9_VALUE.as_slice()),
-        (layout::ZERO_RUN_3, layout::ZERO_RUN_3_VALUE.as_slice()),
-        (
-            layout::NORMAL_PADDING,
-            layout::NORMAL_PADDING_VALUE.as_slice(),
-        ),
-        (layout::ABSENT_SLOTS, layout::ABSENT_SLOTS_VALUE.as_slice()),
-        (
-            layout::EXTENT_SEPARATOR,
-            layout::EXTENT_SEPARATOR_VALUE.as_slice(),
-        ),
-        (
-            layout::SECOND_TAPER_PADDING,
-            layout::SECOND_TAPER_PADDING_VALUE.as_slice(),
-        ),
-        (
-            layout::PROFILE_GROUP_PADDING,
-            layout::PROFILE_GROUP_PADDING_VALUE.as_slice(),
-        ),
-        (
-            layout::BODY_GROUP_PADDING,
-            layout::BODY_GROUP_PADDING_VALUE.as_slice(),
-        ),
-        (
-            layout::REFERENCE_COUNT_PADDING,
-            layout::REFERENCE_COUNT_PADDING_VALUE.as_slice(),
-        ),
-    ] {
-        let at = start.checked_add(offset)?;
-        if bytes.get(at..at.checked_add(expected.len())?)? != expected {
-            return None;
-        }
-    }
-    for (offset, ordinal) in [
-        (layout::TRAILING_REFERENCE, 10),
-        (layout::SECOND_BODY_GROUP_REFERENCE, 7),
-        (layout::FIRST_TAPER_REFERENCE, 6),
-        (layout::FIRST_BODY_GROUP_REFERENCE, 4),
-        (layout::SECOND_TAPER_REFERENCE, 9),
-        (layout::PROFILE_GROUP_REFERENCE, 2),
-        (layout::BODY_GROUP_REFERENCE, 0),
-    ] {
-        if marked_record_reference(bytes, start.checked_add(offset)?)?
-            != *references.get(ordinal)?
-        {
-            return None;
-        }
-    }
-    let normal = f64s_at::<3>(bytes, start.checked_add(layout::PROFILE_NORMAL)?)?;
-    let squared = normal.iter().map(|value| value * value).sum::<f64>();
-    if !squared.is_finite() || (squared - 1.0).abs() > PROFILE_NORMAL_UNIT_EPS {
-        return None;
-    }
+    .admit(bytes, start, references)?;
     let (guid, guid_end) = lp_utf16_bounded(bytes, start.checked_add(layout::NULL_GUID)?, 36..=36)?;
     if guid != "00000000-0000-0000-0000-000000000000"
         || guid_end != start.checked_add(layout::REFERENCE_COUNT_PADDING)?
@@ -149,31 +212,23 @@ pub(crate) fn valid_prologue(scope: &DesignParameterScope, value: DesignExtrudeP
 }
 
 fn prologue(start: usize) -> Option<DesignExtrudePrologue> {
-    Some(DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation: DesignExtrudeOperation::Cut,
-        operation_offset: u64_from_index(start.checked_add(layout::OPERATION)?),
-        direction_face_extend_values: [layout::DIRECTION_VALUE, layout::FACE_EXTEND_VALUE],
-        side_extent_discriminators: [
+    fixed_prologue(
+        start,
+        FieldOffsets {
+            operation: layout::OPERATION,
+            direction: layout::DIRECTION,
+            face_extend: layout::FACE_EXTEND,
+            direction_reversed: layout::DIRECTION_REVERSED,
+            geometry_kind: layout::GEOMETRY_KIND,
+            start_support: layout::START_SUPPORT,
+        },
+        [layout::DIRECTION_VALUE, layout::FACE_EXTEND_VALUE],
+        [layout::FIRST_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT],
+        [
             layout::FIRST_SIDE_EXTENT_VALUE,
             layout::SECOND_SIDE_EXTENT_VALUE,
         ],
-        side_extent_discriminator_offsets: [
-            u64_from_index(start.checked_add(layout::FIRST_SIDE_EXTENT)?),
-            u64_from_index(start.checked_add(layout::SECOND_SIDE_EXTENT)?),
-        ],
-        extent: Some(DesignExtrudeExtent::TwoSidedThroughAll),
-        direction_face_extend_offsets: [
-            u64_from_index(start.checked_add(layout::DIRECTION)?),
-            u64_from_index(start.checked_add(layout::FACE_EXTEND)?),
-        ],
-        direction_reversed: false,
-        direction_reversed_offset: u64_from_index(start.checked_add(layout::DIRECTION_REVERSED)?),
-        solid_operation: true,
-        solid_operation_offset: u64_from_index(start.checked_add(layout::GEOMETRY_KIND)?),
-        start: DesignExtrudeStart::ProfilePlane,
-        start_offset: u64_from_index(start.checked_add(layout::START_SUPPORT)?),
-    })
+    )
 }
 
 pub(crate) fn taper_parameters_match<'a>(

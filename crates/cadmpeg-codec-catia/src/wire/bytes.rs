@@ -28,20 +28,14 @@ pub(crate) fn f64_le(bytes: &[u8], at: usize) -> Option<FiniteReal> {
 
 /// Read three little-endian `f64` coordinates as a finite point.
 pub(crate) fn f64_point(bytes: &[u8], at: usize) -> Option<FinitePoint3> {
-    FinitePoint3::new(Point3::new(
-        View::f64_le_at(bytes, at)?,
-        View::f64_le_at(bytes, at.checked_add(8)?)?,
-        View::f64_le_at(bytes, at.checked_add(16)?)?,
-    ))
+    let [x, y, z] = View::f64s_le_at(bytes, at)?;
+    FinitePoint3::new(Point3::new(x, y, z))
 }
 
 /// Read three little-endian `f64` components as a finite vector.
 pub(crate) fn f64_vector(bytes: &[u8], at: usize) -> Option<FiniteVector3> {
-    FiniteVector3::new(Vector3::new(
-        View::f64_le_at(bytes, at)?,
-        View::f64_le_at(bytes, at.checked_add(8)?)?,
-        View::f64_le_at(bytes, at.checked_add(16)?)?,
-    ))
+    let [x, y, z] = View::f64s_le_at(bytes, at)?;
+    FiniteVector3::new(Vector3::new(x, y, z))
 }
 
 pub(crate) fn u32_le_24(bytes: &[u8], at: usize) -> Option<u32> {

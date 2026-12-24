@@ -3,7 +3,9 @@
 //! The curve records of an `sgSketch` list that the list reading takes no
 //! geometry from (`docs/formats/sldprt.md`, "Sketch objects").
 
+use crate::test_support::sketch_records::coded_point_record;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::losses::charged_kind;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
@@ -22,41 +24,15 @@ use crate::records::{
 };
 use crate::resolved_features::markers::sketch_input_entities;
 use crate::test_support::sketch_records::{
-    sgsketch_header, shorter_line_record, shorter_point_record, ShorterHead,
+    coded_record_head, sgsketch_header, shorter_line_record, shorter_point_record, ShorterHead,
 };
 
-const F32_MINUS_ONE: [u8; 4] = [0x00, 0x00, 0x80, 0xbf];
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
 /// The +17 value of a horizontal relation code.
 const CODE_FOUR: u32 = 4;
 
-fn head(out: &mut Vec<u8>, code: u32, selector: u16) {
-    out.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-    out.extend_from_slice(&[0xff; 8]);
-    out.extend_from_slice(&F32_MINUS_ONE);
-    out.extend_from_slice(&code.to_le_bytes());
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&F32_MINUS_ONE);
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&selector.to_le_bytes());
-    out.extend_from_slice(&[0; 9]);
-    out.extend_from_slice(&1.0f64.to_le_bytes());
-    out.extend_from_slice(&[0; 8]);
-}
-
 fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
-    let at = out.len();
-    head(out, 0, 4);
-    out.extend_from_slice(&0x1eu16.to_le_bytes());
-    out.extend_from_slice(&u.to_le_bytes());
-    out.extend_from_slice(&v.to_le_bytes());
-    out.extend_from_slice(&[0; 10]);
-    out.extend_from_slice(&0xffff_fffeu32.to_le_bytes());
-    out.extend_from_slice(&[0; 46]);
-    at
+    coded_point_record(out, 0, u, v)
 }
 
 /// A 92-byte line record with the given +17 code, selector, endpoint indices,
@@ -70,7 +46,7 @@ fn line(
     identity: u32,
 ) -> usize {
     let at = out.len();
-    head(out, code, selector);
+    coded_record_head(out, code, selector);
     out.extend_from_slice(&indices[0].to_le_bytes());
     out.extend_from_slice(&indices[1].to_le_bytes());
     out.extend_from_slice(&1u32.to_le_bytes());
@@ -111,7 +87,7 @@ fn sketch_with_arc(code: u32, indices: [u16; 2]) -> (Vec<u8>, usize) {
     point(&mut payload, 0.0, 0.0);
     payload.extend_from_slice(&0u32.to_le_bytes());
     let offset = payload.len();
-    head(&mut payload, code, 4);
+    coded_record_head(&mut payload, code, 4);
     payload.extend_from_slice(&indices[0].to_le_bytes());
     payload.extend_from_slice(&indices[1].to_le_bytes());
     payload.extend_from_slice(&1u32.to_le_bytes());
@@ -417,7 +393,7 @@ fn a_curve_record_with_another_selector_keeps_its_relation_kind() {
 fn selector_twelve_role_one_circle_construction_agrees_between_projection_paths() {
     let (mut payload, curve) = sketch_with_line(1, 12, [1, 1], 0, 0);
     payload.truncate(curve);
-    head(&mut payload, 1, 12);
+    coded_record_head(&mut payload, 1, 12);
     payload.extend_from_slice(&1u16.to_le_bytes());
     payload.extend_from_slice(&1u16.to_le_bytes());
     payload.extend_from_slice(&1u32.to_le_bytes());
@@ -530,11 +506,7 @@ fn a_record_read_curve_takes_construction_from_its_selector_alone() {
 
 /// The losses of `losses` with code `sketch.curve-record-unread`.
 fn unread_record_notes(losses: &[LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::SketchCurveRecordUnread.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    charged_kind(losses, &SldprtLossCode::SketchCurveRecordUnread.kind())
 }
 
 /// `docs/formats/sldprt.md` §2: a curve record with selector bit 0 set that

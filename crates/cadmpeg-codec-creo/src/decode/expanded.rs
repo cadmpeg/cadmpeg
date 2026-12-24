@@ -333,6 +333,7 @@ mod tests {
         feature_surface_replay_association_count, feature_surface_replay_associations,
         primitive_scalar_array_records,
     };
+    use crate::test_support::surface_row;
     use cadmpeg_core::serde_erase::json;
 
     fn primitive_scan() -> crate::container::ContainerScan<'static> {
@@ -419,15 +420,7 @@ mod tests {
             &std::collections::BTreeSet::from([7, 9]),
             0,
         ));
-        let row = |id| crate::surface::SurfaceRow {
-            id,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 4,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        };
+        let row = |id| surface_row(id, crate::surface::SurfaceKind::Plane, 4, 0);
         scan.surfaces.rows.push(row(7));
         scan.surfaces.nonvisible_rows.push(row(9));
         scan
@@ -545,15 +538,7 @@ mod tests {
                 offset,
             ));
         }
-        let row = |(id, feature_id, kind)| crate::surface::SurfaceRow {
-            id,
-            kind,
-            feature_id,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        };
+        let row = |(id, feature_id, kind)| surface_row(id, kind, feature_id, 0);
         scan.surfaces.rows = visible.into_iter().map(row).collect();
         scan.surfaces.nonvisible_rows = nonvisible.into_iter().map(row).collect();
         scan

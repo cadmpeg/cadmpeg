@@ -25,6 +25,7 @@ serde.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+cadmpeg-test-features.workspace = true
 serde_json.workspace = true
 # Raw ZIP fixture assembly: `zip`'s writer cannot emit method 93 without its `zstd` feature
 # (see the workspace manifest).

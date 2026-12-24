@@ -2,9 +2,13 @@
 //! The design configurations of a part (§5.11) and what a CADIR write of
 //! them keeps.
 
+use super::parameters::parameter_named;
 use super::*;
 use crate::design_read::parameters::ParameterValue as Stored;
 use crate::design_v11::configurations::definitions::Stated;
+use crate::test_support::design;
+use crate::test_support::end_spec::dimensioned_end_spec;
+use crate::test_support::history::with_history;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::construction::{AxisValue, Construction};
@@ -14,7 +18,6 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
@@ -122,12 +125,7 @@ fn configurations_whose_active_one_does_not_resolve_are_named_in_a_note() {
     else {
         panic!("one note: {losses:#?}");
     };
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     for configuration in native
         .feature_histories
         .iter()
@@ -227,20 +225,6 @@ fn a_dimension_another_configuration_stores_apart_is_an_override_of_it() {
     assert_eq!(read.design.configurations, ir.design.configurations);
 }
 
-fn parameter_named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                == Some(name)
-        })
-        .unwrap()
-}
-
 /// `Twin` stores the active configuration's radius, which differs from the
 /// history's text at the literal's digits, and states no override; `Large`
 /// stores another radius and states one.
@@ -249,12 +233,7 @@ fn a_configuration_storing_the_active_configurations_values_states_no_override()
     let active = 0.012_345_666_666_666_7;
     let ir = with_configured_radius("12.34567mm", &[active, 0.05, active]);
     let radius = parameter_named(&ir, "D1");
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     assert!(native
         .feature_input_lanes
         .iter()
@@ -520,28 +499,16 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
     );
 }
 
-/// A part whose configurations `Default` and `Long`, of which `active` is the
-/// active one, each end the extrude `Boss` in their own lane as `codes` state:
-/// `0` at its depth, `1` through all.
-fn with_configured_end(
+/// A part with the Keywords `keywords` whose configurations 0 and 1 hold the resolved features
+/// `lanes`, of which `active` is the active one.
+fn with_configured_lanes(
     active: &str,
-    codes: [u8; 2],
+    keywords: &[u8],
+    lanes: [Vec<u8>; 2],
 ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords Name="Bracket">
-            <Configuration Name="Default" SourceIndex="0"/>
-            <Configuration Name="Long" SourceIndex="1"/>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="Depth">10mm</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-    ));
-    for (lane, code) in codes.into_iter().enumerate() {
-        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 7)]);
-        payload.extend_from_slice(&end_spec(code));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
+    for (lane, mut payload) in lanes.into_iter().enumerate() {
         payload.resize(payload.len() + 200, 0);
         source.extend(make_block(
             0x45,
@@ -553,20 +520,34 @@ fn with_configured_end(
     decoded(&source)
 }
 
+/// A part whose configurations `Default` and `Long`, of which `active` is the
+/// active one, each end the extrude `Boss` in their own lane as `codes` state:
+/// `0` at its depth, `1` through all.
+fn with_configured_end(
+    active: &str,
+    codes: [u8; 2],
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let lanes = codes.map(|code| {
+        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 7)]);
+        payload.extend_from_slice(&end_spec(code));
+        payload
+    });
+    with_configured_lanes(
+        active,
+        br#"<Keywords Name="Bracket">
+            <Configuration Name="Default" SourceIndex="0"/>
+            <Configuration Name="Long" SourceIndex="1"/>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7">
+                <Dimension Name="Depth">10mm</Dimension>
+            </Extrusion>
+        </Keywords>"#,
+        lanes,
+    )
+}
+
 /// The end spec of an extrude in one direction, which ends as `code` states.
 fn end_spec(code: u8) -> Vec<u8> {
-    let mut spec = vec![0; 26];
-    spec[..2].copy_from_slice(&[0x0c, 0x8e]);
-    spec[4] = 1;
-    spec[18] = code;
-    spec.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
-    let block = spec.len();
-    spec.resize(block + 16, 0);
-    spec[block + 9] = 0x20;
-    spec.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    spec.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    spec.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
-    spec
+    dimensioned_end_spec(0, &[(4, 1), (18, code)])
 }
 
 /// The limit at the end of the extrude that `definition` states.
@@ -587,7 +568,7 @@ fn end(definition: &FeatureDefinition) -> &Limit<Length> {
 fn an_extrude_ends_as_the_lane_of_each_configuration_states() {
     for (active, other) in [("Default", "Long"), ("Long", "Default")] {
         let (ir, losses) = with_configured_end(active, [0, 1]);
-        let boss = feature_named(&ir, "Boss");
+        let boss = design::feature(&ir, "Boss");
         let depth = ir
             .design
             .parameters
@@ -617,7 +598,7 @@ fn an_end_that_a_lane_holds_unread_is_named_and_not_stated() {
     assert!(long.overrides.features.is_empty());
     let unstated = SldprtLossCode::DesignConfigurationDefinitionUnstated;
     let note = noted(&losses, unstated).unwrap();
-    let boss = feature_named(&ir, "Boss").id.as_str();
+    let boss = design::feature(&ir, "Boss").id.as_str();
     assert!(
         note.message.ends_with(&format!("{boss} in {}", long.id)),
         "{note:#?}"
@@ -677,10 +658,16 @@ fn with_configured_form(
     active: &str,
     codes: [u32; 2],
 ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let lanes = codes.map(|code| {
+        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 6)]);
+        payload.extend_from_slice(&code.to_le_bytes());
+        payload.extend_from_slice(&[0; 4]);
+        payload.extend(resolved_feature_classes_with_ids(&[("moICE_c", "Cut", 7)]));
+        payload.extend_from_slice(&end_spec(0));
+        payload
+    });
+    with_configured_lanes(
+        active,
         br#"<Keywords Name="Bracket">
             <Configuration Name="Default" SourceIndex="0"/>
             <Configuration Name="Long" SourceIndex="1"/>
@@ -689,22 +676,8 @@ fn with_configured_form(
                 <Dimension Name="Depth">10mm</Dimension>
             </Extrusion>
         </Keywords>"#,
-    ));
-    for (lane, code) in codes.into_iter().enumerate() {
-        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 6)]);
-        payload.extend_from_slice(&code.to_le_bytes());
-        payload.extend_from_slice(&[0; 4]);
-        payload.extend(resolved_feature_classes_with_ids(&[("moICE_c", "Cut", 7)]));
-        payload.extend_from_slice(&end_spec(0));
-        payload.resize(payload.len() + 200, 0);
-        source.extend(make_block(
-            0x45,
-            &format!("Contents/Config-{lane}-ResolvedFeatures"),
-            &payload,
-        ));
-    }
-    source.extend(active_configuration(active));
-    decoded(&source)
+        lanes,
+    )
 }
 
 /// The operation of an `moICE_c` extrude whose active lane writes form code
@@ -714,7 +687,7 @@ fn with_configured_form(
 #[test]
 fn the_active_lane_of_form_11_cuts_and_states_the_assumption() {
     let boolean = |ir: &CadIr| {
-        let FeatureOperation::Extrude(extrude) = &feature_named(ir, "Cut").definition.operation
+        let FeatureOperation::Extrude(extrude) = &design::feature(ir, "Cut").definition.operation
         else {
             panic!("an extrude");
         };
@@ -756,7 +729,7 @@ fn the_active_lane_of_form_11_cuts_and_states_the_assumption() {
 #[test]
 fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
     let (ir, _) = with_configured_end("Default", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     let edited = |edit: &dyn Fn(&mut Extrude)| {
         let mut feature = boss.clone();
         let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation else {
@@ -868,7 +841,7 @@ fn stated(ir: &CadIr, name: &str, feature: &Feature) -> Stated {
 #[test]
 fn an_end_of_a_lane_brings_its_options_and_needs_a_side_for_its_direction() {
     let (ir, _) = with_configured_end("Default", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     let offset = cadmpeg_ir::design::options::NativeOption::Length(Dimension::Literal(
         Length::new(3.0).unwrap(),
     ));
@@ -911,7 +884,7 @@ fn an_end_of_a_lane_brings_its_options_and_needs_a_side_for_its_direction() {
 #[test]
 fn a_partial_turn_the_other_way_is_named() {
     let (ir, _) = with_configured_end("Default", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
         panic!("an extrude: {boss:#?}");
     };
@@ -1007,13 +980,13 @@ fn own_suppression(ir: &CadIr, name: &str, feature: &Feature) -> Option<bool> {
 #[test]
 fn a_lane_flag_suppresses_the_feature_in_its_configuration() {
     let (ir, _) = with_suppression("Default", "", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert_eq!(boss.suppressed, Some(Dimension::Literal(false)));
     assert_eq!(own_suppression(&ir, "Long", boss), Some(true));
     assert_eq!(own_suppression(&ir, "Default", boss), None);
 
     let (ir, _) = with_suppression("Long", "", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert_eq!(boss.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(own_suppression(&ir, "Default", boss), Some(false));
     assert_eq!(own_suppression(&ir, "Long", boss), None);
@@ -1024,7 +997,7 @@ fn a_lane_flag_suppresses_the_feature_in_its_configuration() {
 #[test]
 fn an_unread_flag_keeps_the_base_suppression_and_is_named() {
     let (ir, losses) = with_suppression("Default", "", [0, 2]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert_eq!(own_suppression(&ir, "Long", boss), None);
     let note = losses
         .iter()
@@ -1043,7 +1016,7 @@ fn an_unread_flag_keeps_the_base_suppression_and_is_named() {
 #[test]
 fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
     let (ir, losses) = with_suppression("Default", r#" Suppressed="1""#, [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert_eq!(boss.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(own_suppression(&ir, "Long", boss), None);
     let note = losses
@@ -1067,7 +1040,7 @@ fn a_definition_that_a_lane_states_otherwise_is_named_and_not_stated() {
     use cadmpeg_ir::design::feature::FeatureDefinition;
 
     let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let base = feature_named(&ir, "Round1").clone();
+    let base = design::feature(&ir, "Round1").clone();
     let other = Feature {
         definition: FeatureDefinition {
             refine: Some(true),
@@ -1107,7 +1080,7 @@ fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
     use cadmpeg_ir::design::ids::FeatureId;
 
     let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let round = feature_named(&ir, "Round1").clone();
+    let round = design::feature(&ir, "Round1").clone();
     let instance = Feature {
         id: FeatureId::mint("sldprt:model:feature#block-instance").unwrap(),
         ..round.clone()
@@ -1166,7 +1139,7 @@ fn definitions(
     };
     crate::design_v11::configurations::definitions::project(
         &mut configurations,
-        &mut [feature_named(ir, "Round1").clone()],
+        &mut [design::feature(ir, "Round1").clone()],
         stated,
         &[],
         &objects(&[], &[]),
@@ -1189,7 +1162,7 @@ fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
         let id = format!("sldprt:model:spatial-sketch#{key}");
         Some(SpatialSketchId::mint(id).unwrap())
     };
-    let round = feature_named(&ir, "Round1").id.clone();
+    let round = design::feature(&ir, "Round1").id.clone();
     let node = |role: &Role| crate::design_read::nodes::Node {
         id: round.clone(),
         name: None,
@@ -1344,7 +1317,7 @@ fn a_nonactive_lane_can_differ_from_the_history_attribute_without_a_conflict() {
     }
     source.extend(active_configuration("Default"));
     let (ir, losses) = decoded(&source);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert!(matches!(end(&boss.definition), Limit::Amount(_)));
     let alternate = named(&ir, "Long");
     assert!(matches!(
@@ -1385,7 +1358,7 @@ fn matching_blind_end_conditions_do_not_conflict_with_the_active_two_direction_l
     ));
     source.extend(active_configuration("Default"));
     let (ir, losses) = decoded(&source);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
         panic!("extrude")
     };

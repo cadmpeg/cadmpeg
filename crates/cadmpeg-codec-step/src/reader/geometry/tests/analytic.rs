@@ -4,9 +4,8 @@
 #![allow(clippy::default_trait_access)]
 
 use crate::ids::kind;
-use std::io::Cursor;
+use crate::test_support::has_loss;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::{
     model_curve_point_by_id, model_surface_partials_by_id, model_surface_point_by_id,
 };
@@ -17,11 +16,14 @@ use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use crate::export::write_step;
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::{
+    assert_carrier_reachable, assert_valid, reports_loss, retains_record, retains_record_number,
+};
+use crate::StepSchema;
 
 const EPS_TESSELLATED_CURVE_POINT: f64 = 1.0e-12;
 const EPS_APLL_POINT: f64 = 1.0e-12;
@@ -43,24 +45,11 @@ fn assert_tessellated_curve_polyline(curve: &Curve, expected: &[(f64, f64, f64)]
 
 #[test]
 pub(crate) fn procedural_step_geometry_round_trips_as_native_entities() {
-    let source = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../../tests/fixtures/ap242_geometry.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode procedural geometry");
+    let source = decode_source(include_bytes!(
+        "../../../../tests/fixtures/ap242_geometry.p21"
+    ));
 
-    let mut bytes = Vec::new();
-    let report = write_step(
-        source.ir(),
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write procedural geometry");
-    let text = String::from_utf8(bytes.clone()).expect("utf8 STEP");
+    let (text, report) = written_step(source.ir(), StepSchema::Ap242Edition3);
     for entity in [
         "GEOMETRIC_SET",
         "TRIMMED_CURVE",
@@ -80,37 +69,20 @@ pub(crate) fn procedural_step_geometry_round_trips_as_native_entities() {
         .iter()
         .any(|loss| loss.message.contains("normalized to positive STEP radii")));
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode written procedural geometry");
+    let decoded = decode_source(text);
     assert_eq!(decoded.ir().geometry.procedural_curves.len(), 3);
     assert_eq!(decoded.ir().geometry.procedural_surfaces.len(), 4);
 
-    let bounded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../../tests/fixtures/ap242_geometric_set.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode curve-bounded surface");
-    let mut bytes = Vec::new();
-    let report = write_step(
-        bounded.ir(),
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write curve-bounded surface");
-    let text = String::from_utf8(bytes.clone()).expect("utf8 STEP");
+    let bounded = decode_source(include_bytes!(
+        "../../../../tests/fixtures/ap242_geometric_set.p21"
+    ));
+    let (text, report) = written_step(bounded.ir(), StepSchema::Ap214);
     assert!(text.contains("CURVE_BOUNDED_SURFACE"));
     assert!(text.contains("GEOMETRIC_SET"));
     assert!(!report.losses.iter().any(|loss| loss
         .message
         .contains("geometry carrier(s) were not written")));
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode written curve-bounded surface");
+    let decoded = decode_source(text);
     assert!(decoded
         .ir()
         .geometry
@@ -124,21 +96,16 @@ pub(crate) fn procedural_step_geometry_round_trips_as_native_entities() {
 
 #[test]
 fn complex_swept_surfaces_decode_named_partials() {
-    let source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap242_geometry.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace(
-        "#23=SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5);",
-        "#23=(SURFACE() SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5) SWEPT_SURFACE());",
-    )
-    .replace(
-        "#25=SURFACE_OF_REVOLUTION('full revolution',#8,#24);",
-        "#25=(SURFACE() SURFACE_OF_REVOLUTION('full revolution',#8,#24) SWEPT_SURFACE());",
-    );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex swept surfaces");
+    let source = include_str!("../../../../tests/fixtures/ap242_geometry.p21")
+        .replace(
+            "#23=SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5);",
+            "#23=(SURFACE() SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5) SWEPT_SURFACE());",
+        )
+        .replace(
+            "#25=SURFACE_OF_REVOLUTION('full revolution',#8,#24);",
+            "#25=(SURFACE() SURFACE_OF_REVOLUTION('full revolution',#8,#24) SWEPT_SURFACE());",
+        );
+    let decoded = decode_source(source);
 
     assert!(decoded
         .ir()
@@ -154,18 +121,31 @@ fn complex_swept_surfaces_decode_named_partials() {
         .any(|surface| { surface.id.as_str() == "step:construction:swept_surface#25" }));
 }
 
+/// Fail unless surface #28 holds `expected` at the parameters `[u, v]`.
+#[track_caller]
+fn assert_surface_28_point(ir: &cadmpeg_ir::CadIr, [u, v]: [f64; 2], expected: Point3) {
+    let surface_id = SurfaceId::mint("step:data:surface#28").expect("identity grammar");
+    let index = ModelIndex::build(ir);
+    assert_eq!(
+        model_surface_point_by_id(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &index,
+            &surface_id,
+            u,
+            v
+        )
+        .map(cadmpeg_ir::units::FinitePoint3::get),
+        Ok(expected)
+    );
+}
+
 #[test]
 fn linear_extrusion_surface_selects_endpoint_continuous_pcurve() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#28=PLANE('',#27);",
-                "#69=VECTOR('',#9,1.);\n#28=SURFACE_OF_LINEAR_EXTRUSION('',#16,#69);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode linear-extrusion sheet");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+        "#28=PLANE('',#27);",
+        "#69=VECTOR('',#9,1.);\n#28=SURFACE_OF_LINEAR_EXTRUSION('',#16,#69);",
+    );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.pcurves.len(), 1);
     assert_eq!(
@@ -178,33 +158,18 @@ fn linear_extrusion_surface_selects_endpoint_continuous_pcurve() {
             .count(),
         1
     );
-    let surface_id = SurfaceId::mint("step:data:surface#28").expect("identity grammar");
-    let index = ModelIndex::build(decoded.ir());
-    assert_eq!(
-        model_surface_point_by_id(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &index,
-            &surface_id,
-            10.0,
-            0.0
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
-        Ok(Point3::new(10.0, 0.0, 0.0))
-    );
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveAssociationAmbiguous.kind()
-            && loss.message.contains("curve #57")
-            && loss.message.contains("no pcurve")
-    }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_surface_28_point(decoded.ir(), [10.0, 0.0], Point3::new(10.0, 0.0, 0.0));
+    assert!(!has_loss(
+        &decoded.report().losses,
+        StepLossCode::PcurveAssociationAmbiguous.kind(),
+        &["curve #57", "no pcurve"]
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn linear_extrusion_pcurve_uses_source_directrix_parameterization() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#28=PLANE('',#27);",
             "#69=VECTOR('',#9,1.);\n#70=CARTESIAN_POINT('',(0.,0.));\n#71=CARTESIAN_POINT('',(1.,0.));\n#28=SURFACE_OF_LINEAR_EXTRUSION('',#16,#69);",
@@ -213,9 +178,7 @@ fn linear_extrusion_pcurve_uses_source_directrix_parameterization() {
             "#54=LINE('',#51,#53);",
             "#54=B_SPLINE_CURVE_WITH_KNOTS('',1,(#70,#71),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.PIECEWISE_BEZIER_KNOTS.);",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode source-parameterized linear-extrusion pcurve");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.pcurves.len(), 1);
     assert_eq!(
@@ -253,24 +216,17 @@ fn linear_extrusion_pcurve_uses_source_directrix_parameterization() {
                 && nurbs.control_points()
                     == [Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)]
     ));
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveAssociationAmbiguous.kind()
-            && loss.message.contains("curve #57")
-            && loss.message.contains("no pcurve")
-    }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!has_loss(
+        &decoded.report().losses,
+        StepLossCode::PcurveAssociationAmbiguous.kind(),
+        &["curve #57", "no pcurve"]
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn directrix_parameter_scale_witness_uses_line_vector_and_plane_angle_units() {
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/tp03_directrix_parameter_scales.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode directrix parameter scale witness");
+    let decoded = decode_source(include_bytes!("data/tp03_directrix_parameter_scales.p21"));
 
     let line_pcurve = decoded
         .ir()
@@ -302,36 +258,21 @@ fn directrix_parameter_scale_witness_uses_line_vector_and_plane_angle_units() {
     assert!((direction.v - degree_to_radian).abs() < EPS_TP03_PARAMETER_SCALE);
 
     assert_eq!(decoded.ir().geometry.procedural_surfaces.len(), 2);
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn linear_extrusion_surface_evaluates_a_nurbs_directrix() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#28=PLANE('',#27);",
             "#69=VECTOR('',#9,1.);\n#70=CARTESIAN_POINT('',(0.,0.,0.));\n#71=CARTESIAN_POINT('',(10.,0.,0.));\n#72=B_SPLINE_CURVE_WITH_KNOTS('',1,(#70,#71),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,10.),.PIECEWISE_BEZIER_KNOTS.);\n#28=SURFACE_OF_LINEAR_EXTRUSION('',#72,#69);",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode NURBS linear-extrusion sheet");
+    let decoded = decode_source(source);
 
+    assert_surface_28_point(decoded.ir(), [5.0, 0.0], Point3::new(5.0, 0.0, 0.0));
     let surface_id = SurfaceId::mint("step:data:surface#28").expect("identity grammar");
     let index = ModelIndex::build(decoded.ir());
-    assert_eq!(
-        model_surface_point_by_id(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &index,
-            &surface_id,
-            5.0,
-            0.0
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
-        Ok(Point3::new(5.0, 0.0, 0.0))
-    );
     let partials = model_surface_partials_by_id(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
         &index,
@@ -360,9 +301,7 @@ fn linear_extrusion_surface_evaluates_a_nurbs_directrix() {
 #[test]
 fn swept_surface_chart_ignores_pcurve_population() {
     let check = |source: &[u8], expected_pcurve_u: f64| {
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("decode swept-surface chart witness");
+        let decoded = decode_source(source);
         let surface_id = SurfaceId::mint("step:data:surface#9").expect("identity grammar");
         let index = ModelIndex::build(decoded.ir());
         assert_eq!(
@@ -406,31 +345,15 @@ fn swept_surface_chart_ignores_pcurve_population() {
 
 #[test]
 fn surface_of_revolution_selects_profile_parameter_pcurve() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#28=PLANE('',#27);",
-                "#69=AXIS1_PLACEMENT('',#3,#9);\n#28=SURFACE_OF_REVOLUTION('',#16,#69);",
-            )
-            .replace("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode surface of revolution sheet");
-
-    let surface_id = SurfaceId::mint("step:data:surface#28").expect("identity grammar");
-    let index = ModelIndex::build(decoded.ir());
-    assert_eq!(
-        model_surface_point_by_id(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &index,
-            &surface_id,
-            0.0,
-            10.0
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#28=PLANE('',#27);",
+            "#69=AXIS1_PLACEMENT('',#3,#9);\n#28=SURFACE_OF_REVOLUTION('',#16,#69);",
         )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
-        Ok(Point3::new(10.0, 0.0, 0.0))
-    );
+        .replace("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));");
+    let decoded = decode_source(source);
+
+    assert_surface_28_point(decoded.ir(), [0.0, 10.0], Point3::new(10.0, 0.0, 0.0));
     assert_eq!(decoded.ir().geometry.pcurves.len(), 1);
     assert_eq!(
         decoded
@@ -442,30 +365,21 @@ fn surface_of_revolution_selects_profile_parameter_pcurve() {
             .count(),
         1
     );
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveAssociationAmbiguous.kind()
-            && loss.message.contains("curve #57")
-            && loss.message.contains("no pcurve")
-    }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!has_loss(
+        &decoded.report().losses,
+        StepLossCode::PcurveAssociationAmbiguous.kind(),
+        &["curve #57", "no pcurve"]
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn reversed_step_ellipse_axes_are_canonicalized() {
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap242_geometry.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#10=ELLIPSE('',#6,6.,2.);", "#10=ELLIPSE('',#6,2.,6.);");
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode reversed ellipse");
+    let source = include_str!("../../../../tests/fixtures/ap242_geometry.p21")
+        .replace("#10=ELLIPSE('',#6,6.,2.);", "#10=ELLIPSE('',#6,2.,6.);");
+    let result = decode_source(source.as_bytes());
     let ellipse = result
         .ir()
         .geometry
@@ -523,12 +437,7 @@ fn reversed_step_ellipse_trim_preserves_source_parameterization() {
 
 #[test]
 fn ellipse_witness_preserves_source_axes_through_canonical_carriers() {
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/pc07_ellipse_canonicalization.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode ellipse canonicalization witness");
+    let decoded = decode_source(include_bytes!("data/pc07_ellipse_canonicalization.p21"));
 
     let reversed = decoded
         .ir()
@@ -640,15 +549,12 @@ fn ellipse_witness_preserves_source_axes_through_canonical_carriers() {
 
 #[test]
 fn annotation_plane_keeps_its_neutral_plane_reachable() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "ENDSEC;\nEND-ISO-10303-21;",
             "#69=AXIS2_PLACEMENT_3D('',#3,#9,#10);\n#70=PLANE('',#69);\n#71=ANNOTATION_PLANE('',(),#70,());\nENDSEC;\nEND-ISO-10303-21;",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode annotation plane");
+    let decoded = decode_source(source);
     let plane = decoded
         .ir()
         .geometry
@@ -663,12 +569,7 @@ fn annotation_plane_keeps_its_neutral_plane_reachable() {
             .map(|association| association.object_id.as_str()),
         Some("#71")
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(!validation.findings.iter().any(|finding| {
-        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
-            && finding.entity.as_deref() == Some("step:data:surface#70")
-    }));
+    assert_carrier_reachable(decoded.ir(), "step:data:surface#70");
 }
 
 #[test]
@@ -770,26 +671,22 @@ fn conical_surface_accepts_a_negative_semi_angle() {
 
 #[test]
 fn complex_geometry_instances_decode_named_partials() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#27=AXIS2_PLACEMENT_3D('',#3,#9,#10);",
-                "#27=(AXIS2_PLACEMENT_3D('',#3,#9,#10) PLACEMENT());",
-            )
-            .replace(
-                "#28=PLANE('',#27);",
-                "#28=(GEOMETRIC_REPRESENTATION_ITEM() PLANE('',#27) SURFACE());",
-            )
-            .replace("#16=LINE('',#3,#13);", "#16=(CURVE() LINE('',#3,#13));")
-            .replace("#54=LINE('',#51,#53);", "#54=(CURVE() LINE('',#51,#53));")
-            .replace(
-                "#56=PCURVE('',#28,#55);",
-                "#56=(CURVE() PCURVE('',#28,#55));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex geometry instances");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#27=AXIS2_PLACEMENT_3D('',#3,#9,#10);",
+            "#27=(AXIS2_PLACEMENT_3D('',#3,#9,#10) PLACEMENT());",
+        )
+        .replace(
+            "#28=PLANE('',#27);",
+            "#28=(GEOMETRIC_REPRESENTATION_ITEM() PLANE('',#27) SURFACE());",
+        )
+        .replace("#16=LINE('',#3,#13);", "#16=(CURVE() LINE('',#3,#13));")
+        .replace("#54=LINE('',#51,#53);", "#54=(CURVE() LINE('',#51,#53));")
+        .replace(
+            "#56=PCURVE('',#28,#55);",
+            "#56=(CURVE() PCURVE('',#28,#55));",
+        );
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.curves.iter().any(|curve| {
         curve.id.as_str() == "step:data:curve#16"
@@ -807,27 +704,21 @@ fn complex_geometry_instances_decode_named_partials() {
         &decoded.ir().geometry.pcurves[0].geometry,
         cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(_)
     ));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn complex_points_and_directions_decode_named_partials() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#3=CARTESIAN_POINT('',(0.,0.,0.));",
-                "#3=(CARTESIAN_POINT('',(0.,0.,0.)) GEOMETRIC_REPRESENTATION_ITEM() POINT(''));",
-            )
-            .replace(
-                "#9=DIRECTION('',(0.,0.,1.));",
-                "#9=(DIRECTION('',(0.,0.,1.)) GEOMETRIC_REPRESENTATION_ITEM());",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex points and directions");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#3=CARTESIAN_POINT('',(0.,0.,0.));",
+            "#3=(CARTESIAN_POINT('',(0.,0.,0.)) GEOMETRIC_REPRESENTATION_ITEM() POINT(''));",
+        )
+        .replace(
+            "#9=DIRECTION('',(0.,0.,1.));",
+            "#9=(DIRECTION('',(0.,0.,1.)) GEOMETRIC_REPRESENTATION_ITEM());",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.vertices.len(), 3);
     assert!(decoded.ir().geometry.surfaces.iter().any(|surface| {
@@ -837,9 +728,7 @@ fn complex_points_and_directions_decode_named_partials() {
                 Some(SolvedSurfaceGeometry::Plane(_))
             )
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -877,34 +766,22 @@ fn geometric_set_owns_catias_composite_trimmed_curve_chain() {
         None
     );
 
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn geometric_surface_representation_salvages_valid_sibling_sets() {
-    let source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap242_geometric_set.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21")
     .replace(
         "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12),#2);",
         "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12,#99),#2);\n#99=UNSUPPORTED_SET('',());",
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode geometric set with malformed sibling");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.message.contains("skipped non-set member #99") }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(reports_loss(decoded.report(), "skipped non-set member #99"));
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -924,15 +801,11 @@ fn complex_shape_representation_is_typed_for_free_representation_items() {
         ),
         Some("free point")
     );
-    assert!(!decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:shape_representation#4"));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!retains_record(
+        decoded.ir(),
+        "step:data:shape_representation#4"
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -961,9 +834,7 @@ fn unreferenced_curve_is_associated_as_free_geometry() {
             .map(|source| source.object_id.as_str()),
         Some("#14")
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -1062,9 +933,7 @@ fn apll_leader_points_transfer_coordinates_and_keep_source_records() {
             "missing retained source record #{id}"
         );
     }
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -1075,12 +944,7 @@ fn invalid_apll_leader_point_stays_source_native() {
     );
 
     assert!(decoded.ir().geometry.points.is_empty());
-    assert!(decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:apll_point#1"));
+    assert!(retains_record(decoded.ir(), "step:data:apll_point#1"));
 }
 
 #[test]
@@ -1142,9 +1006,7 @@ fn tessellated_curve_set_transfers_each_line_strip_as_a_polyline() {
                 || record.id.as_str().ends_with("#4")
                 || record.id.as_str().ends_with("#5")
         }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -1160,10 +1022,5 @@ fn tessellated_curve_set_with_invalid_indices_stays_source_native() {
             .as_ref()
             .is_some_and(|source| source.object_id == "#2")
     }));
-    assert!(decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str().ends_with("#2")));
+    assert!(retains_record_number(decoded.ir(), 2));
 }

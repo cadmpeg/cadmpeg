@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic assembly documents (`docs/formats/solidedge.md` §9).
 
-use super::patterns::{pattern_class_names, pattern_profile_objects, PATTERN_2D_OBJECT};
+use super::patterns::{
+    pattern_class_names, pattern_profile_objects, push_pattern_layout, PATTERN_2D_OBJECT,
+};
 use super::{
     cluster_and_map, document, document_with_root, put_reals, put_words, type_table, Object,
     PatternSpec, FAMILY,
 };
+use cadmpeg_test_support::bytes::push_lp_utf16;
 
 /// The class names of an assembly document, by form.
 const ASSEMBLY_CLASSES: [&str; 17] = [
@@ -936,11 +939,8 @@ pub(crate) fn family_info(active: &str) -> Vec<u8> {
 }
 
 fn unit_string(name: &str) -> Vec<u8> {
-    let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    let mut bytes = u32::try_from(units.len()).unwrap().to_le_bytes().to_vec();
-    for unit in units {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut bytes = Vec::new();
+    push_lp_utf16(&mut bytes, &format!("{name}\0"));
     bytes
 }
 
@@ -1141,13 +1141,8 @@ fn layout_object_body(pattern: &PatternSpec<'_>) -> Vec<u8> {
         }
     }
     object.extend_from_slice(b"JPattern2dGeomsFunction\0");
-    let base = object.len() + 84;
-    object.resize(base + 50, 0);
-    object[base + 14..base + 18].copy_from_slice(&pattern.kind.to_le_bytes());
-    object[base + 26..base + 30].copy_from_slice(&pattern.counts[0].to_le_bytes());
-    object[base + 30..base + 34].copy_from_slice(&pattern.counts[1].to_le_bytes());
-    object[base + 34..base + 42].copy_from_slice(&pattern.steps[0].to_le_bytes());
-    object[base + 42..base + 50].copy_from_slice(&pattern.steps[1].to_le_bytes());
+    object.resize(object.len() + 84, 0);
+    push_pattern_layout(&mut object, pattern);
     object
 }
 

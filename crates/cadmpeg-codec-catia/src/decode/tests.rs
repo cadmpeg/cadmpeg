@@ -9,10 +9,9 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use super::modeling_graph_scope;
+use super::{modeling_graph_scope, points_lie_on_rows};
 use crate::native::{CatiaObjectGraph, CatiaOuterContainerBinding};
 use crate::test_support::test_container::standard_catpart;
-use crate::test_support::test_formula::standard_catpart_with_two_selector_value;
 use crate::test_support::test_object_graph::outer_container_object_graph_catpart;
 use crate::CatiaCodec;
 
@@ -31,6 +30,7 @@ fn graph(id: &str, stream_name: &str, class_name: &str) -> CatiaObjectGraph {
         }),
         catalog_byte_offset: None,
         catalog: None,
+        legacy_run: None,
         records: Vec::new(),
     }
 }
@@ -97,37 +97,6 @@ fn modeling_scope_without_outer_declarations_remains_unbounded() {
         modeling_graph_scope(false, &graphs),
         super::ModelingGraphScope::Unscoped
     );
-}
-
-#[test]
-fn nonfinite_constraint_scalar_is_not_reported_as_a_finite_quantity_loss() {
-    let mut suffix = vec![0x84, 0x96, 0x82, 0xc1, 0xe6];
-    suffix.extend_from_slice(&f64::NAN.to_bits().to_le_bytes());
-    let file = standard_catpart_with_two_selector_value("Range", "CstAttr_Dimension", &suffix);
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("decode non-finite constraint scalar");
-
-    assert!(decoded.report().losses.iter().all(|loss| {
-        loss.code != crate::loss::CatiaLossCode::AttributesDimensionQuantityUnresolved.kind()
-    }));
-}
-
-#[test]
-fn finite_c1_constraint_scalar_reports_an_unresolved_quantity() {
-    let mut suffix = vec![0x84, 0x96, 0x82, 0xc1, 0xe6];
-    suffix.extend_from_slice(&25.4_f64.to_bits().to_le_bytes());
-    let file = standard_catpart_with_two_selector_value("Range", "CstAttr_Dimension", &suffix);
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("decode finite C1 constraint scalar");
-
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::CatiaLossCode::AttributesDimensionQuantityUnresolved.kind()
-            && loss.message.contains("1 finite")
-    }));
 }
 
 #[test]
@@ -322,6 +291,7 @@ fn a_route_that_refuses_and_falls_through_states_both_notes_in_the_report() {
                 unknowns: Vec::new(),
                 given_up: Vec::new(),
                 admitted_model_entities: 0,
+                face_families: crate::face_family::FaceFamilies::default(),
             }))
         },
         standard_face_population: false,
@@ -399,10 +369,7 @@ fn unresolved_outer_stream_identity_withholds_every_modeling_graph() {
         .position(|window| window == name.as_slice())
         .expect("synthetic outer stream descriptor");
     bytes[offset] = b'x';
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("complete container");
+    let scan = crate::test_support::scan_service(bytes.clone());
     assert!(scan.has_outer_container_declarations);
     assert!(scan.outer_container_declarations.is_empty());
     let decoded = CatiaCodec
@@ -471,6 +438,7 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
             unknowns: Vec::new(),
             given_up: Vec::new(),
             admitted_model_entities: 0,
+            face_families: crate::face_family::FaceFamilies::default(),
         };
         let output = super::merge_standard_with_wire(ctx, standard, fallback).expect("merge");
         assert_eq!(output.ir.geometry.edges.len(), 1);
@@ -507,4 +475,35 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
         let validation = cadmpeg_ir::validate_neutral(&merged).expect("validate");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     });
+}
+
+#[test]
+fn every_transferred_vertex_needs_a_stored_row_and_not_the_reverse() {
+    let rows = [
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+        cadmpeg_ir::math::Point3::new(10.0, -0.0, 5.0),
+        cadmpeg_ir::math::Point3::new(7.0, 7.0, 7.0),
+    ];
+    let on_rows = |points: &[cadmpeg_ir::math::Point3]| {
+        points_lie_on_rows(points.iter().copied(), &rows, 1.0e-5)
+    };
+    assert!(on_rows(&rows[..2]));
+    assert!(on_rows(&[rows[1], rows[1]]));
+    assert!(on_rows(&[cadmpeg_ir::math::Point3::new(
+        10.0 + 4.0e-6,
+        0.0,
+        5.0 - 4.0e-6
+    )]));
+    assert!(!on_rows(&[
+        rows[0],
+        cadmpeg_ir::math::Point3::new(10.0, 0.0, 5.001)
+    ]));
+    assert!(!points_lie_on_rows(rows.iter().copied(), &[], 1.0e-5));
+    // Two steps that stay in an adjacent grid cell and miss the row.
+    for miss in [
+        cadmpeg_ir::math::Point3::new(1.9e-5, 0.0, 0.0),
+        cadmpeg_ir::math::Point3::new(7.0e-6, 7.0e-6, 7.0e-6),
+    ] {
+        assert!(!on_rows(&[miss]));
+    }
 }

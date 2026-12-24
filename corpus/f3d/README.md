@@ -27,6 +27,17 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_creation_placements.f3d` | `PCB:1` (`30 × 20 × 1.6 mm` board at identity) plus `R1:1`, `C1:1`, and `U1:1` placed at `(5, 5, 1.6)`, `(12, 5, 1.6)`, and `(20, 10, 1.6) mm` with identity rotation set at creation (no move, capture, or joint) |
 | `occurrence_component_renamed.f3d` | Same assembly as `occurrence_creation_placements.f3d` with component `R1` renamed to `renamed_part`; the browser displays its occurrence as `renamed_part:1` |
 
+### Grounded occurrences
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. The API read back `isGroundToParent` and `isGrounded` of each occurrence.
+
+| File | Description |
+| --- | --- |
+| `occurrence_ground_default.f3d` | `A:1` is grounded to its parent and `B:1` is not, as Fusion creates them |
+| `occurrence_ground_first_off.f3d` | `isGroundToParent` of `A:1` turned off; neither occurrence is grounded |
+| `occurrence_ground_second_on.f3d` | `isGroundToParent` of `B:1` turned on; both occurrences are grounded to their parent |
+| `occurrence_ground_pinned.f3d` | `isGrounded` of `A:1` turned on, which adds the timeline item `Pin1`; `isGroundToParent` as in `occurrence_ground_default.f3d` |
+
 ### Rigid as-built joint and rigid group
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. The API read back the joint, the group, and its members.
@@ -78,6 +89,8 @@ Built through the Fusion API in Fusion `2706.1.17` with the root component activ
 | `timeline_suppressed_rolled.f3d` | 4 of 6 | `Combine1` is rolled back; `Fillet1` is suppressed and rolled back |
 | `timeline_combine_suppressed.f3d` | 6 of 7 | `Combine1` is suppressed, `Fillet1` is active, and `Fillet2` is suppressed and rolled back |
 | `timeline_marker_after_occurrence.f3d` | 3 of 5 | Timeline contains `Sketch1`, `Extrude1`, an occurrence of a new empty component, `Sketch2`, and `Extrude2`, with the marker directly after the occurrence |
+| `timeline_position_rolled_back.f3d` | 6 of 7 | Components `A` and `B` hold one box each; the captured position `Position1` of the moved `B` is rolled back |
+| `timeline_position_suppressed.f3d` | 7 of 7 | The same design with `Position1` suppressed |
 | `timeline_group_suppressed.f3d` | — | `Sketch3` and `Extrude3` cut a `5 mm` hole at `(15, 15) mm` through `T` inside suppressed timeline group `HoleGroup`; the API reports both items suppressed |
 
 ## Extrude fixtures
@@ -218,6 +231,15 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 ### Sheet-metal conversion
 
 Built through the Fusion API in Fusion `2706.1.17` for the faces of a `ConvertToSheetMetal` scope (DR-4156). `convert_to_sheet_metal.f3d` is a `60 × 40 × 2 mm` plate converted with its top face picked at `(30, 20, 2) mm` as the face that stays in place. It yields `1 body` of `4800 mm³`.
+
+### Ribs and webs
+
+Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
+
+| File | Profile curves | Thickness (mm) | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: | ---: |
+| `rib_two_lines.f3d` | two connected lines, one chain; `isFlipped = True` | `4` | `11250` | 12 |
+| `web_two_chains.f3d` | two separate chains of two connected lines; `isFlipped = False`, `isExtended = True` | `2` | `11040` | 23 |
 
 ### Folds
 

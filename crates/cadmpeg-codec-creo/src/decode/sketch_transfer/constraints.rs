@@ -38,7 +38,7 @@ use crate::decode::sketch_transfer::identity::{
     section_segment_identity_suffix, unique_section_segment_external_ids,
 };
 use crate::decode::sketch_transfer::loci::{
-    section_point_locus, section_skamp_active, section_skamp_locus,
+    section_point_locus, section_point_locus_pair, section_skamp_active, section_skamp_locus,
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -61,6 +61,37 @@ where
         }
     }
     Ok(collected)
+}
+
+fn complete_ambiguous_point_ids(
+    definition: &crate::feature::definitions::FeatureDefinition,
+) -> BTreeSet<u32> {
+    definition
+        .variables
+        .as_ref()
+        .filter(|variables| variables.is_complete())
+        .map(|variables| variables.reconciled_points().ambiguous)
+        .unwrap_or_default()
+}
+
+fn section_axis_distance_relation(
+    coordinate: SectionAxis,
+    first: SectionLocus,
+    second: SectionLocus,
+    parameter: ParameterId,
+) -> SectionRelationKind {
+    match coordinate {
+        SectionAxis::U => SectionRelationKind::HorizontalDistance {
+            first,
+            second,
+            parameter,
+        },
+        SectionAxis::V => SectionRelationKind::VerticalDistance {
+            first,
+            second,
+            parameter,
+        },
+    }
 }
 
 fn equation_constraint(
@@ -141,9 +172,15 @@ pub(in super::super) fn joined_relation_incidence(
     definition: &crate::feature::definitions::FeatureDefinition,
     relation_id: u32,
 ) -> Option<&crate::feature::definitions::FeatureSkamp> {
-    let Some(relations) = &definition.relations else {
-        return None;
-    };
+    triple_joined_incidence(definition, |triple| triple.relation_id == Some(relation_id))
+}
+
+/// The one incidence named by the triples that `selects` accepts.
+fn triple_joined_incidence(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    selects: impl Fn(&crate::feature::definitions::FeatureRelationTriple) -> bool,
+) -> Option<&crate::feature::definitions::FeatureSkamp> {
+    let relations = definition.relations.as_ref()?;
     if !relations
         .triples
         .as_ref()
@@ -159,7 +196,7 @@ pub(in super::super) fn joined_relation_incidence(
         relations
             .triples()
             .iter()
-            .filter(|triple| triple.relation_id == Some(relation_id))
+            .filter(|triple| selects(triple))
             .filter_map(|triple| triple.skamp_id),
     )?;
     crate::decode::uniqueness::exactly_one(
@@ -198,40 +235,8 @@ pub(in super::super) fn section_solver_equation_is_disabled(
     definition: &crate::feature::definitions::FeatureDefinition,
     equation_id: u32,
 ) -> bool {
-    let Some(relations) = &definition.relations else {
-        return false;
-    };
-    if !relations
-        .triples
-        .as_ref()
-        .is_none_or(SolverSubtable::is_complete)
-        || !relations
-            .skamps
-            .as_ref()
-            .is_none_or(SolverSubtable::is_complete)
-    {
-        return false;
-    }
-    let incidence_id = crate::decode::uniqueness::exactly_one(
-        relations
-            .triples()
-            .iter()
-            .filter(|triple| triple.equation_id == Some(equation_id))
-            .filter_map(|triple| triple.skamp_id),
-    );
-    let Some(incidence_id) = incidence_id else {
-        return false;
-    };
-    let incidence = crate::decode::uniqueness::exactly_one(
-        relations
-            .skamps()
-            .iter()
-            .filter(|skamp| skamp.id == incidence_id),
-    );
-    let Some(incidence) = incidence else {
-        return false;
-    };
-    !section_skamp_active(incidence.status)
+    triple_joined_incidence(definition, |triple| triple.equation_id == Some(equation_id))
+        .is_some_and(|incidence| !section_skamp_active(incidence.status))
 }
 
 pub(in super::super) fn relation_incidence(
@@ -247,16 +252,7 @@ pub(in super::super) fn relation_incidence_entities(
     sketch: &SketchId,
     relation_id: u32,
 ) -> Vec<SketchEntityId> {
-    let Some(incidence) = relation_incidence(definition, relation_id) else {
-        return Vec::new();
-    };
-    let mut entities = Vec::new();
-    for item in &incidence.items {
-        if let Some(entity) = sketch_entity_id(sketch, item.entity_id) {
-            entities.push(entity);
-        }
-    }
-    entities
+    incidence_entities(sketch, relation_incidence(definition, relation_id))
 }
 
 pub(in super::super) fn joined_relation_incidence_entities(
@@ -264,16 +260,18 @@ pub(in super::super) fn joined_relation_incidence_entities(
     sketch: &SketchId,
     relation_id: u32,
 ) -> Vec<SketchEntityId> {
-    let Some(incidence) = joined_relation_incidence(definition, relation_id) else {
-        return Vec::new();
-    };
-    let mut entities = Vec::new();
-    for item in &incidence.items {
-        if let Some(entity) = sketch_entity_id(sketch, item.entity_id) {
-            entities.push(entity);
-        }
-    }
-    entities
+    incidence_entities(sketch, joined_relation_incidence(definition, relation_id))
+}
+
+fn incidence_entities(
+    sketch: &SketchId,
+    incidence: Option<&crate::feature::definitions::FeatureSkamp>,
+) -> Vec<SketchEntityId> {
+    incidence
+        .into_iter()
+        .flat_map(|incidence| &incidence.items)
+        .filter_map(|item| sketch_entity_id(sketch, item.entity_id))
+        .collect()
 }
 
 fn relation_incidence_loci(
@@ -501,45 +499,23 @@ pub(in super::super) fn section_segment_radius_constraints_for_emitted(
             .into_iter()
             .zip(bindings)
     {
-        let reconciled = reconcile_section_segment_radius_constraint(
+        let reconciled = reconcile_constraint_or_native(
             &mut constraint.kind,
-            sketch,
-            &binding,
             emitted,
             available_parameters,
+            || {
+                sketch_entity_id(sketch, &binding.suffix)
+                    .map(|entity| {
+                        native_section_segment_radius_definition(entity, binding.field.key())
+                    })
+                    .transpose()
+            },
         )? && constraint.kind.is_stated();
         if reconciled {
             constraints.push((constraint, offset));
         }
     }
     Ok(constraints)
-}
-
-fn reconcile_section_segment_radius_constraint(
-    constraint_definition: &mut SectionRelationKind,
-    sketch: &SketchId,
-    binding: &SectionSegmentRadiusBinding,
-    emitted: &BTreeSet<SketchEntityId>,
-    available_parameters: &BTreeSet<ParameterId>,
-) -> Result<bool, cadmpeg_core::CodecError> {
-    let entity_reconciled = reconcile_constraint_entity_references(constraint_definition, emitted);
-    let parameter_reconciled =
-        reconcile_constraint_parameter_reference(constraint_definition, available_parameters);
-    if entity_reconciled && parameter_reconciled {
-        return Ok(true);
-    }
-    let Some(entity) = sketch_entity_id(sketch, &binding.suffix) else {
-        return Ok(false);
-    };
-    let native_definition = native_section_segment_radius_definition(entity, binding.field.key())?;
-    *constraint_definition = native_definition;
-    Ok(
-        reconcile_constraint_entity_references(constraint_definition, emitted)
-            && reconcile_constraint_parameter_reference(
-                constraint_definition,
-                available_parameters,
-            ),
-    )
 }
 
 pub(in super::super) fn section_equation_radius_dimension_constraints(
@@ -629,12 +605,7 @@ pub(in super::super) fn section_equation_equal_distance_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     collect_constraint_candidates(
         super::super::sketch::equations_coordinate::section_equation_equal_length_constraint_rows(
             definition,
@@ -642,19 +613,17 @@ pub(in super::super) fn section_equation_equal_distance_constraints(
         )
         .into_iter()
         .map(|equation| {
-            let Some(first_start) = section_point_locus(definition, sketch, equation.first[0])
+            let Some((first_start, first_end)) =
+                section_point_locus_pair(definition, sketch, equation.first[0], equation.first[1])
             else {
                 return Ok(None);
             };
-            let Some(first_end) = section_point_locus(definition, sketch, equation.first[1]) else {
-                return Ok(None);
-            };
-            let Some(second_start) = section_point_locus(definition, sketch, equation.second[0])
-            else {
-                return Ok(None);
-            };
-            let Some(second_end) = section_point_locus(definition, sketch, equation.second[1])
-            else {
+            let Some((second_start, second_end)) = section_point_locus_pair(
+                definition,
+                sketch,
+                equation.second[0],
+                equation.second[1],
+            ) else {
                 return Ok(None);
             };
             let first = LocusPair {
@@ -757,12 +726,7 @@ pub(super) fn section_equation_function_six_distance_constraints_resolved(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let dimension_parameters = section_equation_radius_dimension_parameters(definition, sketch)?;
     collect_constraint_candidates(
         section_equation_function_six_distance_rows(definition, coordinates, &ambiguous_point_ids)
@@ -771,10 +735,9 @@ pub(super) fn section_equation_function_six_distance_constraints_resolved(
                 let Some(distance) = equation.constraint_distance() else {
                     return Ok(None);
                 };
-                let Some(first) = section_point_locus(definition, sketch, equation.first) else {
-                    return Ok(None);
-                };
-                let Some(second) = section_point_locus(definition, sketch, equation.second) else {
+                let Some((first, second)) =
+                    section_point_locus_pair(definition, sketch, equation.first, equation.second)
+                else {
                     return Ok(None);
                 };
                 let parameter = section_equation_dimension_parameter(
@@ -816,12 +779,7 @@ pub(super) fn section_equation_function_forty_two_midpoint_coordinate_constraint
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     collect_constraint_candidates(
         section_equation_function_forty_two_midpoint_coordinate_rows(
             definition,
@@ -836,10 +794,9 @@ pub(super) fn section_equation_function_forty_two_midpoint_coordinate_constraint
             if !value.is_finite() {
                 return Ok(None);
             }
-            let Some(first) = section_point_locus(definition, sketch, equation.first) else {
-                return Ok(None);
-            };
-            let Some(second) = section_point_locus(definition, sketch, equation.second) else {
+            let Some((first, second)) =
+                section_point_locus_pair(definition, sketch, equation.first, equation.second)
+            else {
                 return Ok(None);
             };
             let axis = equation.coordinate;
@@ -880,12 +837,7 @@ pub(super) fn section_equation_function_thirty_one_point_coordinate_constraints_
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     collect_constraint_candidates(
         section_equation_function_thirty_one_point_coordinate_rows(
             definition,
@@ -988,12 +940,7 @@ pub(super) fn section_equation_polar_distance_constraints_resolved(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let dimension_parameters = section_equation_radius_dimension_parameters(definition, sketch)?;
     collect_constraint_candidates(
         section_equation_radial_constraint_rows(definition, coordinates, &ambiguous_point_ids)
@@ -1010,10 +957,9 @@ pub(super) fn section_equation_polar_distance_constraints_resolved(
                     };
                     Some(angle)
                 };
-                let Some(first) = section_point_locus(definition, sketch, equation.first) else {
-                    return Ok(None);
-                };
-                let Some(second) = section_point_locus(definition, sketch, equation.second) else {
+                let Some((first, second)) =
+                    section_point_locus_pair(definition, sketch, equation.first, equation.second)
+                else {
                     return Ok(None);
                 };
                 let distance_parameter = section_equation_dimension_parameter(
@@ -1091,12 +1037,7 @@ pub(in super::super) fn section_equation_same_coordinate_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let rows = super::super::sketch::equations_scalar::section_equation_coordinate_equality_rows(
         definition,
         &ambiguous_point_ids,
@@ -1105,10 +1046,9 @@ pub(in super::super) fn section_equation_same_coordinate_constraints(
         rows.into_iter()
             .filter(|equation| matches!(equation.function_id, 2 | 10 | 13))
             .map(|equation| {
-                let Some(first) = section_point_locus(definition, sketch, equation.first) else {
-                    return Ok(None);
-                };
-                let Some(second) = section_point_locus(definition, sketch, equation.second) else {
+                let Some((first, second)) =
+                    section_point_locus_pair(definition, sketch, equation.first, equation.second)
+                else {
                     return Ok(None);
                 };
                 let Ok(relation) = SameCoordinate::try_new(first, second, equation.axis) else {
@@ -1129,12 +1069,7 @@ pub(in super::super) fn section_equation_point_on_line_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let unique_segment_ids = unique_section_segment_external_ids(definition);
     let segments = section_segment_rows(definition);
     collect_constraint_candidates(
@@ -1222,12 +1157,7 @@ pub(super) fn section_equation_axis_distance_constraints_resolved(
     let Some(dimensions) = definition.dimensions.as_ref() else {
         return Ok(Vec::new());
     };
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     collect_constraint_candidates(
         section_equation_function_forty_three_axis_distance_rows(
             definition,
@@ -1236,10 +1166,9 @@ pub(super) fn section_equation_axis_distance_constraints_resolved(
         )
         .into_iter()
         .map(|equation| {
-            let Some(first) = section_point_locus(definition, sketch, equation.first) else {
-                return Ok(None);
-            };
-            let Some(second) = section_point_locus(definition, sketch, equation.second) else {
+            let Some((first, second)) =
+                section_point_locus_pair(definition, sketch, equation.first, equation.second)
+            else {
                 return Ok(None);
             };
             let Ok(ordinal) = usize::try_from(equation.scalar.1) else {
@@ -1264,18 +1193,8 @@ pub(super) fn section_equation_axis_distance_constraints_resolved(
             {
                 return Ok(None);
             }
-            let definition = match equation.coordinate {
-                SectionAxis::U => SectionRelationKind::HorizontalDistance {
-                    first,
-                    second,
-                    parameter,
-                },
-                SectionAxis::V => SectionRelationKind::VerticalDistance {
-                    first,
-                    second,
-                    parameter,
-                },
-            };
+            let definition =
+                section_axis_distance_relation(equation.coordinate, first, second, parameter);
             Ok(equation_constraint(
                 sketch,
                 equation.equation_id,
@@ -1294,20 +1213,14 @@ pub(in super::super) fn section_equation_unsigned_distance_constraints(
     let Some(dimensions) = definition.dimensions.as_ref() else {
         return Ok(Vec::new());
     };
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     collect_constraint_candidates(
         section_equation_unsigned_coordinate_distance_rows(definition, &ambiguous_point_ids)
             .into_iter()
             .map(|equation| {
-                let Some(first) = section_point_locus(definition, sketch, equation.first) else {
-                    return Ok(None);
-                };
-                let Some(second) = section_point_locus(definition, sketch, equation.second) else {
+                let Some((first, second)) =
+                    section_point_locus_pair(definition, sketch, equation.first, equation.second)
+                else {
                     return Ok(None);
                 };
                 let Ok(ordinal) = usize::try_from(equation.scalar.1) else {
@@ -1318,18 +1231,8 @@ pub(in super::super) fn section_equation_unsigned_distance_constraints(
                 else {
                     return Ok(None);
                 };
-                let definition = match equation.coordinate {
-                    SectionAxis::U => SectionRelationKind::HorizontalDistance {
-                        first,
-                        second,
-                        parameter,
-                    },
-                    SectionAxis::V => SectionRelationKind::VerticalDistance {
-                        first,
-                        second,
-                        parameter,
-                    },
-                };
+                let definition =
+                    section_axis_distance_relation(equation.coordinate, first, second, parameter);
                 Ok(equation_constraint(
                     sketch,
                     equation.equation_id,
@@ -1409,15 +1312,26 @@ pub(super) fn reconcile_section_dimension_constraint(
     emitted: &BTreeSet<SketchEntityId>,
     available_parameters: &BTreeSet<ParameterId>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
+    reconcile_constraint_or_native(constraint_definition, emitted, available_parameters, || {
+        native_section_dimension_constraint_definition(definition, sketch, relation)
+    })
+}
+
+/// Keep a definition whose references all resolve; otherwise replace it with its
+/// native form and report whether that one resolves.
+fn reconcile_constraint_or_native(
+    constraint_definition: &mut SectionRelationKind,
+    emitted: &BTreeSet<SketchEntityId>,
+    available_parameters: &BTreeSet<ParameterId>,
+    native: impl FnOnce() -> Result<Option<SectionRelationKind>, cadmpeg_core::CodecError>,
+) -> Result<bool, cadmpeg_core::CodecError> {
     let entity_reconciled = reconcile_constraint_entity_references(constraint_definition, emitted);
     let parameter_reconciled =
         reconcile_constraint_parameter_reference(constraint_definition, available_parameters);
     if entity_reconciled && parameter_reconciled {
         return Ok(true);
     }
-    let Some(native_definition) =
-        native_section_dimension_constraint_definition(definition, sketch, relation)?
-    else {
+    let Some(native_definition) = native()? else {
         return Ok(false);
     };
     *constraint_definition = native_definition;
@@ -1428,19 +1342,6 @@ pub(super) fn reconcile_section_dimension_constraint(
                 available_parameters,
             ),
     )
-}
-
-fn capture_constraint_refusal<T>(
-    refusal: &mut Option<cadmpeg_core::CodecError>,
-    result: Result<T, cadmpeg_core::CodecError>,
-) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(error) => {
-            *refusal = Some(error);
-            None
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1755,12 +1656,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
     let segments = section_segment_rows(definition);
 
     let known_entities = section_entity_external_ids(definition);
-    let ambiguous_point_ids = definition
-        .variables
-        .as_ref()
-        .filter(|variables| variables.is_complete())
-        .map(|variables| variables.reconciled_points().ambiguous)
-        .unwrap_or_default();
+    let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let saved_coordinate_witnesses =
         saved_section_coordinate_witnesses(definition, &ambiguous_point_ids);
     let mut constraints = Vec::new();
@@ -1780,7 +1676,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                     .as_ref()
                     .zip(usize::try_from(relation.dimension_id).ok())
                 {
-                    Some((dimensions, ordinal)) => capture_constraint_refusal(
+                    Some((dimensions, ordinal)) => crate::capture_refusal(
                         &mut coordinate_refusal,
                         resolved_feature_dimension_parameter(sketch, dimensions, ordinal),
                     )?,
@@ -1797,7 +1693,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                     if relation.relation_type == 1
                         && dimension.unit() == crate::feature::definitions::DimensionUnit::Radians
                     {
-                        let [first, second] = capture_constraint_refusal(
+                        let [first, second] = crate::capture_refusal(
                             &mut coordinate_refusal,
                             Ok(section_angular_entities(
                                 definition,
@@ -1969,27 +1865,18 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                                 }
                                 if let (Some(coordinate), Some(first), Some(second)) = (
                                     coordinate,
-                                    capture_constraint_refusal(
+                                    crate::capture_refusal(
                                         &mut coordinate_refusal,
                                         Ok(section_point_locus(definition, sketch, first_id)),
                                     )?,
-                                    capture_constraint_refusal(
+                                    crate::capture_refusal(
                                         &mut coordinate_refusal,
                                         Ok(section_point_locus(definition, sketch, second_id)),
                                     )?,
                                 ) {
-                                    return Some(match coordinate {
-                                        SectionAxis::U => SectionRelationKind::HorizontalDistance {
-                                            first,
-                                            second,
-                                            parameter,
-                                        },
-                                        SectionAxis::V => SectionRelationKind::VerticalDistance {
-                                            first,
-                                            second,
-                                            parameter,
-                                        },
-                                    });
+                                    return Some(section_axis_distance_relation(
+                                        coordinate, first, second, parameter,
+                                    ));
                                 }
                             }
                         }
@@ -2020,7 +1907,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                         }
                         if !incidence.items.is_empty() {
                             return Some(SectionRelationKind::Distance {
-                                entities: capture_constraint_refusal(
+                                entities: crate::capture_refusal(
                                     &mut coordinate_refusal,
                                     Ok(joined_relation_incidence_entities(
                                         definition,
@@ -2032,7 +1919,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             });
                         }
                     }
-                    let entities = capture_constraint_refusal(
+                    let entities = crate::capture_refusal(
                         &mut coordinate_refusal,
                         Ok(relation_incidence_entities(
                             definition,
@@ -2117,7 +2004,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 let typed = if distance_contradicts { None } else { typed };
                 let mut constraint_definition = match typed {
                     Some(typed) => typed,
-                    None => capture_constraint_refusal(
+                    None => crate::capture_refusal(
                         &mut coordinate_refusal,
                         native_section_dimension_constraint_definition(
                             definition, sketch, relation,
@@ -2184,6 +2071,8 @@ mod tests {
         section_equation_function_sixteen_angle_difference_constraints,
     };
     use crate::decode::section::relation::SectionRelationKind;
+    use crate::test_support::blank_definition;
+    use crate::test_support::variable_row;
     use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use std::collections::BTreeSet;
@@ -2213,18 +2102,12 @@ mod tests {
             .first_mut()
             .expect("reference")
             .item_id = Some(item);
-        definition.order_table = Some(FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![FeatureOrderRow {
-                internal_id: 7,
-                external_id: 42,
-                bitmask: 0,
-                offset: 0,
-            }],
+        definition.order_table = Some(crate::test_support::order_table(vec![FeatureOrderRow {
+            internal_id: 7,
+            external_id: 42,
+            bitmask: 0,
             offset: 0,
-        });
+        }]));
         definition.saved_section = Some(FeatureSavedSection {
             entities: vec![FeatureSavedEntity::Line(FeatureSavedLine {
                 entity_id: 7,
@@ -2236,28 +2119,18 @@ mod tests {
             })],
             offset: 0,
         });
-        definition.segments = Some(FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: [crate::feature::segment_rows::SegmentRow::Ordinary(
-                FeatureSegment {
-                    kind: FeatureSegmentKind::Line([10, 11]),
-                    directions: [None; 3],
-                    center_id: None,
-                    arc_orientation: None,
-                    vertical_horizontal: None,
-                    radius_ref: None,
-                    radius2_ref: None,
-                    external_id: 42,
-                    body: vec![],
-                    offset: 0,
-                },
-            )]
-            .into_iter()
-            .collect(),
+        definition.segments = Some(crate::test_support::segment_table(vec![FeatureSegment {
+            kind: FeatureSegmentKind::Line([10, 11]),
+            directions: [None; 3],
+            center_id: None,
+            arc_orientation: None,
+            vertical_horizontal: None,
+            radius_ref: None,
+            radius2_ref: None,
+            external_id: 42,
+            body: vec![],
             offset: 0,
-        });
+        }]));
         definition.variables = Some(FeatureVariableTable {
             declared_count: 4,
             entity_ref: None,
@@ -2416,31 +2289,11 @@ mod tests {
             offset: 40,
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(5),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 1,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: [crate::feature::segment_rows::SegmentRow::Ordinary(segment)]
-                    .into_iter()
-                    .collect(),
                 offset: 38,
+                ..crate::test_support::segment_table(vec![segment])
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(5, None)
         };
         let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
         let rows =
@@ -2469,44 +2322,21 @@ mod tests {
     #[test]
     fn segment_radius_constraints_emit_without_emitted_entities() {
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 1,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: [crate::feature::segment_rows::SegmentRow::Ordinary(
-                    crate::feature::definitions::FeatureSegment {
-                        kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                        directions: [None; 3],
-                        center_id: None,
-                        arc_orientation: None,
-                        vertical_horizontal: None,
-                        radius_ref: Some(0),
-                        radius2_ref: None,
-                        external_id: 7,
-                        body: Vec::new(),
-                        offset: 0,
-                    },
-                )]
-                .into_iter()
-                .collect(),
-                offset: 0,
-            }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            segments: Some(crate::test_support::segment_table(vec![
+                crate::feature::definitions::FeatureSegment {
+                    kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+                    directions: [None; 3],
+                    center_id: None,
+                    arc_orientation: None,
+                    vertical_horizontal: None,
+                    radius_ref: Some(0),
+                    radius2_ref: None,
+                    external_id: 7,
+                    body: Vec::new(),
+                    offset: 0,
+                },
+            ])),
+            ..blank_definition(1, None)
         };
         let sketch = SketchId::mint("creo:model:sketch#1").expect("valid sketch identity");
         ({
@@ -2532,60 +2362,24 @@ mod tests {
 
     #[test]
     fn direct_angle_difference_transfers_solver_scalar_operands() {
-        let row = |variable_type, key, value: Option<f64>| {
-            crate::feature::definitions::FeatureVariableRow {
-                variable_type: crate::feature::definitions::VariableType::from(variable_type),
-                key,
-                value: value.map_or(
-                    crate::feature::definitions::ScalarLane::Undefined,
-                    crate::feature::definitions::ScalarLane::Value,
-                ),
-                value_body: Vec::new(),
-                guess: value.map_or(
-                    crate::feature::definitions::ScalarLane::Undefined,
-                    crate::feature::definitions::ScalarLane::Value,
-                ),
-                guess_body: Vec::new(),
-
-                known: Some(0),
-                homogeneity: Some(1),
-                uvar_id: None,
-
-                offset: 0,
-            }
-        };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(40),
-                owner_feature_id: None,
-            },
             body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                     \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
                     \x01\x10\xf8\x04\x00\x01\x02\x03\xf6\xe2"
                 .to_vec(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(crate::feature::definitions::FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 4,
                 entity_ref: None,
                 rows: vec![
-                    row(4, 10, Some(2.5)),
-                    row(4, 11, Some(1.0)),
-                    row(0, 20, Some(1.5)),
-                    row(5, 0, Some(0.0)),
+                    variable_row(4, 10, Some(2.5)),
+                    variable_row(4, 11, Some(1.0)),
+                    variable_row(0, 20, Some(1.5)),
+                    variable_row(5, 0, Some(0.0)),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(40, None)
         };
         let sketch =
             SketchId::mint("creo:model:sketch#angle-difference").expect("valid test fixture");
@@ -2608,59 +2402,23 @@ mod tests {
 
     #[test]
     fn direct_scalar_equality_transfers_solver_scalar_operands() {
-        let row = |variable_type, key, value: Option<f64>| {
-            crate::feature::definitions::FeatureVariableRow {
-                variable_type: crate::feature::definitions::VariableType::from(variable_type),
-                key,
-                value: value.map_or(
-                    crate::feature::definitions::ScalarLane::Undefined,
-                    crate::feature::definitions::ScalarLane::Value,
-                ),
-                value_body: Vec::new(),
-                guess: value.map_or(
-                    crate::feature::definitions::ScalarLane::Undefined,
-                    crate::feature::definitions::ScalarLane::Value,
-                ),
-                guess_body: Vec::new(),
-
-                known: Some(0),
-                homogeneity: Some(1),
-                uvar_id: None,
-
-                offset: 0,
-            }
-        };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(40),
-                owner_feature_id: None,
-            },
             body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                     \xe0\x01id\0\0\xf1\xf7\x80\x9f\xe2\
                     \x01\x05\xf8\x03\x00\x01\x02\xf6\xe2"
                 .to_vec(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(crate::feature::definitions::FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 3,
                 entity_ref: None,
                 rows: vec![
-                    row(6, 10, Some(2.5)),
-                    row(6, 11, Some(2.5)),
-                    row(5, 20, Some(0.0)),
+                    variable_row(6, 10, Some(2.5)),
+                    variable_row(6, 11, Some(2.5)),
+                    variable_row(5, 20, Some(0.0)),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(40, None)
         };
         let sketch =
             SketchId::mint("creo:model:sketch#scalar-equality").expect("valid test fixture");
@@ -2701,20 +2459,6 @@ mod tests {
             offset: 11,
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
                 declared_count: 3,
@@ -2724,8 +2468,7 @@ mod tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(1, None)
         };
         let sketch = SketchId::mint("synthetic:test:id#synthetic:test:dimension-relation")
             .expect("valid test fixture");
@@ -2798,20 +2541,6 @@ mod tests {
             offset: 11,
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
                 declared_count: 3,
@@ -2821,8 +2550,7 @@ mod tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(1, None)
         };
         let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
         let admitted = crate::decode::with_service_context(|ctx| {
@@ -2843,6 +2571,7 @@ mod tests {
 
 #[cfg(test)]
 mod binding_tests {
+    use crate::test_support::blank_definition;
     use cadmpeg_ir::design::ids::SketchId;
     #[test]
     fn dimension_constraints_preserve_original_row_after_skipped_candidates() {
@@ -2858,20 +2587,6 @@ mod binding_tests {
             offset: 11,
         };
         let mut definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
                 declared_count: 5,
@@ -2881,8 +2596,7 @@ mod binding_tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(1, None)
         };
         let table = definition.relations.as_mut().expect("relations");
         let mut skipped = table.rows[0].clone();

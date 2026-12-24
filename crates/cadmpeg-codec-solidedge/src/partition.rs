@@ -119,6 +119,7 @@ pub(crate) fn is_other(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_parasolid::test_support::transmit::transmit_prefix;
 
     #[test]
     fn header_length_follows_its_terminal_line() {
@@ -138,19 +139,7 @@ mod tests {
     fn schema_uses_the_declared_header_field() {
         let description = b": TRANSMIT FILE (partition) SCH_DESCRIPTION";
         let declared = b"SCH_999_13006";
-        let mut bytes = b"PS".to_vec();
-        bytes.extend_from_slice(
-            &u32::try_from(description.len())
-                .expect("description length")
-                .to_be_bytes(),
-        );
-        bytes.extend_from_slice(description);
-        bytes.extend_from_slice(
-            &u32::try_from(declared.len())
-                .expect("schema length")
-                .to_be_bytes(),
-        );
-        bytes.extend_from_slice(declared);
+        let bytes = transmit_prefix(description, declared);
         assert_eq!(
             schema(View::over_retained(&bytes))
                 .expect("schema field")

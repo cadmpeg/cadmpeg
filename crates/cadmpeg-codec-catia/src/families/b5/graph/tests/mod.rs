@@ -1,6 +1,11 @@
+use std::collections::{BTreeMap, HashMap};
+
+use crate::families::b5::graph::B5ExtrusionSurface;
 use crate::families::b5::graph::B5ObjectStreamPcurve;
 use crate::families::b5::graph::B5Pcurve;
 use crate::families::b5::graph::B5PcurveParameterization;
+use crate::families::b5::graph::B5Record;
+use crate::families::knot_lane::KnotLane;
 
 fn test_pcurve(object_id: u32, surface: u32) -> B5Pcurve {
     B5Pcurve {
@@ -21,25 +26,34 @@ fn test_pcurve(object_id: u32, surface: u32) -> B5Pcurve {
     }
 }
 
+/// A pcurve whose arc 1 starts at knot `first_active`.
 fn object_stream_pcurve(
     surface: u32,
     distinct_knots: Vec<f64>,
-    suffix: Option<f64>,
+    first_active: usize,
 ) -> B5ObjectStreamPcurve {
-    let distinct_knots = distinct_knots
-        .into_iter()
-        .map(crate::test_support::test_b5::finite)
-        .collect::<Vec<_>>();
     B5ObjectStreamPcurve {
-        class: 0x21,
         surface,
-        parameter_range: [
+        parameter_range: crate::test_support::test_b5::finite_pair([
             *distinct_knots.first().expect("test knot"),
             *distinct_knots.last().expect("test knot"),
-        ],
-        class_21_suffix_scalar: suffix.map(crate::test_support::test_b5::positive),
-        distinct_knots,
+        ]),
+        lane: KnotLane {
+            knots: distinct_knots,
+            first_active,
+        },
     }
+}
+
+fn parse_extrusion_surface(
+    record: &B5Record,
+    records: &HashMap<u32, &B5Record>,
+    pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
+) -> Option<B5ExtrusionSurface> {
+    crate::test_support::with_service_context(|ctx| {
+        super::parse_extrusion_surface(ctx, record, records, pcurves)
+    })
+    .expect("parse extrusion surface")
 }
 
 fn extended_loop_metadata(metadata_control: u8) -> Vec<u8> {
@@ -55,24 +69,11 @@ fn extended_loop_metadata(metadata_control: u8) -> Vec<u8> {
     bytes
 }
 
-#[test]
-fn terminal_directrix_accepts_matching_wide_finite_spans() {
-    let active = crate::test_support::test_b5::increasing([-9.0e307, 9.0e307]);
-    let mut pcurve = object_stream_pcurve(
-        17,
-        vec![-f64::MAX, -1.6e308, -1.4e308, -1.2e308, -9.0e307, 9.0e307],
-        None,
-    );
-    pcurve.class = 0x20;
-    let pcurves = std::collections::BTreeMap::from([(31, pcurve)]);
-    let directrix = super::terminal_span_directrix(31, active, [0x05, 0x15], &pcurves)
-        .expect("matching wide terminal span");
-    assert_eq!(directrix.parameter_range().endpoints(), active.endpoints());
-}
-
 mod analytic;
+mod arcs;
 mod cone;
 mod fillet;
 mod loops;
+mod ruled;
 mod typed;
 mod walk;

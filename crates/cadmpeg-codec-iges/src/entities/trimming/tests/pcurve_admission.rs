@@ -2,31 +2,22 @@
 
 use super::super::{restricted_pcurve_spans, split_homogeneous_pcurve};
 use crate::entities::nurbs_controls::{BlendCheck, RefiningNet};
+use crate::test_support::split_keeping_levels;
 
-/// De Casteljau's split that keeps every level.
-fn split_keeping_levels(controls: &[[f64; 4]], parameter: f64) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
-    let mut levels = vec![controls.to_vec()];
-    while levels.last().unwrap().len() > 1 {
-        let next = levels
-            .last()
-            .unwrap()
-            .windows(2)
-            .map(|pair| {
-                std::array::from_fn(|axis| {
-                    (1.0 - parameter) * pair[0][axis] + parameter * pair[1][axis]
-                })
-            })
-            .collect();
-        levels.push(next);
-    }
-    (
-        levels.iter().map(|level| level[0]).collect(),
-        levels
-            .iter()
-            .rev()
-            .map(|level| *level.last().unwrap())
-            .collect(),
-    )
+/// The spans of the whole domain of a clamped quadratic pcurve with `count`
+/// controls, control `i` at `u = i`, and a knot at every integer.
+fn unit_interval_quadratic_spans(count: u32) -> Vec<Vec<[f64; 4]>> {
+    let mut knots = vec![0.0; 3];
+    knots.extend((1..count - 2).map(f64::from));
+    knots.extend([f64::from(count - 2); 3]);
+    let controls: Vec<_> = (0..count)
+        .map(|index| [1.0, f64::from(index), 0.0, 0.0])
+        .collect();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let range = [0.0, f64::from(count - 2)];
+    restricted_pcurve_spans(2, &knots, &controls, range, &ctx)
+        .unwrap()
+        .unwrap()
 }
 
 #[test]
@@ -48,17 +39,7 @@ fn pcurve_split_of_a_high_degree_polygon_matches_the_level_split() {
 #[test]
 fn pcurve_spans_of_a_long_pcurve_insert_each_knot_near_its_span() {
     let count = 1_u32 << 17;
-    let mut knots = vec![0.0; 3];
-    knots.extend((1..count - 2).map(f64::from));
-    knots.extend([f64::from(count - 2); 3]);
-    let controls: Vec<_> = (0..count)
-        .map(|index| [1.0, f64::from(index), 0.0, 0.0])
-        .collect();
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let range = [0.0, f64::from(count - 2)];
-    let spans = restricted_pcurve_spans(2, &knots, &controls, range, &ctx)
-        .unwrap()
-        .unwrap();
+    let spans = unit_interval_quadratic_spans(count);
     assert_eq!(spans.len(), usize::try_from(count - 2).unwrap());
     assert_eq!(
         spans[1],
@@ -101,17 +82,7 @@ fn pcurve_knot_insertion_reuses_controls_and_preserves_homogeneous_values() {
 #[test]
 fn pcurve_many_internal_knots_split_into_one_span_per_knot_interval() {
     const CONTROL_COUNT: u32 = 1000;
-    let mut knots = vec![0.0; 3];
-    knots.extend((1..CONTROL_COUNT - 2).map(f64::from));
-    knots.extend([f64::from(CONTROL_COUNT - 2); 3]);
-    let controls: Vec<_> = (0..CONTROL_COUNT)
-        .map(|index| [1.0, f64::from(index), 0.0, 0.0])
-        .collect();
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let range = [0.0, f64::from(CONTROL_COUNT - 2)];
-    let spans = restricted_pcurve_spans(2, &knots, &controls, range, &ctx)
-        .unwrap()
-        .unwrap();
+    let spans = unit_interval_quadratic_spans(CONTROL_COUNT);
     assert_eq!(spans.len(), usize::try_from(CONTROL_COUNT - 2).unwrap());
     assert_eq!(spans.first().unwrap()[0], [1.0, 0.0, 0.0, 0.0]);
     assert_eq!(

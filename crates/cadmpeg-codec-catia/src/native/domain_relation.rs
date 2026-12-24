@@ -109,7 +109,7 @@ fn class25_frame_end(start: u64, frame: &ConsolidatedRawFrame<u64>) -> Option<u6
     let payload_len = u8::try_from(frame.payload.len()).ok()?;
     start
         .checked_add(4)?
-        .checked_add(u64::from(u8::from(frame.width())))?
+        .checked_add(u64_from_index(frame.token_len()))?
         .checked_add(u64::from(payload_len))
 }
 
@@ -121,15 +121,15 @@ fn valid_class25_use_pair(
     let Some(ConsolidatedEdgeDefinitionData::Domain25 { relation }) = definition.data() else {
         return false;
     };
-    if relation.source_operand.encoding != AllocationReferenceEncoding::WidthCoded
-        || relation.target_operand.encoding != AllocationReferenceEncoding::WidthCoded
+    if relation.target_operand.encoding != AllocationReferenceEncoding::WidthCoded
+        || relation.source_operand.encoding != AllocationReferenceEncoding::WidthCoded
         || class25_frame_end(source_offset, definition.frame()) != Some(uses[0].source_offset)
         || class25_frame_end(uses[0].source_offset, &uses[0].frame) != Some(uses[1].source_offset)
     {
         return false;
     }
-    let source = relation.source_operand.value;
-    let target = relation.target_operand.value;
+    let source = relation.target_operand.value;
+    let target = relation.source_operand.value;
     [1, 2].into_iter().enumerate().all(|(index, increment)| {
         let Some(source) = source.checked_add(increment) else {
             return false;

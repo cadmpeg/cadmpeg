@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::decode;
+use crate::test_support::decode;
+use crate::test_support::messages;
 use crate::test_support::{
     cluster_and_map, document, feature_document_streams, navigator_body, navigator_body_sections,
     part_body, role_partition, type_table, Feature, NavigatorSection, Object,
@@ -9,16 +10,6 @@ use crate::test_support::{
 const ROLE: &str = "MONIKER/BODY_ID_ATTRIB";
 const DESIGN: &str = "SE 7.0.0.1 Type86";
 const CONSTRUCTION: &str = "SE 7.0.0.1 Type96";
-
-fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.clone())
-        .collect()
-}
 
 /// A document that stores one part function, one group and one mirror carrier
 /// that the group names, with a navigator that lists `listed`.

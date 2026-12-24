@@ -923,6 +923,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
 #[cfg(test)]
 mod tests {
     use super::resolve_carrier_intersection_curve;
+    use crate::test_support::{cylinder_geometry, model_surface, plane_geometry};
     use std::collections::BTreeSet;
 
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -1156,20 +1157,10 @@ mod tests {
         };
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.extend([1, 2].map(|id| {
-            Surface {
-                id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}"))
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        2.0,
-                    )
-                    .expect("valid CylinderSurface fixture"),
-                )),
-                source_object: None,
-            }
+            model_surface(
+                id,
+                cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 2.0),
+            )
         }));
         let mapped = crate::decode::with_service_context(|ctx| {
             super::mapped_cylinder_generator_paths(
@@ -1301,32 +1292,14 @@ mod tests {
 
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.extend([
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#1".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 2.0, 0.0),
-                        Vector3::new(0.0, 1.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid PlaneSurface fixture"),
-                )),
-                source_object: None,
-            },
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#2".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid PlaneSurface fixture"),
-                )),
-                source_object: None,
-            },
+            model_surface(
+                1,
+                plane_geometry([0.0, 2.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+            ),
+            model_surface(
+                2,
+                plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            ),
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#3".to_string())
                     .expect("identity grammar"),
@@ -1432,18 +1405,10 @@ mod tests {
             )),
             source_object: None,
         };
-        let plane = Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#2".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        };
+        let plane = model_surface(
+            2,
+            plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        );
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(extrusion.clone());
         if duplicate_extrusion {
