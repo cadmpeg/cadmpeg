@@ -639,8 +639,13 @@ pub(crate) enum F3dLossCode {
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
     /// A Mirror's origin plane, not found as an origin of the Mirror's own component,
-    /// is read in the frame of that component.
+    /// is read in the frame of that component, because the plane group gives no
+    /// placement of the component that holds it.
     FeatureMirrorOriginPlaneFrameAssumed,
+    /// The plane group of a Mirror names the component that holds its `WorkPlane`
+    /// and gives no readable placement of it, so the plane is read in the frame of
+    /// the Mirror's own component.
+    FeatureMirrorWorkPlaneFrameAssumed,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
     /// suppressed full turn with a 130-byte axis record, a separator byte that
     /// does not reverse the direction of travel. It also assumes the order of
@@ -2212,6 +2217,7 @@ impl F3dLossCode {
             Self::FeatureMirrorOriginPlaneFrameAssumed => {
                 "feature.mirror-origin-plane-frame-assumed"
             }
+            Self::FeatureMirrorWorkPlaneFrameAssumed => "feature.mirror-work-plane-frame-assumed",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
@@ -3342,6 +3348,7 @@ impl F3dLossCode {
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
+            | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -4080,6 +4087,7 @@ impl F3dLossCode {
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
+            | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -5023,6 +5031,7 @@ mod tests {
                 "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",
                 "feature.mirror-origin-plane-frame-assumed",
+                "feature.mirror-work-plane-frame-assumed",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",

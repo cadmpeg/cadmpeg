@@ -1263,6 +1263,18 @@ sha256 = "f7a002ad1b73898fccfd2cf83db4f106c31b2f9bcf6f039215c8b3a5be91b1ba"
 notes = "CC0 Fusion API save. Body Mirror of box P1 across its own face with Combine on; box P2 stays separate, and Fusion lists 2 bodies."
 
 [[file]]
+filename = "f3d/mirror_body_root_plane.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "b5aff5fc4d19f069ecde9c82e09ad5b510385bd72a07c2400d884b692d9c900b"
+notes = "CC0 Fusion API save. Component B holds a box and is turned by 90 degrees about Z; a body Mirror in B reflects the box across a construction plane of the root component."
+
+[[file]]
 filename = "f3d/mirror_component_with_removed_child.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
