@@ -34,6 +34,7 @@ use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 
 mod axis_reference;
+mod direction_reference;
 
 /// An operand of a pattern that names a seed.
 #[derive(Clone, Copy, PartialEq)]
@@ -63,6 +64,8 @@ struct Stored<'a> {
     axis_reference: Option<usize>,
     /// What the axis reference names.
     axis_entity: Option<WalkedEntity>,
+    /// What its direction references name.
+    directions: [Option<WalkedEntity>; 2],
     /// One face the pattern's object stores.
     face: bool,
     /// The reverse flags that the walk reads.
@@ -144,6 +147,7 @@ fn pattern(
         axis_line: stored.axis_line,
         axis_reference: stored.axis_reference,
         axis_entity: stored.axis_entity.clone(),
+        directions: stored.directions.clone(),
         mirror_plane: None,
         reverse: stored.reverse,
         other_sources: false,
@@ -343,15 +347,13 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
             assert!(reference_unread(&layout.axis));
             assert_eq!(
                 layout.angular.spacing,
-                Spacing::Fit {
-                    count: Some(Dimension::Parameter(parameter("D1")))
+                Spacing::Span {
+                    count: Some(Dimension::Parameter(parameter("D1"))),
+                    span: Some(Dimension::Parameter(parameter("D3"))),
                 }
             );
             assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
-            let options = pattern.native_options.iter().collect::<Vec<_>>();
-            assert!(matches!(options.as_slice(),
-                [(name, NativeOption::Angle(Dimension::Parameter(angle)))]
-                    if name.as_str() == "sldprt:D3" && *angle == parameter("D3")));
+            assert!(pattern.native_options.is_empty());
         },
     );
 }
@@ -707,11 +709,12 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
     let PatternLayout::Circular(layout) = &pattern.layout else {
         panic!("the layout is circular");
     };
-    let Spacing::Fit {
+    let Spacing::Span {
         count: Some(Dimension::Parameter(count)),
+        ..
     } = &layout.angular.spacing
     else {
-        panic!("the count fits the turn");
+        panic!("the count divides the turn");
     };
     let parameter = ir
         .design
@@ -957,6 +960,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         axis_line: false,
         axis_reference: None,
         axis_entity: None,
+        directions: [None, None],
         body_carrier: None,
         other_sources: false,
     };
@@ -1212,6 +1216,7 @@ fn copied_about(
         axis_line: true,
         axis_reference: Some(88),
         axis_entity: None,
+        directions: [None, None],
         mirror_plane: None,
         reverse: None,
         other_sources: false,
@@ -1729,6 +1734,7 @@ fn face_roster(
                 axis_line: false,
                 axis_reference: None,
                 axis_entity: None,
+                directions: [None, None],
                 mirror_plane: None,
                 reverse: None,
                 other_sources: false,

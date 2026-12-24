@@ -424,3 +424,76 @@ fn failed_member_placed_by_two_parents_is_given_up_once() {
         .count();
     assert_eq!(unreadable, 1);
 }
+
+/// The losses of an archive that say that a document places designs outside
+/// it. `members` gives each member after the root, with the member it places.
+fn external_components(root: &[&str], members: &[(&str, Option<&str>)]) -> Vec<String> {
+    let references = root
+        .iter()
+        .map(|target| (*target, XREF_ROLE))
+        .collect::<Vec<_>>();
+    let mut documents = vec![(
+        "root.f3d",
+        f3d_without_brep("assembly-design", "root.f3d", &references),
+    )];
+    for (name, target) in members {
+        documents.push((
+            *name,
+            match target {
+                Some(target) => f3d_without_brep("assembly-design", name, &[(*target, XREF_ROLE)]),
+                None => f3d_with_smbh(&synthetic_geometry_smbh()),
+            },
+        ));
+    }
+    let documents = documents
+        .iter()
+        .map(|(name, bytes)| (*name, bytes.as_slice()))
+        .collect::<Vec<_>>();
+    let decoded = crate::test_support::archive_session::decode(
+        &mut Cursor::new(f3z_archive("root.f3d", &documents)),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::AssemblyComponentsExternal.kind())
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_document_whose_references_are_all_merged_has_no_external_components() {
+    let part = ("part.f3d", None);
+    let middle = ("middle.f3d", Some("part.f3d"));
+    for (root, members) in [
+        (&["part.f3d"][..], &[part][..]),
+        (&["middle.f3d"], &[middle, part]),
+        (&["middle.f3d", "part.f3d"], &[middle, part]),
+    ] {
+        assert_eq!(external_components(root, members), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_document_with_an_unresolved_reference_keeps_its_external_components() {
+    const ROOT: &str = "assembly document:";
+    const MEMBER: &str = "xref ";
+    let part = ("part.f3d", None);
+    let middle = ("middle.f3d", Some("part.f3d"));
+    for (root, members, document) in [
+        // The root places a member that is absent beside one that is merged.
+        (&["part.f3d", "gone.f3d"][..], &[part][..], ROOT),
+        // The merged member places a member that is absent.
+        (&["middle.f3d"], &[middle], MEMBER),
+        // The merged member places the root.
+        (&["middle.f3d"], &[("middle.f3d", Some("root.f3d"))], MEMBER),
+    ] {
+        let losses = external_components(root, members);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss of external components: {losses:?}")
+        };
+        assert!(loss.starts_with(document), "{loss}");
+    }
+}

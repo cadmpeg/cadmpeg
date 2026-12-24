@@ -1149,6 +1149,47 @@ fn omitted_use_curve_interval_has_a_sat_loss_code() {
 }
 
 #[test]
+fn curves_that_the_document_lacks_have_sat_loss_codes() {
+    let mut graph = cadmpeg_asm::brep::AsmBrep::default();
+    graph
+        .stats
+        .procedural_curve_kinds
+        .insert("intcurve".into(), 2);
+    graph
+        .stats
+        .undecoded_pcurve_kinds
+        .insert("pcurve".into(), 4);
+    graph
+        .stats
+        .other_record_kinds
+        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
+    graph.approximated_procedural_curve_edges.push(
+        cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
+            edge: cadmpeg_ir::ids::EdgeId::try_from("sat:brep:edge#7").unwrap(),
+            record_index: 7,
+            max_residual: 2.5e-4,
+        },
+    );
+    let losses = sphere_losses_with(graph);
+    for (code, start) in [
+        (SatLossCode::GeometryProceduralCurveUndecoded, "2 edge(s) "),
+        (SatLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
+        (
+            SatLossCode::GeometryUseCurveIntervalInvalid,
+            "5 tolerant-coedge use curve(s) ",
+        ),
+        (
+            SatLossCode::GeometryProceduralCurveApproximated,
+            "1 cacheless procedural intcurve edge(s) ",
+        ),
+    ] {
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == code.kind() && loss.message.starts_with(start)));
+    }
+}
+
+#[test]
 fn an_assumed_helix_axis_has_a_sat_loss_code() {
     for (assumed, reported) in [(0, false), (3, true)] {
         let mut graph = cadmpeg_asm::brep::AsmBrep::default();

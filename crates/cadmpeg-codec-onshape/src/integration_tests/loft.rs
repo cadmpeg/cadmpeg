@@ -76,12 +76,31 @@ fn loft_profiles_map_body_and_boolean_forms() {
                         {"parameterId":"endCondition","value":"NORMAL_TO_PROFILE"},
                         {"parameterId":"endMagnitude","value":2.0,"units":""}
                     ]);
+                    if body == "SURFACE" {
+                        feature["parameters"].as_array_mut().unwrap().extend([
+                            json!({"parameterId":"defaultSurfaceScope","value":true}),
+                            json!({"parameterId":"booleanSurfaceScope","queries":[]}),
+                        ]);
+                    }
                 }
             });
             let result = review::decode(&bytes);
             let loft = review::design_operation(result.ir(), "Corner round");
             assert_eq!(loft["kind"], "loft");
             assert_eq!(loft["value"]["sections"].as_array().unwrap().len(), 2);
+            if body == "SURFACE" {
+                let boolean = &loft["value"]["output"]["boolean"];
+                if *operation == "NEW" {
+                    assert_eq!(boolean["kind"], "new_body");
+                } else {
+                    assert_eq!(boolean["op"]["kind"], "sew");
+                }
+                assert!(result
+                    .report()
+                    .losses
+                    .iter()
+                    .all(|loss| !loss.message.contains("SurfaceScope")));
+            }
             assert_eq!(
                 loft["value"]["output"]["body"]["kind"],
                 if body == "SOLID" { "solid" } else { "sheet" }

@@ -42,13 +42,16 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
+/// The loss of an Extrude, the feature or scope `owner`, with `profile_count`
+/// Sketch-profile operands of unknown composition.
 pub(crate) fn unresolved_profile_group_loss(
+    owner: &str,
     profile_count: usize,
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
-        "{profile_count} Sketch-profile operands remain native because their group composition is unresolved.",
+        "Feature {owner}: {profile_count} Sketch-profile operands remain native because their group composition is unresolved.",
     ))
 }
 
@@ -137,7 +140,7 @@ pub(crate) fn bind_sketch_profiles(
         let is_extrude = design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude);
         if profiles.iter().any(|profile| profile.sketch_absent) {
             if is_extrude {
-                let scope_record_index = scope.record_index;
+                let feature = crate::record_ids::neutral_feature_id(scope);
                 if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
                     scope.payload_mut()
                 {
@@ -146,7 +149,7 @@ pub(crate) fn bind_sketch_profiles(
                         .filter(|profile| profile.sketch_absent)
                         .count();
                     losses.push(crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(
-                        format!("{absent} Sketch-profile operand(s) of Extrude scope record {scope_record_index} name a Sketch that the Design stream does not register; the profile stays native."),
+                        format!("Feature {feature}: {absent} Sketch-profile operand(s) name a Sketch that the Design stream does not register; the profile stays native."),
                     ));
                     slot.get_or_insert_with(Default::default)
                         .extrude_native_profiles = Some(profiles);
@@ -158,6 +161,7 @@ pub(crate) fn bind_sketch_profiles(
         }
         if profiles.len() > 1 {
             let scope_id = scope.id.clone();
+            let feature = crate::record_ids::neutral_feature_id(scope);
             if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
                 scope.payload_mut()
             {
@@ -169,7 +173,10 @@ pub(crate) fn bind_sketch_profiles(
                         },
                     ),
                     None if !composable_sketch_profiles(&profiles) => {
-                        losses.push(unresolved_profile_group_loss(profiles.len()));
+                        losses.push(unresolved_profile_group_loss(
+                            feature.as_str(),
+                            profiles.len(),
+                        ));
                     }
                     None => {}
                 }
@@ -1249,10 +1256,10 @@ pub(super) fn sketchless_profile_selection_asset(
 }
 
 /// The `feature.extrude-profile-sketch-absent` note for selection record
-/// `selection_record` of Extrude scope record `scope_record`.
+/// `selection_record` of the Extrude `feature`.
 pub(super) fn sketchless_profile_selection_loss(
     selection_record: u32,
-    scope_record: u32,
+    feature: &str,
     asset_guid: &str,
     design_asset_guid: Option<&str>,
 ) -> LossNote {
@@ -1260,11 +1267,11 @@ pub(super) fn sketchless_profile_selection_loss(
         design_asset_guid.is_some_and(|design_guid| !design_guid.eq_ignore_ascii_case(asset_guid));
     let message = if foreign {
         format!(
-            "Profile selection record {selection_record} of Extrude scope record {scope_record} has a chain record that names no Sketch; its asset GUID {asset_guid} is not the Design's asset GUID, and the profile stays native."
+            "Feature {feature}: profile selection record {selection_record} has a chain record that names no Sketch; its asset GUID {asset_guid} is not the Design's asset GUID, and the profile stays native."
         )
     } else {
         format!(
-            "Profile selection record {selection_record} of Extrude scope record {scope_record} has a chain record that names no Sketch, and the profile stays native."
+            "Feature {feature}: profile selection record {selection_record} has a chain record that names no Sketch, and the profile stays native."
         )
     };
     crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(message)
@@ -1291,27 +1298,28 @@ pub(crate) fn sketchless_profile_selection_losses(
                 ProfileRef::Planar(PlanarProfileRef::Native(_))
             )
         })
-        .map(|extrusion| extrusion.scope.id.as_str())
-        .collect::<HashSet<_>>();
+        .map(|extrusion| (extrusion.scope.id.as_str(), &extrusion.feature))
+        .collect::<HashMap<_, _>>();
     let extrude_scopes = scopes
         .iter()
-        .filter(|scope| {
-            design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
-                && native_profiles.contains(scope.id.as_str())
+        .filter(|scope| design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude))
+        .filter_map(|scope| {
+            let feature = *native_profiles.get(scope.id.as_str())?;
+            Some(((native_stream(&scope.id)?, scope.record_index), feature))
         })
-        .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
-        .collect::<HashSet<_>>();
+        .collect::<HashMap<_, _>>();
     let mut records_by_stream = HashMap::new();
     let mut losses = Vec::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
-        if group.extrude_role() != Some(DesignExtrudeOperandRole::Profile)
-            || !extrude_scopes.contains(&(stream, group.scope_record_index))
-        {
+        let Some(feature) = extrude_scopes
+            .get(&(stream, group.scope_record_index))
+            .filter(|_| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile))
+        else {
             continue;
-        }
+        };
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -1330,7 +1338,7 @@ pub(crate) fn sketchless_profile_selection_losses(
             };
             losses.push(sketchless_profile_selection_loss(
                 header.record_index,
-                group.scope_record_index,
+                feature.as_str(),
                 &asset_guid,
                 scan.design_asset_guid(),
             ));

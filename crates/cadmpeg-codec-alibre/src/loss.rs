@@ -25,8 +25,14 @@ pub(crate) enum AlibreLossCode {
     GeometryProceduralSurfaceUntyped,
     /// A blend construction has native fields with no neutral projection.
     GeometryProceduralSurfaceFieldsUnprojected,
+    /// An edge rests on a procedural curve record without a decoded carrier.
+    GeometryProceduralCurveUndecoded,
+    /// An edge carries a curve fitted to the intersection of its surfaces.
+    GeometryProceduralCurveApproximated,
     /// A coedge names a pcurve record with no decodable 2D carrier.
     GeometryPcurveUndecoded,
+    /// A tolerant-coedge use curve has decreasing carrier endpoints.
+    GeometryUseCurveIntervalInvalid,
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
@@ -118,6 +124,8 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberDialectUnverified,
     /// The file beside the assembly is a different document than the one the inclusion references.
     AssemblyMemberDocumentMismatch,
+    /// The reference to a component file differs between the inclusion, the `CONSTITUENTS` stream, and the file, or states an attribute that the decode does not map.
+    AssemblyReferenceMismatch,
     /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it,
     /// or the flexible flag of an inclusion disagrees with the flexible list of the active configuration.
     AssemblyRecordUnreadable,
@@ -146,7 +154,10 @@ impl AlibreLossCode {
             Self::GeometryProceduralSurfaceFieldsUnprojected => {
                 "geometry.procedural-surface-fields-unprojected"
             }
+            Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
+            Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
+            Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::HeaderScaleUnverified => "header.scale-unverified",
             Self::HeaderToleranceUnresolved => "header.tolerance-unresolved",
@@ -196,6 +207,7 @@ impl AlibreLossCode {
             Self::AssemblyConfigurationUnmapped => "assembly.configuration-unmapped",
             Self::AssemblyMemberDialectUnverified => "assembly.member-dialect-unverified",
             Self::AssemblyMemberDocumentMismatch => "assembly.member-document-mismatch",
+            Self::AssemblyReferenceMismatch => "assembly.reference-mismatch",
             Self::AssemblyRecordUnreadable => "assembly.record-unreadable",
             Self::AssemblyMemberGuidUnmapped => "assembly.member-guid-unmapped",
             Self::AssemblyUnitUnverified => "assembly.unit-unverified",
@@ -213,7 +225,10 @@ impl AlibreLossCode {
             Self::ContainerNoncanonical
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
+            | Self::GeometryProceduralCurveUndecoded
+            | Self::GeometryProceduralCurveApproximated
             | Self::GeometryPcurveUndecoded
+            | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryHelixAxisAssumed
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
@@ -260,6 +275,7 @@ impl AlibreLossCode {
             | Self::AssemblyConfigurationUnmapped
             | Self::AssemblyMemberDialectUnverified
             | Self::AssemblyMemberDocumentMismatch
+            | Self::AssemblyReferenceMismatch
             | Self::AssemblyRecordUnreadable
             | Self::AssemblyMemberGuidUnmapped
             | Self::AssemblyUnitUnverified
@@ -276,6 +292,7 @@ impl AlibreLossCode {
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryPcurveUndecoded
+            | Self::GeometryUseCurveIntervalInvalid
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
@@ -283,6 +300,9 @@ impl AlibreLossCode {
             | Self::HeaderScaleUnverified => LossTaxonomy::GeometryNotTransferred,
             Self::SourceDialectUnverified | Self::AssemblyMemberDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
+            }
+            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
+                LossTaxonomy::ProceduralReduced
             }
             Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
@@ -332,6 +352,7 @@ impl AlibreLossCode {
             | Self::AssemblyConstraintUnresolved
             | Self::AssemblyConstraintFieldUnmapped => LossTaxonomy::ObjectRecordsUntransferred,
             Self::AssemblyConfigurationUnmapped
+            | Self::AssemblyReferenceMismatch
             | Self::AssemblyUnitUnverified
             | Self::AssemblyMemberToleranceUnmerged => LossTaxonomy::MetadataNotTransferred,
         }
@@ -365,7 +386,10 @@ mod tests {
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
                 "geometry.procedural-surface-fields-unprojected",
+                "geometry.procedural-curve-undecoded",
+                "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
+                "geometry.use-curve-interval-invalid",
                 "geometry.helix-axis-assumed",
                 "header.scale-unverified",
                 "header.tolerance-unresolved",
@@ -413,6 +437,7 @@ mod tests {
                 "assembly.configuration-unmapped",
                 "assembly.member-dialect-unverified",
                 "assembly.member-document-mismatch",
+                "assembly.reference-mismatch",
                 "assembly.record-unreadable",
                 "assembly.member-guid-unmapped",
                 "assembly.unit-unverified",

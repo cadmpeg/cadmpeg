@@ -42,11 +42,11 @@ fn a_declared_body_keeps_its_solid_and_states_each_unprojected_field() {
             (&[][..], &[][..]),
             (
                 &[("child", 12)][..],
-                &["parasolid#0 BODY 2 stores child with no projected role; the values are not transferred."][..],
+                &["parasolid#0 BODY 2 stores child with no projected role; the values are not transferred"][..],
             ),
             (
                 &[("lattice", 7), ("lowest_node_id", 5)][..],
-                &["parasolid#0 BODY 2 stores lattice, lowest_node_id with no projected role; the values are not transferred."][..],
+                &["parasolid#0 BODY 2 stores lattice, lowest_node_id with no projected role; the values are not transferred"][..],
             ),
         ] {
             if form <= 34 && set.iter().any(|(name, _)| *name == "lattice") {
@@ -86,8 +86,8 @@ fn ctc_03_reads_its_child_bodies_as_the_parts_of_their_regions() {
     assert_eq!(
         assumed,
         vec![
-            "parasolid#2 BODY 2 lists child BODY 12, 447, 446; the decoder reads each as the \
-             part of BODY 2 in the REGION that names it as owner and projects no child body."
+            "parasolid#2 BODY 2 lists child BODY 12, 447, 446; each reads as the part of BODY 2 \
+             in the REGION that names it as owner, and no child body is projected"
         ]
     );
     let body_2: Vec<&str> = unprojected(&result)

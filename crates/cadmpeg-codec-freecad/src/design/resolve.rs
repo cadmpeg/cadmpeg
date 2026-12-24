@@ -15,7 +15,6 @@ use cadmpeg_ir::index::FastBuildHasher;
 
 use super::feature::ReadFeature;
 use super::operand::{ReadEdges, Resolvable};
-use super::placed;
 use super::PropertyRecord;
 use crate::topology_transfer::TopologyOccurrence;
 
@@ -28,7 +27,7 @@ pub(crate) fn resolve_operation_selections(
     read: &mut [ReadFeature],
     properties: &[PropertyRecord],
     occurrences: &[TopologyOccurrence],
-    cycle_affected: &BTreeSet<String>,
+    in_cycle: &BTreeSet<String>,
     intermediate: &HashSet<&str>,
 ) {
     if read
@@ -52,7 +51,7 @@ pub(crate) fn resolve_operation_selections(
         })
         .collect::<HashMap<_, _>>();
     let precedes = |owner: &str, target: &str| {
-        if cycle_affected.contains(owner) || cycle_affected.contains(target) {
+        if in_cycle.contains(owner) || in_cycle.contains(target) {
             return false;
         }
         let Some(owner_feature) = features_by_native.get(owner) else {
@@ -749,7 +748,7 @@ fn edge_witness(
             0.5 * (a.z + b.z),
         ))
     });
-    let shown = curve.and_then(|curve| Some((placed::curve(curve)?, curve)));
+    let shown = curve.and_then(|curve| Some((curve.geometry.solved()?.flattened()?, curve)));
     let shown = shown
         .as_ref()
         .map(|(geometry, curve)| (geometry.as_ref(), *curve));
@@ -813,7 +812,7 @@ fn face_witness(
 
     let face = &topology.faces[*lookup.faces.get(face_id)?];
     let surface_record = &topology.surfaces[*lookup.surfaces.get(face.surface.as_str())?];
-    let shown = placed::surface(surface_record)?;
+    let shown = surface_record.geometry.solved()?.flattened()?;
     let (point, direction, surface) = match shown.as_ref() {
         SolvedSurfaceGeometry::Plane(plane) => {
             let normal = *plane.frame().axis();

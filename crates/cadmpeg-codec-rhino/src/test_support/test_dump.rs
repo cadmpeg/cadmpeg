@@ -1059,7 +1059,7 @@ pub(crate) fn set_identity(
         effective_color: color,
         effective_visible: visible,
         own_color: None,
-        own_visible: None,
+        own_visible: Some(visible),
         object_mode: 0,
         object_frame: None,
         source: settings::SourceRange {

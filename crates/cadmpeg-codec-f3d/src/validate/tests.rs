@@ -64,6 +64,7 @@ mod move_transform;
 mod operand_group_carrier;
 mod parameter_owner;
 mod parameter_scope;
+mod primitive_target_roles;
 mod repro_fragments;
 mod revolve_target_roles;
 mod ruled_surface;

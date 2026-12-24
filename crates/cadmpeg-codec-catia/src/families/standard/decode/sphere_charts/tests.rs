@@ -3,6 +3,7 @@
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, PI, TAU};
 
+use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -56,7 +57,13 @@ fn image(circle: &CircleCurve, arc: [f64; 2]) -> Option<CircleImage> {
 
 fn lifted(image: &CircleImage) -> [Point3; 9] {
     with_service_context(|ctx| {
-        lifted_standard_support_parameters(ctx, &surface(), &image.geometry, STATIONS)
+        lifted_standard_support_parameters(
+            ctx,
+            &surface(),
+            &ArcChart::default(),
+            &image.geometry,
+            STATIONS,
+        )
     })
     .expect("lift within the work budget")
     .map(|point| point.expect("finite lift"))

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for open-sheet boundary edge resolution in swept/loft recipes.
 
-use crate::history::edge_operand_history::unique_open_boundary_recipe_edge;
+use crate::history::edge_operand_history::{unique_open_boundary_recipe_edge, EdgeReading};
 use crate::history::selection::EdgeContextIndex;
 use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::dimensions::DesignRecipeReference;
@@ -129,14 +129,14 @@ fn resolves_unique_open_boundary_edge_corroborated_by_remaining_references() {
     ];
     assert_eq!(
         unique_open_boundary_recipe_edge(&refs, Some(&structure), &topology, &contexts),
-        Some(30)
+        Some((30, EdgeReading::Plain))
     );
 
     // Also accepts ordinal 1 carried in side scalars rather than header_value.
     let scalar_structure = side_with_header(0, vec![1]);
     assert_eq!(
         unique_open_boundary_recipe_edge(&refs, Some(&scalar_structure), &topology, &contexts),
-        Some(30)
+        Some((30, EdgeReading::Plain))
     );
 }
 
@@ -199,5 +199,49 @@ fn rejects_interior_uncorroborated_ambiguous_or_missing_ordinal_edges() {
     assert_eq!(
         unique_open_boundary_recipe_edge(&with_face_refs, Some(&structure), &topology, &contexts),
         None
+    );
+}
+
+#[test]
+fn the_first_design_reference_selects_among_the_edges_of_one_operand() {
+    let topology = open_sheet_topology();
+    let contexts = EdgeContextIndex::new(&topology);
+    let structure = side_with_header(1, Vec::new());
+    let mut refs = [
+        recipe_ref(1, "1", Vec::new(), vec![30]),
+        recipe_ref(2, "1", Vec::new(), vec![32]),
+        recipe_ref(3, "2", vec![10, 20], Vec::new()),
+    ];
+    let edge = |refs: &[DesignRecipeReference]| {
+        unique_open_boundary_recipe_edge(refs, Some(&structure), &topology, &contexts)
+    };
+    for reference in &mut refs[..2] {
+        reference.operand_offset = Some(1);
+    }
+    assert_eq!(edge(&refs), Some((30, EdgeReading::FirstNamed)));
+
+    // A negative Design reference names no edge.
+    refs[0].design_reference = -1;
+    assert_eq!(edge(&refs), Some((32, EdgeReading::Plain)));
+
+    // An edge that a later negative reference alone marks is assumed.
+    refs[1].design_reference = -2;
+    refs[0].candidate_edges.clear();
+    assert_eq!(edge(&refs), Some((32, EdgeReading::FirstNamed)));
+}
+
+#[test]
+fn a_name_without_an_operand_offset_keeps_its_design_references_together() {
+    let topology = open_sheet_topology();
+    let contexts = EdgeContextIndex::new(&topology);
+    let structure = side_with_header(1, Vec::new());
+    let refs = [
+        recipe_ref(1, "1", Vec::new(), vec![30]),
+        recipe_ref(2, "1", Vec::new(), vec![32]),
+        recipe_ref(3, "2", vec![10, 20], Vec::new()),
+    ];
+    assert_eq!(
+        unique_open_boundary_recipe_edge(&refs, Some(&structure), &topology, &contexts),
+        Some((30, EdgeReading::FirstNamed))
     );
 }
