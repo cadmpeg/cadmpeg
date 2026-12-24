@@ -3110,6 +3110,38 @@ pub(crate) mod six_lane_sweep_controls {
     pub(crate) const ORIENTATION_FOLLOW_VALUE: u32 = 0x0000_0001;
 }
 
+/// Byte offsets for the `short_six_lane_sweep_controls` record.
+///
+/// Spec §3.1. Record length 132 B.
+///
+/// ```text
+/// Offsets are relative to the result-operation u32 of the Sweep scope.
+/// ```
+pub(crate) mod short_six_lane_sweep_controls {
+    /// Offset of `lead_flag` (`u8`). Spec §3.1.
+    pub(crate) const LEAD_FLAG: usize = 4;
+    /// Offset of `guide_flag` (`u8`). Spec §3.1.
+    pub(crate) const GUIDE_FLAG: usize = 5;
+    /// Offset of `zero_byte` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_BYTE: usize = 6;
+    /// Offset of `solid_flag` (`u8`). Spec §3.1.
+    pub(crate) const SOLID_FLAG: usize = 7;
+    /// Offset of `rail_scaling_first` (`u8`). Spec §3.1.
+    pub(crate) const RAIL_SCALING_FIRST: usize = 8;
+    /// Offset of `rail_scaling_second` (`u8`). Spec §3.1.
+    pub(crate) const RAIL_SCALING_SECOND: usize = 9;
+    /// Offset of `guide_face_reference` (`u8`). Spec §3.1.
+    pub(crate) const GUIDE_FACE_REFERENCE: usize = 78;
+    /// Offset of `rail_reference` (`u8`). Spec §3.1.
+    pub(crate) const RAIL_REFERENCE: usize = 90;
+    /// Offset of `orientation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION: usize = 124;
+    /// Offset of `orientation_follow` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW: usize = 128;
+    /// Stated value of `orientation_follow` (`u32`). Spec §3.1.
+    pub(crate) const ORIENTATION_FOLLOW_VALUE: u32 = 0x0000_0001;
+}
+
 /// Byte offsets for the `two_lane_sweep_controls` record.
 ///
 /// Spec §3.1. Record length 96 B.
@@ -9128,6 +9160,20 @@ pub(crate) mod rectangular_pattern_older_payload_distribution {
     pub(crate) const COMPUTE_OPTION: usize = 4;
     /// Offset of `distance_type` (`u8`). Spec §Assembly operands.
     pub(crate) const DISTANCE_TYPE: usize = 12;
+}
+
+/// Byte offsets for the `rectangular_pattern_instance_record` record.
+///
+/// Spec §Assembly operands. Record length 36 B.
+pub(crate) mod rectangular_pattern_instance_record {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `key` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const KEY: usize = 21;
+    /// Offset of `payload` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const PAYLOAD: usize = 25;
 }
 
 /// Byte offsets for the `rectangular_pattern_payload_suffix` record.

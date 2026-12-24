@@ -3568,6 +3568,32 @@ Unstated regions:
 - `14..94` (80 B): Marked references of the scope body.
 - `95..128` (33 B): Marked references of the scope body.
 
+## `short_six_lane_sweep_controls`
+
+Spec §3.1 · layout: byte offsets · size: 132 B
+
+Offsets are relative to the result-operation u32 of the Sweep scope.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `operation` | `u32` | little | spec | When byte `1` follows the result-operation u32 |
+| 4 | 1 | `lead_flag` | `u8` | little | spec | When byte `1` follows the result-operation u32 · value `1` |
+| 5 | 1 | `guide_flag` | `u8` | little | spec | a byte that is `1` when the scope names guide faces or a guide rail |
+| 6 | 1 | `zero_byte` | `u8` | little | spec | a zero byte, and the solid flag · value `0` |
+| 7 | 1 | `solid_flag` | `u8` | little | spec | a zero byte, and the solid flag |
+| 8 | 1 | `rail_scaling_first` | `u8` | little | spec | the scaling bytes are at 8 and 9 |
+| 9 | 1 | `rail_scaling_second` | `u8` | little | spec | the scaling bytes are at 8 and 9 |
+| 78 | 1 | `guide_face_reference` | `u8` | little | spec | a nullable reference at 78 bytes after the result-operation u32 names the guide-face group |
+| 90 | 1 | `rail_reference` | `u8` | little | spec | a nullable reference at 90 names the guide-rail group when the guide-face reference is null |
+| 124 | 4 | `orientation` | `u32` | little | spec | the orientation u32 is at 124 without a guide and at 134 with one |
+| 128 | 4 | `orientation_follow` | `u32` | little | spec | A u32 `1` follows the orientation u32 · value `1` |
+
+Unstated regions:
+
+- `10..78` (68 B): Three f64 values and marked references of the scope body.
+- `79..90` (11 B): Marked references of the scope body.
+- `91..124` (33 B): Marked references of the scope body.
+
 ## `two_lane_sweep_controls`
 
 Spec §3.1 · layout: byte offsets · size: 96 B
@@ -10379,6 +10405,20 @@ Parsed by:
 | 8 | 4 | `seed_kind` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
 | 12 | 1 | `distance_type` | `u8` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
 | 13 | 4 | `entry_count` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel |
+
+## `rectangular_pattern_instance_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 36 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25. |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25. |
+| 21 | 4 | `key` | `u32` | little | spec | the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25. |
+| 25 | 11 | `payload` | `bytes[11]` | little | spec | the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25. |
 
 ## `rectangular_pattern_payload_suffix`
 
