@@ -5,7 +5,7 @@ use std::f64::consts::FRAC_PI_2;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::{rational_line, Slope, UnitArc};
 
@@ -109,9 +109,10 @@ fn the_image_of_a_parameter_line_meets_the_line_parameter_at_its_knots_and_piece
 #[test]
 fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
     use cadmpeg_ir::eval::decode::surface_point_solved;
-    use cadmpeg_ir::geometry::analytic::TorusSurface;
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+    use cadmpeg_ir::geometry::revolved::RevolvedForm;
+    use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
     let standard = TorusSurface::try_new(
         Point3::new(1.0, -2.0, 0.5),
@@ -128,8 +129,8 @@ fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
         standard.minor_radius(),
         true,
     ));
-    let form = super::Revolved::of(&reversed).expect("a revolved form");
-    assert!(form.orientation() < 0.0);
+    let form = RevolvedForm::of(&reversed).expect("a revolved form");
+    assert!(super::orientation(&form) < 0.0);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("an evaluation context");
@@ -137,10 +138,43 @@ fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
         let point = surface_point_solved(&ctx, &reversed, u, v)
             .expect("a point on the torus")
             .get();
-        let read = form.parameters(point).expect("the point is off the axis");
+        let height = point.vector_from(form.origin).dot(form.z);
+        let center = form.origin + form.z.scale(height);
+        let radial = point.vector_from(center);
+        let parallel = SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                center,
+                form.z,
+                radial.unit().expect("a point off the axis"),
+                radial.norm(),
+            )
+            .expect("the parallel of the point"),
+        );
+        let image = form.image(&parallel, 0.0).expect("a parameter line");
+        let PcurveGeometry::Line(line) = image.pcurve else {
+            panic!("{:?} is not a line", image.pcurve);
+        };
+        let read = line.origin().get();
         assert!(
             (read.u - u).abs() <= ON_LINE && (read.v - v).abs() <= ON_LINE,
             "({u}, {v}) reads as {read:?}"
         );
     }
+}
+
+#[test]
+fn a_sphere_with_a_negative_radius_faces_inward_between_its_poles() {
+    use cadmpeg_ir::geometry::analytic::SphereSurface;
+
+    let sphere = |radius: f64| {
+        SphereSurface::try_new(
+            Point3::new(1.0, -2.0, 0.5),
+            Vector3::new(0.0, 0.6, 0.8),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .expect("a sphere")
+    };
+    assert_eq!(super::orientation(&(&sphere(5.0)).into()), 1.0);
+    assert_eq!(super::orientation(&(&sphere(-5.0)).into()), -1.0);
 }
