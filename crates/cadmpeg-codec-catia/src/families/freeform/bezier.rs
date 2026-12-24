@@ -109,8 +109,7 @@ impl<const V: usize> BezierPatch<V> {
 
     /// The point at the fractions `u` and `v` of its spans.
     pub(super) fn point(&self, u: f64, v: f64) -> Point3 {
-        let [x, y, z] = value(&self.0.map(|row| value(&row, v)), u);
-        Point3::new(x, y, z)
+        Point3::from(value(&self.0.map(|row| value(&row, v)), u))
     }
 }
 
