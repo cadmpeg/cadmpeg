@@ -59,6 +59,14 @@ fn an_opposed_normal_needs_its_place_a_unit_length_and_a_distance_for_caps() {
         ..opposed
     };
     assert!(opposed_normal_admitted(undecided, through_all));
+    let mut reversed = distance;
+    if let DesignExtrudePrologue::ReferenceAware {
+        direction_reversed, ..
+    } = &mut reversed
+    {
+        *direction_reversed = true;
+    }
+    assert!(!opposed_normal_admitted(opposed, reversed));
     for refused in [
         DesignExtrudeOpposedNormal {
             normal_offset: 45,

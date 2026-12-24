@@ -34,14 +34,16 @@ fn normal_offset(prologue: DesignExtrudePrologue) -> Option<u64> {
         .checked_add(u64_from_index(fields::PROFILE_NORMAL))
 }
 
-/// Whether a scope with `prologue` can state `opposed`: a unit normal at its
-/// place, and a side of the caps only for a one-sided distance.
+/// Whether a scope with `prologue` can state `opposed`: no direction reversal,
+/// a unit normal at its place, and a side of the caps only for a one-sided
+/// distance.
 pub(crate) fn opposed_normal_admitted(
     opposed: DesignExtrudeOpposedNormal,
     prologue: DesignExtrudePrologue,
 ) -> bool {
     let squared = opposed.normal.dot(opposed.normal);
-    normal_offset(prologue) == Some(opposed.normal_offset)
+    !prologue.direction_reversed()
+        && normal_offset(prologue) == Some(opposed.normal_offset)
         && (squared - 1.0).abs() <= PROFILE_NORMAL_UNIT_EPS
         && (opposed.caps.is_none()
             || prologue.extent() == Some(DesignExtrudeExtent::OneSidedDistance))

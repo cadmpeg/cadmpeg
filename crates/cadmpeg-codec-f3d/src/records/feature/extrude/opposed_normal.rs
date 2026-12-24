@@ -16,8 +16,9 @@ pub(crate) enum DesignExtrudeCapSide {
 
 cadmpeg_core::named_optional_field!(deserialize_caps, DesignExtrudeCapSide, "caps");
 
-/// The unit profile normal of an Extrude scope whose Sketch now has the
-/// opposite z axis.
+/// The unit profile normal of an Extrude scope without a direction reversal,
+/// where it is opposite to the z axis of the Sketch and the placement of the
+/// component of the Sketch does not turn that axis onto it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignExtrudeOpposedNormal {

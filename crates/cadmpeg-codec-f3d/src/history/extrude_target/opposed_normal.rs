@@ -4,6 +4,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use cadmpeg_core::collections::unique_values;
 use cadmpeg_core::container::ContainerRole;
@@ -13,18 +14,20 @@ use cadmpeg_ir::math::Vector3;
 use super::{changed_faces, exact_plane, sole};
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
+use crate::design::decode::sketch_component_place::component_placement;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::{Sketch, SketchFrame};
 use crate::history::face_selections::extrude_selection_state;
 use crate::history_records::AsmHistory;
 use crate::ids::native_stream;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::extrude::opposed_normal::{
     DesignExtrudeCapSide, DesignExtrudeOpposedNormal,
 };
 use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeOperation};
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
@@ -48,8 +51,14 @@ pub(crate) type OpposedNormals = Vec<(String, DesignExtrudeOpposedNormal)>;
 /// The placement of each Sketch, by its stream and entity suffix.
 type Placements<'a> = HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>;
 
+/// The bytes of a Design stream and its records.
+struct DesignStream<'a> {
+    bytes: &'a [u8],
+    records: Arc<IndexedRecordOffsets>,
+}
+
 /// The stored profile normal of each of `extrusions` that is opposite to the z
-/// axis of the Sketch that holds the profile.
+/// axis of the Sketch that holds the profile, also in the root component.
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
     extrusions: &[Extrusion<'_>],
@@ -62,26 +71,35 @@ pub(crate) fn read(
         let Some(stream) = native_stream(&extrusion.scope.id) else {
             continue;
         };
-        let bytes = match streams.entry(stream) {
-            Entry::Occupied(held) => *held.get(),
-            Entry::Vacant(slot) => *slot.insert(design_bytes(scan, stream)?),
+        let design = match streams.entry(stream) {
+            Entry::Occupied(held) => held.into_mut(),
+            Entry::Vacant(slot) => slot.insert(design_stream(scan, stream)?),
         };
-        if let Some(opposed) = bytes.and_then(|bytes| inputs.opposed(bytes, extrusion, &placements))
-        {
+        let opposed = design
+            .as_ref()
+            .and_then(|design| inputs.opposed(design, extrusion, &placements));
+        if let Some(opposed) = opposed {
             found.push((extrusion.scope.id.clone(), opposed));
         }
     }
     Ok(found)
 }
 
-fn design_bytes<'a>(
+fn design_stream<'a>(
     scan: &'a ContainerScan<'_>,
     stream: &str,
-) -> Result<Option<&'a [u8]>, CodecError> {
-    match scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream) {
-        Some(entry) => Ok(Some(scan.entry_bytes(&entry.name)?)),
-        None => Ok(None),
-    }
+) -> Result<Option<DesignStream<'a>>, CodecError> {
+    let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream) else {
+        return Ok(None);
+    };
+    Ok(Some(DesignStream {
+        bytes: scan.entry_bytes(&entry.name)?,
+        records: scan.design_record_offsets(&entry.name)?,
+    }))
+}
+
+fn opposite(left: Vector3, right: Vector3) -> bool {
+    1.0 + left.dot(right) <= EPS_OPPOSITE
 }
 
 /// State `normals` on their scopes.
@@ -96,6 +114,14 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], normals: OpposedNormals
     }
 }
 
+/// `axis` turned by `placement`.
+fn turned(placement: SketchPlacementMatrix, axis: Vector3) -> Vector3 {
+    let rows = placement.rows();
+    let [x, y, z] =
+        [rows[0], rows[1], rows[2]].map(|row| Vector3::new(row[0], row[1], row[2]).dot(axis));
+    Vector3::new(x, y, z)
+}
+
 impl<'a> Inputs<'a> {
     fn placements(&self) -> Placements<'a> {
         unique_values(self.placements.iter().filter_map(|placement| {
@@ -104,20 +130,31 @@ impl<'a> Inputs<'a> {
         }))
     }
 
-    /// The normal of `extrusion` in the Design stream `bytes`, where it is
-    /// opposite to the z axis of the Sketch.
+    /// The normal of `extrusion` in `design`, where it is opposite to the z
+    /// axis of the Sketch in the component of the Sketch and does not equal it
+    /// in the root component. The direction reversal allows both vectors.
     fn opposed(
         &self,
-        bytes: &[u8],
+        design: &DesignStream<'_>,
         extrusion: &Extrusion<'_>,
         placements: &Placements<'_>,
     ) -> Option<DesignExtrudeOpposedNormal> {
         let scope = extrusion.scope;
+        let prologue = scope.extrude_prologue()?;
+        if prologue.direction_reversed() {
+            return None;
+        }
         let placement = self.placement(scope, placements)?;
         let rows = placement.transform();
         let axis = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
-        let (normal, normal_offset) = pick_normal(bytes, scope.extrude_prologue()?)?;
-        if 1.0 + normal.dot(axis) > EPS_OPPOSITE {
+        let (normal, normal_offset) = pick_normal(design.bytes, prologue)?;
+        if !opposite(normal, axis) {
+            return None;
+        }
+        let sketch_entity = placement.entity_id.suffix();
+        if component_placement(design.bytes, &design.records, sketch_entity)
+            .is_some_and(|component| opposite(normal, turned(component, axis).scale(-1.0)))
+        {
             return None;
         }
         let id = crate::record_ids::neutral_sketch_id(placement);

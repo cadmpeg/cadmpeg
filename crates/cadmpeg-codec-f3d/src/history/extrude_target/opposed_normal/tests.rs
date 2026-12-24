@@ -4,7 +4,7 @@ use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::extrude_target::tests::{add_plane, state};
 use crate::history_records::{AsmHistoricalFaceSense, AsmHistoricalTopology};
-use crate::records::feature::extrude::DesignExtrudeStart;
+use crate::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
 use crate::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind};
 use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
 use crate::records::topology::sketch_profile::{
@@ -12,6 +12,7 @@ use crate::records::topology::sketch_profile::{
 };
 use crate::test_support::extrusion::{distance, extrusion, prologue, travel};
 use crate::test_support::history::history_scope;
+use crate::test_support::sketch_container::{sketch_container, ContainerVersion, HALF_TURN};
 use cadmpeg_ir::math::Point3;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -117,7 +118,16 @@ fn opposed_in(
     travel: ExtrudeTravel,
     history: AsmHistory,
 ) -> Option<DesignExtrudeOpposedNormal> {
-    let scope = scope(extent);
+    opposed_from(&fields(normal), &scope(extent), travel, history)
+}
+
+/// What `scope` states in the Design stream `bytes`.
+fn opposed_from(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    travel: ExtrudeTravel,
+    history: AsmHistory,
+) -> Option<DesignExtrudeOpposedNormal> {
     let placements = [placement()];
     let sketch = Sketch {
         id: crate::record_ids::neutral_sketch_id(&placements[0]),
@@ -134,7 +144,7 @@ fn opposed_in(
         native_ref: None,
     };
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
-    let extrusion = extrusion(&scope, profile, travel);
+    let extrusion = extrusion(scope, profile, travel);
     let inputs = Inputs {
         groups: &[],
         placements: &placements,
@@ -144,7 +154,11 @@ fn opposed_in(
         linear_tolerance: 1.0e-6,
         angular_tolerance: 1.0e-9,
     };
-    inputs.opposed(&fields(normal), &extrusion, &inputs.placements())
+    let design = DesignStream {
+        bytes,
+        records: Arc::new(IndexedRecordOffsets::build(bytes)),
+    };
+    inputs.opposed(&design, &extrusion, &inputs.placements())
 }
 
 /// Where the caps lie of an Extrude by 8 mm along the Sketch whose scope has
@@ -211,6 +225,54 @@ fn a_normal_along_or_across_the_sketch_is_not_opposed() {
     );
     let across = opposed_in(extent, [1.0, 0.0, 0.0], travel(), rod(DOWNWARD));
     assert_eq!(across, None);
+}
+
+/// Whether the normal -Z is opposed in a stream that also holds `container`.
+fn opposed_beside(container: &[u8], scope: &DesignParameterScope) -> bool {
+    let travel = travel(
+        DesignExtrudeOperation::NewBody,
+        TravelSides::One(distance(8.0)),
+    );
+    let bytes = [fields(DOWN).as_slice(), container].concat();
+    opposed_from(&bytes, scope, travel, rod(DOWNWARD)).is_some()
+}
+
+#[test]
+fn the_component_placement_that_turns_the_sketch_onto_the_normal_explains_it() {
+    let quarter_turn = [
+        [0.0, -1.0, 0.0, 5.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let scope = scope(DesignExtrudeExtent::OneSidedDistance);
+    for (component, opposed) in [
+        (Some(HALF_TURN), false),
+        (Some(quarter_turn), true),
+        (None, true),
+    ] {
+        let container = sketch_container(ContainerVersion::V18, 42, component);
+        assert_eq!(opposed_beside(&container, &scope), opposed);
+    }
+    let of_another_sketch = sketch_container(ContainerVersion::V18, 43, Some(HALF_TURN));
+    assert!(opposed_beside(&of_another_sketch, &scope));
+}
+
+#[test]
+fn a_direction_reversal_explains_the_opposite_normal() {
+    let mut scope = scope(DesignExtrudeExtent::OneSidedThroughAll);
+    assert!(opposed_beside(&[], &scope));
+    let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() else {
+        panic!("an Extrude scope")
+    };
+    let Some(DesignExtrudePrologue::ReferenceAware {
+        direction_reversed, ..
+    }) = &mut extrude.extrude_prologue
+    else {
+        panic!("a reference-aware prologue")
+    };
+    *direction_reversed = true;
+    assert!(!opposed_beside(&[], &scope));
 }
 
 #[test]

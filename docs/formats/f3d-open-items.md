@@ -4348,7 +4348,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Question.** Which stored field states that an `Extrude` with a positive `AlongDistance` runs against the z axis of the stored Sketch placement?
 
-**Known.** `f3d.md` §3.1 "**Normal of a redefined Sketch.**" gives the reading. An `Extrude` scope can store a unit profile normal opposite to the z axis of the Sketch, a positive `AlongDistance`, direction reversal `0` and the byte `1` at offset 27, while its caps lie on the side of the stored normal. A Sketch that was redefined onto the opposite plane gives the same pair of opposite vectors with the byte `0` at offset 27, and the caps lie on the side of the z axis of the Sketch.
+**Known.** `f3d.md` §3.1 "**Normal of a redefined Sketch.**" gives the reading. An `Extrude` scope can store a unit profile normal opposite to the z axis of the Sketch, a positive `AlongDistance`, direction reversal `0` and the byte `1` at offset 27, while the sketch container stores the identity component placement and the caps lie on the side of the stored normal. A Sketch that was redefined onto the opposite plane gives the same pair of opposite vectors with the byte `0` at offset 27, and the caps lie on the side of the z axis of the Sketch.
 
 **Need.** An `Extrude` with the byte `1` at offset 27 whose Sketch is redefined onto the opposite plane without a new pick, by a positive and by a negative distance, with the caps of each. The same with a start offset, with a target, with a through-all extent, and with two distances.
 

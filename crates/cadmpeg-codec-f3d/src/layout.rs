@@ -13134,6 +13134,32 @@ pub(crate) mod motion_link_rotation_relation {
     pub(crate) const SECOND_ANGLE: usize = 115;
 }
 
+/// Byte offsets for the `sketch_item_container_placed_words` record.
+///
+/// Spec §Records of a Sketch item. Record length 143 B.
+///
+/// ```text
+/// The form with the identity marker `0`. Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
+/// ```
+pub(crate) mod sketch_item_container_placed_words {
+    /// Offset of `zero_byte` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_BYTE: usize = 0;
+    /// Stated value of `zero_byte` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_BYTE_VALUE: u8 = 0;
+    /// Offset of `word` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const WORD: usize = 1;
+    /// Offset of `flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const FLAG: usize = 9;
+    /// Offset of `identity_marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const IDENTITY_MARKER: usize = 10;
+    /// Stated value of `identity_marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const IDENTITY_MARKER_VALUE: u8 = 0;
+    /// Offset of `component_placement` (`f64[16]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const COMPONENT_PLACEMENT: usize = 11;
+    /// Offset of `x_count` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const X_COUNT: usize = 139;
+}
+
 /// Byte offsets for the `sketch_item_geometry_member_run_head` record.
 ///
 /// Spec §Records of a Sketch item. Record length 5 B.

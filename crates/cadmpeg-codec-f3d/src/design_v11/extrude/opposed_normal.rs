@@ -39,8 +39,13 @@ pub(super) fn direction(
         }
         None => {
             if directed(prologue) {
+                let reason = if opposed.caps.is_some() {
+                    "the stored caps are not used, because the sketch is not known to belong to the component of the extrusion"
+                } else {
+                    "no stored caps decide the direction"
+                };
                 losses.push(F3dLossCode::FeatureExtrudeOpposedNormalAssumed.note(format!(
-                    "Extrude {} is read along the present normal of its sketch. The profile normal of its scope is opposite to it, and no stored caps decide the direction (DR-4697).",
+                    "Extrude {} is read along the present normal of its sketch. The profile normal of its scope is opposite to it, and {reason} (DR-4697).",
                     source.feature
                 )));
             }

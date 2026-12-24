@@ -1051,8 +1051,9 @@ pub(crate) enum F3dLossCode {
     /// An Extrude whose stored profile normal is opposite to its Sketch runs to
     /// the side of its stored caps, against its signed distance (DR-4697).
     FeatureExtrudeDirectionByCapsAssumed,
-    /// An Extrude whose stored profile normal is opposite to its Sketch, and
-    /// whose caps decide no side, is read along the Sketch (DR-4697).
+    /// An Extrude whose stored profile normal is opposite to its Sketch is read
+    /// along the Sketch: its caps decide no side, or the Sketch is not known to
+    /// belong to its component (DR-4697).
     FeatureExtrudeOpposedNormalAssumed,
     /// An Extrude reads the offset of a target along the outward normal of the target face.
     FeatureExtrudeTargetOffsetAssumed,

@@ -51,6 +51,7 @@ pub(crate) mod region_selection;
 pub(crate) mod reverse_normal;
 pub(crate) mod sheet_metal_fixture;
 pub(crate) mod sheet_metal_rule;
+pub(crate) mod sketch_container;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
