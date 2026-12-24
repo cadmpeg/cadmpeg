@@ -285,7 +285,7 @@ fn the_colour_of_a_face_that_is_not_written_is_no_invalid_record() {
     let (losses, errors) = validated_losses(&ir);
     assert_eq!(errors, 0);
     assert!(
-        loss(&losses, "writer.bodies-omitted").is_some(),
+        loss(&losses, "writer.faces-omitted").is_some(),
         "{losses:#?}"
     );
     assert_eq!(invalid_records(&losses), Vec::<&str>::new());
