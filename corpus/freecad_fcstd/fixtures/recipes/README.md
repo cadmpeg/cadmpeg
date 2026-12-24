@@ -33,4 +33,11 @@ S09a: S02a with a contour sketch.
 S11a: S02a in its unfolded state.
 S13d: the plate with a pattern of holes and no wall, with a flat pattern about its top face.
 
+Assemblies of two linked files, P01a (a pad) and P02a (a revolution), which are
+not in the corpus. P01a is grounded, and P02a is at x=70. Each has a Distance
+joint between the end face of the pad and a face of the revolution:
+
+A02a: distance 0.
+A02b: distance 5, with P02a 5 mm higher.
+
 Source: cad-fixture-recipes-creo/generated/freecad-<version>/<recipe>.FCStd.

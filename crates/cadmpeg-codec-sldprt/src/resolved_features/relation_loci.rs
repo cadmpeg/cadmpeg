@@ -2675,6 +2675,11 @@ fn dynamic_marker_line_candidates(
     Ok(candidates)
 }
 
+/// Collect the markers that the links of `marker_id` reach, itself included.
+///
+/// A sketch can chain hundreds of markers, so the walk keeps its pending
+/// markers in a list and takes one nesting level however long the chain is.
+/// Each marker is followed once.
 fn collect_marker_identity_ids<'a>(
     ctx: &DecodeContext<'_>,
     marker_id: &'a str,
@@ -2683,18 +2688,21 @@ fn collect_marker_identity_ids<'a>(
 ) -> Result<(), cadmpeg_core::CodecError> {
     const OPERATION: &str = "collect SLDPRT dynamic marker identities";
     let _depth = ctx.enter_nested(OPERATION)?;
-    if !marker_ids.insert(marker_id) {
-        return Ok(());
-    }
-    let Some(marker) = markers_by_id.get(marker_id) else {
-        return Ok(());
-    };
-    for link in marker.links() {
-        if link.entity_ref != marker_id
-            && (!matches!(marker.kind(), SketchInputKind::Relation(_))
-                || !relation_link_identifies_owner(marker, link))
-        {
-            collect_marker_identity_ids(ctx, &link.entity_ref, markers_by_id, marker_ids)?;
+    let mut pending = vec![marker_id];
+    while let Some(marker_id) = pending.pop() {
+        if !marker_ids.insert(marker_id) {
+            continue;
+        }
+        let Some(marker) = markers_by_id.get(marker_id) else {
+            continue;
+        };
+        for link in marker.links() {
+            if link.entity_ref != marker_id
+                && (!matches!(marker.kind(), SketchInputKind::Relation(_))
+                    || !relation_link_identifies_owner(marker, link))
+            {
+                pending.push(&link.entity_ref);
+            }
         }
     }
     Ok(())

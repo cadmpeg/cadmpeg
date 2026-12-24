@@ -616,6 +616,14 @@ locus from the sketch root point. The persisted endpoint-one selector of an isol
 to the point entity, not to a nonexistent curve endpoint. Negative indices resolve through the
 ordered external-reference entities. Invalid indices, unresolved operands, and future family codes
 remain explicit native relations rather than being guessed.
+A perpendicular constraint whose two operands each name an end of a curve makes the two ends one point
+and the curves perpendicular there. In `corpus/freecad_fcstd/fixtures/cam/cam-1.1.4.FCStd`, sketch
+`Sketch003`, constraint index 16 relates the start of an arc to the end of a line; no other constraint
+joins these ends, the stored ends coincide, and the line passes through the arc center. CADIR decision:
+for two lines, or a line and a circular arc, this constraint is a `Perpendicular` relation of the curves
+and a `Coincident` relation of the ends, whose id is the id of the first with `:ends`. The stored `Value`
+angle is the source option `value` of the first. At other points or on other curves the constraint stays
+native. Loss `design.sketch-relation-native` names the fact that a native constraint lacks.
 CADIR decision: a missing or malformed `Type` is retained as a native constraint with kind
 `missing_type` or `malformed_type`; a numeric code outside the known family range is retained as
 `unknown_future_constraint`. None of these cases is projected as `Disabled`.
@@ -633,8 +641,9 @@ case-sensitive. An absent or empty `Name` supplies no name path. A repeated name
 first constraint in list order that stores it. An expression can refer to a named constraint with
 `object.Constraints.name`, where `object` is the sketch object's persisted name.
 
-CADIR decision: concurrent index and name bindings emit `sketch.constraint-binding-conflict`;
-neither binding enters the neutral parameter. Exact expression records remain native.
+CADIR decision: an index binding and a name binding of one constraint with the same expression text are
+one binding. Where the texts differ, they emit `sketch.constraint-binding-conflict`, and neither binding
+enters the neutral parameter. Exact expression records remain native.
 
 An expression binding is retained independently from its target property's cached scalar. The
 neutral parameter carries the exact decoded expression, evaluated canonical value, scalar-property
@@ -1464,11 +1473,50 @@ types), the joint is:
 | each other pair | Planar motion along the first connector frame's z axis with z offset `d` |
 
 A point connector is the origin of the connector frame, an axis connector its origin and z axis,
-and a plane connector its origin, z axis as normal, and x axis. Where an element's object is in
-another document, or a face or edge that the order reads has no decoded surface or curve, the
-joint is a distance joint with no distance, `Distance` is the native option `fcstd:Distance`
-(Length, Rule N case (a)), and the joint emits `feature.joint-distance-unresolved`. The joint is
-the same where a distance and radii have no finite sum. The solver squares a separation from an
+and a plane connector its origin, z axis as normal, and x axis.
+
+An element is unread where its object is in another document, or where a face or edge that the
+order reads has no decoded surface or curve. An assembly of linked files stores three facts about
+such an element, and no shape: `recipes/1.0.2-A02a.FCStd`, `recipes/1.0.2-A02b.FCStd`,
+`recipes/1.1.4-A02a.FCStd`, and `recipes/1.1.4-A02b.FCStd` are examples.
+
+- The sub-name gives the element type and index, such as `Pad.Face6`.
+- The `shadow` attribute of the `Sub` or `XLink` gives the mapped name of the element, such as
+  `Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face6`.
+- `Placement1` and `Placement2` give the connector frames in the referenced occurrences, and the
+  occurrence placements put both frames in the assembly.
+
+A mapped name whose operation is `:G0;XTR` or `FAC`, followed only by object tags (`:H`, a
+hexadecimal id, an optional `:` and hexadecimal length, and `,F`), names an end face of an
+extrusion: the extruded face, or the face that the face maker made. Each face with such a name in
+the element maps of `recipe_1.0.2_N04a.FCStd`, `recipe_1.1.4_N04a.FCStd`,
+`named_constraint_1.0.2_N10a.FCStd`, `named_constraint_1.1.4_N10a.FCStd`,
+`recipes/1.0.2-S02f.FCStd`, `recipes/1.1.4-S02a.FCStd`, and `design_history.FCStd` lies on a plane.
+The side faces in the N04a files do not. The decoder reads such an unread face as
+a plane.
+
+The decoder gives each other unread face and edge every type in turn, with any radius greater than
+`1e-7` mm for a cylinder, a sphere, or a circle, and compares the joint of each pair with the
+saved frames. A joint is ruled out where the frames miss its distance by more than `1e-5` mm, or its
+axis direction by more than `1e-5` as the sine of the angle. The joint is the one that is left where:
+
+- exactly one is left, and it holds within `1e-7`;
+- it adds no unread radius, because such a radius fits any larger gap;
+- it does not need an exchange of the references that only an unread type implies.
+
+Two planar joints that differ only in the order of the references are one joint where both slots
+have the same detach flag, and the same offset or detached connectors. The decoder reads the pair
+as solved: a joint stated this way emits `feature.joint-distance-form-assumed`. In the A02a and
+A02b files the pad face is an end face, the z axes are parallel, and the second origin is at the
+stored distance along the first z axis. A cylinder against that plane needs a perpendicular axis,
+and a sphere needs a radius of zero, so the joint is planar. Without the mapped name, two cylinders
+whose radii add up to the gap between the axes also fit, and the joint is unresolved.
+
+Otherwise the joint is a distance joint with no distance, `Distance` is the native option
+`fcstd:Distance` (Length, Rule N case (a)), and the joint emits
+`feature.joint-distance-unresolved`. This includes a joint whose saved frames contradict the
+distance. The loss states whether no form holds, more than one form fits, or the saved
+positions are not read. The joint is the same where a distance and radii have no finite sum. The solver squares a separation from an
 axis and holds the length of a separation of two points. A distance less than zero between the
 points of a sphere and sphere or a point and sphere has no solution: the joint is a distance joint with no distance, keeps `fcstd:Distance`, and emits
 `feature.joint-distance-unsatisfiable`.
@@ -2373,7 +2421,9 @@ balloon's text is `Text`, and a weld symbol's `TailText`. `Font` is the family o
 A file that an annotation includes (a picture, the files of a symbol) is an asset, which the
 presentation names. A file that a drawing record includes (a template's file, the pattern of a
 hatch) is an asset, which the drawing names. A file that the archive does not hold, or that is
-inline, is not an asset and stays with its property. A symbol's `Symbol` text is named in `drawing.fact-unstated`.
+inline, is not an asset and stays with its property. A symbol's `Symbol` text
+that holds SVG markup is named in `drawing.fact-unstated`. A text without markup, such as
+`cc0_template.svg` in `techdraw_annotations.FCStd`, is a native option.
 
 Neither a persisted TechDraw dimension nor its presentation has a scalar measurement property; the
 measurement is computed from the references, so decode does not select `Value`, `Measurement`,
@@ -2520,7 +2570,10 @@ from `AngleXU` when present, else `AxisAngle`. The `gp_Ax2` reflection for norma
 only to `AngleXU`, the key that `GeomConic::getAngleXU` writes. No file under `corpus/` stores
 `MajorAngle`, `AxisAngle`, or a two-component major-axis direction with a normal `-Z`. The decoder
 reads these keys as sketch angles or directions, applies the normal only to the parameter
-interval, and charges `sketch.conic-normal-assumed` naming the key when the normal is `-Z`. Sketch endpoint positions 1 and 2 select the start and end of the
+interval, and charges `sketch.conic-normal-assumed` naming the key when the normal is `-Z`. In
+`corpus/freecad_fcstd/fixtures/sketch_conics.FCStd` the ends of the arcs of ellipse, hyperbola, and
+parabola, from `AngleXU` and the bounds with normal `+Z`, are the vertices of the stored sketch shape.
+No sketch under `corpus/` stores a normal `-Z`. Sketch endpoint positions 1 and 2 select the start and end of the
 counterclockwise interval. An absent `AngleXU` on a circular arc is zero; an ellipse, hyperbola,
 or parabola with no axis angle or direction stays a named native geometry record. An absent
 normal component takes its value in the default normal `(0, 0, 1)`. A normal component that is
@@ -2549,6 +2602,12 @@ The neutral knot vector prepends the last `q` entries before the final `m` entri
 entries of `U`, each plus `b - a`. It appends the first `q` poles and weights to
 the stored poles and weights. The periodic flag stays set. The neutral domain is
 `[a,b]`; the extension preserves the rational basis and its parameter values.
+An internal alignment names a pole or a knot by `InternalAlignmentIndex`, from zero. A pole circle has its
+center at the pole and the weight of the pole as its radius. The knot index counts the stored `Knot`
+records, not their multiplicities: in `corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd` the cubic
+of sketch `SplineWeightRelation` stores two knots of multiplicity 4, and the point aligned to knot 1 is at
+the end of the curve. The neutral role `Knot(i)` names the first entry of the neutral knot vector with the
+value of that knot. An index past the stored poles or knots leaves the alignment native.
 A declared count or multiplicity sum that disagrees with these relations is malformed.
 A record with no admitted finite planar neutral representation remains native with a loss.
 
@@ -2558,7 +2617,9 @@ list, and point-on-object retains the point locus separately from its supporting
 The third operand of a symmetry relation is either a whole line, which is the mirror axis, or a
 vertex, which is the center of point symmetry. A vertex is a start or end position of an open
 curve, the mid position of a conic, a point entity, or the root point. A line segment has no
-neutral mid locus, so a relation about a line's mid position remains native. Refraction retains its two curve loci,
+neutral mid locus, so a relation about a line's mid position remains native. A parabola stores its vertex
+in `CenterX` and `CenterY`. CADIR decision: a constraint on the mid position of a parabola states a point
+at the vertex, whose role is `fcstd:parabola_vertex`, and charges `design.sketch-locus-assumed`. Refraction retains its two curve loci,
 interface entity, and dimensionless index ratio. Spline weights remain dimensionless parameters,
 and internal-alignment helpers retain their conic or spline family plus control-point or knot index.
 Group relations retain their ordered handle and member loci. Text relations additionally decode
@@ -2988,8 +3049,8 @@ A `drawing.sheet-not-transferred` loss identifies an SVG carrier without an
 admitted size. `EditableTexts`, an `App::PropertyMap`, contains a counted `Map`
 of `Item` elements. Each `key` names a title-block field and each `value` gives
 its text. Neutral sheet fields retain this order and empty values; names must be
-nonblank and unique. A blank field name has a `drawing.title-block-not-transferred`
-loss. A sheet obtains its size through its template. A template with no admitted SVG size has
+nonblank and unique. A blank or repeated field name has a `drawing.title-block-not-transferred`
+loss, and the first field of a name stays. A sheet obtains its size through its template. A template with no admitted SVG size has
 the size its `Width` and `Height` state; where both state one and they differ, the properties are
 source settings.
 
@@ -3019,7 +3080,19 @@ to the two stored branch points. Other curve gates are the cosmetic-edge gates.
 Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
-per record. Empty lists emit no loss. A model view stores its model references
+per record. Each of these losses names the record by its index in its list. Empty lists emit no
+loss.
+
+A view states the fields of these records that no member holds in `native_options`, one list for
+each field, under the property name and the field name: `fcstd:CosmeticEdges.Weight` holds the
+`Weight` of each `CosmeticEdge`. The entries follow record order. The fields are `Style`, `Weight`,
+`Color`, and the line number of each edge, center line, and geometry format; the adjustment fields,
+`Mode`, `Type`, and the reference lists of a center line; `GeomIndex` and `Visible` of a geometry
+format; and `Point`, `PermaPoint`, `HLRVisible`, `IsCenter`, `LinkGeom`, `Color`, `Size`, `Style`,
+`Visible`, and `Tag` of a cosmetic vertex. A record that lacks a field that another record stores has
+the empty text there. A value that does not read, a number that is not finite included, is its
+stored text. No field that no record stores is listed. The remaining fields stay in the native
+record. A model view stores its model references
 and view parameters, without projected hidden-line edges. Source B-rep edges and selected dimension caches are not complete projected
 visible/hidden edge collections.
 
@@ -3082,7 +3155,9 @@ medium size. Plain text and unpositioned `tspan` children form one
 string. Each `EditableTexts` key replaces the content of a `text` element whose
 `freecad:editable` attribute equals that key. The attribute namespace is
 `http://www.freecadweb.org/wiki/index.php?title=Svg_Namespace`. Replacement text
-keeps its baseline and em height. An editable element requires a matching key.
+keeps its baseline and em height. An editable element requires a matching key. Such a text
+names the key as its `field`, so its baseline is the place of that title-block field. A
+`drawing.template-not-transferred` loss of an editable text names its key.
 Stroke, fill, and remaining font appearance are separate from these primitives.
 
 ### Orthographic view placement

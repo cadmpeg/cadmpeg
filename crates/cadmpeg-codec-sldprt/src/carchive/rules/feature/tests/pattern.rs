@@ -710,7 +710,7 @@ fn a_body_pattern_end_restores_state_without_matching_identifiers_rows_and_bound
             );
             assert_eq!(reader.p, 0);
             assert_eq!(reader.counter, 20);
-            assert_eq!(*reader.known, known);
+            assert_eq!(reader.known.clone().into_map(), known);
             assert!(reader.layout_assumptions.is_empty());
         });
     }

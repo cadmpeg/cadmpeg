@@ -14,7 +14,8 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 };
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, SetSelection};
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use cadmpeg_ir::design::units::Quantity;
@@ -537,6 +538,52 @@ pub(super) fn is_flat(feature: &Feature) -> bool {
         if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }))
 }
 
+/// States the fixed face of each flat pattern that its object names, a face of
+/// the folded state after the folded timeline, and gives a loss for each flat
+/// pattern without one. `named` gives the stored list of the face that the
+/// object of a flat pattern names.
+pub(super) fn fix_faces(
+    timeline: &mut Timeline,
+    named: impl Fn(&Feature) -> Option<Vec<u32>>,
+    names: &super::names::Names<'_>,
+) -> Vec<LossNote> {
+    let folded = folded_members(timeline);
+    let folded = |feature: &FeatureId| {
+        let mut members = folded.iter();
+        members.any(|member| matches!(member, Member::Feature(id) if id == feature))
+    };
+    let mut losses = Vec::new();
+    for feature in timeline
+        .features
+        .iter_mut()
+        .filter(|feature| is_flat(feature))
+    {
+        let picked = named(feature).and_then(|list| {
+            let mut picked = super::sketch::pick(PickTarget::Entity(names.face(&list, folded)?));
+            picked.native = Some(super::names::native(&list));
+            Members::new(vec![picked]).ok()
+        });
+        let Some(picked) = picked else {
+            losses.push(SldprtLossCode::DesignFlatPatternFixedUnread.note(format!(
+                "feature {}: the flat-pattern fixed face is not resolved.",
+                feature.id
+            )));
+            continue;
+        };
+        if let FeatureOperation::SheetMetal(sheet) = &mut feature.definition.operation {
+            let after = super::container_id(cadmpeg_ir::identity_key!("timeline"));
+            sheet.kind = SheetMetalKind::FlatPattern {
+                fixed: Some(SetSelection {
+                    at: Anchor::Pinned(Position::After(Member::Container(after))),
+                    picks: Picks::Named(picked),
+                    native: None,
+                }),
+            };
+        }
+    }
+    losses
+}
+
 pub(super) fn folded_members(timeline: &Timeline) -> Vec<Member> {
     timeline
         .features
@@ -690,6 +737,45 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found.get(&id(3)), Some(&id(5)));
         assert_eq!(found.get(&id(4)), Some(&id(5)));
+    }
+
+    /// The object of a flat pattern names its fixed face, a face of the folded
+    /// state. A face of a feature outside the folded timeline is not fixed.
+    #[test]
+    fn a_flat_pattern_states_its_fixed_face_after_the_folded_timeline() {
+        use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+        use cadmpeg_ir::design::selection::{Anchor, Picks};
+
+        let histories = history(vec![
+            record(1, 10, "Base-Flange", Some("moSMBaseFlange_c")),
+            record(2, 11, "Flat-Pattern", Some("moTemplateFlatPattern_c")),
+            record(3, 12, "Flat-Pattern", Some("moFlatPattern_c")),
+        ]);
+        let records = by_record(&histories);
+        let names = crate::design_v11::names::Names::new(
+            crate::design_v11::tests::no_ids(),
+            &histories,
+            &records,
+        );
+        for (producer, stated) in [(10, true), (11, false), (99, false)] {
+            let mut timeline = crate::design_v11::tree::timeline(&histories).unwrap();
+            let named =
+                |feature: &Feature| (feature.id == id(3)).then(|| vec![40, producer, 7, 0, 0, 0]);
+            let losses = super::fix_faces(&mut timeline, named, &names);
+            assert_eq!(losses.len(), if stated { 1 } else { 2 });
+            let flat = timeline.features.iter().find(|row| row.id == id(3));
+            let FeatureOperation::SheetMetal(sheet) = &flat.unwrap().definition.operation else {
+                panic!("a sheet-metal feature")
+            };
+            let SheetMetalKind::FlatPattern { fixed } = &sheet.kind else {
+                panic!("a flat pattern")
+            };
+            assert_eq!(fixed.is_some(), stated);
+            if let Some(fixed) = fixed {
+                assert!(matches!(fixed.at, Anchor::Pinned(_)));
+                assert!(matches!(&fixed.picks, Picks::Named(picks) if picks.as_slice().len() == 1));
+            }
+        }
     }
 
     #[test]

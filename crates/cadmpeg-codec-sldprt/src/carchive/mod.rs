@@ -24,10 +24,13 @@ use cadmpeg_core::decode::{DecodeContext, View};
 mod tests;
 
 pub(crate) mod declaration;
+mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
 pub(crate) mod word;
+
+use layered_map::LayeredMap;
 
 /// The first map index that a class tag states in its long form.
 const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
@@ -85,6 +88,8 @@ pub(crate) struct Walk {
     pub(crate) contexts: Vec<reader::WalkedContext>,
     /// The modeled threads read.
     pub(crate) threads: Vec<reader::WalkedThread>,
+    /// The name of each flat pattern read and the list of its fixed face.
+    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The counted lists of references read, in stream order.
@@ -250,8 +255,8 @@ pub(crate) struct PatternSeeds {
 /// The seeds of `lists`, named through `positions` and `names`.
 fn pattern_seeds(
     lists: &[reader::PatternSeedList],
-    positions: &HashMap<u32, usize>,
-    names: &HashMap<usize, String>,
+    positions: &LayeredMap<u32, usize>,
+    names: &LayeredMap<usize, String>,
 ) -> Vec<PatternSeeds> {
     lists
         .iter()
@@ -297,7 +302,7 @@ pub(crate) struct SketchProfile {
 /// The profile bodies of `bodies` whose holding object was read to its end.
 fn sketch_profiles(
     bodies: &[reader::ProfileBody],
-    ends: &HashMap<usize, usize>,
+    ends: &LayeredMap<usize, usize>,
 ) -> Vec<SketchProfile> {
     bodies
         .iter()
@@ -470,6 +475,7 @@ fn read<'b>(
         entities: r.entity_reads,
         contexts: r.contexts,
         threads: r.threads,
+        flat_faces: r.flat_faces,
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
@@ -488,7 +494,7 @@ fn read<'b>(
         base_bodies: r.base_bodies,
         marks: r.marks,
         jumped: r.jumped,
-        native_body_lists: r.native_body_lists.into_map(),
+        native_body_lists: Arc::unwrap_or_clone(r.native_body_lists),
         hole_scopes: r.hole_scopes,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,
