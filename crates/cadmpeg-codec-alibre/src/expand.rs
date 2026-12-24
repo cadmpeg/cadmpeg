@@ -12,7 +12,7 @@ use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
+use cadmpeg_core::decode::{CompanionError, CompanionLoad, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -633,39 +633,32 @@ fn state_tolerances(build: &mut Build) {
     }
 }
 
-/// Whether a reason says that the file does not exist.
-fn is_missing(reason: &str) -> bool {
-    let reason = reason.to_ascii_lowercase();
-    reason.contains("not found") || reason.contains("no such file")
-}
-
-/// The reason to report for a component that no extension opened: the first
-/// reason that says more than that the file is missing, else the first.
-fn informative(reasons: &[String]) -> String {
-    let tried = EXTENSIONS.join(", ");
-    match reasons.iter().find(|reason| !is_missing(reason)) {
-        Some(reason) => reason.clone(),
-        None => format!(
-            "{} (tried the extensions {tried})",
-            reasons.first().map_or("not found", String::as_str)
-        ),
-    }
-}
-
+/// Opens the file of the component `stem` with the first extension that
+/// opens. The reason that none opens is the first one other than a file that
+/// is not found.
 fn open_component<'a>(
     ctx: &DecodeContext<'a>,
     anchor: Option<&str>,
     stem: &str,
 ) -> Result<Result<Opened<'a>, String>, CodecError> {
-    let mut reasons = Vec::new();
+    let mut refused = None;
     for extension in EXTENSIONS {
         let name = format!("{stem}.{extension}");
         match ctx.open_companion(anchor, &name)? {
             CompanionLoad::Loaded { id, view } => return Ok(Ok(Opened { id, name, view })),
-            CompanionLoad::Unavailable(why) => reasons.push(format!("{name}: {why}")),
+            CompanionLoad::Unavailable(CompanionError::NotFound) => {}
+            CompanionLoad::Unavailable(error) => {
+                refused.get_or_insert_with(|| format!("{name}: {error}"));
+            }
         }
     }
-    Ok(Err(informative(&reasons)))
+    Ok(Err(refused.unwrap_or_else(|| {
+        format!(
+            "{stem}.{}: not found (tried the extensions {})",
+            EXTENSIONS[0],
+            EXTENSIONS.join(", ")
+        )
+    })))
 }
 
 /// The key of a component in the build: its file stem and document GUID.
@@ -814,8 +807,7 @@ fn load<'a>(
         Ok(name) => name,
         Err(why) => {
             losses.push(AlibreLossCode::AssemblyMemberUnavailable.note(format!(
-                "component {:?} is not looked up: its stored path {:?} {why}",
-                file, inclusion.path
+                "component {file:?} is not looked up: its stored path {why}"
             )));
             return Ok(Loaded::Absent);
         }
@@ -1682,12 +1674,14 @@ fn transform(placement: &Placement) -> Result<Transform, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bare_stem, decode_assembly, informative, stem, transform, Expansion};
+    use super::{bare_stem, decode_assembly, open_component, stem, transform, Expansion};
     use crate::assembly::Placement;
     use crate::container::AlibreContainer;
     use crate::integration_tests::assembly::{Files, ASM_REPEAT};
     use crate::loss::AlibreLossCode;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::decode::{
+        Companion, CompanionError, Companions, DecodeArena, DecodeContext, DecodePolicy,
+    };
 
     #[test]
     fn the_expansion_stops_at_the_occurrence_limit_and_says_so() {
@@ -1758,19 +1752,36 @@ mod tests {
         assert!(bare_stem(&"x".repeat(255)).is_ok());
     }
 
+    /// Refuses to read one file and has no other.
+    #[derive(Debug)]
+    struct Refusing(&'static str);
+
+    impl Companions for Refusing {
+        fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, CompanionError> {
+            Err(if path == self.0 {
+                CompanionError::Unread("exceeds the budget".to_owned())
+            } else {
+                CompanionError::NotFound
+            })
+        }
+    }
+
     #[test]
     fn the_most_informative_reason_is_reported() {
-        let missing = vec!["a.AD_PRT: not found".to_owned(); 4];
-        let text = informative(&missing);
-        assert!(text.starts_with("a.AD_PRT: not found"), "{text}");
-        assert!(text.contains("AD_PRT, AD_ASM, ad_prt, ad_asm"), "{text}");
-        let mixed = vec![
-            "x: No such file or directory (os error 2)".to_owned(),
-            "x: exceeds the remaining input budget of 5 bytes".to_owned(),
-        ];
+        let reason = |files: &Refusing| {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).unwrap();
+            let ctx = ctx.with_companions(files);
+            open_component(&ctx, None, "a").unwrap().err().unwrap()
+        };
         assert_eq!(
-            informative(&mixed),
-            "x: exceeds the remaining input budget of 5 bytes"
+            reason(&Refusing("b.AD_PRT")),
+            "a.AD_PRT: not found (tried the extensions AD_PRT, AD_ASM, ad_prt, ad_asm)"
+        );
+        assert_eq!(
+            reason(&Refusing("a.AD_ASM")),
+            "a.AD_ASM: exceeds the budget"
         );
     }
 

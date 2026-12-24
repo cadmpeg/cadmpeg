@@ -9,8 +9,8 @@ use crate::parallelism::Schedule;
 use crate::CodecError;
 
 use super::super::{
-    Companion, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit,
-    ResourceLimits, Rollback,
+    Companion, CompanionError, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy,
+    ResourceLimit, ResourceLimits, Rollback,
 };
 use super::{ForkOptions, Forked};
 
@@ -276,7 +276,7 @@ fn a_fork_inside_a_fork_draws_from_the_outer_pool() {
 struct OneFile;
 
 impl Companions for OneFile {
-    fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, String> {
+    fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, CompanionError> {
         Ok(Companion {
             id: path.to_owned(),
             bytes: vec![1, 2, 3],
