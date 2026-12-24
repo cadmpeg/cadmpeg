@@ -1052,18 +1052,7 @@ const EPS_SAME_SHIFT_MM: f64 = 1.0e-4;
 const EPS_SAME_LINEAR: f64 = 1.0e-6;
 
 fn same_placement(base: Option<Transform>, other: Transform) -> bool {
-    let Some(base) = base else {
-        return false;
-    };
-    let (base, other) = (base.affine_rows(), other.affine_rows());
-    let shift = (0..3)
-        .map(|row| (base[row][3] - other[row][3]).powi(2))
-        .sum::<f64>()
-        .sqrt();
-    shift <= EPS_SAME_SHIFT_MM
-        && (0..3)
-            .flat_map(|row| (0..3).map(move |column| (row, column)))
-            .all(|(row, column)| (base[row][column] - other[row][column]).abs() <= EPS_SAME_LINEAR)
+    base.is_some_and(|base| base.agrees_with(other, EPS_SAME_SHIFT_MM, EPS_SAME_LINEAR))
 }
 
 /// The definitions that place a root component only through its identity

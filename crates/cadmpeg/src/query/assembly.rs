@@ -345,41 +345,12 @@ fn transform_kind(transform: Transform) -> &'static str {
     if transform == Transform::identity() {
         return "identity";
     }
-    let rows = transform.affine_rows();
-    let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
-    let columns = [column(0), column(1), column(2)];
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-    };
-    let first = dot(columns[0], columns[0]);
-    if !(first.is_finite() && first > 0.0) {
-        return "affine";
-    }
-    let close = |axis: [f64; 3]| {
-        let length = dot(axis, axis);
-        length.is_finite() && (length - first).abs() <= SINGLE_PRECISION_TOLERANCE * first
-    };
-    let orthogonal = |left: [f64; 3], right: [f64; 3]| {
-        let product = dot(left, right);
-        product.is_finite() && product.abs() <= SINGLE_PRECISION_TOLERANCE * first
-    };
-    let similar = columns.iter().all(|axis| close(*axis))
-        && orthogonal(columns[0], columns[1])
-        && orthogonal(columns[0], columns[2])
-        && orthogonal(columns[1], columns[2]);
-    if !similar {
-        return "affine";
-    }
-    let cross = [
-        columns[0][1] * columns[1][2] - columns[0][2] * columns[1][1],
-        columns[0][2] * columns[1][0] - columns[0][0] * columns[1][2],
-        columns[0][0] * columns[1][1] - columns[0][1] * columns[1][0],
-    ];
-    let proper = dot(cross, columns[2]) > 0.0;
-    if proper && (first - 1.0).abs() <= SINGLE_PRECISION_TOLERANCE {
-        "rigid"
-    } else {
-        "similarity"
+    match transform.similarity(SINGLE_PRECISION_TOLERANCE) {
+        None => "affine",
+        Some(fit) if !fit.mirrored && transform.rigid_deviation() <= SINGLE_PRECISION_TOLERANCE => {
+            "rigid"
+        }
+        Some(_) => "similarity",
     }
 }
 

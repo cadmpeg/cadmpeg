@@ -17,14 +17,16 @@ use crate::parameter::{
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
-use cadmpeg_ir::geometry::{nurbs::NurbsCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
 use cadmpeg_ir::ids::{CurveId, FaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Region, Sense, Shell};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1417,33 +1419,26 @@ fn predefined_associativity_valid(
     }
 }
 
-fn plane_carrier(index: &ModelIndex<'_>, sequence: u32) -> Option<(Point3, Vector3)> {
+fn plane_carrier(index: &ModelIndex<'_>, sequence: u32) -> Option<(Point3, UnitVector3)> {
     let mut key_storage = [0_u8; 64];
     let key = crate::ids::directory_lookup_key("iges:model:surface#D", sequence, &mut key_storage)?;
     let surface = index.surfaces(key, cadmpeg_ir::index::StandardIndex)?;
     match surface.geometry.solved() {
         Some(SolvedSurfaceGeometry::Plane(plane_surface)) => {
             let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            Some((origin, *normal))
+            Some((origin, *plane_surface.frame().axis()))
         }
         _ => None,
     }
 }
 
 fn planes_are_coplanar(
-    parent: (Point3, Vector3),
-    child: (Point3, Vector3),
+    parent: (Point3, UnitVector3),
+    child: (Point3, UnitVector3),
     resolution: f64,
 ) -> bool {
-    let (parent_origin, parent_normal) = parent;
-    let (child_origin, child_normal) = child;
-    parent_normal.cross(child_normal).norm() <= LEGACY_PLANE_NORMAL_EPSILON
-        && child_origin
-            .vector_from(parent_origin)
-            .dot(parent_normal)
-            .abs()
-            <= resolution
+    parallel::planes(parent, child, LEGACY_PLANE_NORMAL_EPSILON)
+        .is_some_and(|(_, distance)| distance.abs() <= resolution)
 }
 
 fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
@@ -1698,12 +1693,13 @@ impl From<CodecError> for PlaneBoundaryError {
 
 fn plane_boundary_edge(
     index: &ModelIndex<'_>,
-    plane: (Point3, Vector3),
+    (origin, normal): (Point3, UnitVector3),
     boundary_sequence: u32,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     rules: PlaneBoundaryRules<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Edge, PlaneBoundaryError> {
+    let plane = (origin, *normal.as_raw());
     let resolution = rules.resolution;
     let mut key_storage = [0_u8; 64];
     let key =
@@ -1977,7 +1973,7 @@ fn legacy_single_parent_face(
         crate::ids::Stem::word_directory(crate::ids::Word::LegacySingleParent, entry.sequence);
     let boundary_edge = |boundary_index: usize,
                          plane_sequence: u32,
-                         plane: (Point3, Vector3)|
+                         plane: (Point3, UnitVector3)|
      -> Result<(usize, Edge), LegacyPlaneError> {
         let boundary_sequence = records
             .get(&plane_sequence)

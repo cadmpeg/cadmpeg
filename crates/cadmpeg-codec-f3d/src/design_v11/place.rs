@@ -598,7 +598,7 @@ fn mirror(
     let resolved = step
         .plane
         .as_ref()
-        .and_then(|plane| Frame::from(plane.placement).plane())
+        .and_then(|plane| Frame::from(plane.placement).plane(&source.read.tolerances))
         .filter(|plane| mirrors(construction, plane));
     if step.plane.is_some() && resolved.is_none() {
         source.unstated("the position of the mirror plane");

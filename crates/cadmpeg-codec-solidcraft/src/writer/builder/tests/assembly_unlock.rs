@@ -1554,6 +1554,7 @@ fn thicken(targets: Option<Targets>) -> FeatureOperation {
     FeatureOperation::Thicken(Box::new(cadmpeg_ir::design::ops::dressup::Thicken {
         faces: design::picked(end_face("Extrude")),
         thickness: None,
+        join: None,
         boolean: Some(Boolean::Apply {
             op: BooleanOp::Cut,
             targets,

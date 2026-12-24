@@ -20,8 +20,9 @@ use crate::records::{
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
 /// The faces that a feature input selects.
@@ -1832,7 +1833,7 @@ pub(crate) fn extrude_target_plane_candidate(
     {
         return None;
     }
-    let direction_length = sweep_direction.norm();
+    let sweep = UnitVector3::normalized(sweep_direction)?;
     let mut found = None;
     let mut ambiguous = false;
     let mut consider = |candidate: &cadmpeg_ir::ids::FaceId| {
@@ -1855,12 +1856,14 @@ pub(crate) fn extrude_target_plane_candidate(
             return;
         };
         let origin = plane_surface.origin().get();
-        let normal = plane_surface.frame().axis().as_raw();
-        if !parallel_vectors(*normal, sweep_direction, resolution.angular_tolerance) {
-            return;
-        }
-        let distance = origin.vector_from(sketch_origin).dot(sweep_direction) / direction_length;
-        if distance > resolution.linear_tolerance {
+        let normal = *plane_surface.frame().axis();
+        let ahead = parallel::planes(
+            (sketch_origin, sweep),
+            (origin, normal),
+            resolution.angular_tolerance,
+        )
+        .is_some_and(|(_, distance)| distance > resolution.linear_tolerance);
+        if ahead {
             if found.is_some_and(|previous| previous != index) {
                 ambiguous = true;
             } else {
@@ -1962,32 +1965,21 @@ fn face_coincident_with_sketch(
         return false;
     };
     let origin = plane_surface.origin().get();
-    let normal = plane_surface.frame().axis().as_raw();
+    let normal = *plane_surface.frame().axis();
     let crate::design::sketches::SketchFrame {
         origin: sketch_origin,
         normal: sketch_normal,
         ..
     } = sketch.frame;
-    parallel_vectors(*normal, sketch_normal.get(), angular_tolerance)
-        && point_plane_distance(origin, sketch_origin.get(), sketch_normal.get())
-            <= linear_tolerance
-}
-
-fn parallel_vectors(left: Vector3, right: Vector3, tolerance: f64) -> bool {
-    let left_length = left.norm();
-    let right_length = right.norm();
-    let cross_length = left.cross(right).norm();
-    left_length > 0.0
-        && right_length > 0.0
-        && cross_length <= tolerance * left_length * right_length
-}
-
-fn point_plane_distance(point: Point3, origin: Point3, normal: Vector3) -> f64 {
-    let normal_length = normal.norm();
-    if normal_length == 0.0 {
-        return f64::INFINITY;
-    }
-    point.vector_from(origin).dot(normal).abs() / normal_length
+    UnitVector3::normalized(sketch_normal.get())
+        .and_then(|sketch_normal| {
+            parallel::planes(
+                (sketch_origin.get(), sketch_normal),
+                (origin, normal),
+                angular_tolerance,
+            )
+        })
+        .is_some_and(|(_, distance)| distance.abs() <= linear_tolerance)
 }
 
 pub(super) fn design_angle(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Angle> {
