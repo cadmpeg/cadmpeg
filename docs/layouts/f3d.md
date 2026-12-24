@@ -16949,6 +16949,46 @@ Record 0. Values are stated where every design agrees; the view block and the sc
 | 482 | 1 | `marker` | `u8` | little | spec | `base_feature_asset_settings` · value `1` |
 | 483 | 11 | `record_2` | `bytes[11]` | little | spec | `base_feature_asset_settings` |
 
+## `asset_settings_v0`
+
+Spec §Records of a Base Feature design · layout: byte offsets · size: 393 B
+
+The form of type version 0. It has no lists and no separator.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/up_axis.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | `asset_settings_v0` |
+| 11 | 4 | `zero_a` | `bytes[4]` | little | spec | `asset_settings_v0` · value `[0, 0, 0, 0]` |
+| 15 | 17 | `key` | `bytes[17]` | little | spec | `asset_settings_v0` · value `[13, 0, 0, 0, 65, 115, 115, 101, 116, 83, 101, 116, 116, 105, 110, 103, 115]` |
+| 32 | 2 | `zero_b` | `bytes[2]` | little | spec | `asset_settings_v0` · value `[0, 0]` |
+| 34 | 11 | `unit_system` | `bytes[11]` | little | spec | `asset_settings_v0` |
+| 45 | 8 | `view_a_extent_0` | `f64` | little | spec | `asset_settings_v0` |
+| 53 | 8 | `view_a_extent_1` | `f64` | little | spec | `asset_settings_v0` |
+| 61 | 24 | `view_a_eye` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 85 | 4 | `view_a_marker` | `u32` | little | spec | `asset_settings_v0` · value `1` |
+| 89 | 24 | `view_a_target` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 113 | 24 | `view_a_up` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 137 | 8 | `view_b_extent_0` | `f64` | little | spec | `asset_settings_v0` |
+| 145 | 8 | `view_b_extent_1` | `f64` | little | spec | `asset_settings_v0` |
+| 153 | 24 | `view_b_eye` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 177 | 4 | `view_b_marker` | `u32` | little | spec | `asset_settings_v0` · value `1` |
+| 181 | 24 | `view_b_target` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 205 | 24 | `view_b_up` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 229 | 24 | `front_a` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 253 | 24 | `up_a` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 277 | 1 | `flag` | `u8` | little | spec | `asset_settings_v0` · value `1` |
+| 278 | 8 | `grid` | `f64` | little | spec | `asset_settings_v0` · value `1.8` |
+| 286 | 2 | `zero_c` | `bytes[2]` | little | spec | `asset_settings_v0` · value `[0, 0]` |
+| 288 | 24 | `scene_centre` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 312 | 24 | `scene_scale` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 336 | 8 | `scene_radius` | `f64` | little | spec | `asset_settings_v0` |
+| 344 | 24 | `front_b` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 368 | 24 | `up_b` | `f64[3]` | little | spec | `asset_settings_v0` |
+| 392 | 1 | `last` | `u8` | little | spec | `asset_settings_v0` · value `1` |
+
 ## `asset_settings_v18`
 
 Spec §Records of a Base Feature design · layout: byte offsets · size: 515 B

@@ -3,6 +3,7 @@
 
 use super::draft::contains_consecutive_guid_pair;
 use super::parameter_scope::parameter_scope_payload_length;
+use super::position::operation_base_version;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::bytes::lp_utf16_bounded;
 use crate::bytes::take_reference;
@@ -101,11 +102,58 @@ impl MiddleLists {
     }
 }
 
+/// The list form that the type table of the stream states for an operand-list
+/// prologue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ListForm {
+    pub(super) middle: MiddleLists,
+    pub(super) guid_tail: GuidTail,
+}
+
+impl ListForm {
+    /// The form that the type table of the stream states for `scope`.
+    pub(super) fn of(
+        scope: &DesignParameterScope,
+        class_types: &HashMap<u32, &SegmentType>,
+    ) -> Self {
+        Self {
+            middle: MiddleLists::of(scope, class_types),
+            guid_tail: GuidTail::of(operation_base_version(class_types)),
+        }
+    }
+}
+
+/// The zero bytes between the counted GUID of an operation scope and its
+/// reference table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GuidTail {
+    /// The form of version 1 of the operation base type.
+    One,
+    Three,
+}
+
+impl GuidTail {
+    fn of(operation_base_version: Option<u32>) -> Self {
+        if operation_base_version == Some(1) {
+            Self::One
+        } else {
+            Self::Three
+        }
+    }
+
+    fn zeros(self) -> &'static [u8] {
+        match self {
+            Self::One => &[0],
+            Self::Three => &[0; 3],
+        }
+    }
+}
+
 pub(super) fn exact_combine_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    (stream_types, middle_lists): (&HashMap<u64, (&str, u32)>, MiddleLists),
+    (stream_types, list_form): (&HashMap<u64, (&str, u32)>, ListForm),
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignCombineOperation>, CodecError> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Combine)
@@ -121,17 +169,7 @@ pub(super) fn exact_combine_operation(
     let mut contradiction = None;
     for prologue in combine_prologues(bytes, start, scope) {
         let operand_lists = prologue.lists.is_some();
-        let entries_unstated = prologue
-            .lists
-            .as_ref()
-            .is_some_and(|lists| !lists.entries_stated);
-        match combine_operation_with(
-            bytes,
-            records,
-            scope,
-            (stream_types, middle_lists),
-            prologue,
-        )? {
+        match combine_operation_with(bytes, records, scope, (stream_types, list_form), prologue)? {
             PrologueReading::Operation(operation, unconfirmed) => {
                 if operation.form == DesignCombineForm::OperandLists
                     && scope.combine_named_tail().is_some()
@@ -142,9 +180,9 @@ pub(super) fn exact_combine_operation(
                         scope.id
                     )));
                 }
-                if entries_unstated {
+                if unconfirmed.entries_unmatched {
                     losses.push(F3dLossCode::FeatureCombineOperationEntriesAssumed.note(format!(
-                        "{}: the operand-list prologue stores an operation-entry form other than one entry or a null-first two-entry pair; its tool list is read after the last stored entry",
+                        "{}: the operand-list prologue stores operation entries that do not name the operation identity of each tool once; its tool list is read after the last stored entry",
                         scope.id
                     )));
                 }
@@ -218,9 +256,8 @@ struct CombinePrologue {
 /// that its lists settle.
 struct OperandLists {
     tool_count_offset: usize,
-    /// The prologue stores one operation entry, or two entries whose first
-    /// reference is null and whose first identity is one more than the second.
-    entries_stated: bool,
+    /// The operation-identity value of each operation entry.
+    entry_identities: Vec<Option<u64>>,
     companions: Vec<u32>,
     new_component: u8,
 }
@@ -336,29 +373,16 @@ fn operand_list_prologue(prologue: &[u8], start: usize) -> Option<CombinePrologu
     {
         return None;
     }
-    let mut first = None;
-    let mut second_identity = None;
-    for entry in 0..entries {
-        let null = match take_reference(prologue, &mut cursor)? {
-            Reference::Null => true,
-            Reference::Local { target, .. } if target != 0 => false,
+    let mut entry_identities = Vec::new();
+    for _ in 0..entries {
+        match take_reference(prologue, &mut cursor)? {
+            Reference::Null => {}
+            Reference::Local { target, .. } if target != 0 => {}
             _ => return None,
-        };
-        let identity = View::u64_le_at(prologue, cursor);
-        match entry {
-            0 => first = Some((null, identity)),
-            1 => second_identity = identity,
-            _ => {}
         }
+        entry_identities.push(View::u64_le_at(prologue, cursor));
         cursor = cursor.checked_add(combine_lists::TOOL_COUNT - combine_lists::STAMP)?;
     }
-    let entries_stated = match (entries, first) {
-        (1, _) => true,
-        (2, Some((true, Some(first)))) => {
-            second_identity.and_then(|second| second.checked_add(1)) == Some(first)
-        }
-        _ => false,
-    };
     Some(CombinePrologue {
         form: DesignCombineForm::OperandLists,
         operation_offset: start
@@ -367,7 +391,7 @@ fn operand_list_prologue(prologue: &[u8], start: usize) -> Option<CombinePrologu
         keep_tools_offset: field(combine_lists::KEEP_TOOLS)?,
         lists: Some(OperandLists {
             tool_count_offset: cursor,
-            entries_stated,
+            entry_identities,
             companions,
             new_component: *prologue.get(field(combine_lists::NEW_COMPONENT)?)?,
         }),
@@ -394,7 +418,7 @@ fn combine_operation_with(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    (stream_types, middle_lists): (&HashMap<u64, (&str, u32)>, MiddleLists),
+    (stream_types, list_form): (&HashMap<u64, (&str, u32)>, ListForm),
     prologue: CombinePrologue,
 ) -> Result<PrologueReading, CodecError> {
     let CombinePrologue {
@@ -422,6 +446,8 @@ fn combine_operation_with(
         let mut target_body_node = None;
         let mut target_operation = None;
         let mut tool_operations = Vec::new();
+        let mut tool_identities = Vec::new();
+        let mut tool_nodes = Vec::new();
         let mut first_tool = None;
         let mut additional_tools = Vec::new();
         for (operation_record_index, selection_record_index) in scope
@@ -443,9 +469,14 @@ fn combine_operation_with(
             if !contains_consecutive_guid_pair(bytes.get(*selection_at..*selection_end)?) {
                 return None;
             }
-            let body_node = (form == DesignCombineForm::OperandLists)
-                .then(|| selection_body_node(bytes, records, *selection_at, *selection_end))
-                .flatten();
+            let body_nodes = (form == DesignCombineForm::OperandLists)
+                .then(|| selection_body_nodes(bytes, records, *selection_at, *selection_end))
+                .flatten()
+                .unwrap_or_default();
+            let body_node = match body_nodes[..] {
+                [node] => Some(node),
+                _ => None,
+            };
             match role {
                 CombineOperandRole::Target => {
                     if target.replace(*selection_record_index).is_some() {
@@ -454,8 +485,13 @@ fn combine_operation_with(
                     target_body_node = body_node;
                     target_operation = Some(*operation_record_index);
                 }
-                CombineOperandRole::Tool => {
+                CombineOperandRole::Tool { identity } => {
                     tool_operations.push(*operation_record_index);
+                    tool_identities.push(identity);
+                    if body_nodes.is_empty() {
+                        tool_nodes.push(None);
+                    }
+                    tool_nodes.extend(body_nodes.iter().map(|node| Some(node.record_index)));
                     let additional = first_tool.is_some();
                     let external_selector = match exact_combine_external_body_identity(
                         bytes,
@@ -499,7 +535,7 @@ fn combine_operation_with(
                 let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
                 let stored = stored_operand_lists(
                     bytes.get(..table_at)?,
-                    (lists, middle_lists),
+                    (lists, list_form),
                     scope.reference_members().len(),
                     &tool_operations,
                     target_operation?,
@@ -514,16 +550,13 @@ fn combine_operation_with(
                         "its keep-tools byte is not a Boolean",
                     )));
                 };
-                let tool_nodes = tools
-                    .iter()
-                    .map(|tool| tool.body_node.map(|node| node.record_index))
-                    .collect::<Vec<_>>();
                 if let Err(reason) = operand_list_fields_hold(
                     (bytes, records, stream_types),
                     lists,
                     &stored,
                     keep_tools,
                     (scope.record_index, tool_nodes.as_slice()),
+                    list_form.guid_tail,
                 ) {
                     return Some(Ok(PrologueReading::Contradicted(reason)));
                 }
@@ -534,10 +567,12 @@ fn combine_operation_with(
                     bytes,
                     records,
                     &lists.companions,
-                    stored.guid,
+                    (stored.guid, list_form.guid_tail),
                     (&tools, consumed.as_slice()),
                 );
-                unconfirmed.middle_list_assumed = middle_lists == MiddleLists::Unstated
+                unconfirmed.entries_unmatched =
+                    !entries_name_tools(&lists.entry_identities, &tool_identities);
+                unconfirmed.middle_list_assumed = list_form.middle == MiddleLists::Unstated
                     && stored.middle.len() == 2
                     && lists.companions.is_empty();
                 if lists.new_component == 1 {
@@ -576,31 +611,42 @@ struct StoredOperandLists<'a> {
     guid: &'a [u8],
 }
 
+/// Whether `entries` holds one operation entry, or one entry for each distinct
+/// operation-identity value of the tools.
+fn entries_name_tools(entries: &[Option<u64>], tools: &[u64]) -> bool {
+    let mut stored = HashSet::new();
+    entries.len() == 1
+        || (entries.iter().all(|entry| stored.insert(*entry))
+            && stored == tools.iter().map(|tool| Some(*tool)).collect())
+}
+
 /// Read the lists of an operand-list prologue when they name
 /// `tool_operations` and `target_operation` and end at the reference table.
 ///
 /// `prologue` holds the stream bytes up to the reference table.
 fn stored_operand_lists<'a>(
     prologue: &'a [u8],
-    (lists, middle_lists): (&OperandLists, MiddleLists),
+    (lists, list_form): (&OperandLists, ListForm),
     reference_count: usize,
     tool_operations: &[u32],
     target_operation: u32,
 ) -> Option<StoredOperandLists<'a>> {
-    middle_lists.counts().iter().find_map(|&middle_count| {
+    let tail = list_form.guid_tail.zeros();
+    list_form.middle.counts().iter().find_map(|&middle_count| {
         let mut cursor = lists.tool_count_offset;
         let tools = take_marked_records(prologue, &mut cursor, reference_count)?;
         let mut middle = Vec::new();
         for _ in 0..middle_count {
-            middle.push(take_marked_records(prologue, &mut cursor, reference_count)?);
+            let limit = prologue.len().checked_sub(cursor)? / MARKED_REFERENCE_LEN;
+            middle.push(take_marked_records(prologue, &mut cursor, limit)?);
         }
         let targets = take_marked_records(prologue, &mut cursor, reference_count)?;
         let guid_at = cursor;
         let guid_end = fixed_guid_end(prologue, guid_at)?;
-        let table_at = guid_end.checked_add(3)?;
+        let table_at = guid_end.checked_add(tail.len())?;
         if tools != tool_operations
             || targets != [target_operation]
-            || prologue.get(guid_end..table_at)? != [0; 3]
+            || prologue.get(guid_end..table_at)? != tail
             || table_at != prologue.len()
         {
             return None;
@@ -614,41 +660,35 @@ fn stored_operand_lists<'a>(
 
 /// Check the fields of an operand-list frame whose lists name its operands.
 ///
-/// In the three-list form the first list after the tool list is empty, the
-/// second names the browser nodes that the `Combine` scope creates, and the
-/// third names the consumed tool nodes of the `Combine` component in tool
-/// order. A new-component request creates at least one body. A prologue with
-/// a companion can store two empty lists between the tool list and the
-/// target list in place of three. Each companion is a distinct `RemoveBody`
-/// scope that stores the counted GUID of the `Combine` scope and three zero
-/// bytes before its reference table.
+/// In the three-list form the first list after the tool list is empty. The last
+/// two lists name the browser nodes that the `Combine` scope creates and the
+/// consumed tool nodes of the `Combine` component in tool order. A
+/// new-component request creates at least one body, and a two-list prologue
+/// with a companion can omit it. Each companion is a
+/// distinct `RemoveBody` scope that stores the counted GUID of the `Combine`
+/// scope and `guid_tail` before its reference table.
 fn operand_list_fields_hold(
     (bytes, records, stream_types): (&[u8], &IndexedRecordOffsets, &HashMap<u64, (&str, u32)>),
     lists: &OperandLists,
     stored: &StoredOperandLists<'_>,
     keep_tools: bool,
     (scope_record_index, tool_nodes): (u32, &[Option<u32>]),
+    guid_tail: GuidTail,
 ) -> Result<(), &'static str> {
     if lists.new_component > 1 {
         return Err("its new-component byte is not a Boolean");
     }
     let has_companion = !lists.companions.is_empty();
+    let lists_hold = |created: &[u32], consumed: &[u32]| {
+        (lists.new_component == 0 || !created.is_empty())
+            && created_list_holds(bytes, records, created, scope_record_index)
+            && consumed_list_holds(consumed, keep_tools, has_companion, tool_nodes)
+    };
     let middle_holds = match &stored.middle[..] {
-        [first, created, consumed] => {
-            first.is_empty()
-                && (lists.new_component == 0 || !created.is_empty())
-                && created_list_holds(bytes, records, created, scope_record_index)
-                && consumed_list_holds(consumed, keep_tools, has_companion, tool_nodes)
-        }
-        [first, second] => {
-            let browser_nodes = usize::from(lists.new_component);
-            let consumed_count = if keep_tools || has_companion {
-                0
-            } else {
-                tool_nodes.len()
-            };
-            (has_companion && first.is_empty() && second.is_empty())
-                || (first.len() == browser_nodes && second.len() == consumed_count)
+        [first, created, consumed] => first.is_empty() && lists_hold(created, consumed),
+        [created, consumed] => {
+            lists_hold(created, consumed)
+                || (has_companion && created.is_empty() && consumed.is_empty())
         }
         _ => false,
     };
@@ -676,10 +716,10 @@ fn operand_list_fields_hold(
         };
         if bytes
             .get(*at..*end)
-            .is_none_or(|record| tables_after_guid(record, stored.guid).is_empty())
+            .is_none_or(|record| tables_after_guid(record, stored.guid, guid_tail).is_empty())
         {
             return Err(
-                "a companion record does not store the Combine's counted GUID and three zero bytes before a reference table",
+                "a companion record does not store the Combine's counted GUID and its zero bytes before a reference table",
             );
         }
     }
@@ -747,15 +787,16 @@ fn distinct(records: &[u32]) -> bool {
 }
 
 /// The nonempty reference tables of marked references that `record` stores
-/// after `guid` and three zero bytes.
-fn tables_after_guid(record: &[u8], guid: &[u8]) -> Vec<Vec<u32>> {
-    let Some(tail) = guid.len().checked_add(3) else {
+/// after `guid` and `guid_tail`.
+fn tables_after_guid(record: &[u8], guid: &[u8], guid_tail: GuidTail) -> Vec<Vec<u32>> {
+    let zeros = guid_tail.zeros();
+    let Some(tail) = guid.len().checked_add(zeros.len()) else {
         return Vec::new();
     };
     record
         .windows(tail)
         .enumerate()
-        .filter(|(_, window)| window.starts_with(guid) && window.ends_with(&[0; 3]))
+        .filter(|(_, window)| window.starts_with(guid) && window.ends_with(zeros))
         .filter_map(|(at, _)| {
             let mut cursor = at.checked_add(tail)?;
             let remaining = record.len().checked_sub(cursor)?;
@@ -772,6 +813,8 @@ struct UnconfirmedConsumption {
     tools: Vec<u32>,
     companion_selections: Vec<u32>,
     middle_list_assumed: bool,
+    /// The operation entries do not name each operation of the tools once.
+    entries_unmatched: bool,
 }
 
 impl UnconfirmedConsumption {
@@ -808,7 +851,7 @@ fn unconfirmed_consumption(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     companions: &[u32],
-    guid: &[u8],
+    guid: (&[u8], GuidTail),
     (tools, consumed): (&combine::DesignCombineTools, &[u32]),
 ) -> UnconfirmedConsumption {
     if companions.is_empty() {
@@ -860,14 +903,14 @@ fn companion_body_nodes(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     companions: &[u32],
-    guid: &[u8],
+    (guid, guid_tail): (&[u8], GuidTail),
 ) -> Option<Vec<(u32, u32)>> {
     let mut removed = Vec::new();
     for companion in companions {
         let [at, end] = records.offsets(*companion) else {
             return None;
         };
-        let [table] = &tables_after_guid(bytes.get(*at..*end)?, guid)[..] else {
+        let [table] = &tables_after_guid(bytes.get(*at..*end)?, guid, guid_tail)[..] else {
             return None;
         };
         let before = removed.len();
@@ -878,8 +921,11 @@ fn companion_body_nodes(
             if !contains_consecutive_guid_pair(bytes.get(*entry_at..*entry_end)?) {
                 continue;
             }
-            let node = selection_body_node(bytes, records, *entry_at, *entry_end)?;
-            removed.push((*entry, node.record_index));
+            let nodes = selection_body_nodes(bytes, records, *entry_at, *entry_end)?;
+            if nodes.is_empty() {
+                return None;
+            }
+            removed.extend(nodes.iter().map(|node| (*entry, node.record_index)));
         }
         if removed.len() == before {
             return None;
@@ -888,12 +934,13 @@ fn companion_body_nodes(
     Some(removed)
 }
 
-fn selection_body_node(
+/// Read the browser nodes that the body selection from `start` to `end` names.
+fn selection_body_nodes(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     start: usize,
     end: usize,
-) -> Option<DesignCombineBodyNode> {
+) -> Option<Vec<DesignCombineBodyNode>> {
     let list_limit = end.checked_sub(start)? / MARKED_REFERENCE_LEN;
     if bytes.get(start + combine_selection::ZERO_RUN_10..start + combine_selection::CLAUSE_COUNT)?
         != [0; 10]
@@ -921,10 +968,10 @@ fn selection_body_node(
     }
     cursor = cursor.checked_add(8)?;
     take_marked_records(bytes, &mut cursor, list_limit)?;
-    let [record_index] = take_marked_records(bytes, &mut cursor, list_limit)?[..] else {
-        return None;
-    };
-    browser_node(bytes, records, record_index)
+    take_marked_records(bytes, &mut cursor, list_limit)?
+        .into_iter()
+        .map(|record_index| browser_node(bytes, records, record_index))
+        .collect()
 }
 
 /// Read the browser node at `record_index`.
@@ -1308,7 +1355,10 @@ fn legacy_external_body_reference(
 #[derive(Clone, Copy)]
 enum CombineOperandRole {
     Target,
-    Tool,
+    Tool {
+        /// The value of the tool's `DcFeatureOperationIdFlag` property.
+        identity: u64,
+    },
 }
 
 fn combine_operation_identity_role(
@@ -1326,7 +1376,10 @@ fn combine_operation_identity_role(
         return None;
     }
     match properties.find("DcFeatureOperationIdFlag") {
-        Some(flag) => flag.value.unsigned().map(|_| CombineOperandRole::Tool),
+        Some(flag) => flag
+            .value
+            .unsigned()
+            .map(|identity| CombineOperandRole::Tool { identity }),
         None => Some(CombineOperandRole::Target),
     }
 }

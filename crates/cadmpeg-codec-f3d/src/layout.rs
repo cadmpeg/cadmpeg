@@ -13238,6 +13238,12 @@ pub(crate) mod sketch_curve_members_end {
     pub(crate) const LEN: usize = 22;
     /// Offset of `projected_marker` (`u8`). Spec §3.1.
     pub(crate) const PROJECTED_MARKER: usize = 0;
+    /// Offset of `red` (`f32`, little-endian). Spec §3.1.
+    pub(crate) const RED: usize = 1;
+    /// Offset of `green` (`f32`, little-endian). Spec §3.1.
+    pub(crate) const GREEN: usize = 5;
+    /// Offset of `blue` (`f32`, little-endian). Spec §3.1.
+    pub(crate) const BLUE: usize = 9;
     /// Offset of `scale_a` (`f32`, little-endian). Spec §3.1.
     pub(crate) const SCALE_A: usize = 13;
     /// Stated value of `scale_a` (`f32`). Spec §3.1.
@@ -14568,6 +14574,40 @@ pub(crate) mod base_feature_asset_settings {
         (458, 24),
         (483, 11),
     ];
+}
+
+/// Byte offsets for the `asset_settings_v0` record.
+///
+/// Spec §Records of a Base Feature design. Record length 393 B.
+///
+/// ```text
+/// The form of type version 0. It has no lists and no separator.
+/// ```
+pub(crate) mod asset_settings_v0 {
+    /// Record length in bytes. Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 393;
+    /// Offset of `zero_b` (`bytes[2]`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_B: usize = 32;
+    /// Stated value of `zero_b` (`bytes[2]`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_B_VALUE: [u8; 2] = [0x00, 0x00];
+    /// Offset of `unit_system` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const UNIT_SYSTEM: usize = 34;
+    /// Offset of `view_a_extent_0` (`f64`, little-endian). Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const VIEW_A_EXTENT_0: usize = 45;
+    /// Offset of `front_a` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
+    pub(crate) const FRONT_A: usize = 229;
+    /// Offset of `up_a` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const UP_A: usize = 253;
+    /// Offset of `scene_scale` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
+    pub(crate) const SCENE_SCALE: usize = 312;
+    /// Offset of `front_b` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
+    pub(crate) const FRONT_B: usize = 344;
+    /// Offset of `up_b` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const UP_B: usize = 368;
 }
 
 /// Byte offsets for the `asset_settings_v18` record.

@@ -388,7 +388,9 @@ fn design_projection_gaps(
         .filter_map(|owner| {
             let stream = crate::ids::native_stream(owner.id())?;
             let item = u64::from(owner.scope_record_index());
-            (scope_keys.contains(&(stream, owner.scope_record_index()))
+            // The legacy 68-byte owner form names no scope.
+            (owner.scope_record_index() == 0
+                || scope_keys.contains(&(stream, owner.scope_record_index()))
                 || item_owners.contains(&(stream, item, u64::from(owner.record_index()))))
             .then_some((stream, owner.record_index()))
         })
@@ -627,7 +629,8 @@ fn design_projection_gaps(
                 let Some(stream) = crate::ids::native_stream(&parameter.id) else {
                     return true;
                 };
-                !resolved_owners.contains(&(stream, owner_record_index))
+                !parameter.flags().detached
+                    && !resolved_owners.contains(&(stream, owner_record_index))
             })
             .count(),
         untyped_parameter_units: crate::design::parameters::untyped_parameter_unit_count(
@@ -967,7 +970,7 @@ fn report_parameter_findings(report: &mut DecodeBody, prereqs: &prereqs::Product
             &prereqs.design_parameter_header_flags,
             F3dLossCode::ParameterHeaderFlagUninterpreted,
             "parameter(s)",
-            "set the header flag at offset 21; the flag is not interpreted (f3d-open-items.md DR-1007).",
+            "set the header flag at offset 21, and no sheet-metal rule record names them; the flag is not interpreted (f3d-open-items.md DR-1007).",
         ),
         (
             &prereqs.design_parameter_owner_trailer_flags,

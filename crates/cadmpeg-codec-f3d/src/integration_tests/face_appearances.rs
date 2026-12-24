@@ -95,10 +95,17 @@ fn reading(entry: &FaceEntry, version: u32) -> Reading {
 
 #[test]
 fn an_entry_with_a_type_guid_paints_its_face_in_versions_15_to_17() {
+    let user_library = FaceEntry {
+        library: "9A127FB1-0000-4000-8000-000000000000",
+        ..TYPED
+    };
     for (version, entry, expected) in [
         (15, TYPED, Reading::Shown),
         (16, TYPED, Reading::Shown),
         (17, TYPED, Reading::Assumed),
+        (15, user_library, Reading::Shown),
+        (16, user_library, Reading::Shown),
+        (17, user_library, Reading::Assumed),
         (15, TYPED_EDITED, Reading::Assumed),
         (16, TYPED_EDITED, Reading::Shown),
         (17, TYPED_EDITED, Reading::Assumed),
@@ -155,6 +162,22 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
         library: PHYSICAL_MATERIAL_LIBRARY_ID,
         ..PLAIN
     };
+    let library_path = FaceEntry {
+        library: "user/a/library.adsklib",
+        ..PLAIN
+    };
+    let user_library_edited = FaceEntry {
+        selector: "A name",
+        ..user_library
+    };
+    let user_library_with_color = FaceEntry {
+        color: SHOWN,
+        ..user_library
+    };
+    let user_library_form = FaceEntry {
+        form: 1,
+        ..user_library
+    };
     let edited_with_color = FaceEntry {
         color: SHOWN,
         ..PLAIN_EDITED
@@ -169,8 +192,12 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
         (PLAIN_COLORED, Reading::Shown),
         (PLAIN_EDITED, Reading::Shown),
         (edited_with_color, Reading::Assumed),
-        (user_library, Reading::Unread),
-        (material_library, Reading::Unread),
+        (user_library, Reading::Shown),
+        (library_path, Reading::Shown),
+        (user_library_edited, Reading::Shown),
+        (material_library, Reading::Shown),
+        (user_library_with_color, Reading::Unread),
+        (user_library_form, Reading::Unread),
         (other_form, Reading::Unread),
         (other_end, Reading::Unread),
     ] {

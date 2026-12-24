@@ -8,7 +8,7 @@ use crate::records::sheet_metal_settings::{RULE_GUID, SETTINGS_GUID, SETTINGS_VE
 use cadmpeg_core::decode::{u64_from_index, View};
 use std::collections::HashMap;
 
-pub(super) type Types<'a> = HashMap<u64, (&'a str, u32)>;
+pub(in crate::design::decode) type Types<'a> = HashMap<u64, (&'a str, u32)>;
 pub(super) const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
 
 pub(super) fn typed(types: &Types<'_>, index: u32, guid: &str, version: u32) -> bool {
@@ -161,7 +161,7 @@ fn scanned_settings_rule(
 }
 
 /// The values of the one frame of rule record `index` that reads.
-pub(super) fn rule_values(
+pub(in crate::design::decode) fn rule_values(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &Types<'_>,

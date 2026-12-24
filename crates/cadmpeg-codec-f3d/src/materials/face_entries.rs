@@ -29,7 +29,8 @@ const SETTLED_DEFAULT_COLOR_VERSIONS: [u32; 4] = [15, 16, 18, 19];
 /// of the body has a reference after it in place of a flag and a zero word.
 const LAST_VERSION_WITH_REFERENCE: u32 = 12;
 
-/// The preset of the appearance library that a face entry names.
+/// The preset that a face entry names, in the appearance library unless the
+/// variant tells another one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Selector {
     /// Form `0` with a numbered preset.
@@ -38,6 +39,8 @@ enum Selector {
     Family,
     /// Form `0` with a shader family.
     FamilyWithoutColor,
+    /// Form `0` with a preset of another library.
+    OtherLibrary,
 }
 
 /// The face entries of one Design primary-index frame.
@@ -62,8 +65,10 @@ struct FaceEntry {
 }
 
 /// The members of a face entry after its reference.
-struct NamedAppearance {
+pub(super) struct NamedAppearance {
     visual: String,
+    /// The preset as it is stored.
+    pub(super) preset: String,
     selector: Option<Selector>,
     end: usize,
 }
@@ -109,6 +114,10 @@ impl FaceEntry {
             return;
         };
         let color = stated_face_color(color);
+        if selector == Selector::OtherLibrary && color.is_some() {
+            out.unread.push(self.face_guid);
+            return;
+        }
         let settled = if self.has_type_guid {
             shown_with_type_guid(version, selector) && color.is_none()
         } else {
@@ -158,9 +167,12 @@ impl NamedAppearance {
         }
         Some(Self {
             visual,
-            selector: (library == APPEARANCE_LIBRARY_ID)
-                .then(|| Selector::of(selector_form, &selector))
-                .flatten(),
+            selector: if library == APPEARANCE_LIBRARY_ID {
+                Selector::of(selector_form, &selector)
+            } else {
+                (selector_form == 0).then_some(Selector::OtherLibrary)
+            },
+            preset: selector,
             end: cursor + 2 * size_of::<f32>(),
         })
     }
@@ -171,7 +183,8 @@ impl NamedAppearance {
 fn shown_with_type_guid(version: Option<u32>, selector: Selector) -> bool {
     matches!(
         (version, selector),
-        (Some(15 | 16), Selector::Numbered) | (Some(16), Selector::FamilyWithoutColor)
+        (Some(15 | 16), Selector::Numbered | Selector::OtherLibrary)
+            | (Some(16), Selector::FamilyWithoutColor)
     )
 }
 
@@ -191,50 +204,48 @@ impl Selector {
     }
 }
 
-/// Whether the visual token at `visual_at` is that of the appearance entry of
-/// the body: an entry with the members of a face entry after its face GUID,
-/// from which the members of type version `version` lead exactly to the end of
-/// the record, with a reference to a Body container as the last one.
-pub(super) fn is_body_entry(
+/// The appearance entry of the body whose visual token is at `visual_at`: an
+/// entry with the members of a face entry after its face GUID, from which the
+/// members of type version `version` lead exactly to the end of the record,
+/// with a reference to a Body container as the last one.
+pub(super) fn body_entry(
     record: &[u8],
     visual_at: usize,
     version: u32,
     is_container: impl Fn(u64) -> bool,
-) -> bool {
-    (|| {
-        let form_at = visual_at.checked_sub(1)?;
-        let has_head = [PLAIN_LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
-            .into_iter()
-            .filter_map(|len| form_at.checked_sub(len))
-            .any(|reference_at| {
-                let mut cursor = reference_at;
-                let target = take_reference(record, &mut cursor).and_then(Reference::into_local);
-                let color = reference_at
-                    .checked_sub(4 * size_of::<f32>())
-                    .and_then(|color_at| normalized_color(record, color_at));
-                cursor == form_at
-                    && color.is_some()
-                    && target.is_some_and(|(target, guid)| {
-                        target != 0
-                            && guid.is_none_or(|guid| {
-                                guid.eq_ignore_ascii_case(PROTEIN_ASSET_MANAGER_TYPE_GUID)
-                            })
-                    })
-            });
-        let mut cursor = NamedAppearance::at(record, form_at)?.end;
-        if version <= LAST_VERSION_WITH_REFERENCE {
-            take_reference(record, &mut cursor)?;
-        } else {
-            let zero_at = cursor + 1;
-            if *record.get(cursor)? > 1 || View::u32_le_at(record, zero_at)? != 0 {
-                return None;
-            }
-            cursor = zero_at + size_of::<u32>();
+) -> Option<NamedAppearance> {
+    let form_at = visual_at.checked_sub(1)?;
+    let has_head = [PLAIN_LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
+        .into_iter()
+        .filter_map(|len| form_at.checked_sub(len))
+        .any(|reference_at| {
+            let mut cursor = reference_at;
+            let target = take_reference(record, &mut cursor).and_then(Reference::into_local);
+            let color = reference_at
+                .checked_sub(4 * size_of::<f32>())
+                .and_then(|color_at| normalized_color(record, color_at));
+            cursor == form_at
+                && color.is_some()
+                && target.is_some_and(|(target, guid)| {
+                    target != 0
+                        && guid.is_none_or(|guid| {
+                            guid.eq_ignore_ascii_case(PROTEIN_ASSET_MANAGER_TYPE_GUID)
+                        })
+                })
+        });
+    let named = NamedAppearance::at(record, form_at)?;
+    let mut cursor = named.end;
+    if version <= LAST_VERSION_WITH_REFERENCE {
+        take_reference(record, &mut cursor)?;
+    } else {
+        let zero_at = cursor + 1;
+        if *record.get(cursor)? > 1 || View::u32_le_at(record, zero_at)? != 0 {
+            return None;
         }
-        let (container, _) = take_reference(record, &mut cursor)?.into_local()?;
-        Some(has_head && cursor == record.len() && is_container(container))
-    })()
-    .unwrap_or(false)
+        cursor = zero_at + size_of::<u32>();
+    }
+    let (container, _) = take_reference(record, &mut cursor)?.into_local()?;
+    (has_head && cursor == record.len() && is_container(container)).then_some(named)
 }
 
 /// Decode the face entries of one Design primary-index frame. `version` is the
