@@ -2,7 +2,6 @@
 //! Polynomial and rational B-spline approximations of native helix paths and
 //! helix surfaces.
 
-use crate::math::portable::Portable;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::ResourceLimit;
 
