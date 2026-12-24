@@ -332,6 +332,12 @@ struct Disk;
 /// The directory of the input on the machine of [`Disk`].
 const HERE: &str = "/srv/reader/project";
 
+/// A layer that is a link, and the file it leads to.
+const LINK: (&str, &str) = (
+    "/srv/reader/project/linked/panel.usda",
+    "/srv/reader/library/parts/panel.usda",
+);
+
 impl Disk {
     fn read(anchor: Option<&str>, path: &str) -> Result<(String, &'static [u8]), String> {
         let anchor = anchor.map_or(HERE, |file| file.rsplit_once('/').map_or("", |(at, _)| at));
@@ -345,11 +351,15 @@ impl Disk {
                 part => parts.push(part),
             }
         }
-        let id = parts.join("/");
-        let bytes: &[u8] = match id.strip_prefix(HERE) {
-            Some("/parts/panel.usda") => PANEL.as_bytes(),
-            Some("/images/wood.png") => b"wood",
-            Some("/parts/Steel.mdl") => b"mdl 1.7;",
+        let mut id = parts.join("/");
+        if id == LINK.0 {
+            LINK.1.clone_into(&mut id);
+        }
+        let bytes: &[u8] = match id.strip_prefix("/srv/reader") {
+            Some("/project/parts/panel.usda" | "/library/parts/panel.usda") => PANEL.as_bytes(),
+            Some("/project/images/wood.png") => b"wood",
+            Some("/library/images/wood.png") => b"other wood",
+            Some("/project/parts/Steel.mdl" | "/library/parts/Steel.mdl") => b"mdl 1.7;",
             _ => return Err("not found".to_owned()),
         };
         Ok((id, bytes))
@@ -445,9 +455,17 @@ fn a_model_and_its_outputs_hold_no_path_of_the_machine() {
 
     let (layer, report) = encode(read.ir());
     assert!(!layer.contains(HERE), "{layer}");
-    assert!(report.losses.iter().any(|loss| loss.code
-        == UsdLossCode::ExportTextureExternal.kind()
-        && loss.message.contains("./parts/../images/wood.png")));
+    let external: Vec<&str> = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code == UsdLossCode::ExportTextureExternal.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(external.len(), 1, "{external:?}");
+    assert!(
+        external[0].ends_with(": ./parts/../images/wood.png, ./parts/Steel.mdl"),
+        "{external:?}"
+    );
 
     let plan = crate::UsdCodec
         .plan(
@@ -464,4 +482,43 @@ fn a_model_and_its_outputs_hold_no_path_of_the_machine() {
         .assets
         .iter()
         .any(|asset| matches!(&asset.content, AssetContent::Embedded { data } if data.as_bytes() == b"wood")));
+}
+
+/// Where a link leads to the file of a layer, the path of an image from the
+/// input can name another file than the layer reads.
+#[test]
+fn an_image_that_its_path_from_the_input_does_not_open_is_unlocated() {
+    let root =
+        "#usda 1.0\ndef Xform \"Panel\" (\n    references = @./linked/panel.usda@\n)\n{\n}\n";
+    let read = decode_with(root, &Disk);
+    let unlocated: Vec<&str> = read
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == UsdLossCode::TextureUnlocated.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(unlocated.len(), 1, "{unlocated:?}");
+    assert!(
+        unlocated[0].ends_with(": ./linked/../images/wood.png"),
+        "{unlocated:?}"
+    );
+}
+
+/// The MDL search path finds a module of a bare name, wherever the output is.
+#[test]
+fn a_module_of_the_search_path_is_no_external_file() {
+    let layer = PANEL
+        .replace("@../images/wood.png@", "@/images/wood.png@")
+        .replace("@./Steel.mdl@", "@OmniPBR.mdl@");
+    let read = decode(&layer);
+    assert_eq!(
+        read.ir().model.appearances[0].library_id.as_deref(),
+        Some("OmniPBR.mdl")
+    );
+    let (_, report) = encode(read.ir());
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == UsdLossCode::ExportTextureExternal.kind()));
 }

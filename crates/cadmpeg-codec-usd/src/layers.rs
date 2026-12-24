@@ -25,7 +25,7 @@ pub(crate) enum Resource<'l, 'a> {
     /// A companion file, by identity. The identity can hold a path of this
     /// machine, so no document states it.
     Located(String),
-    /// Neither: the path is kept as written.
+    /// Neither.
     Unlocated,
 }
 
@@ -81,8 +81,9 @@ impl<'a> Layers<'a> {
     }
 
     /// Where the image that `path` names from layer `from` is: a member of
-    /// the package that holds the layer, or a companion file. A path that
-    /// neither names is kept as written.
+    /// the package that holds the layer, or a companion file that
+    /// [`Self::path_from_input`] also names. The two can differ where a link
+    /// leads to the file of the layer.
     pub(crate) fn texture(
         &self,
         ctx: &DecodeContext<'_>,
@@ -99,9 +100,15 @@ impl<'a> Layers<'a> {
                 name,
             };
         }
-        match ctx.locate_companion(loaded.file.as_deref(), path) {
-            Ok(id) => Resource::Located(id),
-            Err(_) => Resource::Unlocated,
+        let locate = |anchor, path: &str| ctx.locate_companion(anchor, path).ok();
+        match locate(loaded.file.as_deref(), path) {
+            Some(id)
+                if loaded.file.is_none()
+                    || locate(None, &self.path_from_input(from, path)).as_ref() == Some(&id) =>
+            {
+                Resource::Located(id)
+            }
+            _ => Resource::Unlocated,
         }
     }
 

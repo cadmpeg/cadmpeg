@@ -158,7 +158,7 @@ impl<'ir> Writer<'ir, '_> {
             AssetContent::External { uri } => {
                 if self.package.is_none() {
                     if !crate::layers::is_absolute(uri.as_str()) {
-                        self.unwritten.external_textures.insert(uri.to_string());
+                        self.unwritten.external_files.insert(uri.to_string());
                     }
                     return Some(uri.to_string());
                 }
@@ -176,13 +176,13 @@ impl<'ir> Writer<'ir, '_> {
                     }
                     Ok(_) => {
                         self.unwritten
-                            .external_textures
+                            .external_files
                             .insert(format!("{stated} (empty)"));
                         Some(uri.to_string())
                     }
                     Err(reason) => {
                         self.unwritten
-                            .external_textures
+                            .external_files
                             .insert(format!("{stated} ({reason})"));
                         Some(uri.to_string())
                     }
@@ -191,7 +191,7 @@ impl<'ir> Writer<'ir, '_> {
             AssetContent::Embedded { data } => {
                 if self.package.is_none() {
                     let path = texture.paths.first()?.clone();
-                    self.unwritten.external_textures.insert(path.clone());
+                    self.unwritten.external_files.insert(path.clone());
                     return Some(path);
                 }
                 self.member(named.unwrap_or("texture"), data.as_bytes().to_vec())
