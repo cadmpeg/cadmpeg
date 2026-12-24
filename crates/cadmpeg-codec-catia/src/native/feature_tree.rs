@@ -410,6 +410,8 @@ pub(crate) struct NamedFields<'a> {
     /// The number of entities of another document that each field names, for
     /// the fields that name one.
     links: BTreeMap<&'a str, usize>,
+    /// The nonzero persistent identity of the member of each one-member list.
+    identities: BTreeMap<&'a str, u32>,
     /// No byte before the final `FE` run is outside the fields.
     complete: bool,
 }
@@ -430,6 +432,7 @@ impl<'a> NamedFields<'a> {
     pub(crate) fn of(payload: &'a [u8], catalog: &'a CatiaCatalog) -> Self {
         let mut stored = payload_fields(payload, catalog);
         let mut links = BTreeMap::new();
+        let mut identities = BTreeMap::new();
         let fields = stored
             .by_ref()
             .filter_map(|field| {
@@ -438,12 +441,19 @@ impl<'a> NamedFields<'a> {
                 if linked != 0 {
                     *links.entry(name).or_default() += linked;
                 }
+                if let Value::List(list) = &field.value {
+                    let only = list.members().next().filter(|_| list.len == 1);
+                    if let Some(member) = only.filter(|member| member.persistent_id != 0) {
+                        identities.insert(name, member.persistent_id);
+                    }
+                }
                 Some((name, field_value(field.value, catalog)))
             })
             .collect();
         Self {
             fields,
             links,
+            identities,
             complete: stored.uncovered().is_none(),
         }
     }
@@ -486,6 +496,13 @@ impl<'a> NamedFields<'a> {
             FieldValue::List(ids) => Some(ids),
             _ => None,
         }
+    }
+
+    /// The persistent identity of the member of the one-member list that field
+    /// `name` holds, where it states one.
+    pub(crate) fn persistent_identity(&self, name: &str) -> Option<u32> {
+        self.one(name)?;
+        self.identities.get(name).copied()
     }
 
     /// The entity whose field `of` the field `name` selects.
