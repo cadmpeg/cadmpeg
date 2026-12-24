@@ -70,7 +70,16 @@ pub(crate) fn names_faces_without_clauses(program: &[i32]) -> bool {
     matches!(program, [-1, -1, 2, 0, -1..=1, 1, -1..=1, 0, -1..=1])
 }
 
-/// Decode the alternate two-clause edge-recipe grammar owned by `SurfacePatch`.
+/// The face-reference count `word` of a clause when `words` words follow it.
+/// Each reference takes an ordinal and a delimiter.
+pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
+    usize::try_from(word)
+        .ok()
+        .filter(|count| (1..=words / 2).contains(count))
+}
+
+/// Decode the alternate two-clause edge-recipe grammar of `SurfacePatch` and
+/// `SurfaceExtend`.
 ///
 /// After the seven-word prelude, each of the two clauses begins with its
 /// boundary-face reference count (`>= 1`), followed by that many single-word
@@ -85,9 +94,7 @@ pub(crate) fn surface_patch_recipe_structure(
     let mut clauses = Vec::new();
     for _ in 0..2 {
         let (&face_count_word, tail) = remaining.split_first()?;
-        let face_count = usize::try_from(face_count_word)
-            .ok()
-            .filter(|count| *count >= 1)?;
+        let face_count = clause_face_count(face_count_word, tail.len())?;
         remaining = tail;
         let mut fields = Vec::new();
         let mut face_reference_ordinals = Vec::with_capacity(face_count);

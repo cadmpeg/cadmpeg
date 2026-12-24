@@ -195,3 +195,41 @@ fn two_names_of_one_carrier_are_not_written() {
         "{read_back:?}"
     );
 }
+
+/// An edge that names a point as its curve makes an unknown curve of that
+/// record, which the edge owns. The point of the same record is free, so the
+/// geometric set that lists it gives it its name.
+#[test]
+fn a_set_member_whose_curve_an_edge_owns_still_names_its_point() {
+    let ir = decode_inline(
+        "#10=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+         #15=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#10)) REPRESENTATION_CONTEXT('model','3D'));\n\
+         #20=SHAPE_REPRESENTATION('',(#30,#45),#15);\n\
+         #30=GEOMETRIC_SET('',(#31));\n\
+         #31=CARTESIAN_POINT('datum mark',(1.,2.,3.));\n\
+         #32=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #33=CARTESIAN_POINT('',(1.,0.,0.));\n\
+         #41=VERTEX_POINT('',#32);\n\
+         #42=VERTEX_POINT('',#33);\n\
+         #43=EDGE_CURVE('',#41,#42,#31,.T.);\n\
+         #44=CONNECTED_EDGE_SET('',(#43));\n\
+         #45=EDGE_BASED_WIREFRAME_MODEL('',(#44));\n",
+    )
+    .ir()
+    .clone();
+    assert!(
+        ir.geometry.edges.iter().any(|edge| edge
+            .curve()
+            .is_some_and(|curve| curve.as_str().ends_with("#31"))),
+        "{:?}",
+        ir.geometry.edges
+    );
+    let point = ir
+        .geometry
+        .points
+        .iter()
+        .find(|point| point.id.as_str().ends_with("#31"))
+        .expect("the point of the set");
+    assert!(point.source_object.is_some());
+    assert_eq!(names(&ir), [("point", "datum mark")]);
+}

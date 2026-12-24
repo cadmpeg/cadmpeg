@@ -4,15 +4,15 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::BTreeMap;
+use std::ops::Range;
 
-use super::scalars::{FeatureObjectNames, FeatureObjectStarts};
+use super::scalars::LaneObjects;
 use crate::carchive::rules::feature::opens_with_tail_marker;
 use crate::layout::feature_object_block_tail as tail;
 use crate::layout::net_blend_controls as controls;
 use crate::layout::net_blend_reference_prefix as prefix;
 use crate::loss::SldprtLossCode;
-use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
 
 /// Bytes by which the accepted block-tail lengths differ.
 const TAIL_STEP: usize = 4;
@@ -124,40 +124,19 @@ pub(crate) fn enrich(
 ) -> Vec<LossNote> {
     let preferred = preferred_tail(version);
     let mut losses = Vec::new();
-    let mut records = BTreeMap::new();
-    for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let starts = FeatureObjectStarts::new(histories, &names);
-        for feature in histories.iter().flat_map(|history| &history.features) {
-            if feature.input_class.as_deref() != Some("moNetBlend_c") {
-                continue;
-            }
-            let Some(name) = names.of(feature) else {
-                continue;
+    let objects = LaneObjects::new(histories, lanes);
+    let records = indexed_features(histories)
+        .filter(|(_, feature)| feature.input_class.as_deref() == Some("moNetBlend_c"))
+        .filter_map(|(key, feature)| {
+            let read = |lane: &FeatureInputLane, object: Range<usize>| {
+                object_inputs(&lane.native_payload[object], preferred)
             };
-            let value = (|| {
-                let start = usize::try_from(name.offset).ok()?;
-                let end = starts.end(name.offset, lane.native_payload.len());
-                object_inputs(lane.native_payload.get(start..end)?, preferred)
-            })();
-            records
-                .entry(feature.id.clone())
-                .and_modify(|entry| {
-                    if *entry != value {
-                        *entry = None;
-                    }
-                })
-                .or_insert(value);
-        }
-    }
-    for feature in histories
-        .iter_mut()
-        .flat_map(|history| &mut history.features)
-    {
-        let Some(Some((value, width))) = records.get(&feature.id) else {
-            continue;
-        };
-        if *width != preferred {
+            Some((key, objects.agreed(feature, read)?))
+        })
+        .collect::<Vec<_>>();
+    for ((history, feature), (value, width)) in records {
+        let feature = &mut histories[history].features[feature];
+        if width != preferred {
             losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
                 "moNetBlend_c {}: assume feature block tail length {width}",
                 feature.id

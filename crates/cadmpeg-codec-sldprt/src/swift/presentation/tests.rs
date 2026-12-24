@@ -1,7 +1,7 @@
 use super::faces::tests::{
     declared_reference, declared_reference_with, document_with, tagged_reference,
 };
-use super::{annotations, parse, Archive, FeaturePath};
+use super::{annotations, head_declares_only, parse, Archive, FeaturePath, HEAD_CLASSES};
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::swift::{project, Entity, Reference, ROOT_CLASS};
@@ -1010,4 +1010,13 @@ fn a_two_string_document_above_sw_version_17000_reports_both_assumptions() {
         face_route_loss_codes(declared_reference(183, [1, 0, 0]), Some(11_000)),
         [LAYOUT_ASSUMED]
     );
+}
+
+#[test]
+fn a_marker_before_one_letter_is_no_class_of_the_archive_head() {
+    let mut head = HEAD_CLASSES.map(declaration).concat();
+    head.extend([0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0, 0x4a, 0x80]);
+    assert!(head_declares_only(&head, head.len()));
+    head.extend(declaration("moOther_c"));
+    assert!(!head_declares_only(&head, head.len()));
 }

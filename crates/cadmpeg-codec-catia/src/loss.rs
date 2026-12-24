@@ -149,7 +149,8 @@ pub(crate) enum CatiaLossCode {
     GeometryPlaneParametersInvalid,
     /// Analytic surface records had a non-finite or out-of-range payload.
     GeometryAnalyticPayloadInvalid,
-    /// A record stated a parameter range that is non-finite or not increasing.
+    /// A record stated a parameter range that is non-finite, not increasing, or
+    /// outside the knots of its curve.
     GeometryParameterRangeInvalid,
     /// Equivalent support charts produce non-finite pcurve coordinates.
     GeometryPcurveRechartNonFinite,

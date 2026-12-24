@@ -1508,10 +1508,53 @@ pub enum CompoundPrefixProbe {
     /// Directory paths were reached structurally from the root storage.
     DirectoryEvidence {
         /// Hierarchy paths with source spelling preserved.
-        paths: Vec<String>,
+        paths: CompoundPaths,
         /// Class identifier of the root storage.
         root_class: CompoundClassId,
     },
+}
+
+/// The paths of a directory hierarchy, held as one name per entry: the paths
+/// of nested storages written out grow with the square of the nesting depth.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompoundPaths {
+    /// Every entry after the storage that holds it and before the next entry
+    /// beside that storage.
+    entries: Vec<PathEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PathEntry {
+    /// The number of storages that hold the entry.
+    depth: usize,
+    name: String,
+}
+
+impl CompoundPaths {
+    /// Whether `test` accepts a path.
+    pub fn any(&self, mut test: impl FnMut(&str) -> bool) -> bool {
+        let mut path = String::new();
+        // The path length of each storage that holds the current entry.
+        let mut storages = Vec::new();
+        for entry in &self.entries {
+            storages.truncate(entry.depth);
+            path.truncate(storages.last().copied().unwrap_or(0));
+            if !storages.is_empty() {
+                path.push('/');
+            }
+            path.push_str(&entry.name);
+            if test(&path) {
+                return true;
+            }
+            storages.push(path.len());
+        }
+        false
+    }
+
+    /// Whether a path is `path`, compared without ASCII case.
+    pub fn has(&self, path: &str) -> bool {
+        self.any(|found| found.eq_ignore_ascii_case(path))
+    }
 }
 
 impl CompoundPrefixProbe {
@@ -1749,11 +1792,10 @@ impl CompoundPrefixProbe {
             }
             return Ok(Self::Malformed(error.to_string()));
         }
-        let mut names = Vec::new();
-        let mut pending = Vec::new();
-        pending.push((root.child, String::new()));
+        let mut entries = Vec::new();
+        let mut pending = vec![(root.child, 0)];
         let mut seen = BTreeSet::new();
-        while let Some((id, parent)) = pending.pop() {
+        while let Some((id, depth)) = pending.pop() {
             if id == NO_STREAM {
                 continue;
             }
@@ -1766,14 +1808,12 @@ impl CompoundPrefixProbe {
             if !seen.insert(id) {
                 return Ok(Self::Malformed("CFB directory link cycle".into()));
             }
-            let path = if parent.is_empty() {
-                entry.name.as_str().to_owned()
-            } else {
-                format!("{parent}/{}", entry.name.as_str())
-            };
-            names.push(path.clone());
-            pending.push((entry.left, parent.clone()));
-            pending.push((entry.right, parent));
+            entries.push(PathEntry {
+                depth,
+                name: entry.name.as_str().to_owned(),
+            });
+            pending.push((entry.left, depth));
+            pending.push((entry.right, depth));
             if entry.kind == DirectoryKind::Storage {
                 if let Err(error) = validate_sibling_tree(ctx, &directory, entry.child) {
                     if matches!(error, CodecError::ResourceLimit(_)) {
@@ -1781,7 +1821,7 @@ impl CompoundPrefixProbe {
                     }
                     return Ok(Self::Malformed(error.to_string()));
                 }
-                pending.push((entry.child, path));
+                pending.push((entry.child, depth + 1));
             }
         }
         for (id, entry) in directory.iter().enumerate().skip(1) {
@@ -1794,13 +1834,13 @@ impl CompoundPrefixProbe {
             }
         }
         Ok(Self::DirectoryEvidence {
-            paths: names,
+            paths: CompoundPaths { entries },
             root_class: root.class,
         })
     }
 
     /// Returns structurally reached paths when the prefix provides usable evidence.
-    pub fn paths(&self) -> Option<&[String]> {
+    pub fn paths(&self) -> Option<&CompoundPaths> {
         match self {
             Self::DirectoryEvidence { paths, .. } => Some(paths),
             _ => None,
@@ -2450,6 +2490,119 @@ mod tests {
         CompoundPrefixProbe::inspect(&ctx, root).expect("probe")
     }
 
+    fn written_paths(probe: &CompoundPrefixProbe) -> Vec<String> {
+        let mut paths = Vec::new();
+        probe.paths().expect("directory evidence").any(|path| {
+            paths.push(path.to_owned());
+            false
+        });
+        paths
+    }
+
+    #[test]
+    fn a_path_names_only_the_storages_that_hold_the_entry() {
+        let entry = |depth, name: &str| super::PathEntry {
+            depth,
+            name: name.to_owned(),
+        };
+        let paths = super::CompoundPaths {
+            entries: vec![
+                entry(0, "A"),
+                entry(1, "B"),
+                entry(2, "C"),
+                entry(1, "D"),
+                entry(0, "E"),
+            ],
+        };
+        for path in ["A", "A/B", "a/b/c", "A/D", "E"] {
+            assert!(paths.has(path), "{path}");
+        }
+        for path in ["B", "A/B/D", "A/E", "A/B/C/D"] {
+            assert!(!paths.has(path), "{path}");
+        }
+    }
+
+    /// A chain of `DEPTH` nested storages: the text of its paths is
+    /// `DEPTH * DEPTH / 2` names.
+    #[test]
+    fn probe_paths_of_nested_storages_hold_one_name_per_entry() {
+        const DEPTH: usize = 4095;
+        const DIRECTORY_SECTORS: usize = (DEPTH + 1) / 4;
+        const FAT_SECTORS: usize = DIRECTORY_SECTORS.div_ceil(SECTOR_SIZE / 4 - 1);
+        let mut directory =
+            std::iter::repeat_n(0_u8, DIRECTORY_SECTORS * SECTOR_SIZE).collect::<Vec<_>>();
+        directory_entry(
+            &mut directory,
+            0,
+            "Root Entry",
+            5,
+            NO_STREAM,
+            NO_STREAM,
+            1,
+            END_OF_CHAIN,
+            0,
+        );
+        for level in 1..=DEPTH {
+            directory_entry(
+                &mut directory,
+                level,
+                "S",
+                1,
+                NO_STREAM,
+                NO_STREAM,
+                if level == DEPTH {
+                    NO_STREAM
+                } else {
+                    u32::try_from(level + 1).expect("entry id")
+                },
+                END_OF_CHAIN,
+                0,
+            );
+        }
+        let mut file =
+            std::iter::repeat_n(0_u8, SECTOR_SIZE * (1 + FAT_SECTORS)).collect::<Vec<_>>();
+        file[..SECTOR_SIZE].copy_from_slice(&fixture()[..SECTOR_SIZE]);
+        let first = u32::try_from(FAT_SECTORS).expect("sector id");
+        let end = u32::try_from(FAT_SECTORS + DIRECTORY_SECTORS).expect("sector id");
+        put_u32(&mut file, 44, first);
+        put_u32(&mut file, 48, first);
+        put_u32(&mut file, 60, END_OF_CHAIN);
+        put_u32(&mut file, 64, 0);
+        for sector in 0..first {
+            put_u32(
+                &mut file,
+                76 + 4 * usize::try_from(sector).expect("index"),
+                sector,
+            );
+        }
+        let entries = u32::try_from(FAT_SECTORS * SECTOR_SIZE / 4).expect("FAT length");
+        for sector in 0..entries {
+            let next = if sector < first {
+                FAT_SECTOR
+            } else if sector + 1 < end {
+                sector + 1
+            } else if sector + 1 == end {
+                END_OF_CHAIN
+            } else {
+                FREE_SECTOR
+            };
+            put_u32(
+                &mut file,
+                SECTOR_SIZE + 4 * usize::try_from(sector).expect("index"),
+                next,
+            );
+        }
+        file.extend(directory);
+        let probed = probe(&file);
+        let CompoundPrefixProbe::DirectoryEvidence { paths, .. } = &probed else {
+            panic!("{probed:?}")
+        };
+        assert_eq!(paths.entries.len(), DEPTH);
+        assert!(paths.entries.iter().all(|entry| entry.name == "S"));
+        assert!(paths.has("s/s/s"));
+        assert!(paths.any(|path| path.len() == 2 * DEPTH - 1));
+    }
+
     #[test]
     fn sibling_tree_refuses_depth_before_descending_black_chain() {
         let mut directory = [0_u8; 384];
@@ -2620,7 +2773,7 @@ mod tests {
         let evidence =
             CompoundPrefixProbe::inspect(&ctx, cadmpeg_core::decode::View::over_retained(&prefix))
                 .expect("probe reaches the directory");
-        assert_eq!(evidence.paths(), Some(["Payload".to_owned()].as_slice()));
+        assert_eq!(written_paths(&evidence), ["Payload"]);
         ctx.finish_session().expect("session");
     }
 
@@ -3013,10 +3166,9 @@ mod tests {
     #[test]
     fn prefix_probe_reaches_directory_names_without_scanning_bytes() {
         let file = fixture();
-        let CompoundPrefixProbe::DirectoryEvidence { paths, .. } = probe(&file) else {
-            panic!("usable prefix")
-        };
-        assert!(paths.iter().any(|path| path == "Store/Large"));
+        let mut paths = written_paths(&probe(&file));
+        paths.sort_unstable();
+        assert_eq!(paths, ["Small", "Store", "Store/Large"]);
         assert_eq!(probe(b"not cfb"), CompoundPrefixProbe::NotCompound);
         assert_eq!(probe(&file[..400]), CompoundPrefixProbe::Incomplete);
     }

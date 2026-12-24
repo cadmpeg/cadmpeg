@@ -26,14 +26,14 @@ use crate::families::b5::graph::surface_copy::{
     surface_copies_from_frames, CopiedBase, SurfaceCopy,
 };
 use crate::families::b5::graph::{
-    closure, collect_object_stream_frames, targeted_geometry_graph_from_frames,
-    targeted_surfaces_from_frames, B5Graph, B5Surface, ObjectFrame,
+    closure, targeted_geometry_graph_from_frames, targeted_surfaces_from_frames, B5Graph, B5Surface,
 };
 use crate::families::b5::transfer::{
     resolved_surface_carrier, resolved_surface_carrier_in_graph, ResolvedExtrusionDirectrix,
     ResolvedExtrusionSupport, ResolvedExtrusionSurface, ResolvedOffsetSupport,
     ResolvedPcurveSurface,
 };
+use crate::families::object_frames::{object_stream_frames, ObjectFrame};
 use crate::nurbs::LaneRefusals;
 
 type AdmittedStation = RollingBallJetStation<FiniteReal, FiniteVector3, FinitePoint3>;
@@ -129,7 +129,7 @@ pub(super) fn add_cross_run_surfaces(
     let Some(closure) = closure::surface_closure(stream, &open) else {
         return Ok(());
     };
-    let frames = collect_object_stream_frames(&closure.bytes);
+    let frames = object_stream_frames(&closure.bytes).collect::<Vec<_>>();
     add_bound_surfaces(
         ctx,
         (store, copied),

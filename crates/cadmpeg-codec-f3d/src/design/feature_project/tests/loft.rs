@@ -29,7 +29,7 @@ fn loft_groups_reject_lists_that_do_not_partition_the_groups() {
         (705, DesignOperandRole::ROLE_0X7),
     ]);
     let groups = groups.iter().collect::<Vec<_>>();
-    let assign = |operation, section_records: Vec<u32>, rail_groups: Vec<u32>| {
+    let assign_of = |groups: &[_], operation, section_records: Vec<u32>, rail_groups: Vec<u32>| {
         crate::design::feature_project::sweep_loft::loft_groups(
             &DesignLoftConstruction {
                 operation,
@@ -43,12 +43,23 @@ fn loft_groups_reject_lists_that_do_not_partition_the_groups() {
                 first_condition: None,
                 last_condition: None,
             },
-            &groups,
+            groups,
         )
         .map(|assigned| (assigned.sections.len(), assigned.rails.len()))
     };
+    let assign = |operation, sections, rails| assign_of(&groups, operation, sections, rails);
     assert_eq!(
         assign(DesignExtrudeOperation::Cut, vec![701, 703], vec![705]),
+        Ok((2, 1))
+    );
+    // A join with a state that has no body names no existing-body group.
+    assert_eq!(
+        assign_of(
+            &groups[1..],
+            DesignExtrudeOperation::Join,
+            vec![701, 703],
+            vec![705]
+        ),
         Ok((2, 1))
     );
     for (operation, sections, rails, reason) in [

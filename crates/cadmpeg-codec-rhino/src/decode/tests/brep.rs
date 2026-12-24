@@ -616,11 +616,7 @@ fn face_components_label_an_isolated_face() {
         }],
         ..crate::brep::ResolvedBrep::default()
     };
-    assert_eq!(
-        with_expand_bytes(&[], |expand| face_components(expand.ctx(), &resolved))
-            .expect("compute the face components"),
-        vec![0]
-    );
+    assert_eq!(face_components(&resolved), [0]);
 }
 
 fn connected_face_fixture() -> crate::brep::ResolvedBrep {
@@ -654,11 +650,7 @@ fn connected_face_fixture() -> crate::brep::ResolvedBrep {
 #[test]
 fn face_components_label_a_connected_face() {
     let resolved = connected_face_fixture();
-    assert_eq!(
-        with_expand_bytes(&[], |expand| face_components(expand.ctx(), &resolved))
-            .expect("compute the face components"),
-        vec![0]
-    );
+    assert_eq!(face_components(&resolved), [0]);
 }
 
 #[test]

@@ -97,6 +97,21 @@ fn sketch_surface_parser_recovers_tensor_product_grid() {
 }
 
 #[test]
+fn a_sketch_surface_reads_its_tag_beside_another_property() {
+    let canonical = canonical_surface_payload();
+    let payload = crate::test_support::with_another_property(&canonical, 21);
+    let expected = tested_parse_sketch_surface(&canonical, 0)
+        .unwrap()
+        .expect("canonical surface payload");
+    let surface = tested_parse_sketch_surface(&payload, 0)
+        .unwrap()
+        .expect("surface with a third property");
+    assert_eq!(surface.entity_genesis, expected.entity_genesis);
+    assert_eq!(surface.persistent_id, expected.persistent_id);
+    assert_eq!(surface.geometry, expected.geometry);
+}
+
+#[test]
 fn sketch_surface_parser_refuses_scaled_coordinate_overflow() {
     let mut payload = canonical_surface_payload();
     payload[131..139].copy_from_slice(&f64::MAX.to_le_bytes());
