@@ -251,7 +251,7 @@ impl SldprtCodec {
         if let Some(expected) = &output.expected {
             let read = read_back(&bytes, ctx.policy().limits, |ctx, root| {
                 let decoded = decode::decode_without_digests(ctx, token, root)?;
-                admitted(ctx, decoded, Self::FORMAT)
+                admitted(ctx, decoded, <Self as CodecBackend>::FORMAT)
             })
             .map_err(|error| match error {
                 CodecError::ResourceLimit(_) => error,

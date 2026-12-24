@@ -413,7 +413,8 @@ fn neutral(
     }
     groups.is_empty().then_some(())?;
     let tree = expr::parse(&canonical, &refs, &[]).ok()?;
-    parameter_expression_matches(&tree, kind, &kind_of(&refs, &kinds)).then_some(tree)
+    let agrees = parameter_expression_matches(&tree, kind, &kind_of(&refs, &kinds));
+    agrees.then_some(tree)
 }
 
 /// The declared kind of a reference: the one of `kinds` at its place in

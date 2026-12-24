@@ -2025,8 +2025,10 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
         });
     let (kind, expression, value) = match typed {
         Some((kind, value)) => {
-            let expression = stored_literal(&kind, &value, readings.length_unit)
-                .map_or_else(unread_expression, |node| Expression::Neutral(Neutral(node)));
+            let expression = stored_literal(&kind, &value, readings.length_unit).map_or_else(
+                || Expression::unread(ExpressionDialect::SolidWorks),
+                |node| Expression::Neutral(Neutral(node)),
+            );
             (kind, expression, Some(value))
         }
         None => (

@@ -12,6 +12,7 @@ use cadmpeg_ir::design::expr::{Expression, Node};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
+use crate::formula::expression::Operand;
 use crate::test_support::test_formula::{
     standard_catpart_with_alternative_formulas, standard_catpart_with_formula_chain,
     standard_catpart_with_formula_relation, standard_catpart_with_named_value,

@@ -477,7 +477,7 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
         .iter()
         .map(|(parameter, _)| (&parameter.id, parameter.definition.expression()))
         .collect::<Vec<_>>();
-    let table = parameter_table(
+    let table = parameter_table::<Stated<'_>, Unstated>(
         &expressions,
         |index, table| {
             let (parameter, form) = candidates[index];

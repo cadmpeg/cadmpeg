@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId as IrFeatureId, ParameterId};

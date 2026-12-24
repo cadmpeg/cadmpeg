@@ -195,7 +195,7 @@ pub(super) fn validate_edge_continuity_edits(
 ) -> Result<BTreeMap<usize, (Sense, String)>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.edge_continuities);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (id, _, after) in edited(
         [baseline, target],
         |metadata| metadata.id(),
         "F3D edge-continuity regeneration requires the unchanged metadata-id set",
@@ -226,7 +226,7 @@ pub(super) fn validate_edge_ownership_edits(
 ) -> Result<BTreeMap<usize, i64>, CodecError> {
     let [baseline, target_ownerships] = native.rows(|native| &native.edge_ownerships);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (id, _, after) in edited(
         [baseline, target_ownerships],
         |ownership| ownership.id(),
         "F3D edge-ownership regeneration requires the unchanged metadata-id set",
@@ -271,7 +271,7 @@ pub(super) fn validate_vertex_ownership_edits(
 ) -> Result<BTreeMap<usize, (i64, EndpointSlot)>, CodecError> {
     let [baseline, target_native] = native.rows(|native| &native.vertex_ownerships);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (id, _, after) in edited(
         [baseline, target_native],
         |metadata| metadata.id(),
         "F3D vertex-ownership regeneration requires the unchanged metadata-id set",
@@ -534,7 +534,7 @@ pub(super) fn validate_tolerant_coedge_edits(
     let [baseline_parameters, target_parameters] =
         native.rows(|native| &native.tolerant_coedge_parameters);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (_, _, after) in edited(
         [baseline_parameters, target_parameters],
         |parameters| parameters.id(),
         "F3D tolerant-coedge regeneration requires the unchanged metadata-id set",
@@ -557,7 +557,7 @@ pub(super) fn validate_wire_topology_edits(
 ) -> Result<BTreeMap<usize, cadmpeg_asm::brep::records::WireSide>, CodecError> {
     let [baseline_wires, target_wires] = native.rows(|native| &native.wire_topologies);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (_, _, after) in edited(
         [baseline_wires, target_wires],
         |wire| wire.id(),
         "F3D wire regeneration requires the unchanged metadata-id set",
@@ -909,7 +909,7 @@ pub(super) fn validate_lost_edge_edits(
 ) -> Result<BTreeMap<String, Vec<LostEdgeReference>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.lost_edge_references);
     let mut edits: BTreeMap<String, Vec<LostEdgeReference>> = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (id, _, after) in edited(
         [baseline, target],
         |reference| reference.id.as_str(),
         "F3D lost-edge regeneration requires the unchanged reference-id set",
@@ -1147,7 +1147,7 @@ pub(super) fn validate_act_guid_edits(
 ) -> Result<BTreeMap<String, Vec<ByteEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.act_guids);
     let mut edits: BTreeMap<String, Vec<ByteEdit>> = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (id, _, after) in edited(
         [baseline, target],
         |guid| guid.id().as_str(),
         "F3D ACT GUID regeneration requires the unchanged GUID-id set",
@@ -1177,7 +1177,7 @@ pub(super) fn validate_act_registry_channel_edits(
 ) -> Result<BTreeMap<String, Vec<ByteEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.act_registry_channels);
     let mut edits: BTreeMap<String, Vec<ByteEdit>> = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (id, _, after) in edited(
         [baseline, target],
         |channel| channel.id().as_str(),
         "F3D ACT channel-registry regeneration requires the unchanged entry-id set",
@@ -1451,7 +1451,7 @@ pub(super) fn validate_body_member_edits(
 ) -> Result<BTreeMap<String, Vec<BodyMemberEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.design_body_members);
     let mut edits: BTreeMap<String, Vec<BodyMemberEdit>> = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (id, _, after) in edited(
         [baseline, target],
         |member| member.id().as_str(),
         "F3D body-membership regeneration requires the unchanged member-id set",
@@ -1546,7 +1546,7 @@ pub(super) fn validate_transform_hint_edits(
 ) -> Result<BTreeMap<usize, [bool; 3]>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.transform_hints);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (_, _, after) in edited(
         [baseline, target],
         |hints| hints.id(),
         "F3D transform-hint regeneration requires the unchanged metadata-id set",
@@ -1721,7 +1721,7 @@ pub(super) fn validate_persistent_reference_edits(
 ) -> Result<BTreeMap<String, Vec<PersistentReferenceEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.persistent_references);
     let mut edits: BTreeMap<String, Vec<PersistentReferenceEdit>> = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (id, _, after) in edited(
         [baseline, target],
         |reference| reference.id.as_str(),
         "F3D persistent-reference regeneration requires the unchanged reference-id set",
@@ -2337,7 +2337,7 @@ pub(super) fn validate_coedge_sense_edits(
     target: &[Coedge],
 ) -> Result<BTreeMap<String, Sense>, CodecError> {
     let mut edits = BTreeMap::new();
-    for (id, before, after) in edited(
+    for (id, _, after) in edited(
         [baseline, target],
         |coedge| coedge.id.as_str(),
         "F3D coedge-sense regeneration requires the unchanged coedge-id set",

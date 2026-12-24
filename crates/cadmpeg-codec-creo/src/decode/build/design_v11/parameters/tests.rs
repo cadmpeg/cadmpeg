@@ -535,25 +535,21 @@ fn a_section_dimension_is_placed_by_its_table_row() {
 }
 
 #[test]
-fn curve_assignments_keep_source_order_not_dependency_order() {
-    let placed = |key, offset, ordinal| {
+fn curve_assignments_keep_source_order() {
+    let placed = |key, offset| {
         let mut parameter = assignment(key, &format!("p{key}"), "1", real(1.0));
-        parameter.ordinal = ordinal;
         if let ParameterSource::Assignment { assignment, .. } = &mut parameter.source {
             assignment.offset = offset;
         }
         parameter
     };
     assert_eq!(
-        positions(&[placed(1, 20, 0), placed(2, 10, 1)]),
+        positions(&[placed(1, 20), placed(2, 10)]),
         [Some(1), Some(0)]
     );
+    assert_eq!(positions(&[placed(1, 10), placed(2, 10)]), [None, None]);
     assert_eq!(
-        positions(&[placed(1, 10, 0), placed(2, 10, 1)]),
-        [None, None]
-    );
-    assert_eq!(
-        positions(&[placed(1, 10, 0), read(2, 1, length(1.0))]),
+        positions(&[placed(1, 10), read(2, 1, length(1.0))]),
         [None, None]
     );
 }

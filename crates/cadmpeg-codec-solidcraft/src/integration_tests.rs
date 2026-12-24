@@ -1366,7 +1366,7 @@ mod replay {
                 .decode(&mut Cursor::new(source), &full())
                 .unwrap(),
         );
-        edit(decoded.ir_mut());
+        edit(&mut decoded.ir_mut());
         let mut out = Vec::new();
         let report = crate::test_support::encoder()
             .plan(

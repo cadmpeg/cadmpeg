@@ -310,7 +310,7 @@ pub(super) fn evaluate(
         EvalError::Domain(_) => {
             "the variable expression divides by zero or exceeds the finite range".into()
         }
-        EvalError::Type(_) | EvalError::Unbound(_) => refused(),
+        _ => refused(),
     })?;
     let value = match value {
         edit::Value::Number { value, quantity } if quantity == dimension.quantity() => value.get(),
