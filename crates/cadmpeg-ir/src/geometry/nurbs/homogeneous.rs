@@ -357,7 +357,7 @@ impl HomogeneousSpline {
     fn nearest(&self, value: f64, slack: f64) -> f64 {
         let active = &self.knots[index_from_u32(self.degree)..=self.poles.len()];
         let above = active.partition_point(|knot| *knot < value);
-        active[above.saturating_sub(1)..active.len().min(above + 1)]
+        active[above.max(1) - 1..active.len().min(above + 1)]
             .iter()
             .copied()
             .filter(|knot| (knot - value).abs() <= slack)
@@ -421,7 +421,7 @@ impl HomogeneousSpline {
             controls: mut poles,
         } = spans.next()?;
         raise(&mut poles, self.degree, degree);
-        let mut knots = vec![start; target + 1];
+        let mut knots: Vec<f64> = std::iter::repeat_n(start, target + 1).collect();
         for mut span in spans {
             raise(&mut span.controls, self.degree, degree);
             let joined = poles.last() == span.controls.first();

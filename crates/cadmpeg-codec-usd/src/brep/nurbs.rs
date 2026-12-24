@@ -632,10 +632,7 @@ fn remove_knot(
     let mut removed = 0;
     while removed < multiplicity {
         let offset = first - 1;
-        let width = end + 2 - offset;
-        let mut temp = vec![[0.0; 4]; width];
-        temp[0] = rows[offset];
-        temp[width - 1] = rows[end + 1];
+        let mut temp = rows[offset..=end + 1].to_vec();
         let (mut i, mut j) = (first, end);
         let (mut ii, mut jj) = (1, end - offset);
         while j > i + removed {
