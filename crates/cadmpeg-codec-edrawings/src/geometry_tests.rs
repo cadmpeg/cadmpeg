@@ -1097,22 +1097,24 @@ fn mutated_streams_never_panic() {
 }
 
 #[test]
-fn dropped_closed_components_are_counted_apart_from_triangles() {
+fn double_sided_surface_is_kept_once_as_a_sheet_and_deduplicated_is_reported() {
     let mut items = box_shells([CUBE_EDGE; 3]);
     items.push(Item::Shell {
         points: vec![[50.0, 0.0, 0.0], [51.0, 0.0, 0.0], [50.0, 1.0, 0.0]],
         strips: vec![vec![0, 1, 2, 0]],
     });
     let result = decode(&part_package(&model_of(items, None).stream()));
+    assert_eq!(result.ir().geometry.bodies[0].kind, BodyKind::Sheet);
+    assert_eq!(result.ir().geometry.faces.len(), 7);
     let note = result
         .report()
         .losses
         .iter()
         .find(|loss| loss.code == EdrawingsLossCode::GeometryDegenerateTriangles.kind())
-        .expect("a drop note");
+        .expect("a dedup note");
     assert_eq!(
         note.message,
-        "1 closed components without a usable volume were dropped (1 zero-volume pieces; 2 triangles)"
+        "1 duplicate back-side triangles were removed from double-sided surfaces"
     );
 }
 

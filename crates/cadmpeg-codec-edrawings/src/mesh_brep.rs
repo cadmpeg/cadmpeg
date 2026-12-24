@@ -26,10 +26,13 @@
 //! 6. Triangles join into components through paired edges. A closed component
 //!    inside no other closed component bounds a solid and has a positive
 //!    signed volume; one inside another bounds a void and has a negative
-//!    volume. Components of the wrong sign are reversed, and closed components
-//!    without a volume are dropped. An open component with a surface area
-//!    below `MIN_SHEET_AREA_MM2` is a sliver and is dropped too, unless every
-//!    component of the mesh is one.
+//!    volume. Components of the wrong sign are reversed, except that a void
+//!    thinner than `THIN_COMPONENT_FACTOR` plane tolerances keeps its winding
+//!    and its geometry without reversal. In a closed component with no usable
+//!    volume, exact opposite-winding triangle pairs reduce to a single side so
+//!    double-sided surfaces survive once as open sheets; any remaining
+//!    zero-volume closed component is kept and makes the body a sheet. Every
+//!    open component is kept regardless of area.
 //! 7. Triangles grow into planar regions against the region's own plane
 //!    (`PLANE_DISTANCE_TOLERANCE_MM`, `PLANE_ANGLE_TOLERANCE_RAD`).
 //! 8. Region boundaries chain into loops by walking triangle fans, which keeps
@@ -47,10 +50,10 @@
 //!     of the component that contains it. Disjoint solids are therefore
 //!     several regions of a body.
 //! 11. A face whose only loop shrank to two coedges has no area and is
-//!     removed, its two neighbours sharing the edge instead. A closed shell of
-//!     fewer than four faces encloses no volume and is dropped. Importers
-//!     that triangulate a face from its loop mis-measure a two-coedge face,
-//!     so none is emitted.
+//!     removed, its two neighbours sharing the edge instead. Importers that
+//!     triangulate a face from its loop mis-measure a two-coedge face, so none
+//!     is emitted. A closed shell of fewer than four faces is kept and marks
+//!     the body a sheet.
 //!
 //! Faces whose triangles are not planar (curved surfaces) come out as many
 //! small planar faces; no attempt is made to recover analytic surfaces.
@@ -140,15 +143,12 @@ const REPAIR_SAMPLE_CELL_FACTOR: f64 = 4.0;
 
 /// A closed component is reversed when its volume has the wrong sign for its
 /// nesting depth and exceeds this value in magnitude. A closed component with
-/// a smaller volume has no orientation and is dropped.
+/// a smaller volume is not reversed; exact opposite-winding pairs reduce to a
+/// single-sided sheet.
 const MIN_REVERSAL_VOLUME_MM3: f64 = 1.0e-9;
 
-/// An open component with a smaller surface area than this is a sliver and is
-/// dropped when the mesh has any other component.
-const MIN_SHEET_AREA_MM2: f64 = 1.0e-4;
-
-/// A void is dropped when its volume is below this many plane tolerances
-/// times its area.
+/// A void is not reversed when its volume is below this many plane tolerances
+/// times its area; its geometry is kept.
 const THIN_COMPONENT_FACTOR: f64 = 2.0;
 
 /// A component lies within another when its box exceeds the other's box by at
@@ -306,19 +306,12 @@ pub(crate) struct MeshBrepSummary {
     pub(crate) non_manifold_edges: usize,
     /// Triangles dropped as degenerate.
     pub(crate) dropped_degenerate_triangles: usize,
-    /// Closed components dropped for a zero volume.
-    pub(crate) dropped_zero_components: usize,
-    /// Voids dropped for a volume below the plane tolerance.
-    pub(crate) dropped_thin_components: usize,
-    /// Open slivers dropped for a surface area below `MIN_SHEET_AREA_MM2`.
-    pub(crate) dropped_sliver_components: usize,
-    /// Triangles of the dropped components.
-    pub(crate) dropped_component_triangles: usize,
+    /// Duplicate back-side triangles removed from double-sided zero-volume
+    /// closed components so each surface is emitted once as a sheet.
+    pub(crate) deduped_double_sided_triangles: usize,
     /// Faces with a two-coedge loop (no area) removed; their neighbours share
     /// the edge instead.
     pub(crate) collapsed_faces: usize,
-    /// Closed shells of fewer than four faces (no volume) dropped.
-    pub(crate) dropped_flat_shells: usize,
     /// Edge splits that closed T-junctions.
     pub(crate) t_junction_splits: usize,
     /// Boundary points merged into another one to close a crack.
@@ -332,7 +325,8 @@ pub(crate) struct MeshBrepSummary {
     /// Triangles kept.
     pub(crate) triangles: usize,
     /// Whether every edge is shared by exactly two oppositely oriented
-    /// triangles; the body is then a solid, otherwise a sheet.
+    /// triangles with usable volume and at least four faces per closed shell;
+    /// the body is then a solid, otherwise a sheet.
     pub(crate) closed: bool,
     /// Signed volume of the kept triangles; negative for an inside-out mesh.
     pub(crate) signed_volume_mm3: f64,
@@ -341,23 +335,9 @@ pub(crate) struct MeshBrepSummary {
     pub(crate) fine_weld: bool,
 }
 
-/// The requested weld tolerance, raised to [`WELD_ULP_FACTOR`] single-precision
-/// steps of the largest coordinate: the source stores single-precision
-/// coordinates, so copies of one point differ by about that much.
-fn effective_weld_tolerance(input: &MeshInput<'_>, options: MeshBrepOptions) -> f64 {
-    let extent = input
-        .triangles
-        .iter()
-        .flatten()
-        .filter_map(|&i| usize::try_from(i).ok().and_then(|i| input.positions.get(i)))
-        .flatten()
-        .fold(0.0_f64, |m, c| m.max(c.abs()));
-    options
-        .weld_tolerance_mm
-        .max(WELD_ULP_FACTOR * f64::from(f32::EPSILON) * extent)
-}
-
-fn check_input(input: &MeshInput<'_>, options: MeshBrepOptions) -> Result<(), MeshBrepError> {
+/// Validates input bounds and returns the largest referenced coordinate
+/// magnitude for computing the effective weld tolerance.
+fn check_input(input: &MeshInput<'_>, options: MeshBrepOptions) -> Result<f64, MeshBrepError> {
     if !(options.weld_tolerance_mm.is_finite() && options.weld_tolerance_mm > 0.0) {
         return Err(MeshBrepError::InvalidTolerance);
     }
@@ -367,6 +347,7 @@ fn check_input(input: &MeshInput<'_>, options: MeshBrepOptions) -> Result<(), Me
     if input.triangles.len() > MAX_TRIANGLES || input.positions.len() > MAX_POSITIONS {
         return Err(MeshBrepError::TooLarge);
     }
+    let mut extent = 0.0_f64;
     for (triangle, corners) in input.triangles.iter().enumerate() {
         for &index in corners {
             let position = usize::try_from(index)
@@ -375,15 +356,26 @@ fn check_input(input: &MeshInput<'_>, options: MeshBrepOptions) -> Result<(), Me
             let Some((i, p)) = position else {
                 return Err(MeshBrepError::IndexOutOfRange { triangle, index });
             };
-            if !p.iter().all(|c| c.is_finite()) {
-                return Err(MeshBrepError::NonFinitePosition { index: i });
-            }
-            if p.iter().any(|c| c.abs() > MAX_COORDINATE_MM) {
-                return Err(MeshBrepError::CoordinateTooLarge);
+            for &c in p {
+                if !c.is_finite() {
+                    return Err(MeshBrepError::NonFinitePosition { index: i });
+                }
+                let abs = c.abs();
+                if abs > MAX_COORDINATE_MM {
+                    return Err(MeshBrepError::CoordinateTooLarge);
+                }
+                extent = extent.max(abs);
             }
         }
     }
-    Ok(())
+    Ok(extent)
+}
+
+/// The requested weld tolerance, raised to [`WELD_ULP_FACTOR`] single-precision
+/// steps of `extent`: the source stores single-precision coordinates, so copies
+/// of one point differ by about that much.
+fn effective_weld_tolerance(requested: f64, extent: f64) -> f64 {
+    requested.max(WELD_ULP_FACTOR * f64::from(f32::EPSILON) * extent)
 }
 
 /// Whether `triangle` repeats an index or has corners whose stored
@@ -407,10 +399,11 @@ fn degenerate_as_stored(positions: &[[f64; 3]], [a, b, c]: [u32; 3]) -> bool {
 
 /// Convert `input` into one body and append its entities to `ir.geometry`.
 ///
-/// A body that is not watertight at the requested weld tolerance is built a
-/// second time at [`FINE_WELD_TOLERANCE_MM`]: a feature as thin as the weld
-/// tolerance (a plate a micrometre thick) welds flat at the first try. The
-/// second build replaces the first only when it is watertight.
+/// A body that is not watertight at the requested weld tolerance (and had at
+/// least one welded point) is built a second time at
+/// [`FINE_WELD_TOLERANCE_MM`]: a feature as thin as the weld tolerance (a plate
+/// a micrometre thick) welds flat at the first try. The second build replaces
+/// the first only when it is watertight.
 ///
 /// On error nothing is added. The caller should run [`CadIr::finalize`] after
 /// the last body.
@@ -419,48 +412,26 @@ pub(crate) fn add_mesh_body(
     input: &MeshInput<'_>,
     options: MeshBrepOptions,
 ) -> Result<MeshBrepSummary, MeshBrepError> {
-    check_input(input, options)?;
-    let coarse_tol = effective_weld_tolerance(input, options);
+    let extent = check_input(input, options)?;
+    let coarse_tol = effective_weld_tolerance(options.weld_tolerance_mm, extent);
     let coarse = prepare_mesh(input, coarse_tol)?;
-    let mut built = None;
-    if !coarse.closed && FINE_WELD_TOLERANCE_MM < options.weld_tolerance_mm {
-        let fine = MeshBrepOptions {
-            weld_tolerance_mm: FINE_WELD_TOLERANCE_MM,
-        };
-        let fine_tol = effective_weld_tolerance(input, fine);
+    if !coarse.closed
+        && coarse.welded_points > 0
+        && FINE_WELD_TOLERANCE_MM < options.weld_tolerance_mm
+    {
+        let fine_tol = effective_weld_tolerance(FINE_WELD_TOLERANCE_MM, extent);
         if fine_tol < coarse_tol {
             if let Ok(prepared_fine) = prepare_mesh(input, fine_tol) {
                 if prepared_fine.closed {
-                    if let Ok((fine_entities, fine_summary)) = finish_mesh(prepared_fine, input) {
-                        built = Some((
-                            fine_entities,
-                            MeshBrepSummary {
-                                fine_weld: true,
-                                ..fine_summary
-                            },
-                        ));
-                    }
+                    drop(coarse);
+                    let mut summary = finish_mesh(ir, prepared_fine, input)?;
+                    summary.fine_weld = true;
+                    return Ok(summary);
                 }
             }
         }
     }
-    let (entities, summary) = match built {
-        Some(pair) => pair,
-        None => finish_mesh(coarse, input)?,
-    };
-    let geometry = &mut ir.geometry;
-    geometry.points.extend(entities.points);
-    geometry.vertices.extend(entities.vertices);
-    geometry.curves.extend(entities.curves);
-    geometry.edges.extend(entities.edges);
-    geometry.surfaces.extend(entities.surfaces);
-    geometry.coedges.extend(entities.coedges);
-    geometry.loops.extend(entities.loops);
-    geometry.faces.extend(entities.faces);
-    geometry.shells.extend(entities.shells);
-    geometry.regions.extend(entities.regions);
-    geometry.bodies.extend(entities.bodies);
-    Ok(summary)
+    finish_mesh(ir, coarse, input)
 }
 
 /// Result of welding, degeneracy filtering, repair, and non-manifold pairing.
@@ -500,34 +471,35 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
     let mut crack_merged_points = 0;
     if adjacency.open_edges > 0 {
         let t_tolerance = T_JUNCTION_TOLERANCE_MM.max(tolerance);
-        let repaired =
-            repair::split_with_adjacency(&mesh.pos, &mesh.tris, t_tolerance, &mut adjacency)?;
-        let mut tris = repaired.tris;
-        t_junction_splits += repaired.splits;
-        let mut changed = repaired.splits > 0;
+        let mut tris = std::mem::take(&mut mesh.tris);
+        let first_splits =
+            repair::split_with_adjacency(&mesh.pos, &mut tris, t_tolerance, &mut adjacency)?;
+        t_junction_splits += first_splits;
+        let mut changed = first_splits > 0;
         if adjacency.open_edges > 0 {
             let crack_tolerance = CRACK_TOLERANCE_MM.max(tolerance);
             if let Some(merged) =
                 repair::close_cracks(&mesh.pos, &tris, crack_tolerance, &adjacency.open_he)?
             {
-                adjacency = adjacency::build(&merged.tris)?;
-                let again = repair::split_with_adjacency(
+                tris = merged.tris;
+                adjacency = adjacency::build(&tris)?;
+                let second_splits = repair::split_with_adjacency(
                     &mesh.pos,
-                    &merged.tris,
+                    &mut tris,
                     t_tolerance,
                     &mut adjacency,
                 )?;
-                tris = again.tris;
-                t_junction_splits += again.splits;
+                t_junction_splits += second_splits;
                 crack_merged_points = merged.splits;
                 changed = true;
             }
         }
         if changed {
-            mesh = mesh.with_triangles(&tris)?;
-            if mesh.tris != tris {
+            if mesh.replace_triangles(&tris)? {
                 adjacency = adjacency::build(&mesh.tris)?;
             }
+        } else {
+            mesh.tris = tris;
         }
     }
     if adjacency.non_manifold_edges > 0 {
@@ -551,38 +523,46 @@ fn pair_non_manifold(
     mesh: &mesh::Mesh,
     adjacency: &mut adjacency::Adjacency,
 ) -> Result<(), MeshBrepError> {
-    adjacency::pair_around_edges(mesh, adjacency, false)?;
+    adjacency::pair_around_edges(
+        mesh,
+        &mut adjacency.twin,
+        &mut adjacency.non_manifold_edges,
+        false,
+    )?;
     if adjacency.non_manifold_edges == 0 {
         return Ok(());
     }
-    let mut trial = adjacency.clone();
-    adjacency::pair_around_edges(mesh, &mut trial, true)?;
-    if trial.non_manifold_edges >= adjacency.non_manifold_edges {
+    let mut trial_twin = adjacency.twin.clone();
+    let mut trial_nm = adjacency.non_manifold_edges;
+    adjacency::pair_around_edges(mesh, &mut trial_twin, &mut trial_nm, true)?;
+    if trial_nm >= adjacency.non_manifold_edges {
         return Ok(());
     }
     let before_zero = nesting::components(mesh, &adjacency.twin)?
         .components
         .iter()
-        .filter(|c| c.degenerate())
+        .filter(|c| c.zero_volume())
         .count();
-    let after_zero = nesting::components(mesh, &trial.twin)?
+    let after_zero = nesting::components(mesh, &trial_twin)?
         .components
         .iter()
-        .filter(|c| c.degenerate())
+        .filter(|c| c.zero_volume())
         .count();
     if after_zero <= before_zero {
-        *adjacency = trial;
+        adjacency.twin = trial_twin;
+        adjacency.non_manifold_edges = trial_nm;
     }
     Ok(())
 }
 
 /// Steps 6 to 11 on a prepared mesh: component nesting, coplanar region
-/// growing, loop tracing, collinear simplification, and CADIR emission.
+/// growing, loop tracing, collinear simplification, and direct CADIR emission.
 fn finish_mesh(
+    ir: &mut CadIr,
     prepared: PreparedMesh,
     input: &MeshInput<'_>,
-) -> Result<(emit::Entities, MeshBrepSummary), MeshBrepError> {
-    use geom::Slot;
+) -> Result<MeshBrepSummary, MeshBrepError> {
+    use geom::{to_usize, Slot};
 
     let PreparedMesh {
         mut mesh,
@@ -595,11 +575,10 @@ fn finish_mesh(
     let mut before = nesting::components(&mesh, &adjacency.twin)?;
     before.nest(&mesh)?;
     let mut reversed_components = 0;
-    let mut dropped_components = (0, 0, 0, 0);
+    let mut deduped_double_sided = 0;
     let mut old_of_new = None;
     if let Some(rewrite) = before.rewrite(&mesh)? {
-        mesh = mesh.with_triangles(&rewrite.tris)?;
-        if mesh.tris.len() != rewrite.tris.len() {
+        if mesh.replace_triangles(&rewrite.tris)? {
             return Err(MeshBrepError::Internal("component rewrite lost triangles"));
         }
         if mesh.tris.is_empty() {
@@ -610,16 +589,19 @@ fn finish_mesh(
             pair_non_manifold(&mesh, &mut adjacency)?;
         }
         reversed_components = rewrite.reversed_components;
-        dropped_components = (
-            rewrite.dropped_zero_components,
-            rewrite.dropped_thin_components,
-            rewrite.dropped_triangles,
-            rewrite.dropped_sliver_components,
-        );
+        deduped_double_sided = rewrite.deduped_double_sided;
         old_of_new = Some(rewrite.old_of_new);
     }
-    let current = nesting::components(&mesh, &adjacency.twin)?;
-    let void_parent = nesting::void_parents(&before, &current, old_of_new.as_deref())?;
+    let (current, void_parent) = if old_of_new.is_some() {
+        let current = nesting::components(&mesh, &adjacency.twin)?;
+        let void_parent = nesting::void_parents(&before, &current, old_of_new.as_deref())?;
+        drop(before);
+        (current, void_parent)
+    } else {
+        let void_parent = nesting::void_parents(&before, &before, None)?;
+        (before, void_parent)
+    };
+    let has_zero_volume = current.has_zero_volume();
     let reversed = reversed_components > 0;
     let mut regions = regions::build(&mesh, &adjacency.twin)?;
     let mut loops = loops::trace(&mesh, &adjacency.twin, &regions)?;
@@ -638,13 +620,17 @@ fn finish_mesh(
     let collapsed_faces = run_set.collapse_digons()?;
     let mut component_of_region = vec![geom::NONE; regions.list.len()];
     for (t, &region) in regions.region_of.iter().enumerate() {
-        *component_of_region.slot_mut(region)? = *current.component_of.slot(t)?;
+        *component_of_region.slot_mut(to_usize(region)?)? = *current.component_of.slot(t)?;
     }
-    let dropped_flat_shells = run_set.drop_flat_shells(&component_of_region)?;
-    if (collapsed_faces > 0 || dropped_flat_shells > 0) && run_set.rings.iter().all(Vec::is_empty) {
+    let has_flat_closed = run_set.has_flat_closed_shell(&component_of_region)?;
+    drop(component_of_region);
+    if collapsed_faces > 0 && run_set.rings.iter().all(Vec::is_empty) {
         return Err(MeshBrepError::Collapsed);
     }
-    let closed = adjacency.open_edges == 0 && adjacency.non_manifold_edges == 0;
+    let closed = adjacency.open_edges == 0
+        && adjacency.non_manifold_edges == 0
+        && !has_zero_volume
+        && !has_flat_closed;
     let scope = IdentityKey::encode_segment(input.scope);
     let naming = emit::Naming {
         scope: &scope,
@@ -656,28 +642,26 @@ fn finish_mesh(
         component_of: &current.component_of,
         void_parent: &void_parent,
     };
-    let entities = emit::emit(&mesh, &regions, &loops, &run_set, &shells, &naming)?;
-    let body = entities
-        .bodies
-        .slot(0)
-        .map_err(|_| MeshBrepError::Internal("no body"))?
-        .id
-        .clone();
-    let summary = MeshBrepSummary {
-        body,
-        faces: entities.faces.len(),
-        edges: entities.edges.len(),
-        vertices: entities.vertices.len(),
-        shells: entities.shells.len(),
+    let emitted = emit::emit_into(
+        &mut ir.geometry,
+        &mesh,
+        &regions,
+        &loops,
+        &run_set,
+        &shells,
+        &naming,
+    )?;
+    Ok(MeshBrepSummary {
+        body: emitted.body,
+        faces: emitted.faces,
+        edges: emitted.edges,
+        vertices: emitted.vertices,
+        shells: emitted.shells,
         open_edges: adjacency.open_edges,
         non_manifold_edges: adjacency.non_manifold_edges,
         dropped_degenerate_triangles: mesh.dropped,
-        dropped_zero_components: dropped_components.0,
-        dropped_thin_components: dropped_components.1,
-        dropped_sliver_components: dropped_components.3,
-        dropped_component_triangles: dropped_components.2,
+        deduped_double_sided_triangles: deduped_double_sided,
         collapsed_faces,
-        dropped_flat_shells,
         t_junction_splits,
         crack_merged_points,
         reversed,
@@ -687,6 +671,5 @@ fn finish_mesh(
         closed,
         signed_volume_mm3: mesh.signed_volume,
         fine_weld: false,
-    };
-    Ok((entities, summary))
+    })
 }
