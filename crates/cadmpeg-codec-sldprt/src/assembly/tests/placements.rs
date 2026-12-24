@@ -38,18 +38,21 @@ fn a_placement_with_a_projective_column_or_a_bad_count_is_refused() {
 }
 
 #[test]
-fn a_mirrored_placement_is_omitted_and_reported_as_mirrored() {
+fn a_mirrored_placement_is_kept() {
     let mirrored = "-1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1";
     let projection = project_of(&reference("4", "8", mirrored), "");
-    assert!(projection
-        .occurrences()
-        .iter()
-        .all(|occurrence| occurrence.id.as_str() != "sldprt:assembly:occurrence#4"));
-    assert!(projection.losses().iter().any(|loss| loss.code
-        == SldprtLossCode::AssemblyPlacementUnresolved.kind()
-        && loss
-            .message
-            .contains("1 component instance(s) have a mirrored placement")));
+    assert_eq!(
+        occurrence(&projection, "sldprt:assembly:occurrence#4")
+            .transform
+            .unwrap()
+            .affine_rows(),
+        [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0]
+        ]
+    );
+    assert!(charges(&projection, "sldprt:assembly:occurrence#4").is_empty());
 }
 
 #[test]
