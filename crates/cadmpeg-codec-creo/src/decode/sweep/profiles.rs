@@ -2,16 +2,18 @@
 //! Sketch profile connectivity, intersection, and containment.
 
 use super::super::holes::placement::ExtrusionSpan;
-use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_curve, sketch_nurbs_pcurve};
+use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_pcurve};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, forward_arc, seam_allowance};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 macro_rules! require_some {
     ($value:expr) => {
@@ -24,59 +26,33 @@ macro_rules! require_some {
 
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-9;
 const EPS_PARAMETER_SCALE: f64 = 1.0e-12;
-const EPS_FULL_TURN: f64 = 1.0e-12;
 const EPS_AREA: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
+/// The start and the end of `geometry`, both at the angle zero of a circle.
+/// `None` for a spline with a weight that is not positive.
 fn sketch_geometry_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SectionGeometry,
 ) -> Result<Option<[[f64; 2]; 2]>, cadmpeg_core::CodecError> {
-    let endpoints = match geometry {
-        SectionGeometry::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        SectionGeometry::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => Some([
-            [
-                center.u + radius.get() * start_angle.get().cos(),
-                center.v + radius.get() * start_angle.get().sin(),
-            ],
-            [
-                center.u + radius.get() * end_angle.get().cos(),
-                center.v + radius.get() * end_angle.get().sin(),
-            ],
-        ]),
-        SectionGeometry::Circle { center, radius } => {
-            let seam = [center.u + radius.get(), center.v];
-            Some([seam, seam])
+    if let SectionGeometry::Circle { center, radius } = geometry {
+        let seam = [center.u + radius.get(), center.v];
+        return Ok(seam[0].is_finite().then_some([seam, seam]));
+    }
+    if let SectionGeometry::Nurbs { curve } = geometry {
+        if curve
+            .weights()
+            .is_some_and(|weights| weights.iter().any(|weight| weight.get() <= 0.0))
+        {
+            return Ok(None);
         }
-        SectionGeometry::Nurbs { .. } => {
-            let Some(nurbs) = sketch_nurbs_curve(geometry) else {
-                return Ok(None);
-            };
-            let Some(range) = nurbs_intrinsic_parameter_range(&nurbs) else {
-                return Ok(None);
-            };
-            let [lower, upper] = cadmpeg_ir::scalar::FiniteReal::raw_array(range);
-            let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-            let (Some(first), Some(last)) = (
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &carrier, lower),
-                )?)?,
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &carrier, upper),
-                )?)?,
-            ) else {
-                return Ok(None);
-            };
-            Some([[first.x, first.y], [last.x, last.y]])
-        }
-        _ => None,
+    }
+    let Some(curve) = geometry.planar() else {
+        return Ok(None);
     };
-    Ok(endpoints.filter(|points| points.iter().flatten().all(|value| value.is_finite())))
+    Ok(curve
+        .evaluated_ends(ctx)?
+        .map(|ends| ends.map(|end| [end.u, end.v])))
 }
 
 pub(in super::super) fn connected_sketch_profile_vertices(
@@ -144,26 +120,38 @@ pub(in super::super) fn connected_sketch_profile_vertices(
     Ok(profiles.into_iter())
 }
 
-pub(in super::super) fn oriented_arc_parameterization(
+/// The sign of the axis about which an arc of a section turns toward
+/// increasing angles, once it is `reversed` or not.
+pub(in super::super) const fn arc_axis_sign(reversed: bool) -> f64 {
+    if reversed {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
+/// The range of the arc from the angle `start` to the angle `end` about the
+/// axis with the sign [`arc_axis_sign`].
+pub(in super::super) fn oriented_arc_range(
     reversed: bool,
     start: f64,
     end: f64,
-) -> (f64, [f64; 2]) {
-    let (axis_sign, raw_start, raw_end) = if reversed {
-        (-1.0, -end, -start)
+) -> Option<[f64; 2]> {
+    let [start, end] = if reversed {
+        [-end, -start]
     } else {
-        (1.0, start, end)
+        [start, end]
     };
-    let raw_span = raw_end - raw_start;
-    let full_turn = raw_span.is_finite()
-        && (raw_span.abs() - std::f64::consts::TAU).abs()
-            <= EPS_PARAMETER_SCALE * raw_span.abs().max(std::f64::consts::TAU);
-    let start = raw_start.rem_euclid(std::f64::consts::TAU);
-    let mut end = raw_end.rem_euclid(std::f64::consts::TAU);
-    if end < start || (full_turn && (end - start).abs() <= EPS_FULL_TURN) {
-        end += std::f64::consts::TAU;
+    let span = end - start;
+    if span.is_finite()
+        && (span.abs() - std::f64::consts::TAU).abs()
+            <= EPS_PARAMETER_SCALE * span.abs().max(std::f64::consts::TAU)
+    {
+        return forward_arc([start; 2]);
     }
-    (axis_sign, [start, end])
+    let turn = IncreasingParameterInterval::TURN;
+    let arc = [start, start + forward_arc_sweep(start, end)];
+    canonical_periodic_range(arc, turn, seam_allowance(turn))
 }
 
 fn forward_arc_sweep(start: f64, end: f64) -> f64 {

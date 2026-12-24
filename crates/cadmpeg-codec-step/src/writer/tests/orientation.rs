@@ -94,8 +94,10 @@ fn cube_round_trip_bounds_run_counterclockwise_about_outward_face_normals() {
 #[test]
 fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use cadmpeg_ir::geometry::SurfaceGeometry;
-    use cadmpeg_ir::topology::Sense;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
     // `Pu × Pv` is +z; the reversed oriented normal is -z, the bottom face's
     // outward side.
     let mut source = unit_cube().expect("unit cube fixture is admitted");
@@ -118,9 +120,51 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
         .iter_mut()
         .find(|surface| surface.id == bottom)
         .expect("bottom surface");
-    surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch));
+    let patch = SolvedSurfaceGeometry::Nurbs(patch);
+    surface.geometry = SurfaceGeometry::Solved(patch.clone());
 
-    let output = export(&source);
+    let mut on_a_part = source.clone();
+    let model = &mut on_a_part.geometry;
+    let support = SurfaceId::mint("test:model:surface#support").expect("identity grammar");
+    let construction =
+        ProceduralSurfaceId::mint("test:model:construction#part").expect("identity grammar");
+    for surface in &mut model.surfaces {
+        if surface.id == bottom {
+            surface.geometry = SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: Some(patch.clone()),
+            };
+        }
+    }
+    model.surfaces.push(Surface {
+        id: support.clone(),
+        geometry: SurfaceGeometry::Solved(patch),
+        source_object: None,
+    });
+    let part = SubsetSurfaceConstruction::try_new(
+        support,
+        [[0.0, 1.0], [0.0, 1.0]],
+        Some(true),
+        Some(true),
+        None,
+    )
+    .expect("a part of the patch");
+    model.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Subset(part),
+        None,
+    ));
+
+    assert_one_patch_faces_down(&source);
+    assert_one_patch_faces_down(&on_a_part);
+}
+
+/// Fail unless the written `source` has one face on a bilinear patch and that
+/// face has its outward side toward `-z`.
+#[track_caller]
+fn assert_one_patch_faces_down(source: &CadIr) {
+    use cadmpeg_ir::topology::Sense;
+    let output = export(source);
     let decoded = decode_source(output);
     let geometry = &decoded.ir().geometry;
     let mut patches = 0;

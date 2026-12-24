@@ -93,7 +93,6 @@ macro_rules! draft_core_rules {
             crate::rule_name!("drawings.group-item-kind"),
             crate::rule_name!("drawings.key-both-native-options-source-settings"),
             crate::rule_name!("drawings.listing-or-derivation-cycle"),
-            crate::rule_name!("drawings.native-ref-unresolved"),
             crate::rule_name!("drawings.set-names-no-sheet"),
             crate::rule_name!("drawings.sheet-item-kind"),
             crate::rule_name!("drawings.shows-view-element"),

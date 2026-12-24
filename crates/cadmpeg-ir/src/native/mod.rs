@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use crate::codec::FormatId;
+use crate::report::check::{Check, Finding, RuleName};
+use crate::report::Severity;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::{CodecId, NonBlankString};
 use cadmpeg_core::CodecError;
 #[cfg(feature = "schema")]
@@ -242,6 +245,31 @@ impl From<NativeConvertError> for cadmpeg_core::CodecError {
 }
 
 impl NativeConvertError {
+    /// The finding of a codec whose own namespace this error refuses.
+    /// `summary` names what the codec read.
+    ///
+    /// # Errors
+    ///
+    /// The resource limit that refused a read: it says nothing about the
+    /// records.
+    pub fn into_finding(
+        self,
+        rule: RuleName,
+        summary: &str,
+    ) -> Result<Finding, cadmpeg_core::CodecError> {
+        if let Some(limit) = self.resource_limit() {
+            return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
+        }
+        Ok(Finding {
+            check: Check::NativeLinks,
+            rule,
+            severity: Severity::Error,
+            message: format!("{summary}: {self}"),
+            entity: None,
+            related: Vec::new(),
+        })
+    }
+
     fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
         match self {
             Self::Resource(cadmpeg_core::CodecError::ResourceLimit(limit)) => Some(*limit),
@@ -992,15 +1020,7 @@ where
     E: From<NativeConvertError>,
     I: IntoIterator<Item = Result<T, E>>,
 {
-    finish_arena(ctx, Vec::new(), records)
-}
-
-/// Serialize the remaining records after an admitted prefix.
-fn finish_arena<T: Serialize, E: From<NativeConvertError>>(
-    ctx: &DecodeContext<'_>,
-    mut converted: Vec<NativeRecord>,
-    records: impl IntoIterator<Item = Result<T, E>>,
-) -> Result<Vec<NativeRecord>, E> {
+    let mut converted = Vec::new();
     for record in records {
         let ordinal = converted.len();
         let record = record?;
@@ -1024,6 +1044,18 @@ fn finish_arena<T: Serialize, E: From<NativeConvertError>>(
 /// The arena key `name` spells, refused when it is blank.
 fn arena_name(name: &str) -> Result<NonBlankString, NativeConvertError> {
     NonBlankString::new(name).ok_or_else(|| NativeConvertError::BlankArena(name.to_owned()))
+}
+
+/// The error of storing the arena `name` that `source` stopped. A refusal of
+/// the session stays as it is.
+fn stopped_arena(name: &NonBlankString, source: NativeConvertError) -> NativeConvertError {
+    if source.resource_limit().is_some() {
+        return source;
+    }
+    NativeConvertError::Arena {
+        arena: name.as_str().to_owned(),
+        source: Box::new(source),
+    }
 }
 
 impl crate::document::records::RecordWeight for NativeRecord {
@@ -1127,99 +1159,47 @@ impl NativeNamespace {
         self.set_arena_from(ctx, name, records.iter())
     }
 
-    /// Serialize independent records on workers and admit their resource
-    /// operations in input order. Serialization must be repeatable.
-    pub fn set_arena_par<T: Serialize + Sync>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        name: impl AsRef<str>,
-        records: &[T],
-    ) -> Result<(), NativeConvertError> {
-        self.set_arena_on(ctx, name.as_ref(), records, cadmpeg_core::parallelism())
-    }
-
-    fn set_arena_on<T: Serialize + Sync>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        name: &str,
-        records: &[T],
-        workers: usize,
-    ) -> Result<(), NativeConvertError> {
-        let workers = workers.min(records.len());
-        if workers < 2 || cfg!(target_arch = "wasm32") {
-            return self.set_arena(ctx, name, records);
-        }
-        let name = arena_name(name)?;
-        let checkpoint = ctx.checkpoint();
-        let mut converted = Vec::with_capacity(records.len());
-        cadmpeg_core::parallelism::stream(
-            records.len(),
-            workers,
-            cadmpeg_core::parallelism::Window {
-                items: 2 * workers,
-                weight: 32 << 20,
-            },
-            |at| {
-                let arena = cadmpeg_core::decode::DecodeArena::new();
-                let local = checkpoint.resume(&arena);
-                let record = NativeRecord::from_typed_for_decode(&local, &records[at]).ok()?;
-                Some((record, local.take_trace()))
-            },
-            |result| result.as_ref().map_or(0, |(record, _)| record.text_len()),
-            |_, result| {
-                let Some((record, trace)) = result else {
-                    return false;
-                };
-                if !ctx.accept_trace(&trace) {
-                    return false;
-                }
-                converted.push(record);
-                true
-            },
-        );
-        let remaining = &records[converted.len()..];
-        self.finish_typed_arena(ctx, name, converted, remaining.iter())
-    }
-
-    /// [`Self::set_arena`] of `records`, with chunks of `chunk` records
-    /// serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
-    /// charges and refusals are those of serializing them in order. Each chunk
-    /// is sorted stably by identity; a stable sort of the chunks joined in
-    /// order gives the order a stable sort of all records gives. A refused
-    /// record is reported at its ordinal among all `records`.
+    /// [`Self::set_arena`] of `records` under `schedule`, with chunks of
+    /// `chunk` records serialized on forks of `ctx`
+    /// ([`DecodeContext::try_map_ordered_with`]), so charges, refusals and the
+    /// record that a refusal names are those of serializing them in order.
+    /// Serialization must be repeatable. Few or large records take a chunk of
+    /// 1, many short ones some hundred.
     pub fn set_arena_forked<T: Serialize + Sync>(
         &mut self,
         ctx: &DecodeContext<'_>,
+        schedule: Schedule,
         name: &str,
         records: &[T],
         chunk: usize,
     ) -> Result<(), NativeConvertError> {
-        let chunks = records.chunks(chunk).collect::<Vec<_>>();
-        let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
-            arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
-        });
-        let mut arena = Vec::with_capacity(records.len());
-        for (index, converted) in converted.into_iter().enumerate() {
-            let source = match converted {
-                Ok(converted) => {
-                    arena.extend(converted);
-                    continue;
-                }
-                Err(source) if source.resource_limit().is_some() => return Err(source),
-                Err(NativeConvertError::WriteRecord { ordinal, source }) => {
-                    NativeConvertError::WriteRecord {
-                        ordinal: index * chunk + ordinal,
-                        source,
-                    }
-                }
-                Err(source) => source,
-            };
-            return Err(NativeConvertError::Arena {
-                arena: name.to_owned(),
-                source: Box::new(source),
-            });
+        if schedule.runs_serially() || records.len() <= chunk {
+            return self.set_arena(ctx, name, records);
         }
-        self.set_arena_records(name, arena)
+        let name = arena_name(name)?;
+        let chunks = records.chunks(chunk).enumerate().collect::<Vec<_>>();
+        let converted = ctx
+            .try_map_ordered_with(schedule, &chunks, |ctx, (at, records)| {
+                arena_from(ctx, records.iter().map(Ok::<_, NativeConvertError>)).map_err(|error| {
+                    match error {
+                        NativeConvertError::WriteRecord { ordinal, source } => {
+                            NativeConvertError::WriteRecord {
+                                ordinal: at * chunk + ordinal,
+                                source,
+                            }
+                        }
+                        error => error,
+                    }
+                })
+            })
+            .map_err(|source| stopped_arena(&name, source))?;
+        // A stable sort of the sorted chunks in order gives the order of a
+        // stable sort of all records.
+        let mut arena = Vec::with_capacity(records.len());
+        arena.extend(converted.into_iter().flatten());
+        sort_records(&mut arena);
+        self.arenas.insert(name, arena);
+        Ok(())
     }
 
     /// Replace an arena by serializing codec-owned typed records one at a time.
@@ -1233,31 +1213,9 @@ impl NativeNamespace {
         name: impl AsRef<str>,
         records: I,
     ) -> Result<(), NativeConvertError> {
-        self.finish_typed_arena(ctx, arena_name(name.as_ref())?, Vec::new(), records)
-    }
-
-    fn finish_typed_arena<T: Serialize>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        name: NonBlankString,
-        prefix: Vec<NativeRecord>,
-        records: impl IntoIterator<Item = T>,
-    ) -> Result<(), NativeConvertError> {
-        let converted = match finish_arena(
-            ctx,
-            prefix,
-            records.into_iter().map(Ok::<T, NativeConvertError>),
-        ) {
-            Ok(converted) => converted,
-            Err(source) if source.resource_limit().is_some() => return Err(source),
-            Err(source) => {
-                return Err(NativeConvertError::Arena {
-                    arena: name.into_string(),
-                    source: Box::new(source),
-                });
-            }
-        };
-
+        let name = arena_name(name.as_ref())?;
+        let converted = arena_from(ctx, records.into_iter().map(Ok::<T, NativeConvertError>))
+            .map_err(|source| stopped_arena(&name, source))?;
         self.arenas.insert(name, converted);
         Ok(())
     }
@@ -1929,15 +1887,17 @@ mod parallel_tests {
             cadmpeg_core::json!({"id": "test:model:item#z", "nested": [[[]]]}),
             cadmpeg_core::json!({"id": "test:model:item#a", "nested": [{"x":1}]}),
             cadmpeg_core::json!({"id": "test:model:item#a", "nested": []}),
+            cadmpeg_core::json!({"id": "test:model:item#m", "nested": 3}),
         ];
-        let run = |workers, depth, bytes, input: &[Value]| {
+        let run = |workers, chunk, depth, bytes, input: &[Value]| {
             let arena = DecodeArena::new();
             let mut policy = DecodePolicy::default();
             policy.limits.max_recursion_depth = depth;
             policy.limits.max_retained_bytes = bytes;
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
             let mut ns = NativeNamespace::default();
-            let result = ns.set_arena_on(&ctx, "items", input, workers);
+            let schedule = Schedule::at_once(workers);
+            let result = ns.set_arena_forked(&ctx, schedule, "items", input, chunk);
             (
                 ns,
                 result.map_err(|e| e.to_string()),
@@ -1946,12 +1906,14 @@ mod parallel_tests {
             )
         };
         for (depth, bytes) in [(256, 4096), (2, 4096), (256, 60)] {
-            let serial = run(1, depth, bytes, &values);
-            assert_eq!(serial, run(4, depth, bytes, &values));
+            let serial = run(1, 1, depth, bytes, &values);
+            for chunk in 1..=5 {
+                assert_eq!(serial, run(4, chunk, depth, bytes, &values));
+            }
             assert_eq!(serial.2.is_some(), depth == 2 || bytes == 60);
         }
-        let mut ns = NativeNamespace::default();
-        ns.set_arena_par(&test_ctx(), "items", &values).unwrap();
+        let (ns, stored, ..) = run(4, 1, 256, 4096, &values);
+        assert_eq!(stored, Ok(()));
         let records = &ns.arenas()["items"];
         assert_eq!(
             records[0].field("nested"),
@@ -1963,10 +1925,12 @@ mod parallel_tests {
                 crate::hash::compact_nesting(&record.full_text())
             );
         }
-        values[1] = Value::Null;
-        let serial = run(1, 256, 4096, &values);
+        values[3] = Value::Null;
+        let serial = run(1, 1, 256, 4096, &values);
         assert!(serial.1.is_err() && serial.2.is_none());
-        assert_eq!(serial, run(4, 256, 4096, &values));
+        for chunk in 1..=5 {
+            assert_eq!(serial, run(4, chunk, 256, 4096, &values));
+        }
     }
 
     #[test]

@@ -277,7 +277,7 @@ fn assert_decoder_and_scan_leave_timeline_unread(bytes: &[u8]) {
 
     let mut input = zip::ZipArchive::new(Cursor::new(bytes)).expect("timeline archive");
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut output, options);
     for name in ["Design1/MetaStream.dat", "Design1/BulkStream.dat"] {
         let mut member = Vec::new();

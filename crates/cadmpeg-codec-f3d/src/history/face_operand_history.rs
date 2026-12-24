@@ -24,6 +24,7 @@ use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_core::parallelism::Schedule;
 use std::collections::HashMap;
 
 fn is_profile_operand(
@@ -657,18 +658,10 @@ where
         Some((history_index, previous_index, scope, state_index))
     };
     let workers = cadmpeg_core::parallelism();
-    let resolved_jobs: Vec<_> = if workers > 1 && operands.len() >= 64 {
-        let chunk_size = (operands.len() / workers).clamp(16, 128);
-        let chunks: Vec<_> = operands.chunks(chunk_size).collect();
-        crate::scoped::ordered(chunks.len(), |ci| {
-            chunks[ci].iter().map(resolve_job).collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect()
-    } else {
-        operands.iter().map(resolve_job).collect()
-    };
+    let chunk = (operands.len() / workers).clamp(16, 128);
+    let resolved_jobs = Schedule::at_once(workers)
+        .when(operands.len() >= 64)
+        .map_chunks(operands, chunk, resolve_job);
     let mut jobs = Vec::new();
     for (position, (operand, resolved)) in operands.iter_mut().zip(resolved_jobs).enumerate() {
         if let Some((history_index, previous_index, scope, state_index)) = resolved {

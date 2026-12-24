@@ -492,6 +492,28 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
         super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7).expect("admitted"),
         Some(((None, [0.0, 0.0, 1.0]), false))
     );
+    // The generated body follows the caps as the stated feature does.
+    let definition = crate::test_support::blank_definition(7, Some(7));
+    let transform = crate::placement::FeatureSectionTransform::new(
+        7,
+        Some(7),
+        [0.0, 0.0, 7.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        0,
+    )
+    .expect("section frame");
+    assert_eq!(
+        crate::decode::sweep::extent::resolved_feature_extrusion_span(
+            &scan,
+            &ir,
+            &sources,
+            &definition,
+            &transform,
+        )
+        .expect("admitted"),
+        None
+    );
     scan.planes.envelopes.clear();
     let (parameter, surface) = cylinder(-6.0, 1.0);
     scan.surfaces.parameters[0] = parameter;
@@ -611,6 +633,22 @@ fn shell_removed_faces_use_the_affected_surface_producer() {
             assert!(matches!(faces, Operand::Native(_)));
         }
     }
+    let row = FeatureRow {
+        feature_id: 17,
+        root_schema_class: Some(SchemaClass::Shell),
+        stream_offset: 0,
+        body: FeatureRowBody::try_from(
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x02\x0b\x63".to_vec(),
+        )
+        .expect("synthetic row"),
+        body_offset: 0,
+        offset: 0,
+    };
+    scan.features.affected_ids = crate::feature::rows::affected_ids(&[row], &[]);
+    assert!(matches!(
+        feature_face_selection(&scan, 17).expect("selection"),
+        Operand::Partial { ids, .. } if ids == [11, 99]
+    ));
     scan.features.affected_ids.clear();
     assert_eq!(
         feature_face_selection(&scan, 17).expect("selection"),
@@ -802,7 +840,7 @@ fn datum_with_incomplete_nonvisible_local_system_stays_unplaced() {
 }
 
 #[test]
-fn a_cap_extrusion_starts_on_the_section_plane_only_at_its_start_cap() {
+fn a_cap_extrusion_lies_between_its_caps_wherever_the_section_plane_is() {
     use crate::decode::operation::ExtrudeExtent;
     use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
     use crate::placement::FeatureSectionTransform;
@@ -870,28 +908,46 @@ fn a_cap_extrusion_starts_on_the_section_plane_only_at_its_start_cap() {
         )
         .expect("section frame")
     };
-    let travel = Some(ExtrudeExtent::OneSided(
-        NonZeroLength::new(5.0).expect("length"),
-    ));
-    // The start cap, then neither cap, then the end cap, on the section plane.
-    for (station, on_section) in [(15.0, true), (10.0, false), (20.0, false)] {
+    let length = |value| NonZeroLength::new(value).expect("length");
+    let (up, down) = ([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]);
+    let one_sided = ExtrudeExtent::OneSided(length(5.0));
+    let two_sided = ExtrudeExtent::TwoSided {
+        first: length(3.0),
+        second: length(2.0),
+    };
+    let symmetric = ExtrudeExtent::Symmetric(length(5.0));
+    let definition = crate::test_support::blank_definition(917, Some(7));
+    // The section plane on the start cap, between the caps, halfway, on the end
+    // cap, and off both of them.
+    for (station, extent, direction, meets_section, [lower, upper]) in [
+        (15.0, one_sided, up, true, [0.0, 5.0]),
+        (17.0, two_sided, up, true, [-2.0, 3.0]),
+        (17.5, symmetric, up, true, [-2.5, 2.5]),
+        (20.0, one_sided, down, true, [-5.0, 0.0]),
+        (10.0, one_sided, up, false, [5.0, 10.0]),
+    ] {
         scan.features.section_transforms.clear();
         scan.features.section_transforms.push(section_at(station));
         assert_eq!(
             super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7)
                 .expect("admitted"),
-            Some(((travel, [0.0, 1.0, 0.0]), on_section)),
+            Some(((Some(extent), direction), meets_section)),
             "section at {station}"
         );
+        let span = crate::decode::sweep::extent::resolved_feature_extrusion_span(
+            &scan,
+            &ir,
+            &sources,
+            &definition,
+            &scan.features.section_transforms[0],
+        )
+        .expect("admitted")
+        .expect("solid");
+        assert_eq!(
+            [span.lower() + station, span.upper() + station],
+            [15.0, 20.0],
+            "section at {station}"
+        );
+        assert_eq!([span.lower(), span.upper()], [lower, upper]);
     }
-    // A repeated start envelope states no station.
-    scan.features.section_transforms[0] = section_at(15.0);
-    let repeated = scan.planes.envelopes[0].clone();
-    scan.planes.envelopes.push(repeated);
-    assert!(!crate::decode::sweep::planes::start_cap_lies_on_section(
-        &scan,
-        7,
-        &scan.features.section_transforms[0],
-        [0.0, 1.0, 0.0]
-    ));
 }

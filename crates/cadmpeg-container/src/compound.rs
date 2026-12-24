@@ -11,7 +11,7 @@ use std::io::Read;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
-use cadmpeg_core::decode::{ByteRange, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, ByteRange, DecodeContext, View};
 use cadmpeg_core::{CodecError, ContainerEntry};
 
 const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -26,17 +26,17 @@ const RANGE_LOCK_START: u64 = 0x7fff_ff00;
 const RANGE_LOCK_END: u64 = 0x8000_0000;
 const MINI_SECTOR_SIZE: usize = 64;
 const MINI_STREAM_CUTOFF: u64 = 4096;
+/// The bytes of the header before the padding of its sector.
+const HEADER_SIZE: usize = 512;
+/// Offset of the first 109 DIFAT entries, which end the header.
+const HEADER_DIFAT: usize = 76;
 
 static NEXT_COMPOUND_SNAPSHOT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A noncanonical CFB encoding admitted under an exact structural rule, or
 /// one stream whose sector chain cannot be followed.
-///
-/// A codec reading a snapshot must report each deviation through its loss
-/// vocabulary even when every stream it reads opens.
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompoundDeviation {
+enum CompoundDeviation {
     /// The final DIFAT sector links to FREESECT instead of ENDOFCHAIN. Admitted
     /// only when the chain walked exactly the header DIFAT count, that count is
     /// the number of DIFAT sectors the declared FAT count requires, and the
@@ -51,9 +51,7 @@ pub enum CompoundDeviation {
 }
 
 impl CompoundDeviation {
-    /// Human-readable description of the deviation.
-    #[must_use]
-    pub const fn description(self) -> &'static str {
+    const fn description(self) -> &'static str {
         match self {
             Self::DifatChainEndsWithFreeSector => {
                 "CFB DIFAT chain ended with FREESECT instead of ENDOFCHAIN"
@@ -69,8 +67,7 @@ impl CompoundDeviation {
     }
 
     /// The stream the deviation is about, where it is about one stream.
-    #[must_use]
-    pub const fn stream(self) -> Option<CompoundStreamId> {
+    const fn stream(self) -> Option<CompoundStreamId> {
         match self {
             Self::DifatChainEndsWithFreeSector => None,
             Self::StreamChainUnterminated(id) | Self::StreamChainBroken(id) => Some(id),
@@ -85,27 +82,187 @@ enum DifatEnd {
     FreeSector,
 }
 
-/// Classifies the final DIFAT link after exactly `difat_count` sectors were
-/// walked and `fat_ids` FAT sector ids were collected. `None` rejects the chain.
-fn difat_end(
+/// The fields of the header sector that locate the tables of a compound file.
+struct Header {
+    version: CompoundVersion,
+    /// The number of directory sectors, which version 3 does not state.
+    directory_count: Option<NonZeroUsize>,
+    directory_start: u32,
+    mini_fat_start: u32,
+    mini_fat_count: usize,
+    fat_count: usize,
+    /// The ids of the FAT sectors that the header holds.
+    fat_ids: Vec<u32>,
     difat_start: u32,
     difat_count: usize,
-    final_link: u32,
-    fat_count: usize,
-    fat_ids: usize,
-    sector_size: usize,
-) -> Option<DifatEnd> {
-    if difat_count == 0 {
-        return (difat_start == END_OF_CHAIN).then_some(DifatEnd::Canonical);
+}
+
+impl Header {
+    /// Reads the complete header sector `sector` of a file of `version`.
+    fn parse(sector: &[u8], version: CompoundVersion) -> Result<Self, CodecError> {
+        let word = |offset| {
+            le_u32(sector, offset).ok_or_else(|| CodecError::malformed("truncated CFB header"))
+        };
+        let count = |offset| word(offset).map(index_from_u32);
+        if sector.get(8..24) != Some(&[0; 16])
+            || le_u16(sector, 24) != Some(0x003e)
+            || le_u16(sector, 28) != Some(0xfffe)
+        {
+            return malformed("invalid CFB header identity or byte order");
+        }
+        if le_u16(sector, 32) != Some(6) || sector.get(34..40) != Some(&[0; 6]) {
+            return malformed("unsupported or invalid CFB sector layout");
+        }
+        let (fields, padding) = sector
+            .split_at_checked(HEADER_SIZE)
+            .ok_or_else(|| CodecError::malformed("truncated CFB header"))?;
+        if padding.iter().any(|byte| *byte != 0) {
+            return malformed("CFB v4 header padding is not zero");
+        }
+        let mut header = Self {
+            version,
+            directory_count: NonZeroUsize::new(count(40)?),
+            directory_start: word(48)?,
+            mini_fat_start: word(60)?,
+            mini_fat_count: count(64)?,
+            fat_count: count(44)?,
+            fat_ids: Vec::new(),
+            difat_start: word(68)?,
+            difat_count: count(72)?,
+        };
+        if header.directory_count.is_some() != (version == CompoundVersion::V4)
+            || u64::from(word(56)?) != MINI_STREAM_CUTOFF
+            || header.fat_count == 0
+        {
+            return malformed("invalid CFB header counts or reserved fields");
+        }
+        let ids = fields.get(HEADER_DIFAT..).unwrap_or_default();
+        push_fat_ids(ids, header.fat_count, &mut header.fat_ids)?;
+        Ok(header)
     }
+}
+
+/// Adds the FAT sector ids of the DIFAT entries `raw` to `ids`, which hold at
+/// most `fat_count` ids.
+fn push_fat_ids(raw: &[u8], fat_count: usize, ids: &mut Vec<u32>) -> Result<(), CodecError> {
+    let mut free_seen = false;
+    for id in raw.as_chunks::<4>().0.iter().copied().map(le_u32_array) {
+        if id == FREE_SECTOR {
+            free_seen = true;
+        } else if free_seen {
+            return malformed("non-free CFB DIFAT entry follows a free entry");
+        } else if ids.len() == fat_count {
+            return malformed("CFB FAT ids exceed the declared count");
+        } else {
+            ids.push(id);
+        }
+    }
+    Ok(())
+}
+
+/// A walk of the DIFAT chain of `header`, whose sectors the caller gives.
+struct DifatWalk<'h> {
+    header: &'h Header,
+    /// The FAT sectors, in the order of the table.
+    fat: Vec<u32>,
+    difat: BTreeSet<u32>,
+    link: u32,
+}
+
+impl<'h> DifatWalk<'h> {
+    fn new(header: &'h Header) -> Self {
+        Self {
+            header,
+            fat: header.fat_ids.clone(),
+            difat: BTreeSet::new(),
+            link: header.difat_start,
+        }
+    }
+
+    /// The sector that [`Self::read`] takes next, or `None` after the last one.
+    fn next_sector(&mut self) -> Result<Option<u32>, CodecError> {
+        if self.difat.len() == self.header.difat_count {
+            return Ok(None);
+        }
+        if !self.difat.insert(self.link) {
+            return malformed("CFB DIFAT chain is cyclic");
+        }
+        Ok(Some(self.link))
+    }
+
+    fn read(&mut self, sector: &[u8]) -> Result<(), CodecError> {
+        let (ids, link) = sector
+            .split_last_chunk::<4>()
+            .filter(|_| sector.len() == self.header.version.sector_size())
+            .ok_or_else(|| CodecError::malformed("truncated CFB DIFAT sector"))?;
+        push_fat_ids(ids, self.header.fat_count, &mut self.fat)?;
+        self.link = le_u32_array(*link);
+        Ok(())
+    }
+
+    fn finish(self) -> Result<AllocationSectors, CodecError> {
+        let end = difat_end(self.header, self.link, self.fat.len())
+            .filter(|_| self.fat.len() == self.header.fat_count)
+            .ok_or_else(|| {
+                CodecError::malformed("CFB DIFAT does not match its declared FAT count")
+            })?;
+        let distinct: BTreeSet<_> = self.fat.iter().copied().collect();
+        if distinct.len() != self.fat.len() {
+            return malformed("duplicate CFB FAT sector");
+        }
+        if !distinct.is_disjoint(&self.difat) {
+            return malformed("CFB sector has both FAT and DIFAT roles");
+        }
+        Ok(AllocationSectors {
+            fat: self.fat,
+            difat: self.difat,
+            end,
+        })
+    }
+}
+
+/// The sectors that hold the FAT and the DIFAT.
+struct AllocationSectors {
+    /// The FAT sectors, in the order of the table.
+    fat: Vec<u32>,
+    difat: BTreeSet<u32>,
+    end: DifatEnd,
+}
+
+impl AllocationSectors {
+    /// Refuses a FAT whose entry for one of these sectors does not state its
+    /// role. A FAT of which only the first sectors are read has no entry for
+    /// some of them.
+    fn check_roles(&self, fat: &[u32]) -> Result<(), CodecError> {
+        let other = |id: &u32, role| {
+            fat.get(index_from_u32(*id))
+                .is_some_and(|stored| *stored != role)
+        };
+        if self.fat.iter().any(|id| other(id, FAT_SECTOR))
+            || self.difat.iter().any(|id| other(id, DIFAT_SECTOR))
+        {
+            return malformed("CFB allocation table sector has the wrong role marker");
+        }
+        Ok(())
+    }
+}
+
+/// Classifies `final_link`, the link after the DIFAT sectors of `header`, whose
+/// entries and those of the header are `fat_ids` ids. `None` rejects the chain.
+fn difat_end(header: &Header, final_link: u32, fat_ids: usize) -> Option<DifatEnd> {
+    if header.difat_count == 0 {
+        return (header.difat_start == END_OF_CHAIN).then_some(DifatEnd::Canonical);
+    }
+    let entries = header.version.sector_size() / 4 - 1;
     match final_link {
         END_OF_CHAIN => Some(DifatEnd::Canonical),
         FREE_SECTOR
-            if fat_ids == fat_count
-                && fat_count
+            if fat_ids == header.fat_count
+                && header
+                    .fat_count
                     .checked_sub(109)
-                    .map(|rest| rest.div_ceil(sector_size / 4 - 1))
-                    == Some(difat_count) =>
+                    .map(|rest| rest.div_ceil(entries))
+                    == Some(header.difat_count) =>
         {
             Some(DifatEnd::FreeSector)
         }
@@ -211,12 +368,10 @@ impl SectorChain {
     }
 }
 
-/// Directory entries already reached from the root storage, and the holder
-/// of each regular and mini sector a walked stream chain or the CFB
-/// structure reached.
+/// The holder of each regular and mini sector a walked stream chain or the
+/// CFB structure reached.
 #[derive(Default)]
 struct TreeOwnership {
-    entries: BTreeSet<u32>,
     regular: BTreeMap<u32, SectorHolder>,
     mini: BTreeMap<u32, SectorHolder>,
 }
@@ -472,11 +627,12 @@ enum CompoundVersion {
 }
 
 impl CompoundVersion {
-    fn from_header(major: u16, sector_shift: u16) -> Option<Self> {
-        match (major, sector_shift) {
-            (3, 9) => Some(Self::V3),
-            (4, 12) => Some(Self::V4),
-            _ => None,
+    /// The version and the sector size that the start of a file states.
+    fn stated(file: &[u8]) -> Result<Self, CodecError> {
+        match (le_u16(file, 26), le_u16(file, 30)) {
+            (Some(3), Some(9)) => Ok(Self::V3),
+            (Some(4), Some(12)) => Ok(Self::V4),
+            _ => malformed("unsupported or invalid CFB sector layout"),
         }
     }
 
@@ -541,7 +697,7 @@ impl<'a> CompoundSnapshot<'a> {
         let mut streams_by_id = BTreeMap::new();
         for (index, entry) in entries.iter().enumerate() {
             // A key holds at most two bytes per path byte.
-            let key_bytes = cadmpeg_core::decode::u64_from_index(entry.path().len())
+            let key_bytes = u64_from_index(entry.path().len())
                 .checked_mul(2)
                 .ok_or_else(|| CodecError::malformed("CFB path index size overflows"))?;
             ctx.retain_bytes(key_bytes, "CFB path index")?;
@@ -577,18 +733,39 @@ impl<'a> CompoundSnapshot<'a> {
         self.parsed.version.major()
     }
 
-    /// Noncanonical encodings this snapshot admitted and streams whose chains
-    /// cannot be followed, in directory traversal order after the DIFAT. A
-    /// codec must report each one through its loss vocabulary.
-    pub fn deviations(&self) -> impl Iterator<Item = CompoundDeviation> + '_ {
+    /// One message for each noncanonical encoding this snapshot admitted and
+    /// each stream whose chain cannot be followed, in directory traversal
+    /// order after the DIFAT. A message names its stream.
+    ///
+    /// A codec reports each message through its loss vocabulary, even when
+    /// every stream it reads opens. `given_up` selects the streams whose
+    /// give-up reports their broken chain.
+    pub fn deviation_notes<'s, F>(&'s self, given_up: F) -> impl Iterator<Item = String> + 's
+    where
+        F: Fn(CompoundStreamId) -> bool + 's,
+    {
+        self.deviations()
+            .filter(move |deviation| {
+                !matches!(deviation, CompoundDeviation::StreamChainBroken(id) if given_up(*id))
+            })
+            .map(move |deviation| {
+                let description = deviation.description();
+                match deviation.stream().and_then(|id| self.stream_by_id(id)) {
+                    Some(stream) => format!("{}: {description}", stream.path()),
+                    None => description.to_owned(),
+                }
+            })
+    }
+
+    fn deviations(&self) -> impl Iterator<Item = CompoundDeviation> + '_ {
         self.parsed
             .difat_deviation
             .into_iter()
             .chain(stream_deviations(&self.entries))
     }
 
-    /// Refuses a snapshot that admitted any noncanonical encoding. Codecs
-    /// without a loss path for [`Self::deviations`] call this instead.
+    /// Refuses a snapshot that admitted any noncanonical encoding, for a caller
+    /// that writes the file and cannot report [`Self::deviation_notes`].
     pub fn require_canonical(&self) -> Result<(), CodecError> {
         match self.deviations().next() {
             Some(deviation) => malformed(deviation.description()),
@@ -687,7 +864,7 @@ impl<'a> CompoundSnapshot<'a> {
                 .checked_add(view.window().len())
                 .ok_or_else(|| CodecError::malformed("CFB stream length overflows"))?;
         }
-        if cadmpeg_core::decode::u64_from_index(length) < logical_size {
+        if u64_from_index(length) < logical_size {
             return Err(CodecError::malformed(format_args!(
                 "CFB stream {} is shorter than declared",
                 entry.path
@@ -716,7 +893,7 @@ impl<'a> CompoundSnapshot<'a> {
             contiguous,
         }) = self.stream_layout(entry)?
         else {
-            let start = cadmpeg_core::decode::u64_from_index(self.root.start());
+            let start = u64_from_index(self.root.start());
             return ctx.register_slice(self.root, ByteRange { start, end: start });
         };
         let opened =
@@ -833,7 +1010,7 @@ impl<'a> CompoundSnapshot<'a> {
                     return None;
                 }
                 let view = self.stream_sector(allocation, sector).ok()?;
-                let extent_len = cadmpeg_core::decode::u64_from_index(view.window().len());
+                let extent_len = u64_from_index(view.window().len());
                 let length = extent_len.min(remaining);
                 remaining -= length;
                 if view.window().len() < width {
@@ -949,7 +1126,7 @@ fn can_copy_part(ctx: &DecodeContext<'_>, length: usize) -> Result<bool, CodecEr
     if let Some(limit) = ctx.resource_refusal() {
         return Err(limit.into());
     }
-    Ok(cadmpeg_core::decode::u64_from_index(length) <= ctx.retained_bytes_available())
+    Ok(u64_from_index(length) <= ctx.retained_bytes_available())
 }
 
 impl CompoundState {
@@ -957,143 +1134,32 @@ impl CompoundState {
         if bytes.get(..8) != Some(&MAGIC) {
             return malformed("input is not a CFB file");
         }
-        let field = |offset, what| {
-            le_u32(bytes, offset)
-                .ok_or_else(|| CodecError::malformed(format_args!("truncated CFB {what}")))
-        };
-        if bytes.get(8..24) != Some(&[0; 16])
-            || le_u16(bytes, 24) != Some(0x003e)
-            || le_u16(bytes, 28) != Some(0xfffe)
-        {
-            return malformed("invalid CFB header identity or byte order");
-        }
-        let major_version = le_u16(bytes, 26)
-            .ok_or_else(|| CodecError::Malformed("truncated CFB version".into()))?;
-        let sector_shift = le_u16(bytes, 30)
-            .ok_or_else(|| CodecError::Malformed("truncated CFB sector shift".into()))?;
-        let version =
-            CompoundVersion::from_header(major_version, sector_shift).ok_or_else(|| {
-                CodecError::Malformed("unsupported or invalid CFB sector layout".into())
-            })?;
-        if le_u16(bytes, 32) != Some(6) || bytes.get(34..40) != Some(&[0; 6]) {
-            return malformed("unsupported or invalid CFB sector layout");
-        }
+        let version = CompoundVersion::stated(bytes)?;
         let sector_size = version.sector_size();
-        if bytes.len() < sector_size {
-            return malformed("CFB input does not contain a complete header sector");
-        }
+        let header = bytes.get(..sector_size).ok_or_else(|| {
+            CodecError::malformed("CFB input does not contain a complete header sector")
+        })?;
+        let header = Header::parse(header, version)?;
         let sector_count = (bytes.len() - sector_size).div_ceil(sector_size);
         if sector_count < 2 {
             return malformed("CFB file has fewer than the minimum three sectors");
         }
-        if version == CompoundVersion::V3
-            && cadmpeg_core::decode::u64_from_index(bytes.len()) > V3_MAX_FILE_SIZE
-        {
+        if version == CompoundVersion::V3 && u64_from_index(bytes.len()) > V3_MAX_FILE_SIZE {
             return malformed("CFB v3 file exceeds the 2 GiB size ceiling");
         }
-        if version == CompoundVersion::V4 && bytes[512..sector_size].iter().any(|byte| *byte != 0) {
-            return malformed("CFB v4 header padding is not zero");
-        }
-        let directory_sector_count = usize::try_from(field(40, "directory sector count")?)
-            .map_err(|_| {
-                CodecError::Malformed("CFB directory sector count does not fit memory".into())
-            })?;
-        let fat_count = usize::try_from(field(44, "FAT count")?)
-            .map_err(|_| CodecError::Malformed("CFB FAT count does not fit memory".into()))?;
-        let directory_start = field(48, "directory start")?;
-        let _transaction_signature = field(52, "transaction signature")?;
-        let mini_stream_cutoff = u64::from(field(56, "mini-stream cutoff")?);
-        let mini_fat_start = field(60, "mini FAT start")?;
-        let mini_fat_count = usize::try_from(field(64, "mini FAT count")?)
-            .map_err(|_| CodecError::Malformed("CFB mini FAT count does not fit memory".into()))?;
-        let difat_start = field(68, "DIFAT start")?;
-        let difat_count = usize::try_from(field(72, "DIFAT count")?)
-            .map_err(|_| CodecError::Malformed("CFB DIFAT count does not fit memory".into()))?;
-        if (version == CompoundVersion::V3 && directory_sector_count != 0)
-            || (version == CompoundVersion::V4 && directory_sector_count == 0)
-            || mini_stream_cutoff != MINI_STREAM_CUTOFF
-            || fat_count == 0
-            || fat_count > sector_count
-            || difat_count > sector_count
-        {
+        if header.fat_count > sector_count || header.difat_count > sector_count {
             return malformed("invalid CFB header counts or reserved fields");
         }
         let sector = |id| sector_slice(bytes, sector_size, sector_count, id);
-        let mut fat_sectors = Vec::new();
-        let mut header_free_seen = false;
-        for index in 0..109 {
-            let id = field(76 + index * 4, "header DIFAT entry")?;
-            if id == FREE_SECTOR {
-                header_free_seen = true;
-            } else {
-                if header_free_seen {
-                    return malformed("non-free CFB header DIFAT entry follows a free entry");
-                }
-                if fat_sectors.len() == fat_count {
-                    return malformed("CFB FAT ids exceed the declared count");
-                }
-                fat_sectors.push(id);
-            }
+        let mut difat = DifatWalk::new(&header);
+        while let Some(id) = difat.next_sector()? {
+            let data =
+                sector(id).ok_or_else(|| CodecError::malformed("CFB DIFAT sector is absent"))?;
+            difat.read(data)?;
         }
-        let mut next_difat = difat_start;
-        let difat_entries = sector_size / 4 - 1;
-        let mut seen_difat = BTreeSet::new();
-        for _ in 0..difat_count {
-            if cadmpeg_core::decode::index_from_u32(next_difat) >= sector_count {
-                return malformed("CFB DIFAT chain is cyclic or out of range");
-            }
-            if !seen_difat.insert(next_difat) {
-                return malformed("CFB DIFAT chain is cyclic or out of range");
-            }
-            let data = sector(next_difat)
-                .ok_or_else(|| CodecError::Malformed("CFB DIFAT sector is absent".into()))?;
-            let mut free_seen = false;
-            for index in 0..difat_entries {
-                let id = le_u32(data, index * 4)
-                    .ok_or_else(|| CodecError::Malformed("truncated CFB DIFAT sector".into()))?;
-                if id == FREE_SECTOR {
-                    free_seen = true;
-                } else {
-                    if free_seen {
-                        return malformed("non-free CFB DIFAT entry follows a free entry");
-                    }
-                    if fat_sectors.len() == fat_count {
-                        return malformed("CFB FAT ids exceed the declared count");
-                    }
-                    fat_sectors.push(id);
-                }
-            }
-            next_difat = le_u32(data, difat_entries * 4)
-                .ok_or_else(|| CodecError::Malformed("truncated CFB DIFAT link".into()))?;
-        }
-        let difat_end = difat_end(
-            difat_start,
-            difat_count,
-            next_difat,
-            fat_count,
-            fat_sectors.len(),
-            sector_size,
-        );
-        if difat_end.is_none()
-            || fat_sectors.len() != fat_count
-            || fat_sectors
-                .iter()
-                .any(|id| cadmpeg_core::decode::index_from_u32(*id) >= sector_count)
-        {
-            return malformed("CFB DIFAT does not match its declared FAT count");
-        }
-        let fat_sector_set = fat_sectors
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>();
-        if fat_sector_set.len() != fat_sectors.len() {
-            return malformed("duplicate CFB FAT sector");
-        }
-        if !fat_sector_set.is_disjoint(&seen_difat) {
-            return malformed("CFB sector has both FAT and DIFAT roles");
-        }
+        let allocation = difat.finish()?;
         let mut fat = Vec::new();
-        for &id in &fat_sectors {
+        for &id in &allocation.fat {
             let data = sector(id)
                 .ok_or_else(|| CodecError::Malformed("CFB FAT sector is absent".into()))?;
             if data.len() != sector_size {
@@ -1113,33 +1179,19 @@ impl CompoundState {
         {
             return malformed("CFB FAT entries past end-of-file are not free");
         }
-        if fat_sectors
-            .iter()
-            .any(|id| fat.get(cadmpeg_core::decode::index_from_u32(*id)) != Some(&FAT_SECTOR))
-            || seen_difat
-                .iter()
-                .any(|id| fat.get(cadmpeg_core::decode::index_from_u32(*id)) != Some(&DIFAT_SECTOR))
-        {
-            return malformed("CFB allocation table sector has the wrong role marker");
-        }
-        let range_lock_sector =
-            range_lock_sector(version, cadmpeg_core::decode::u64_from_index(bytes.len()));
-        if range_lock_sector.is_some_and(|id| {
-            fat.get(cadmpeg_core::decode::index_from_u32(id)) != Some(&END_OF_CHAIN)
-        }) {
+        allocation.check_roles(&fat)?;
+        let range_lock_sector = range_lock_sector(version, u64_from_index(bytes.len()));
+        if range_lock_sector.is_some_and(|id| fat.get(index_from_u32(id)) != Some(&END_OF_CHAIN)) {
             return malformed("CFB range lock sector is not allocated as an end-of-chain sector");
         }
-        let directory_expected = match version {
-            CompoundVersion::V3 => Some(ChainLength::Unbounded),
-            CompoundVersion::V4 => {
-                NonZeroUsize::new(directory_sector_count).map(ChainLength::Declared)
-            }
-        };
+        let directory_length = header
+            .directory_count
+            .map_or(ChainLength::Unbounded, ChainLength::Declared);
         let directory_chain = chain(
             &fat,
             sector_count,
-            directory_start,
-            directory_expected,
+            header.directory_start,
+            Some(directory_length),
             ChainRole::Directory,
         )?;
         let directory_bytes = join_sectors(
@@ -1153,8 +1205,8 @@ impl CompoundState {
         let mini_fat_chain = chain(
             &fat,
             sector_count,
-            mini_fat_start,
-            NonZeroUsize::new(mini_fat_count).map(ChainLength::Declared),
+            header.mini_fat_start,
+            NonZeroUsize::new(header.mini_fat_count).map(ChainLength::Declared),
             ChainRole::MiniFat,
         )?;
         let mini_fat_bytes = join_sectors(
@@ -1194,10 +1246,10 @@ impl CompoundState {
             directory_chain,
             mini_fat_chain,
             root_mini_chain,
-            fat_sectors: fat_sector_set,
-            difat_sectors: seen_difat,
+            fat_sectors: allocation.fat.into_iter().collect(),
+            difat_sectors: allocation.difat,
             range_lock_sector,
-            difat_deviation: (difat_end == Some(DifatEnd::FreeSector))
+            difat_deviation: (allocation.end == DifatEnd::FreeSector)
                 .then_some(CompoundDeviation::DifatChainEndsWithFreeSector),
         })
     }
@@ -1212,210 +1264,142 @@ impl CompoundState {
         for &sector in self.structural_sectors() {
             owned.regular.insert(sector, SectorHolder::Structure);
         }
-        self.walk_tree(
-            ctx,
-            snapshot_id,
-            directory_root(&self.directory)?.child,
-            None,
-            &mut owned,
-            &mut output,
-        )?;
-        if self
-            .directory
-            .iter()
-            .enumerate()
-            .skip(1)
-            .any(|(id, entry)| {
-                matches!(entry, DirectorySlot::Live(_))
-                    && u32::try_from(id)
-                        .ok()
-                        .is_none_or(|id| !owned.entries.contains(&id))
-            })
-        {
-            return malformed("CFB directory contains an unreachable live entry");
-        }
-        Ok(output)
-    }
-
-    fn walk_tree(
-        &self,
-        ctx: &DecodeContext<'_>,
-        snapshot_id: u64,
-        root: u32,
-        parent: Option<&str>,
-        owned: &mut TreeOwnership,
-        output: &mut Vec<CompoundEntry>,
-    ) -> Result<(), CodecError> {
-        if root == NO_STREAM {
-            return Ok(());
-        }
-        let _depth = ctx.enter_nested("traverse CFB storage hierarchy")?;
-        validate_sibling_tree(ctx, &self.directory, root)?;
-        let mut pending = vec![root];
-        while let Some(id) = pending.pop() {
-            let entry = self
-                .directory
-                .get(cadmpeg_core::decode::index_from_u32(id))
-                .and_then(DirectorySlot::live)
-                .ok_or_else(|| {
-                    CodecError::Malformed("CFB directory link is out of range".into())
-                })?;
-            if !owned.entries.insert(id) {
-                return malformed("CFB directory entry belongs to more than one storage");
-            }
-            if entry.right != NO_STREAM {
-                pending.push(entry.right);
-            }
+        let enter = || ctx.enter_nested("traverse CFB storage hierarchy");
+        let mut nesting = vec![enter()?];
+        let mut path = WalkPath::default();
+        walk_directory(ctx, &self.directory, |id, depth, entry| {
+            nesting.truncate(depth + 1);
+            let path = path.enter(depth, entry.name.as_str());
             // Every entry repeats its storage path, so each copy is charged.
-            let path_len = parent.map_or(0, |parent| parent.len() + 1) + entry.name.as_str().len();
-            ctx.retain_bytes(
-                cadmpeg_core::decode::u64_from_index(path_len),
-                "CFB storage path",
-            )?;
-            let path = match parent {
-                None => entry.name.as_str().to_string(),
-                Some(parent) => format!("{parent}/{}", entry.name.as_str()),
-            };
-            match entry.kind {
+            ctx.retain_bytes(u64_from_index(path.len()), "CFB storage path")?;
+            let path = path.to_owned();
+            let entry = match entry.kind {
                 DirectoryKind::Storage => {
-                    let parent_path = path.clone();
-                    output.push(CompoundEntry::Storage(CompoundStorageEntry {
+                    if entry.child != NO_STREAM {
+                        nesting.push(enter()?);
+                    }
+                    CompoundEntry::Storage(CompoundStorageEntry {
                         id: CompoundStorageId(id),
                         path,
-                    }));
-                    self.walk_tree(
-                        ctx,
-                        snapshot_id,
-                        entry.child,
-                        Some(&parent_path),
-                        owned,
-                        output,
-                    )?;
+                    })
                 }
                 DirectoryKind::Stream => {
-                    let allocation = if entry.size < MINI_STREAM_CUTOFF {
-                        CompoundAllocation::Mini
-                    } else {
-                        CompoundAllocation::Regular
-                    };
-                    let (fat, count, width, role) = match allocation {
-                        CompoundAllocation::Regular => (
-                            &self.fat,
-                            self.sector_count,
-                            self.version.sector_size(),
-                            ChainRole::Stream,
-                        ),
-                        CompoundAllocation::Mini => (
-                            &self.mini_fat,
-                            self.mini_fat.len(),
-                            MINI_SECTOR_SIZE,
-                            ChainRole::MiniStream,
-                        ),
-                    };
-                    let data = match NonZeroU64::new(entry.size) {
-                        None => StreamData::Empty(if entry.start_sector == FREE_SECTOR {
-                            EmptyStreamStart::FreeSector
-                        } else {
-                            EmptyStreamStart::EndOfChain
-                        }),
-                        Some(logical_size) => {
-                            let expected = usize::try_from(logical_size.get())
-                                .ok()
-                                .and_then(|size| NonZeroUsize::new(size.div_ceil(width)))
-                                .ok_or_else(|| {
-                                    CodecError::Malformed(
-                                        "CFB stream size does not fit memory".into(),
-                                    )
-                                })?;
-                            let held = match allocation {
-                                CompoundAllocation::Regular => &mut owned.regular,
-                                CompoundAllocation::Mini => &mut owned.mini,
-                            };
-                            let walk = stream_chain(
-                                fat,
-                                count,
-                                entry.start_sector,
-                                expected,
-                                role,
-                                held,
-                                output.len(),
-                            );
-                            let walk = match walk {
-                                ChainWalk::Complete { chain, .. }
-                                    if allocation == CompoundAllocation::Mini
-                                        && self
-                                            .mini_chain_escapes(&chain, logical_size.get())? =>
-                                {
-                                    ChainWalk::Stopped {
-                                        located: chain.iter().copied().collect(),
-                                        stop: ChainStop::Broken(
-                                            "CFB mini stream escapes the root mini stream"
-                                                .to_owned(),
-                                        ),
-                                    }
-                                }
-                                walk => walk,
-                            };
-                            let role = role.name();
-                            match walk {
-                                ChainWalk::Complete {
-                                    chain,
-                                    unterminated,
-                                } => StreamData::Allocated {
-                                    allocation,
-                                    logical_size,
-                                    chain,
-                                    unterminated,
-                                },
-                                ChainWalk::Stopped { located, stop } => {
-                                    let reason = match stop {
-                                        ChainStop::Broken(reason) => reason,
-                                        ChainStop::Shared {
-                                            sector,
-                                            holder: SectorHolder::Structure,
-                                        } => format!(
-                                            "CFB {role} chain enters sector {sector}, which the \
-                                             CFB structure holds"
-                                        ),
-                                        ChainStop::Shared {
-                                            sector,
-                                            holder: SectorHolder::Stream(other),
-                                        } => {
-                                            let other_path =
-                                                give_up_shared(output, other, sector, role, &path)?;
-                                            format!(
-                                                "CFB {role} chain shares sector {sector} with \
-                                                 stream {other_path}"
-                                            )
-                                        }
-                                    };
-                                    StreamData::Broken {
-                                        logical_size: logical_size.get(),
-                                        allocation: Some(allocation),
-                                        start: entry.start_sector,
-                                        reason,
-                                        located,
-                                    }
-                                }
-                            }
-                        }
-                    };
-                    output.push(CompoundEntry::Stream(CompoundStreamEntry {
+                    let data = self.stream_data(entry, &path, &mut owned, &mut output)?;
+                    CompoundEntry::Stream(CompoundStreamEntry {
                         id: CompoundStreamId(id),
                         snapshot_id,
                         path,
                         data,
-                    }));
+                    })
                 }
                 DirectoryKind::Root => {
                     return malformed("root object appears in a storage child tree")
                 }
+            };
+            output.push(entry);
+            Ok(())
+        })?;
+        Ok(output)
+    }
+
+    /// Locates the sectors of the stream `entry` at `path`, which follows
+    /// `output`. The stream and one of `output` that hold the same sector are
+    /// both given up.
+    fn stream_data(
+        &self,
+        entry: &LiveEntry,
+        path: &str,
+        owned: &mut TreeOwnership,
+        output: &mut [CompoundEntry],
+    ) -> Result<StreamData, CodecError> {
+        let Some(logical_size) = NonZeroU64::new(entry.size) else {
+            return Ok(StreamData::Empty(if entry.start_sector == FREE_SECTOR {
+                EmptyStreamStart::FreeSector
+            } else {
+                EmptyStreamStart::EndOfChain
+            }));
+        };
+        let (allocation, fat, count, width, role, held) = if entry.size < MINI_STREAM_CUTOFF {
+            (
+                CompoundAllocation::Mini,
+                &self.mini_fat,
+                self.mini_fat.len(),
+                MINI_SECTOR_SIZE,
+                ChainRole::MiniStream,
+                &mut owned.mini,
+            )
+        } else {
+            (
+                CompoundAllocation::Regular,
+                &self.fat,
+                self.sector_count,
+                self.version.sector_size(),
+                ChainRole::Stream,
+                &mut owned.regular,
+            )
+        };
+        let expected = usize::try_from(logical_size.get())
+            .ok()
+            .and_then(|size| NonZeroUsize::new(size.div_ceil(width)))
+            .ok_or_else(|| CodecError::Malformed("CFB stream size does not fit memory".into()))?;
+        let walk = stream_chain(
+            fat,
+            count,
+            entry.start_sector,
+            expected,
+            role,
+            held,
+            output.len(),
+        );
+        let role = role.name();
+        let (located, reason) = match walk {
+            ChainWalk::Complete { chain, .. }
+                if allocation == CompoundAllocation::Mini
+                    && self.mini_chain_escapes(&chain, logical_size.get())? =>
+            {
+                (
+                    chain.iter().copied().collect(),
+                    "CFB mini stream escapes the root mini stream".to_owned(),
+                )
             }
-            if entry.left != NO_STREAM {
-                pending.push(entry.left);
+            ChainWalk::Complete {
+                chain,
+                unterminated,
+            } => {
+                return Ok(StreamData::Allocated {
+                    logical_size,
+                    allocation,
+                    chain,
+                    unterminated,
+                });
             }
-        }
-        Ok(())
+            ChainWalk::Stopped { located, stop } => {
+                let reason = match stop {
+                    ChainStop::Broken(reason) => reason,
+                    ChainStop::Shared {
+                        sector,
+                        holder: SectorHolder::Structure,
+                    } => format!(
+                        "CFB {role} chain enters sector {sector}, which the CFB structure holds"
+                    ),
+                    ChainStop::Shared {
+                        sector,
+                        holder: SectorHolder::Stream(other),
+                    } => {
+                        let other_path = give_up_shared(output, other, sector, role, path)?;
+                        format!("CFB {role} chain shares sector {sector} with stream {other_path}")
+                    }
+                };
+                (located, reason)
+            }
+        };
+        Ok(StreamData::Broken {
+            logical_size: logical_size.get(),
+            allocation: Some(allocation),
+            start: entry.start_sector,
+            reason,
+            located,
+        })
     }
 
     /// Whether a mini `chain` holding `logical_size` bytes reaches past the
@@ -1433,11 +1417,11 @@ impl CompoundState {
             .div_ceil(MINI_SECTOR_SIZE);
         let mut remaining = logical_size;
         Ok(chain.iter().any(|&sector| {
-            let payload = remaining.min(cadmpeg_core::decode::u64_from_index(MINI_SECTOR_SIZE));
+            let payload = remaining.min(u64_from_index(MINI_SECTOR_SIZE));
             remaining -= payload;
-            cadmpeg_core::decode::index_from_u32(sector) >= mini_capacity
+            index_from_u32(sector) >= mini_capacity
                 || u64::from(sector)
-                    .checked_mul(cadmpeg_core::decode::u64_from_index(MINI_SECTOR_SIZE))
+                    .checked_mul(u64_from_index(MINI_SECTOR_SIZE))
                     .and_then(|offset| offset.checked_add(payload))
                     .is_none_or(|end| end > root_size)
         }))
@@ -1516,6 +1500,29 @@ pub enum CompoundPrefixProbe {
     },
 }
 
+/// The path of the current entry of a directory walk.
+#[derive(Default)]
+struct WalkPath {
+    path: String,
+    /// The path length of each storage that holds the entry, and of the entry.
+    ends: Vec<usize>,
+}
+
+impl WalkPath {
+    /// Goes to the entry `name`, which `depth` storages hold, and returns its
+    /// path.
+    fn enter(&mut self, depth: usize, name: &str) -> &str {
+        self.ends.truncate(depth);
+        self.path.truncate(self.ends.last().copied().unwrap_or(0));
+        if !self.ends.is_empty() {
+            self.path.push('/');
+        }
+        self.path.push_str(name);
+        self.ends.push(self.path.len());
+        &self.path
+    }
+}
+
 /// The paths of a directory hierarchy, held as one name per entry: the paths
 /// of nested storages written out grow with the square of the nesting depth.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1535,22 +1542,10 @@ struct PathEntry {
 impl CompoundPaths {
     /// Whether `test` accepts a path.
     pub fn any(&self, mut test: impl FnMut(&str) -> bool) -> bool {
-        let mut path = String::new();
-        // The path length of each storage that holds the current entry.
-        let mut storages = Vec::new();
-        for entry in &self.entries {
-            storages.truncate(entry.depth);
-            path.truncate(storages.last().copied().unwrap_or(0));
-            if !storages.is_empty() {
-                path.push('/');
-            }
-            path.push_str(&entry.name);
-            if test(&path) {
-                return true;
-            }
-            storages.push(path.len());
-        }
-        false
+        let mut path = WalkPath::default();
+        self.entries
+            .iter()
+            .any(|entry| test(path.enter(entry.depth, &entry.name)))
     }
 
     /// Whether a path is `path`, compared without ASCII case.
@@ -1569,276 +1564,105 @@ impl CompoundPrefixProbe {
         ctx: &DecodeContext<'_>,
         input: &mut ProbeInput<'_>,
     ) -> Result<Self, CodecError> {
-        let prefix = input.bytes();
-        if prefix.get(..8) != Some(&MAGIC) {
+        if input.bytes().get(..8) != Some(&MAGIC) {
             return Ok(Self::NotCompound);
         }
+        match Self::directory_evidence(ctx, input) {
+            Ok(Some(evidence)) => Ok(evidence),
+            Ok(None) => Ok(Self::Incomplete),
+            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+            Err(CodecError::Malformed(reason)) => Ok(Self::Malformed(reason)),
+            Err(error) => Ok(Self::Malformed(error.to_string())),
+        }
+    }
+
+    /// Reads the directory of `input`, or `None` when the input ends before a
+    /// sector that locates it.
+    fn directory_evidence(
+        ctx: &DecodeContext<'_>,
+        input: &mut ProbeInput<'_>,
+    ) -> Result<Option<Self>, CodecError> {
         // Acquire the complete fixed header before classifying a short input.
         // A borrowed prefix keeps its existing incomplete-header semantics.
         let header_prefix_len = match input {
             ProbeInput::Borrowed(_) => 32,
-            ProbeInput::Reading { .. } => 512,
+            ProbeInput::Reading { .. } => HEADER_SIZE,
         };
         if !input.ensure(ctx, header_prefix_len)? {
-            return Ok(Self::Incomplete);
+            return Ok(None);
         }
-        let prefix = input.bytes();
-        let Some(major) = le_u16(prefix, 26) else {
-            return Ok(Self::Incomplete);
-        };
-        let Some(shift) = le_u16(prefix, 30) else {
-            return Ok(Self::Incomplete);
-        };
-        let Some(version) = CompoundVersion::from_header(major, shift) else {
-            return Ok(Self::Malformed("invalid CFB sector layout".into()));
-        };
+        let version = CompoundVersion::stated(input.bytes())?;
         let sector_size = version.sector_size();
         if !input.ensure(ctx, sector_size)? {
-            return Ok(Self::Incomplete);
+            return Ok(None);
         }
-        let prefix = input.bytes();
-        if prefix.get(8..24) != Some(&[0; 16])
-            || le_u16(prefix, 24) != Some(0x003e)
-            || le_u16(prefix, 28) != Some(0xfffe)
-            || le_u16(prefix, 32) != Some(6)
-            || prefix.get(34..40) != Some(&[0; 6])
-            || le_u32(prefix, 56) != Some(4096)
-        {
-            return Ok(Self::Malformed("invalid CFB header".into()));
-        }
-        if version == CompoundVersion::V4 && prefix[512..sector_size].iter().any(|byte| *byte != 0)
-        {
-            return Ok(Self::Malformed("CFB v4 header padding is not zero".into()));
-        }
-        let Some(fat_count) = le_u32(prefix, 44).and_then(|v| usize::try_from(v).ok()) else {
-            return Ok(Self::Incomplete);
+        let Some(header) = input.bytes().get(..sector_size) else {
+            return Ok(None);
         };
-        let Some(directory_start) = le_u32(prefix, 48) else {
-            return Ok(Self::Incomplete);
-        };
-        let Some(directory_sector_count) = le_u32(prefix, 40) else {
-            return Ok(Self::Incomplete);
-        };
-        let Some(difat_start) = le_u32(prefix, 68) else {
-            return Ok(Self::Incomplete);
-        };
-        let Some(difat_count) = le_u32(prefix, 72).and_then(|v| usize::try_from(v).ok()) else {
-            return Ok(Self::Incomplete);
-        };
-        if fat_count == 0
-            || (version == CompoundVersion::V3 && directory_sector_count != 0)
-            || (version == CompoundVersion::V4 && directory_sector_count == 0)
-        {
-            return Ok(Self::Malformed("invalid CFB header counts".into()));
-        }
-        let mut fat_sectors = Vec::new();
-        let mut header_free_seen = false;
-        for index in 0..109 {
-            let Some(id) = le_u32(prefix, 76 + index * 4) else {
-                return Ok(Self::Incomplete);
+        let header = Header::parse(header, version)?;
+        let mut difat = DifatWalk::new(&header);
+        while let Some(id) = difat.next_sector()? {
+            let Some(raw) = input.sector(ctx, sector_size, id)? else {
+                return Ok(None);
             };
-            if id == FREE_SECTOR {
-                header_free_seen = true;
-            } else {
-                if header_free_seen {
-                    return Ok(Self::Malformed(
-                        "non-free CFB header DIFAT entry follows a free entry".into(),
-                    ));
-                }
-                if fat_sectors.len() == fat_count {
-                    return Ok(Self::Malformed(
-                        "CFB FAT ids exceed the declared count".into(),
-                    ));
-                }
-                fat_sectors.push(id);
-            }
+            difat.read(raw)?;
         }
-        let mut next_difat = difat_start;
-        let difat_entries = sector_size / 4 - 1;
-        let mut seen_difat = BTreeSet::new();
-        for _ in 0..difat_count {
-            let Some(raw) = input.sector(ctx, sector_size, next_difat)? else {
-                return Ok(Self::Incomplete);
-            };
-            if !seen_difat.insert(next_difat) {
-                return Ok(Self::Malformed("CFB DIFAT chain is cyclic".into()));
-            }
-            let mut free_seen = false;
-            for index in 0..difat_entries {
-                let Some(id) = le_u32(raw, index * 4) else {
-                    return Ok(Self::Incomplete);
-                };
-                if id == FREE_SECTOR {
-                    free_seen = true;
-                } else {
-                    if free_seen {
-                        return Ok(Self::Malformed(
-                            "non-free CFB DIFAT entry follows a free entry".into(),
-                        ));
-                    }
-                    if fat_sectors.len() == fat_count {
-                        return Ok(Self::Malformed(
-                            "CFB FAT ids exceed the declared count".into(),
-                        ));
-                    }
-                    fat_sectors.push(id);
-                }
-            }
-            let Some(next) = le_u32(raw, difat_entries * 4) else {
-                return Ok(Self::Incomplete);
-            };
-            next_difat = next;
-        }
-        if difat_end(
-            difat_start,
-            difat_count,
-            next_difat,
-            fat_count,
-            fat_sectors.len(),
-            sector_size,
-        )
-        .is_none()
-        {
-            return Ok(Self::Malformed(
-                "CFB DIFAT chain length does not match the header".into(),
-            ));
-        }
-        if fat_sectors.len() != fat_count {
-            return Ok(Self::Malformed(
-                "CFB DIFAT does not match its declared FAT count".into(),
-            ));
-        }
+        let allocation = difat.finish()?;
         let mut fat = Vec::new();
-        let mut loaded_fat_count = 0;
-        for &id in &fat_sectors {
+        for &id in &allocation.fat {
             let Some(raw) = input.sector(ctx, sector_size, id)? else {
                 break;
             };
             // Each acquired sector is complete and its width is a multiple of four.
             fat.extend(raw.as_chunks::<4>().0.iter().copied().map(le_u32_array));
-            loaded_fat_count += 1;
         }
-        if fat_sectors
-            .iter()
-            .take(loaded_fat_count)
-            .any(|id| fat.get(cadmpeg_core::decode::index_from_u32(*id)) != Some(&FAT_SECTOR))
-            || seen_difat.iter().any(|id| {
-                fat.get(cadmpeg_core::decode::index_from_u32(*id))
-                    .is_some_and(|role| role != &DIFAT_SECTOR)
-            })
-        {
-            return Ok(Self::Malformed(
-                "CFB allocation sector has the wrong role marker".into(),
-            ));
-        }
-        let expected_directory_count = if version == CompoundVersion::V4 {
-            Some(cadmpeg_core::decode::index_from_u32(directory_sector_count))
-        } else if directory_sector_count == 0 {
-            None
-        } else {
-            return Ok(Self::Malformed(
-                "CFB v3 declares directory sector count".into(),
-            ));
-        };
+        allocation.check_roles(&fat)?;
+        let fat_is_complete = fat.len() == header.fat_count * (sector_size / 4);
         let mut directory_chain = Vec::new();
         let mut seen_directory = BTreeSet::new();
-        let mut current = directory_start;
-        loop {
-            if input.sector(ctx, sector_size, current)?.is_none() {
-                return Ok(Self::Incomplete);
+        let mut current = header.directory_start;
+        while current != END_OF_CHAIN {
+            if current >= DIFAT_SECTOR {
+                return malformed("CFB directory chain has an invalid terminator");
             }
-            let Some(&next) = fat.get(cadmpeg_core::decode::index_from_u32(current)) else {
-                return Ok(if loaded_fat_count < fat_count {
-                    Self::Incomplete
-                } else {
-                    Self::Malformed("CFB FAT does not address the directory sector".into())
-                });
-            };
             if !seen_directory.insert(current) {
-                return Ok(Self::Malformed("CFB directory chain is cyclic".into()));
+                return malformed("CFB directory chain is cyclic");
+            }
+            if input.sector(ctx, sector_size, current)?.is_none() {
+                return Ok(None);
             }
             directory_chain.push(current);
-            if next == END_OF_CHAIN {
-                break;
-            }
-            if next >= DIFAT_SECTOR {
-                return Ok(Self::Malformed(
-                    "CFB directory chain has an invalid terminator".into(),
-                ));
-            }
+            let Some(&next) = fat.get(index_from_u32(current)) else {
+                if fat_is_complete {
+                    return malformed("CFB FAT does not address the directory sector");
+                }
+                return Ok(None);
+            };
             current = next;
         }
-        if expected_directory_count.is_some_and(|count| count != directory_chain.len()) {
-            return Ok(Self::Malformed(
-                "CFB directory chain length does not match the header".into(),
-            ));
+        if header
+            .directory_count
+            .is_some_and(|count| count.get() != directory_chain.len())
+        {
+            return malformed("CFB directory chain length does not match the header");
         }
         let prefix = input.bytes();
         let available = (prefix.len() - sector_size) / sector_size;
         let directory_bytes = join_sectors(prefix, sector_size, available, directory_chain.iter())?;
-        let directory = match parse_directory(ctx, &directory_bytes, version) {
-            Ok(value) => value,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => return Ok(Self::Malformed(error.to_string())),
-        };
-        let root = match directory_root(&directory) {
-            Ok(root) => root,
-            Err(error) => return Ok(Self::Malformed(error.to_string())),
-        };
-        if let Err(error) = validate_root(&directory) {
-            return Ok(Self::Malformed(error.to_string()));
-        }
-        if let Err(error) = validate_sibling_tree(ctx, &directory, root.child) {
-            if matches!(error, CodecError::ResourceLimit(_)) {
-                return Err(error);
-            }
-            return Ok(Self::Malformed(error.to_string()));
-        }
+        let directory = parse_directory(ctx, &directory_bytes, version)?;
+        validate_root(&directory)?;
         let mut entries = Vec::new();
-        let mut pending = vec![(root.child, 0)];
-        let mut seen = BTreeSet::new();
-        while let Some((id, depth)) = pending.pop() {
-            if id == NO_STREAM {
-                continue;
-            }
-            let Some(entry) = directory
-                .get(cadmpeg_core::decode::index_from_u32(id))
-                .and_then(DirectorySlot::live)
-            else {
-                return Ok(Self::Malformed("CFB directory link is out of range".into()));
-            };
-            if !seen.insert(id) {
-                return Ok(Self::Malformed("CFB directory link cycle".into()));
-            }
+        walk_directory(ctx, &directory, |_, depth, entry| {
             entries.push(PathEntry {
                 depth,
                 name: entry.name.as_str().to_owned(),
             });
-            pending.push((entry.left, depth));
-            pending.push((entry.right, depth));
-            if entry.kind == DirectoryKind::Storage {
-                if let Err(error) = validate_sibling_tree(ctx, &directory, entry.child) {
-                    if matches!(error, CodecError::ResourceLimit(_)) {
-                        return Err(error);
-                    }
-                    return Ok(Self::Malformed(error.to_string()));
-                }
-                pending.push((entry.child, depth + 1));
-            }
-        }
-        for (id, entry) in directory.iter().enumerate().skip(1) {
-            if matches!(entry, DirectorySlot::Live(_))
-                && u32::try_from(id).ok().is_none_or(|id| !seen.contains(&id))
-            {
-                return Ok(Self::Malformed(
-                    "CFB directory contains an unreachable live entry".into(),
-                ));
-            }
-        }
-        Ok(Self::DirectoryEvidence {
+            Ok(())
+        })?;
+        Ok(Some(Self::DirectoryEvidence {
             paths: CompoundPaths { entries },
-            root_class: root.class,
-        })
+            root_class: directory_root(&directory)?.class,
+        }))
     }
 
     /// Returns structurally reached paths when the prefix provides usable evidence.
@@ -1899,7 +1723,7 @@ impl ProbeInput<'_> {
         let target = usize::try_from(max_bytes).map_or(length, |max| length.min(max));
         ctx.extend_input_prefix(*source, bytes, target)?;
         if bytes.len() < length
-            && cadmpeg_core::decode::u64_from_index(bytes.len()) == max_bytes
+            && u64_from_index(bytes.len()) == max_bytes
             && source.read(&mut [0_u8; 1])? != 0
         {
             return Err(ctx.refuse_input_limit(1, "CFB detection input"));
@@ -1913,7 +1737,7 @@ impl ProbeInput<'_> {
         sector_size: usize,
         id: u32,
     ) -> Result<Option<&[u8]>, CodecError> {
-        let start = cadmpeg_core::decode::index_from_u32(id)
+        let start = index_from_u32(id)
             .checked_add(1)
             .and_then(|index| index.checked_mul(sector_size))
             .ok_or_else(|| CodecError::Malformed("CFB sector offset overflow".into()))?;
@@ -2029,6 +1853,45 @@ fn validate_root(directory: &[DirectorySlot]) -> Result<(), CodecError> {
     Ok(())
 }
 
+/// Visits every entry below the root of `directory`: a storage, then the
+/// entries that it holds, then the entries beside it. `visit` takes the id of
+/// the entry, the number of storages that hold it, and the entry.
+fn walk_directory(
+    ctx: &DecodeContext<'_>,
+    directory: &[DirectorySlot],
+    mut visit: impl FnMut(u32, usize, &LiveEntry) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    let root = directory_root(directory)?.child;
+    validate_sibling_tree(ctx, directory, root)?;
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![(root, 0)];
+    while let Some((id, depth)) = pending.pop() {
+        if id == NO_STREAM {
+            continue;
+        }
+        let entry = directory
+            .get(index_from_u32(id))
+            .and_then(DirectorySlot::live)
+            .ok_or_else(|| CodecError::Malformed("CFB directory link is out of range".into()))?;
+        if !seen.insert(id) {
+            return malformed("CFB directory entry belongs to more than one storage");
+        }
+        visit(id, depth, entry)?;
+        pending.push((entry.right, depth));
+        pending.push((entry.left, depth));
+        if entry.kind == DirectoryKind::Storage {
+            validate_sibling_tree(ctx, directory, entry.child)?;
+            pending.push((entry.child, depth + 1));
+        }
+    }
+    if directory.iter().enumerate().skip(1).any(|(id, entry)| {
+        entry.live().is_some() && u32::try_from(id).ok().is_none_or(|id| !seen.contains(&id))
+    }) {
+        return malformed("CFB directory contains an unreachable live entry");
+    }
+    Ok(())
+}
+
 fn validate_sibling_tree(
     ctx: &DecodeContext<'_>,
     directory: &[DirectorySlot],
@@ -2038,7 +1901,7 @@ fn validate_sibling_tree(
         return Ok(());
     }
     let root_entry = directory
-        .get(cadmpeg_core::decode::index_from_u32(root))
+        .get(index_from_u32(root))
         .ok_or_else(|| CodecError::Malformed("CFB sibling root is out of range".into()))?;
     let root_entry = root_entry.live().ok_or_else(|| {
         CodecError::Malformed("CFB sibling-tree root points to a free directory slot".into())
@@ -2064,7 +1927,7 @@ fn visit_sibling_tree(
     }
     let _depth = ctx.enter_nested("validate CFB sibling tree")?;
     let entry = directory
-        .get(cadmpeg_core::decode::index_from_u32(id))
+        .get(index_from_u32(id))
         .ok_or_else(|| CodecError::Malformed("CFB sibling link is out of range".into()))?;
     let Some(entry) = entry.live() else {
         return malformed("CFB sibling tree contains an invalid node or cycle");
@@ -2136,10 +1999,7 @@ fn range_lock_sector(version: CompoundVersion, file_size: u64) -> Option<u32> {
         return None;
     }
     // V4 fixes the sector size at 4096 bytes; this address fits a u32 sector id.
-    u32::try_from(
-        RANGE_LOCK_START / cadmpeg_core::decode::u64_from_index(version.sector_size()) - 1,
-    )
-    .ok()
+    u32::try_from(RANGE_LOCK_START / u64_from_index(version.sector_size()) - 1).ok()
 }
 
 #[derive(Clone, Copy)]
@@ -2205,7 +2065,7 @@ fn chain(
     let mut seen = BTreeSet::new();
     let mut current = start;
     while current != END_OF_CHAIN {
-        if cadmpeg_core::decode::index_from_u32(current) >= sector_count || seen.len() == limit {
+        if index_from_u32(current) >= sector_count || seen.len() == limit {
             return malformed(format!(
                 "CFB {role} chain is cyclic, overlong, or out of range"
             ));
@@ -2219,7 +2079,7 @@ fn chain(
             output.rest.push(current);
         }
         current = *fat
-            .get(cadmpeg_core::decode::index_from_u32(current))
+            .get(index_from_u32(current))
             .ok_or_else(|| CodecError::malformed(format_args!("CFB {role} FAT link is absent")))?;
         if matches!(current, FREE_SECTOR | FAT_SECTOR | DIFAT_SECTOR) {
             return malformed(format!("CFB {role} chain enters a reserved sector role"));
@@ -2269,7 +2129,7 @@ fn stream_chain(
         if matches!(current, FREE_SECTOR | FAT_SECTOR | DIFAT_SECTOR) {
             break ChainStop::Broken(format!("CFB {role} chain enters a reserved sector role"));
         }
-        if cadmpeg_core::decode::index_from_u32(current) >= sector_count {
+        if index_from_u32(current) >= sector_count {
             break ChainStop::Broken(format!("CFB {role} chain leaves its allocation table"));
         }
         match held.entry(current) {
@@ -2289,7 +2149,7 @@ fn stream_chain(
             }
         }
         located.push(current);
-        let Some(&next) = fat.get(cadmpeg_core::decode::index_from_u32(current)) else {
+        let Some(&next) = fat.get(index_from_u32(current)) else {
             break ChainStop::Broken(format!("CFB {role} FAT link is absent"));
         };
         current = next;
@@ -2411,7 +2271,9 @@ mod tests {
     use std::io::{self, Read};
 
     use cadmpeg_core::container::ContainerRole;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_core::decode::{
+        u64_from_index, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy,
+    };
     use cadmpeg_core::CodecError;
     use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
@@ -2868,7 +2730,7 @@ mod tests {
             policy.limits.max_retained_bytes = retained;
             with_context(&[], &policy, |ctx| state.build_entries(ctx, 1))
         };
-        let path = cadmpeg_core::decode::u64_from_index("Payload".len());
+        let path = u64_from_index("Payload".len());
         assert_eq!(build(path).expect("the path fits").len(), 1);
         let Err(CodecError::ResourceLimit(limit)) = build(path - 1) else {
             panic!("expected a retained-bytes refusal");
@@ -3137,6 +2999,23 @@ mod tests {
         assert!(
             matches!(probe(&file), CompoundPrefixProbe::Malformed(detail)
             if detail == "CFB FAT ids exceed the declared count")
+        );
+    }
+
+    #[test]
+    fn a_fat_sector_listed_twice_is_refused_by_the_snapshot_and_the_probe() {
+        let mut file = fixture();
+        put_u32(&mut file, 44, 2);
+        put_u32(&mut file, 80, 11);
+        let error = with_context(&file, &DecodePolicy::service(), |ctx| {
+            CompoundState::parse(ctx, &file)
+        })
+        .expect_err("one FAT sector cannot hold two parts of the FAT");
+        assert!(matches!(error, CodecError::Malformed(detail)
+            if detail == "duplicate CFB FAT sector"));
+        assert_eq!(
+            probe(&file),
+            CompoundPrefixProbe::Malformed("duplicate CFB FAT sector".into())
         );
     }
 

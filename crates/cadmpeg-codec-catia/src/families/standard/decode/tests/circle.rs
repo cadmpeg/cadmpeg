@@ -2,6 +2,7 @@ use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
 use crate::families::standard::decode::tests::standard_pcurve_geometry;
 use crate::families::standard::records::StandardCurveSupport;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -13,6 +14,7 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Point;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::HashMap;
 
@@ -252,6 +254,58 @@ fn numerical_seventh_short_witnessed_arc_retains_its_sweep() {
         range(&geometry, point(0.0), point(0.0), Some(point(1.0))),
         Some([0.0, std::f64::consts::TAU])
     );
+}
+
+#[test]
+fn a_circle_about_the_axis_of_a_torus_passes_its_witness() {
+    let torus = cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+        2.0,
+    )
+    .expect("valid TorusSurface fixture");
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus));
+    let latitude = 0.5_f64;
+    let support = StandardCurveSupport {
+        pos: 12,
+        tag: 7,
+        faces: [0, 1],
+        geometry: super::checked_circle(
+            Point3::new(0.0, 0.0, 2.0 * latitude.sin()),
+            10.0 + 2.0 * latitude.cos(),
+        ),
+    };
+    let point = |angle: f64, latitude: f64| {
+        let radius = 10.0 + 2.0 * latitude.cos();
+        Point3::new(
+            radius * angle.cos(),
+            radius * angle.sin(),
+            2.0 * latitude.sin(),
+        )
+    };
+    // The stored points lie beside the circle by less than the tolerance of a point.
+    for noise in [1e-9, -1e-9] {
+        let (pcurve, range) = standard_pcurve_geometry(
+            &surface,
+            &support,
+            point(0.0, latitude + noise),
+            point(1.0, latitude - noise),
+            FinitePoint3::new(point(4.0, latitude)),
+            None,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("a circle about the axis has a pcurve");
+        let PcurveGeometry::Line(line) = pcurve else {
+            panic!("a circle about the axis runs at a constant latitude");
+        };
+        let turned = line.direction().as_raw().u * (range[1] - range[0]);
+        assert!(
+            (turned - (1.0 - std::f64::consts::TAU)).abs() <= 1e-8,
+            "the arc turns by {turned}"
+        );
+    }
 }
 
 #[test]

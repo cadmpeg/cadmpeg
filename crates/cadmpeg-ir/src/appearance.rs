@@ -339,6 +339,31 @@ pub enum AppearanceTarget {
     Unresolved,
 }
 
+impl AppearanceTarget {
+    /// The id of the record the target names, or `None` where it is
+    /// unresolved.
+    #[must_use]
+    pub fn record_id(&self) -> Option<&str> {
+        match self {
+            Self::Body(id) => Some(id.as_str()),
+            Self::Occurrence(id) => Some(id.as_str()),
+            Self::Definition(id) => Some(id.as_str()),
+            Self::Face(id) => Some(id.as_str()),
+            Self::Edge(id) => Some(id.as_str()),
+            Self::Vertex(id) => Some(id.as_str()),
+            Self::Surface(id) => Some(id.as_str()),
+            Self::Curve(id) => Some(id.as_str()),
+            Self::Point(id) => Some(id.as_str()),
+            Self::Tessellation(id)
+            | Self::TriangleGroup {
+                tessellation: id, ..
+            } => Some(id.as_str()),
+            Self::Record { id, .. } => Some(id.as_str()),
+            Self::Unresolved => None,
+        }
+    }
+}
+
 /// How an appearance stated in one definition stands against what the
 /// definitions it places state for the entities under its target.
 #[derive(

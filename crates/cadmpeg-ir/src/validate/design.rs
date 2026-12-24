@@ -45,6 +45,7 @@ pub(crate) mod resolved;
 pub(super) mod selections;
 mod sheet_metal;
 mod sheets;
+mod sketch_shape;
 pub(super) mod states;
 mod target_states;
 pub(in crate::validate) mod tolerances;

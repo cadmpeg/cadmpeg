@@ -1791,3 +1791,60 @@ fn a_head_with_two_readings_has_the_form_of_the_other_heads() {
         assert_eq!(read, roles, "{graphs:x?}");
     }
 }
+
+/// `levels` object graphs, each inside a blob of the graph around it. Bytes
+/// after the last record make every graph fail at its end.
+fn failing_graph_tower(levels: usize) -> Vec<u8> {
+    let mut inner = Vec::new();
+    for _ in 0..levels {
+        let mut payload = vec![0xe5];
+        payload.extend(
+            u32::try_from(inner.len())
+                .expect("fixture blob length")
+                .to_le_bytes(),
+        );
+        payload.append(&mut inner);
+        payload.push(0xfe);
+        inner =
+            object_graph_from_records(&[object_graph_record(&[0x14, 0x01, 0x82, 0x83], &payload)]);
+        inner.push(0xaa);
+        let length = u32::try_from(inner.len()).expect("fixture graph length");
+        inner[2..6].copy_from_slice(&length.to_le_bytes());
+    }
+    inner
+}
+
+#[test]
+fn failing_nested_graphs_stop_at_the_walk_allowance() {
+    const LEVELS: usize = 64;
+    let scan = scan(
+        &failing_graph_tower(LEVELS),
+        &std::collections::HashMap::new(),
+    );
+    assert!(scan.graphs.is_empty());
+    assert!(scan.bounded_candidates > 0);
+    assert!(scan.bounded_candidates < LEVELS);
+
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    refusal.push_object_graph_scan_bounded(scan.bounded_candidates);
+    let notes = refusal.take_notes();
+    let [note] = notes.as_slice() else {
+        panic!("one bounded object-graph scan");
+    };
+    assert_eq!(
+        note.code,
+        crate::loss::CatiaLossCode::SourceObjectGraphScanBounded.kind()
+    );
+    assert!(note
+        .message
+        .contains("bound of 16 walked record bytes per input byte"));
+}
+
+#[test]
+fn a_graph_after_a_few_failing_graphs_is_still_read() {
+    let mut bytes = failing_graph_tower(4);
+    bytes.extend(object_graph_stream());
+    let scan = scan(&bytes, &std::collections::HashMap::new());
+    assert_eq!(scan.graphs.len(), 1);
+    assert_eq!(scan.bounded_candidates, 0);
+}

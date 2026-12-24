@@ -26,7 +26,7 @@ fn assert_configuration_valid(decoded: &cadmpeg_test_support::EditableDecodeResu
 
 fn archive(table: &[u8], second_discriminator: u64) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
         .unwrap();
@@ -266,7 +266,7 @@ fn configuration_registered_tail_refusal_reports_unparsed_record() {
         &[],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
         zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)

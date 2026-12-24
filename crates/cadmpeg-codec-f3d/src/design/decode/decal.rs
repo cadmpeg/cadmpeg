@@ -1129,7 +1129,7 @@ pub(crate) mod tests {
             .unwrap();
         let (bytes, at) = fixture(DesignDecalScopeLayout::Compact, 0x60);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(entry, stored).unwrap();
         zip.write_all(&bytes[at..at + 44]).unwrap();

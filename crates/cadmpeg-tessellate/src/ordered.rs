@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent evaluations across worker threads, committed in input order.
 
-use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
 /// `run` of each of `items`, in order, under `admission`.
@@ -25,15 +25,9 @@ pub(crate) fn map<T: Sync, R: Send>(
                 run(EvaluationAdmission::Write(context), item)
             })
         }
-        EvaluationAdmission::Standard => {
-            let standard = |at: usize| run(EvaluationAdmission::Standard, &items[at]);
-            let Ordered {
-                mut serial,
-                parallel,
-            } = schedule.ordered(items.len(), standard, || Some(()), |(), at| standard(at));
-            serial.extend(parallel);
-            serial
-        }
+        EvaluationAdmission::Standard => schedule.map(items.len(), |at| {
+            run(EvaluationAdmission::Standard, &items[at])
+        }),
         _ => items.iter().map(|item| run(admission, item)).collect(),
     }
 }

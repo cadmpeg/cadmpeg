@@ -5172,11 +5172,16 @@ When both identifiers materialize as plane surfaces owned by the feature,
 complete, distinct, parallel equations make the class-204 plane the
 section-plane equation; the class-203 plane is the opposite sweep cap.
 
-A blind extent read from this cap pair is measured from the section plane when
-the section normal and the travel follow one model axis, the class-204 cap's
-stored envelope is constant along that axis, and its station equals the station
-of the `gsec3d` section origin. Otherwise the pair states direction and extent
-and leaves the start unstated.
+A section that another record places does not have to have the class-204 cap on
+its plane: an extrusion on both sides of its section has one cap on each side.
+The caps are in model coordinates, so the signed distance of the class-204 cap from the `gsec3d`
+section origin along the section normal, together with the extent, gives the
+interval of the extrusion about the section plane. The distance comes from the
+stored envelope of the cap when that is constant along the travel, and otherwise
+from its plane equation. When the section plane is outside both caps, the start
+of the extrusion is unstated, and the solid still lies between the caps. When the
+section has no placement, or its normal is not parallel to the travel, the pair
+states direction and extent only.
 
 A material creation recipe and its stored feature class must agree: `prot`
 requires class 917, and `cut` requires class 916. A present current modeling
@@ -5744,7 +5749,12 @@ class-`200` side uses including at least one source-linked use. In a class-`79`
 table the sole unlinked side is an owned cylinder; an unlinked class-`29`
 side is an owned cylinder or extrusion. Unique same-feature cap rows with
 complete standard envelopes, one common held axis, and matching transverse
-corners define the ordered direction and distance. When these retained cap
+corners define the ordered direction and distance. A later feature can trim a
+retained cap, so that the transverse corners of the two caps differ. The cap
+stations still define the direction and distance when a source-linked
+nonvisible plane side lies inside both cap envelopes and reaches both
+stations. Without such a side, a class-`29` side that lies inside the caps
+proves only the direction. When these retained cap
 uses are present, an unlinked visible cylinder alone does not establish the
 original sweep extent.
 When a class-`29` table has one linked side and one unlinked cylinder, the
@@ -5897,14 +5907,18 @@ An agreeing native endpoint pair witnesses the complete projected circle
 pcurve with that interval.
 
 Two partial cylinder domains define a shared straight generator when their
-axis lines and radii agree and exactly one angular boundary of each domain
-contains both edge vertices. A direct eight-slot endpoint chart or a counted
+axis lines and radii agree, exactly one angular boundary of each domain
+contains both edge vertices, and the domains lie on opposite sides of that
+boundary. A direct eight-slot endpoint chart or a counted
 two-row chart supplies two complete parameter paths. At least one path has
 exactly constant `u` and distinct axial endpoints. Each full path stays inside
 its stored domain, maps to the same ordered vertex pair, and has angular
 travel within the angular tolerance and radius-scaled positional tolerance.
 The constant-`u` path fixes the line origin and the cylinder axis fixes its
 direction. The oriented edge interval spans its two vertices.
+A type-`1` boundary curve of a hole follows the same rule, but both of its
+paths can vary within the angular tolerance. The first path then fixes the
+line origin.
 
 A complete plane chart maps solved boundary vertices to cap parameters.
 For a two-circle loop, these parameters match both proved circle intervals,
@@ -6205,9 +6219,14 @@ Root feature-definition class `928` selects a shell operation. The feature's
 unique owned dimension of kind `209` stores the positive wall thickness in
 the principal model length unit. The `geoms_affected` surface identifiers
 select the removed faces. Each surface joins its generating feature through
-its surface row and that feature's result-surface roster. Repeated or
-unresolved identifiers retain the native selection. A missing, repeated,
-non-positive, or unread wall dimension leaves thickness unread.
+its surface row and that feature's result-surface roster. A roster whose
+identifiers occur once, but of which only some join, is a partial selection: it
+keeps its source order, names each face through its unique surface row when that
+row's `feat_id` feature precedes the shell, and leaves each other member as a
+native pick of its identifier. A roster that has a repeated identifier, or no
+identifier with a surface row of another feature, stays a native selection. The
+source surfaces of a thicken and of a merge follow the same rule. A missing,
+repeated, non-positive, or unread wall dimension leaves thickness unread.
 
 A shell class-210 result surface can link directly to its preceding surface.
 A related-form class-214 entry of the shell's table with a non-surface entity

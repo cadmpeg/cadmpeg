@@ -486,6 +486,22 @@ impl UnitVector3 {
     pub fn perpendicular_part(self, value: Vector3) -> Vector3 {
         value - self.0.scale(value.dot(self.0))
     }
+    /// The unit direction of [`Self::perpendicular_part`]. `None` where `value`
+    /// has no such part.
+    ///
+    /// Where `value` is almost parallel to this direction, rounding is a large
+    /// share of the short part. A second projection removes that share, so the
+    /// result is perpendicular to rounding at each angle.
+    #[must_use]
+    pub fn perpendicular_direction(self, value: Vector3) -> Option<Self> {
+        let first = Self::normalized(self.perpendicular_part(value))?;
+        let second = self.perpendicular_part(first.0);
+        // A part that loses half of its length again was rounding only.
+        if second.norm() <= 0.5 {
+            return None;
+        }
+        Self::normalized(second)
+    }
     /// Admit a unit direction.
     pub fn new(value: Vector3) -> Option<Self> {
         ((value.norm() - 1.0).abs() <= EPS_UNIT_FRAME).then_some(Self(value))
@@ -959,6 +975,16 @@ impl OrthonormalFrame3 {
     pub fn new(axis: Vector3, reference: Vector3) -> Option<Self> {
         Self::from_units(UnitVector3::new(axis)?, UnitVector3::new(reference)?)
     }
+    /// Reverse the axis and keep the reference. Negation changes no length and
+    /// no angle, so nothing is checked.
+    #[must_use]
+    pub fn with_axis_reversed(self) -> Self {
+        Self {
+            axis: self.axis.reversed(),
+            reference: self.reference,
+        }
+    }
+
     /// Admit two admitted unit directions that are perpendicular. Only the
     /// perpendicularity is checked.
     pub fn from_units(axis: UnitVector3, reference: UnitVector3) -> Option<Self> {
@@ -2385,6 +2411,26 @@ mod tests {
         ] {
             assert!(UnitVector2::new(rejected).is_none());
         }
+    }
+
+    #[test]
+    fn a_perpendicular_direction_is_exact_next_to_the_axis() {
+        use super::UnitVector3;
+        use crate::math::Vector3;
+
+        let axis = UnitVector3::normalized(Vector3::new(1.0, 2.0, -0.7)).expect("axis");
+        let across = axis.derived_reference();
+        for tilt in [1.0e-9, 1.0e-7, 1.0e-5, 1.0e-2, 1.0] {
+            let value = *axis.as_raw() + across.as_raw().scale(tilt);
+            let direction = axis.perpendicular_direction(value).expect("direction");
+            assert!(axis.as_raw().dot(*direction.as_raw()).abs() <= 1.0e-15);
+            assert!(1.0 - direction.as_raw().dot(*across.as_raw()) <= 1.0e-12);
+        }
+        let z_axis = UnitVector3::Z_AXIS;
+        assert_eq!(
+            z_axis.perpendicular_direction(z_axis.as_raw().scale(3.0)),
+            None
+        );
     }
 
     #[test]

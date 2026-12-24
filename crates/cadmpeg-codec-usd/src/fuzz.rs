@@ -13,7 +13,7 @@ use cadmpeg_core::CodecError;
 /// Exercise header detection and dialect classification.
 pub fn header(data: &[u8]) {
     if let Some(header) = crate::detect::header(data) {
-        let _classification = crate::dialect::classify(&header).admit();
+        let _classification = crate::dialect::classify(&header);
     }
 }
 

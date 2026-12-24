@@ -17,6 +17,7 @@ use crate::test_support::history::{
     delta_state, history, three_faces_at_one_vertex, two_scope_timeline, unlocated_recipe_reference,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const RECORD: u32 = 200;
@@ -128,6 +129,27 @@ fn read(
     tokens: &[&str],
     locus: DatumLocus,
 ) -> Vec<DesignDatumInput> {
+    let states = vec![(4, topology)];
+    read_among(
+        kind,
+        &[("f3d:history", states)],
+        &HashMap::new(),
+        recipe,
+        tokens,
+        locus,
+    )
+}
+
+/// The inputs of a datum of `kind` after a feature that leaves the state 4 of
+/// one of `histories`, each with the numbers of its states.
+fn read_among(
+    kind: DesignFeatureKind,
+    histories: &[(&str, Vec<(i64, AsmHistoricalTopology)>)],
+    scope_histories: &HashMap<String, String>,
+    recipe: ConstructionRecipeKind,
+    tokens: &[&str],
+    locus: DatumLocus,
+) -> Vec<DesignDatumInput> {
     let mut feature = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#1"),
         DesignFeatureKind::Extrude,
@@ -138,20 +160,22 @@ fn read(
         .unwrap();
     let datum = DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#2"), kind, 2);
     let mut scopes = vec![feature, datum];
-    let held = history(
-        "f3d:history".into(),
-        0,
-        None,
-        false,
-        vec![(
-            AsmDeltaState {
-                node_index: 0,
-                ..delta_state("f3d:history:state#4".into(), "f3d:history", 4)
-            },
-            Some(topology),
-            Vec::new(),
-        )],
-    );
+    let histories = histories
+        .iter()
+        .map(|(id, states)| {
+            let states = (0..).zip(states).map(|(node_index, (number, topology))| {
+                (
+                    AsmDeltaState {
+                        node_index,
+                        ..delta_state(format!("{id}:state#{node_index}"), id, *number)
+                    },
+                    Some(topology.clone()),
+                    Vec::new(),
+                )
+            });
+            history((*id).to_owned(), 0, None, false, states.collect())
+        })
+        .collect::<Vec<_>>();
     bind(
         &mut scopes,
         vec![DatumInputPick {
@@ -167,7 +191,8 @@ fn read(
             }),
         }],
         &[two_scope_timeline(STREAM, [1, 2])],
-        &[held],
+        &histories,
+        scope_histories,
     )
     .unwrap();
     assert!(scopes[0].datum_inputs.is_empty());
@@ -352,6 +377,37 @@ fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
         entity(DesignDatumEntityKind::Face, 11, true)
     );
     assert!(select(&["6"]).is_empty());
+}
+
+/// A state number that another history repeats, or that two histories hold,
+/// does not hide the state of the feature before the datum.
+#[test]
+fn a_datum_selects_in_the_history_of_the_feature_before_it() {
+    let bound = HashMap::from([(
+        format!("{STREAM}:design-parameter-scope#1"),
+        "f3d:own".to_owned(),
+    )]);
+    let own = ("f3d:own", vec![(4, state())]);
+    let repeated = ("f3d:other", vec![(4, state()), (4, state())]);
+    let single = ("f3d:other", vec![(4, state())]);
+    for (other, scope_histories, selected) in [
+        (&repeated, HashMap::new(), true),
+        (&single, bound, true),
+        (&single, HashMap::new(), false),
+    ] {
+        let inputs = read_among(
+            DesignFeatureKind::CoordinateSystem,
+            &[own.clone(), other.clone()],
+            &scope_histories,
+            ConstructionRecipeKind::Vertex,
+            &["6", "2", "5"],
+            DatumLocus::Point(CORNER),
+        );
+        let [input] = inputs.as_slice() else {
+            panic!("one input");
+        };
+        assert_eq!(input.entity.is_some(), selected);
+    }
 }
 
 #[test]
