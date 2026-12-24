@@ -2,6 +2,7 @@
 //! Lines and circles in the chart of a support surface: the class-`18` and
 //! class-`19` records (`docs/formats/catia.md` §6.3 and §6.4).
 
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
@@ -168,7 +169,7 @@ impl LineRecord {
         let scalars = &scalars[..count];
         match *control {
             [control] => Self::compact(control, scalars),
-            [low, high] => Self::wide(u16::from_le_bytes([low, high]).into(), scalars),
+            [_, _] => Self::wide(View::u16_le_at(control, 0)?.into(), scalars),
             _ => None,
         }
     }
