@@ -282,7 +282,18 @@ pub(crate) fn decode(
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
         }
-        if !display_summary.styles_present {
+        if places_occurrences {
+            body.losses.push(
+                SolidEdgeLossCode::AttributesPending
+                    .note("assembly and occurrence appearance overrides remain undecoded"),
+            );
+        } else if display_summary.bound_bodies < ir.geometry.bodies.len() {
+            body.losses
+                .push(SolidEdgeLossCode::AttributesPending.note(format!(
+                    "{} body(ies) carry no style binding",
+                    ir.geometry.bodies.len() - display_summary.bound_bodies
+                )));
+        } else if ir.geometry.bodies.is_empty() && display_summary.bindings_emitted == 0 {
             body.losses
                 .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
         }

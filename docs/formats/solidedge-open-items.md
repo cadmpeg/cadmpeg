@@ -463,13 +463,13 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part with a high-curvature free-form intersection edge at two different model tolerances. Compare the chart error fields, edge tolerance, and sampled carrier deviation against exported reference geometry.
 
-### DR-4065C. `PartsLiteData` body naming, construction bodies, and undecoded body colours
+### DR-4065C. `PartsLiteData` body naming and construction bodies
 
-**Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are body colours stored?
+**Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are assembly or occurrence style overrides stored?
 
-**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`) and classifies kind-2 entries as construction bodies (`body.construction`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read. `solidedge.md` §16 documents the packed style library (`Display/Styles/Library<n>`), `DefaultStyles`, `CLSID_JMPartOwner` style keys (§12.3), and per-face style words in `Display/Cache<n>`. The decoder now emits face/body library appearances, binds explicit owner styles, binds `DefaultStyles` fallbacks with `display.body-style-assumed`, and emits `attributes.decode-pending` only when no style record is transferred.
+**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`) and classifies kind-2 entries as construction bodies (`body.construction`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read. Part and sheet-metal body and face styles are decoded from `Display/Styles/Library<n>`, `DefaultStyles`, `CLSID_JMPartOwner` (§12.3), and `Display/Cache<n>` (§16). Assemblies, parts with unstyled bodies, and documents with no style bindings retain `attributes.decode-pending`.
 
-**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Confirm whether a zero owner style always uses `DefaultStyles` or can inherit another setting. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed.
+**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and confirming whether a zero owner style always uses `DefaultStyles`. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed. Save an assembly with an occurrence colour override and diff the assembly streams.
 
 ### DR-4065D. Unread sheet-metal rule, bend, flange, hem, contour-flange, and corner fields
 
@@ -556,13 +556,13 @@ surfaces in place of all their faces, and one whose intersection has two
 separate runs. Sweep a protrusion along one run and along part of a run.
 Compare the slots, the proxy records and the construction bodies.
 
-### DM-1. Inline `0x4006xxxx` face style colour channel order and opacity
+### DM-1. Quantization and scaling of `0x4006OBGR` style library diffuse colours
 
-**Question.** What are the channel order and opacity semantics of the low 16 bits of a face `style_word` whose upper half is `0x4006`?
+**Question.** Why do some `0x4006OBGR` library style records store diffuse components as `n * 17 / 255` (`n / 15`), others as `n * 16 / 255`, and others as `0.75 * n * 16 / 255`?
 
-**Known.** `solidedge.md` §16.3 decodes `0x4006xxxx` with assumed 4-bit OBGR nibbles (opacity, blue, green, red) and charges `display.face-style-assumed`. Bits 12 to 15 hold `0xf` in known instances.
+**Known.** `solidedge.md` §16.3 settles the `OBGR` channel order and opacity nibble (`1.0 - transparency = o / 15`) from matching library records. When a `0x4006OBGR` face style word resolves in the style library, the library record supplies the diffuse colour and scalars without loss. When it is absent from the library, the decoder divides each 4-bit nibble by `15.0` and charges `display.face-style-assumed`.
 
-**Need.** Save a part with one face set to pure red, one to pure green, one to pure blue, and one to a semi-transparent colour via face overrides that write `0x4006xxxx`. Compare the low 16 bits against each face.
+**Need.** Save a part with face colour overrides written as `0x4006OBGR` across several colour and transparency settings and compare the stored diffuse RGB values against the rendered colours.
 
 ### DM-2. Per-vertex `u32` colour lane in `f0 = 0x92` display meshes
 

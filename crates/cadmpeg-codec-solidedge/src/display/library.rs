@@ -6,10 +6,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
 
-/// Header magic bytes of every style record.
-const RECORD_MAGIC: [u8; 2] = [0x07, 0x00];
-/// Constant word following the 4-byte record header.
-const RECORD_FIVE: u32 = 5;
+use crate::layout::{default_styles as ds_layout, display_style_record_header as hdr};
+
 /// Closing byte of every style record.
 const RECORD_END: u8 = 0xED;
 /// View style record kind (skipped when emitting surface appearances).
@@ -22,9 +20,6 @@ const KIND_FACE_10: u32 = 10;
 const COMMON_SIG: [u8; 12] = [
     0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x80, 0x3f, 0x01, 0x00, 0xf0, 0xf0,
 ];
-/// `DefaultStyles` stream version word and exact byte length.
-const DEFAULT_STYLES_VERSION: u32 = 1;
-const DEFAULT_STYLES_LEN: usize = 12;
 
 /// One decoded style record from a `Display/Styles/Library<n>` stream.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,16 +72,16 @@ pub(crate) struct DefaultStyles {
 
 /// Parse `Display/Styles/DefaultStyles` (exact 12 bytes).
 pub(crate) fn parse_default_styles(bytes: &[u8]) -> Option<DefaultStyles> {
-    if bytes.len() != DEFAULT_STYLES_LEN {
+    if bytes.len() != ds_layout::LEN {
         return None;
     }
-    let version = View::u32_le_at(bytes, 0)?;
-    if version != DEFAULT_STYLES_VERSION {
+    let version = View::u32_le_at(bytes, ds_layout::VERSION)?;
+    if version != ds_layout::VERSION_VALUE {
         return None;
     }
     Some(DefaultStyles {
-        model_key: View::u32_le_at(bytes, 4)?,
-        construction_key: View::u32_le_at(bytes, 8)?,
+        model_key: View::u32_le_at(bytes, ds_layout::MODEL_KEY)?,
+        construction_key: View::u32_le_at(bytes, ds_layout::CONSTRUCTION_KEY)?,
     })
 }
 
@@ -115,23 +110,23 @@ pub(crate) fn index_face_styles(records: Vec<StyleRecord>) -> BTreeMap<u32, Styl
 
 fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), String> {
     let end = start
-        .checked_add(20)
+        .checked_add(hdr::LEN)
         .ok_or_else(|| format!("style header overflow at {start}"))?;
     let head = bytes
         .get(start..end)
         .ok_or_else(|| format!("short style header at {start}/{}", bytes.len()))?;
-    if head[0..2] != RECORD_MAGIC || !matches!(head[3], 1 | 2) {
+    if head[hdr::MAGIC..hdr::MAGIC + 2] != hdr::MAGIC_VALUE || !matches!(head[hdr::FORM], 1 | 2) {
         return Err(format!("invalid style record header at {start}"));
     }
-    let version = head[2];
-    let form = head[3];
-    let five = read_u32(bytes, start + 4)?;
-    if five != RECORD_FIVE {
+    let version = head[hdr::VERSION];
+    let form = head[hdr::FORM];
+    let five = read_u32(bytes, start + hdr::TAG)?;
+    if five != hdr::TAG_VALUE {
         return Err(format!("unexpected style record tag {five} at {start}"));
     }
-    let kind = read_u32(bytes, start + 8)?;
-    let key = read_u32(bytes, start + 12)?;
-    let name_units = usize::try_from(read_u32(bytes, start + 16)?)
+    let kind = read_u32(bytes, start + hdr::KIND)?;
+    let key = read_u32(bytes, start + hdr::KEY)?;
+    let name_units = usize::try_from(read_u32(bytes, start + hdr::NAME_UNITS)?)
         .map_err(|_| format!("style name length overflow at {start}"))?;
     let name_bytes = name_units
         .checked_mul(2)
@@ -207,7 +202,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
                 .filter(|&limit| limit <= bytes.len())
                 .ok_or_else(|| format!("truncated view style tail at {p}"))?;
             let tag = read_u32(bytes, p)?;
-            let next_word = bytes.get(p + 4..p + 8).and_then(|s| View::u32_le_at(s, 0));
+            let next_word = p.checked_add(4).and_then(|at| View::u32_le_at(bytes, at));
             if tag == 1 && next_word == Some(0x3f80_0000) {
                 p = p
                     .checked_add(36)
@@ -215,29 +210,43 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
                     .ok_or_else(|| format!("truncated view style colour block at {p}"))?;
             } else {
                 p = skip_texture_slot(bytes, p, version, true)?;
-                if bytes.get(p..p + 4).and_then(|s| View::u32_le_at(s, 0)) == Some(0) {
-                    p += 4;
+                if View::u32_le_at(bytes, p) == Some(0) {
+                    p = p
+                        .checked_add(4)
+                        .ok_or_else(|| format!("view style offset overflow at {p}"))?;
                 }
+                // Version >= 2 can carry an optional environment-map flag (0 or 1);
+                // any other word begins the trailing counted blocks.
                 if version >= 2 {
-                    let env_flag = read_u32(bytes, p)?;
-                    if env_flag == 1 {
-                        p = p
-                            .checked_add(12)
-                            .filter(|&limit| limit <= bytes.len())
-                            .ok_or_else(|| format!("truncated view environment header at {p}"))?;
-                        let path_units = usize::try_from(read_u32(bytes, p + 72)?)
-                            .map_err(|_| format!("environment path length overflow at {p}"))?;
-                        let path_bytes = path_units
-                            .checked_mul(2)
-                            .ok_or_else(|| format!("environment path byte overflow at {p}"))?;
-                        p = p
-                            .checked_add(76)
-                            .and_then(|v| v.checked_add(path_bytes))
-                            .and_then(|v| v.checked_add(56))
-                            .filter(|&limit| limit <= bytes.len())
-                            .ok_or_else(|| format!("truncated view environment slot at {p}"))?;
-                    } else if env_flag == 0 {
-                        p += 4;
+                    match read_u32(bytes, p)? {
+                        1 => {
+                            p = p
+                                .checked_add(12)
+                                .filter(|&limit| limit <= bytes.len())
+                                .ok_or_else(|| {
+                                    format!("truncated view environment header at {p}")
+                                })?;
+                            let path_len_at = p
+                                .checked_add(72)
+                                .ok_or_else(|| format!("environment slot overflow at {p}"))?;
+                            let path_units = usize::try_from(read_u32(bytes, path_len_at)?)
+                                .map_err(|_| format!("environment path length overflow at {p}"))?;
+                            let path_bytes = path_units
+                                .checked_mul(2)
+                                .ok_or_else(|| format!("environment path byte overflow at {p}"))?;
+                            p = p
+                                .checked_add(76)
+                                .and_then(|v| v.checked_add(path_bytes))
+                                .and_then(|v| v.checked_add(56))
+                                .filter(|&limit| limit <= bytes.len())
+                                .ok_or_else(|| format!("truncated view environment slot at {p}"))?;
+                        }
+                        0 => {
+                            p = p
+                                .checked_add(4)
+                                .ok_or_else(|| format!("view style offset overflow at {p}"))?;
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -265,14 +274,20 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
 }
 
 fn is_common_start(bytes: &[u8], at: usize) -> bool {
+    let (Some(start), Some(end)) = (at.checked_add(8), at.checked_add(20)) else {
+        return false;
+    };
     bytes
-        .get(at + 8..at + 20)
+        .get(start..end)
         .is_some_and(|slice| slice == COMMON_SIG)
 }
 
 fn is_common_short(bytes: &[u8], at: usize) -> bool {
+    let (Some(start), Some(end)) = (at.checked_add(4), at.checked_add(16)) else {
+        return false;
+    };
     bytes
-        .get(at + 4..at + 16)
+        .get(start..end)
         .is_some_and(|slice| slice == COMMON_SIG)
 }
 
@@ -451,6 +466,21 @@ mod tests {
         assert!((rgba[1] - 0.4).abs() < 1e-6);
         assert!((rgba[2] - 0.8).abs() < 1e-6);
         assert!((rgba[3] - 0.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_view_style_v2_with_counted_block_and_no_env_slot() {
+        let mut out = synthetic_view_style(0x8000_000d, false);
+        // Upgrade version byte to 2 and append a 388-byte counted block before 0xED.
+        out[2] = 2;
+        out.pop();
+        out.extend_from_slice(&388u32.to_le_bytes());
+        out.extend_from_slice(&3u32.to_le_bytes());
+        out.resize(out.len() + 384, 0);
+        out.push(RECORD_END);
+        let recs = parse_library(&out).unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].kind, KIND_VIEW);
     }
 
     #[test]

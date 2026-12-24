@@ -8047,3 +8047,254 @@ offset = 1
 type = "u32"
 source = "spec"
 anchor = "| 1 | `u32` pole count `n` |"
+
+[[record]]
+name = "default_styles"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/display/library.rs"
+section = "16.2"
+anchor = "`Display/Styles/DefaultStyles` is 12 bytes (`default_styles`)"
+size = 12
+
+[[record.field]]
+name = "version"
+offset = 0
+type = "u32"
+value = 1
+source = "spec"
+anchor = "`u32 1`"
+
+[[record.field]]
+name = "model_key"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "`u32` model style key"
+
+[[record.field]]
+name = "construction_key"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "`u32` construction style key"
+
+[[record]]
+name = "display_style_record_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/display/library.rs"
+section = "16.2"
+anchor = "20-byte header (`display_style_record_header`)"
+size = 20
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "bytes[2]"
+value = [0x07, 0x00]
+source = "spec"
+anchor = "magic `07 00`"
+
+[[record.field]]
+name = "version"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "`u8 version`"
+
+[[record.field]]
+name = "form"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "`u8 form`"
+
+[[record.field]]
+name = "tag"
+offset = 4
+type = "u32"
+value = 5
+source = "spec"
+anchor = "`u32 5`"
+
+[[record.field]]
+name = "kind"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "`u32 kind`"
+
+[[record.field]]
+name = "key"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "`u32 key`"
+
+[[record.field]]
+name = "name_units"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "`u32` UTF-16 code-unit count"
+
+[[record]]
+name = "display_cache_info_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/display/cache.rs"
+section = "16.3"
+anchor = "8-byte header (`display_cache_info_header`)"
+size = 8
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "bytes[2]"
+value = [0x05, 0x00]
+source = "spec"
+anchor = "magic `05 00`"
+
+[[record.field]]
+name = "version"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "`u8 version`"
+
+[[record.field]]
+name = "flag"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "`u8 flag`"
+
+[[record.field]]
+name = "size"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "`u32 size`"
+
+[[record]]
+name = "display_cache_level_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/display/cache.rs"
+section = "16.3"
+anchor = "4-byte header (`display_cache_level_header`)"
+size = 4
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "bytes[2]"
+value = [0x04, 0x00]
+source = "spec"
+anchor = "magic `04 00`"
+
+[[record.field]]
+name = "version"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "`u8 version`"
+
+[[record.field]]
+name = "flag"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "`u8 flag`"
+
+[[record]]
+name = "display_cache_face_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/display/cache.rs"
+section = "16.3"
+anchor = "8-byte header (`display_cache_face_header`)"
+size = 8
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "bytes[2]"
+value = [0x03, 0x00]
+source = "spec"
+anchor = "magic `03 00`"
+
+[[record.field]]
+name = "version"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "`u8 version`"
+
+[[record.field]]
+name = "flag"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "`u8 flag`"
+
+[[record.field]]
+name = "hdr_size"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "`u32 hdr_size`"
+
+[[record]]
+name = "display_cache_mesh_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/display/cache.rs"
+section = "16.3"
+anchor = "20-byte header (`display_cache_mesh_header`)"
+size = 20
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "bytes[2]"
+value = [0x02, 0x00]
+source = "spec"
+anchor = "magic `02 00`"
+
+[[record.field]]
+name = "version"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "`u8 version`"
+
+[[record.field]]
+name = "flag"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "`u8 flag`"
+
+[[record.field]]
+name = "mesh_size"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "`u32 mesh_size`"
+
+[[record.field]]
+name = "vertex_count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "`u32 vertex_count`"
+
+[[record.field]]
+name = "strip_ends"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "`u32 strip_ends`"
+
+[[record.field]]
+name = "flags"
+offset = 16
+type = "bytes[4]"
+source = "spec"
+anchor = "four flag bytes `[f0, f1, f2, f3]`"

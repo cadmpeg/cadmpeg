@@ -5,21 +5,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, ProductDefinitionId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::{
-    Meshed, ShadedVertex, Strip, Strips, Tessellation, TessellationId, TessellationMesh,
-    TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
+    Meshed, Strips, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
+    TextureCoordinateAddressing, TextureCoordinates,
 };
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
 use crate::body_records;
@@ -34,14 +32,12 @@ pub(crate) mod library;
 const LIBRARY_PREFIX: &str = "Display/Styles/Library";
 const DEFAULT_STYLES_PATH: &str = "Display/Styles/DefaultStyles";
 const CACHE_PREFIX: &str = "Display/Cache";
-const MM_PER_METRE: f64 = 1000.0;
 
 /// What the display pass transferred into the IR.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Summary {
-    pub(crate) styles_present: bool,
-    pub(crate) body_styles_bound: usize,
-    pub(crate) meshes_emitted: usize,
+    pub(crate) bound_bodies: usize,
+    pub(crate) bindings_emitted: usize,
 }
 
 /// Decoded B-rep target maps passed into [`attach`].
@@ -53,50 +49,107 @@ pub(crate) struct Targets<'a> {
 }
 
 struct StyleState {
-    style_map: BTreeMap<u32, AppearanceId>,
+    library: BTreeMap<u32, (String, library::StyleRecord)>,
+    emitted: BTreeMap<u32, AppearanceId>,
     inline_styles: BTreeMap<u32, AppearanceId>,
     bound_targets: BTreeSet<AppearanceTarget>,
     assumed_inline_count: usize,
+    missing_style_keys: usize,
     summary: Summary,
 }
 
-/// Transfer `Display/Styles/Library<n>`, `DefaultStyles`, `CLSID_JMPartOwner`
-/// body styles, and `Display/Cache<n>` stored display meshes into `ir`.
+impl StyleState {
+    fn ensure_library_appearance(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        key: u32,
+        ir: &mut CadIr,
+    ) -> Result<Option<AppearanceId>, CodecError> {
+        if let Some(existing) = self.emitted.get(&key) {
+            return Ok(Some(existing.clone()));
+        }
+        let Some((rel, style)) = self.library.get(&key) else {
+            return Ok(None);
+        };
+        let appearance_id = library_appearance_id(rel, key);
+        let Some(appearance) = build_appearance(appearance_id.clone(), style) else {
+            return Ok(None);
+        };
+        ctx.charge_entities(1, "admit Solid Edge display appearance")?;
+        ir.model.appearances.push(appearance);
+        self.emitted.insert(key, appearance_id.clone());
+        Ok(Some(appearance_id))
+    }
+
+    fn ensure_inline_appearance(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        style_word: u32,
+        ir: &mut CadIr,
+    ) -> Result<Option<AppearanceId>, CodecError> {
+        if let Some(existing) = self.inline_styles.get(&style_word) {
+            return Ok(Some(existing.clone()));
+        }
+        let Some(appearance_id) = build_inline_appearance(ctx, style_word, ir)? else {
+            return Ok(None);
+        };
+        self.inline_styles.insert(style_word, appearance_id.clone());
+        Ok(Some(appearance_id))
+    }
+}
+
+/// Transfer used styles from `Display/Styles/Library<n>`, `DefaultStyles`,
+/// `CLSID_JMPartOwner` body styles, and `Display/Cache<n>` stored display
+/// meshes into `ir`.
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
-    cluster_view: Option<cadmpeg_core::decode::View<'_>>,
+    cluster_view: Option<View<'_>>,
     targets: &Targets<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<Summary, CodecError> {
-    let mut summary = Summary::default();
-    let style_map = read_libraries(ctx, member, ir, losses, &mut summary)?;
+    let library = read_libraries(ctx, member, losses)?;
     let default_styles = read_default_styles(ctx, member, losses)?;
     let explicit_styles = read_owner_styles(ctx, member, cluster_view)?.unwrap_or_default();
     let design_set: BTreeSet<&BodyId> = targets.design_bodies.iter().collect();
+    let mut state = StyleState {
+        library,
+        emitted: BTreeMap::new(),
+        inline_styles: BTreeMap::new(),
+        bound_targets: BTreeSet::new(),
+        assumed_inline_count: 0,
+        missing_style_keys: 0,
+        summary: Summary::default(),
+    };
     let mut bound_bodies: BTreeSet<BodyId> = BTreeSet::new();
 
     for (owner_id, style_key) in explicit_styles {
         let Some(body_id) = targets.body_keys.get(&owner_id) else {
             continue;
         };
-        let Some(appearance_id) = style_map.get(&style_key) else {
+        if bound_bodies.contains(body_id) {
+            continue;
+        }
+        let Some(appearance_id) = state.ensure_library_appearance(ctx, style_key, ir)? else {
+            state.missing_style_keys += 1;
             continue;
         };
         if bound_bodies.insert(body_id.clone()) {
             push_binding(
+                ctx,
                 ir,
                 body_binding_id(body_id),
                 AppearanceTarget::Body(body_id.clone()),
-                appearance_id.clone(),
-            );
-            summary.body_styles_bound += 1;
+                appearance_id,
+            )?;
+            state.summary.bound_bodies += 1;
+            state.summary.bindings_emitted += 1;
         }
     }
 
     if let Some(defaults) = default_styles {
-        let pending: Vec<(BodyId, AppearanceId, &str)> = ir
+        let pending: Vec<(BodyId, u32, &str)> = ir
             .geometry
             .bodies
             .iter()
@@ -107,22 +160,24 @@ pub(crate) fn attach(
                 } else {
                     (defaults.construction_key, "construction")
                 };
-                if key == 0 {
-                    return None;
-                }
-                let appearance_id = style_map.get(&key)?.clone();
-                Some((body.id.clone(), appearance_id, label))
+                (key != 0).then_some((body.id.clone(), key, label))
             })
             .collect();
-        for (body_id, appearance_id, label) in pending {
+        for (body_id, key, label) in pending {
+            let Some(appearance_id) = state.ensure_library_appearance(ctx, key, ir)? else {
+                state.missing_style_keys += 1;
+                continue;
+            };
             if bound_bodies.insert(body_id.clone()) {
                 push_binding(
+                    ctx,
                     ir,
                     body_binding_id(&body_id),
                     AppearanceTarget::Body(body_id.clone()),
                     appearance_id,
-                );
-                summary.body_styles_bound += 1;
+                )?;
+                state.summary.bound_bodies += 1;
+                state.summary.bindings_emitted += 1;
                 losses.push(SolidEdgeLossCode::DisplayBodyStyleAssumed.note(format!(
                     "body {} carries no explicit owner style; bound the {label} style from \
                      DefaultStyles",
@@ -132,15 +187,8 @@ pub(crate) fn attach(
         }
     }
 
-    let mut state = StyleState {
-        style_map,
-        inline_styles: BTreeMap::new(),
-        bound_targets: BTreeSet::new(),
-        assumed_inline_count: 0,
-        summary,
-    };
     let caches = collect_caches(member);
-    for (cache_name, source) in caches {
+    for (_, (cache_name, source)) in caches {
         attach_cache(
             ctx,
             member,
@@ -153,9 +201,15 @@ pub(crate) fn attach(
     }
     if state.assumed_inline_count > 0 {
         losses.push(SolidEdgeLossCode::DisplayFaceStyleAssumed.note(format!(
-            "{} face style word(s) with prefix 0x4006 were decoded with assumed 4-bit OBGR \
-             channel order and opacity nibble",
+            "{} face style word(s) with prefix 0x4006 were absent from the style library and \
+             decoded from 4-bit OBGR nibbles with assumed quantization",
             state.assumed_inline_count
+        )));
+    }
+    if state.missing_style_keys > 0 {
+        losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
+            "{} style key reference(s) did not resolve in the style library",
+            state.missing_style_keys
         )));
     }
 
@@ -165,27 +219,25 @@ pub(crate) fn attach(
 fn read_libraries(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
-    ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-    summary: &mut Summary,
-) -> Result<BTreeMap<u32, AppearanceId>, CodecError> {
+) -> Result<BTreeMap<u32, (String, library::StyleRecord)>, CodecError> {
     let mut library_paths: Vec<_> = member
         .entries()
         .iter()
         .filter_map(|entry| match entry {
             CompoundEntry::Stream(stream) => {
                 let rel = member.relative(stream.path())?;
-                rel.starts_with(LIBRARY_PREFIX)
-                    .then_some((rel.to_owned(), stream))
+                let index = parse_numeric_suffix(rel, LIBRARY_PREFIX)?;
+                Some((index, rel.to_owned(), stream))
             }
             CompoundEntry::Storage(_) => None,
         })
         .collect();
-    library_paths.sort_by(|a, b| a.0.cmp(&b.0));
+    library_paths.sort_by_key(|(index, _, _)| *index);
 
-    let mut style_map: BTreeMap<u32, AppearanceId> = BTreeMap::new();
-    for (rel, entry) in library_paths {
-        let Some(packed_stream) = read_packed_stream(ctx, member, entry, &rel, losses)? else {
+    let mut style_map: BTreeMap<u32, (String, library::StyleRecord)> = BTreeMap::new();
+    for (_, rel, entry) in library_paths {
+        let Some(packed_stream) = open_and_unpack(ctx, member, entry, &rel, losses)? else {
             continue;
         };
         let records = match library::parse_library(&packed_stream.bytes) {
@@ -199,15 +251,7 @@ fn read_libraries(
             }
         };
         for (key, style) in library::index_face_styles(records) {
-            if style_map.contains_key(&key) {
-                continue;
-            }
-            let appearance_id = library_appearance_id(&rel, key);
-            if let Some(appearance) = build_appearance(appearance_id.clone(), &style) {
-                ir.model.appearances.push(appearance);
-                style_map.insert(key, appearance_id);
-                summary.styles_present = true;
-            }
+            style_map.entry(key).or_insert_with(|| (rel.clone(), style));
         }
     }
     Ok(style_map)
@@ -242,14 +286,23 @@ fn read_default_styles(
     Ok(parsed)
 }
 
+fn parse_numeric_suffix(path: &str, prefix: &str) -> Option<u32> {
+    let rest = path.strip_prefix(prefix)?;
+    if rest.is_empty() || !rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
+}
+
 enum CacheSource<'s> {
     Stream(&'s CompoundStreamEntry),
     Storage(BTreeMap<String, &'s CompoundStreamEntry>),
 }
 
-fn collect_caches<'s>(member: &DocStreams<'s, '_>) -> BTreeMap<String, CacheSource<'s>> {
-    let mut streams: BTreeMap<String, &'s CompoundStreamEntry> = BTreeMap::new();
-    let mut storages: BTreeMap<String, BTreeMap<String, &'s CompoundStreamEntry>> = BTreeMap::new();
+fn collect_caches<'s>(member: &DocStreams<'s, '_>) -> BTreeMap<u32, (String, CacheSource<'s>)> {
+    let mut streams: BTreeMap<u32, (String, &'s CompoundStreamEntry)> = BTreeMap::new();
+    let mut storages: BTreeMap<u32, (String, BTreeMap<String, &'s CompoundStreamEntry>)> =
+        BTreeMap::new();
     for entry in member.entries() {
         let CompoundEntry::Stream(stream) = entry else {
             continue;
@@ -261,22 +314,26 @@ fn collect_caches<'s>(member: &DocStreams<'s, '_>) -> BTreeMap<String, CacheSour
             continue;
         };
         if let Some((cache_id, child)) = rest.split_once('/') {
-            if !cache_id.is_empty() && !child.is_empty() {
-                storages
-                    .entry(format!("{CACHE_PREFIX}{cache_id}"))
-                    .or_default()
-                    .insert(child.to_owned(), stream);
+            if !child.is_empty() && cache_id.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(index) = cache_id.parse::<u32>() {
+                    storages
+                        .entry(index)
+                        .or_insert_with(|| (format!("{CACHE_PREFIX}{cache_id}"), BTreeMap::new()))
+                        .1
+                        .insert(child.to_owned(), stream);
+                }
             }
-        } else if !rest.is_empty() {
-            streams.insert(rel.to_owned(), stream);
+        } else if let Some(index) = parse_numeric_suffix(rel, CACHE_PREFIX) {
+            streams.insert(index, (rel.to_owned(), stream));
         }
     }
     let mut out = BTreeMap::new();
-    for (name, entry) in streams {
-        out.insert(name, CacheSource::Stream(entry));
+    for (index, (name, entry)) in streams {
+        out.insert(index, (name, CacheSource::Stream(entry)));
     }
-    for (name, children) in storages {
-        out.entry(name).or_insert(CacheSource::Storage(children));
+    for (index, (name, children)) in storages {
+        out.entry(index)
+            .or_insert_with(|| (name, CacheSource::Storage(children)));
     }
     out
 }
@@ -290,7 +347,7 @@ fn attach_cache(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let level_bytes = match source {
+    let (label, raw_level) = match source {
         CacheSource::Stream(entry) => {
             let view = match member.open(ctx, entry) {
                 Ok(view) => view,
@@ -303,9 +360,9 @@ fn attach_cache(
                     return Ok(());
                 }
             };
-            let padded = pad_truncated_cfb(view.window());
+            let padded = pad_truncated_cfb(ctx, view.window())?;
             let inner_view = match &padded {
-                Some(bytes) => cadmpeg_core::decode::View::over_retained(bytes),
+                Some(bytes) => View::over_retained(bytes),
                 None => view,
             };
             let inner = match CompoundSnapshot::new(ctx, inner_view) {
@@ -330,6 +387,9 @@ fn attach_cache(
                 })
                 .collect();
             let Some(level_name) = cache::finest_t1_level(level_names).map(str::to_owned) else {
+                losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
+                    "display cache {cache_name} stores no L<k>-T1 triangle-strip level"
+                )));
                 return Ok(());
             };
             let Some(level_entry) = inner.stream(&level_name) else {
@@ -347,47 +407,36 @@ fn attach_cache(
                     return Ok(());
                 }
             };
-            let packed_stream = match packed::decode_packed(ctx, lv_view)? {
-                Ok(decoded) => decoded,
-                Err(error) => {
-                    losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-                        "display cache level {label} could not be unpacked: {error}"
-                    )));
-                    return Ok(());
-                }
+            let Some(packed_stream) = unpack_stream(ctx, lv_view, &label, losses)? else {
+                return Ok(());
             };
-            if packed_stream.extra_trailer_bytes > 0 {
-                losses.push(SolidEdgeLossCode::DisplayPackedTrailerExtra.note(format!(
-                    "display cache level {label} ends with {} extra trailer byte(s)",
-                    packed_stream.extra_trailer_bytes
-                )));
-            }
             (label, packed_stream.bytes)
         }
         CacheSource::Storage(children) => {
             if let Some(info_entry) = children.get("Info") {
-                if let Some(packed_info) = read_packed_stream(
-                    ctx,
-                    member,
-                    info_entry,
-                    &format!("{cache_name}/Info"),
-                    losses,
-                )? {
+                let info_label = format!("{cache_name}/Info");
+                if let Some(packed_info) =
+                    open_and_unpack(ctx, member, info_entry, &info_label, losses)?
+                {
                     if let Err(error) = cache::parse_info(&packed_info.bytes) {
-                        losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-                            "display cache {cache_name}/Info did not parse: {error}"
-                        )));
+                        losses
+                            .push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
+                                "display cache {info_label} did not parse: {error}"
+                            )));
                     }
                 }
             }
             let Some(level_name) =
                 cache::finest_t1_level(children.keys().map(String::as_str)).map(str::to_owned)
             else {
+                losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
+                    "display cache {cache_name} stores no L<k>-T1 triangle-strip level"
+                )));
                 return Ok(());
             };
             let level_entry = children[&level_name];
             let label = format!("{cache_name}/{level_name}");
-            let Some(packed_stream) = read_packed_stream(ctx, member, level_entry, &label, losses)?
+            let Some(packed_stream) = open_and_unpack(ctx, member, level_entry, &label, losses)?
             else {
                 return Ok(());
             };
@@ -395,7 +444,6 @@ fn attach_cache(
         }
     };
 
-    let (label, raw_level) = level_bytes;
     let level = match cache::parse_level(&raw_level) {
         Ok(level) => level,
         Err(error) => {
@@ -406,134 +454,35 @@ fn attach_cache(
         }
     };
 
-    let mut overstated_faces = 0usize;
-    let mut color_lane_faces = 0usize;
-    let mut owner_ids: BTreeSet<u32> = BTreeSet::new();
-    let mut strips: Vec<Strip<ShadedVertex<Point3, Vector3>>> = Vec::new();
-    let mut uvs: Vec<FinitePoint2> = Vec::new();
-    let mut all_have_uv = true;
-    let mut next_tri: u32 = 0;
-    let mut grouped: BTreeMap<u32, (Vec<u32>, Option<u32>)> = BTreeMap::new();
-    let mut skipped_strips = 0usize;
-
-    for face in &level.faces {
-        if let Some(owner_id) = face.owner_id {
-            owner_ids.insert(owner_id);
-        }
-        if face.size_overstated {
-            overstated_faces += 1;
-        }
-        if face.has_per_vertex_colors {
-            color_lane_faces += 1;
-        }
-        let mut face_tris = Vec::new();
-        for strip in &face.strips {
-            let mut vertices = Vec::with_capacity(strip.positions.len());
-            let mut valid = true;
-            for (pos, norm) in strip.positions.iter().zip(strip.normals.iter()) {
-                let p = Point3 {
-                    x: pos[0] * MM_PER_METRE,
-                    y: pos[1] * MM_PER_METRE,
-                    z: pos[2] * MM_PER_METRE,
-                };
-                let n = Vector3 {
-                    x: f64::from(norm[0]),
-                    y: f64::from(norm[1]),
-                    z: f64::from(norm[2]),
-                };
-                let norm_sq = n.x * n.x + n.y * n.y + n.z * n.z;
-                if !p.x.is_finite()
-                    || !p.y.is_finite()
-                    || !p.z.is_finite()
-                    || !n.x.is_finite()
-                    || !n.y.is_finite()
-                    || !n.z.is_finite()
-                    || norm_sq == 0.0
-                {
-                    valid = false;
-                    break;
-                }
-                vertices.push(ShadedVertex {
-                    position: p,
-                    normal: n,
-                });
-            }
-            if !valid {
-                skipped_strips += 1;
-                continue;
-            }
-            let Some(built) = Strip::new(vertices) else {
-                continue;
-            };
-            let Ok(tri_count) = u32::try_from(built.triangle_count()) else {
-                skipped_strips += 1;
-                continue;
-            };
-            let Some(tri_end) = next_tri.checked_add(tri_count) else {
-                skipped_strips += 1;
-                continue;
-            };
-            if all_have_uv {
-                if let Some(strip_uvs) = &strip.uvs {
-                    let mut converted = Vec::with_capacity(strip_uvs.len());
-                    for uv in strip_uvs {
-                        if let Some(pt) = FinitePoint2::new(Point2 {
-                            u: f64::from(uv[0]),
-                            v: f64::from(uv[1]),
-                        }) {
-                            converted.push(pt);
-                        } else {
-                            all_have_uv = false;
-                            break;
-                        }
-                    }
-                    if all_have_uv {
-                        uvs.extend(converted);
-                    }
-                } else {
-                    all_have_uv = false;
-                }
-            }
-            strips.push(built);
-            face_tris.extend(next_tri..tri_end);
-            next_tri = tri_end;
-        }
-        if !face_tris.is_empty() {
-            let entry = grouped
-                .entry(face.face_num)
-                .or_insert_with(|| (Vec::new(), None));
-            entry.0.extend(face_tris);
-            if entry.1.is_none() {
-                entry.1 = face.style_word;
-            }
-        }
-    }
-
-    if overstated_faces > 0 {
+    if level.overstated_faces > 0 {
         losses.push(SolidEdgeLossCode::DisplayMeshSizeOverstated.note(format!(
-            "display cache level {label} has {overstated_faces} version-1 face mesh(es) whose \
-             declared byte size includes an absent extra u32 lane"
+            "display cache level {label} has {} version-1 face mesh(es) whose declared byte \
+             size includes an absent extra u32 lane",
+            level.overstated_faces
         )));
     }
-    if color_lane_faces > 0 {
+    if level.color_lane_faces > 0 {
         losses.push(
             SolidEdgeLossCode::DisplayMeshVertexColorUnread.note(format!(
-                "display cache level {label} has {color_lane_faces} face mesh(es) with unread \
-             per-vertex u32 colour lanes"
+                "display cache level {label} has {} face mesh(es) with unread per-vertex u32 \
+                 colour lanes",
+                level.color_lane_faces
             )),
         );
     }
-    if skipped_strips > 0 {
+    if level.skipped_strips > 0 {
         losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-            "display cache level {label} skipped {skipped_strips} invalid triangle strip(s)"
+            "display cache level {label} skipped {} invalid triangle strip(s)",
+            level.skipped_strips
         )));
     }
 
-    let Some(strips) = Strips::new(strips) else {
+    let Some(strips) = Strips::new(level.strips) else {
         return Ok(());
     };
-    let matched_body = if owner_ids.len() == 1 {
-        owner_ids
+    let matched_body = if level.all_have_owner_id && level.owner_ids.len() == 1 {
+        level
+            .owner_ids
             .iter()
             .next()
             .and_then(|only| targets.body_keys.get(only).cloned())
@@ -541,11 +490,12 @@ fn attach_cache(
         None
     };
 
-    let mut triangle_groups = Vec::with_capacity(grouped.len());
+    let mut triangle_groups = Vec::with_capacity(level.grouped.len());
     let mut bound_faces = BTreeSet::new();
     let mut unbound_faces = 0usize;
-    let mut group_links: Vec<(String, Option<FaceId>, Option<u32>)> = Vec::new();
-    for (face_num, (tris, style_word)) in grouped {
+    let mut group_links: Vec<(String, Option<FaceId>, Option<u32>)> =
+        Vec::with_capacity(level.grouped.len());
+    for (face_num, (tris, style_word)) in level.grouped {
         let source_id = format!("se-face-{face_num}");
         let mut group = TessellationTriangleGroup::new(Some(source_id.clone()), tris);
         let bound_face = matched_body
@@ -607,38 +557,43 @@ fn attach_cache(
             return Ok(());
         }
     };
-    if all_have_uv && !uvs.is_empty() {
+    if level.all_have_uv && !level.uvs.is_empty() {
         if let Some(uv_name) = NonBlankString::new("uv") {
             let coords = TextureCoordinates {
                 name: uv_name,
                 addressing: TextureCoordinateAddressing::Vertex,
-                values: uvs,
+                values: level.uvs,
             };
-            if let Ok(with_uv) = tess.clone().with_texture_coordinates(vec![coords]) {
-                tess = with_uv;
-            }
+            tess = match tess.with_texture_coordinates(vec![coords]) {
+                Ok(with_uv) => with_uv,
+                Err(error) => {
+                    losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
+                        "display cache level {label} failed texture coordinate admission: {error}"
+                    )));
+                    return Ok(());
+                }
+            };
         }
     }
+    ctx.charge_entities(1, "admit Solid Edge display tessellation")?;
     ir.model.tessellations.push(tess);
-    state.summary.meshes_emitted += 1;
 
     for (source_id, bound_face, style_word) in group_links {
         let Some(sw) = style_word else {
             continue;
         };
         let appearance_id = if (sw >> 24) == 0x80 {
-            state.style_map.get(&sw).cloned()
+            let found = state.ensure_library_appearance(ctx, sw, ir)?;
+            if found.is_none() {
+                state.missing_style_keys += 1;
+            }
+            found
         } else if (sw >> 16) == 0x4006 {
-            state.assumed_inline_count += 1;
-            if let Some(existing) = state.inline_styles.get(&sw) {
-                Some(existing.clone())
-            } else if let Some(app_id) = build_inline_appearance(sw, ir) {
-                state.inline_styles.insert(sw, app_id.clone());
-                state.style_map.entry(sw).or_insert_with(|| app_id.clone());
-                state.summary.styles_present = true;
-                Some(app_id)
+            if let Some(from_lib) = state.ensure_library_appearance(ctx, sw, ir)? {
+                Some(from_lib)
             } else {
-                None
+                state.assumed_inline_count += 1;
+                state.ensure_inline_appearance(ctx, sw, ir)?
             }
         } else {
             None
@@ -655,33 +610,39 @@ fn attach_cache(
         };
         if state.bound_targets.insert(target.clone()) {
             push_binding(
+                ctx,
                 ir,
                 face_binding_id(cache_name, &source_id),
                 target,
                 appearance_id,
-            );
-            state.summary.styles_present = true;
+            )?;
+            state.summary.bindings_emitted += 1;
         }
     }
 
     Ok(())
 }
 
-fn pad_truncated_cfb(bytes: &[u8]) -> Option<Vec<u8>> {
-    let shift = cadmpeg_core::decode::View::u16_le_at(bytes, 30)?;
+fn pad_truncated_cfb(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<Vec<u8>>, CodecError> {
+    let Some(shift) = View::u16_le_at(bytes, 30) else {
+        return Ok(None);
+    };
     let sector_size = match shift {
         9 => 512usize,
         12 => 4096usize,
-        _ => return None,
+        _ => return Ok(None),
     };
     let rem = bytes.len() % sector_size;
     if rem == 0 {
-        return None;
+        return Ok(None);
     }
-    let mut padded = Vec::with_capacity(bytes.len() + (sector_size - rem));
-    padded.extend_from_slice(bytes);
-    padded.resize(bytes.len() + (sector_size - rem), 0);
-    Some(padded)
+    let padded_len = bytes
+        .len()
+        .checked_add(sector_size - rem)
+        .ok_or_else(|| CodecError::Malformed("padded cache size overflow".into()))?;
+    let mut padded = ctx.alloc_filled(padded_len, 0u8, "pad truncated Solid Edge display cache")?;
+    padded[..bytes.len()].copy_from_slice(bytes);
+    Ok(Some(padded))
 }
 
 fn check_inner_info(
@@ -691,34 +652,31 @@ fn check_inner_info(
     cache_name: &str,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let label = format!("{cache_name}/Info");
     let view = match inner.open(ctx, entry) {
         Ok(view) => view,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => {
-            losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-                "display cache {cache_name}/Info did not open: {error}"
-            )));
+            losses.push(
+                SolidEdgeLossCode::DisplayStreamUnread
+                    .note(format!("display cache {label} did not open: {error}")),
+            );
             return Ok(());
         }
     };
-    let packed_stream = match packed::decode_packed(ctx, view)? {
-        Ok(decoded) => decoded,
-        Err(error) => {
-            losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-                "display cache {cache_name}/Info could not be unpacked: {error}"
-            )));
-            return Ok(());
-        }
+    let Some(packed_stream) = unpack_stream(ctx, view, &label, losses)? else {
+        return Ok(());
     };
     if let Err(error) = cache::parse_info(&packed_stream.bytes) {
-        losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-            "display cache {cache_name}/Info did not parse: {error}"
-        )));
+        losses.push(
+            SolidEdgeLossCode::DisplayStreamUnread
+                .note(format!("display cache {label} did not parse: {error}")),
+        );
     }
     Ok(())
 }
 
-fn read_packed_stream(
+fn open_and_unpack(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
     entry: &CompoundStreamEntry,
@@ -736,6 +694,15 @@ fn read_packed_stream(
             return Ok(None);
         }
     };
+    unpack_stream(ctx, view, label, losses)
+}
+
+fn unpack_stream(
+    ctx: &DecodeContext<'_>,
+    view: View<'_>,
+    label: &str,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<packed::PackedStream>, CodecError> {
     let packed_stream = match packed::decode_packed(ctx, view)? {
         Ok(decoded) => decoded,
         Err(error) => {
@@ -791,13 +758,20 @@ fn build_appearance(id: AppearanceId, style: &library::StyleRecord) -> Option<Ap
     })
 }
 
-fn build_inline_appearance(style_word: u32, ir: &mut CadIr) -> Option<AppearanceId> {
+fn build_inline_appearance(
+    ctx: &DecodeContext<'_>,
+    style_word: u32,
+    ir: &mut CadIr,
+) -> Result<Option<AppearanceId>, CodecError> {
     let a = f64::from((style_word >> 12) & 0x0f) / 15.0;
     let b = f64::from((style_word >> 8) & 0x0f) / 15.0;
     let g = f64::from((style_word >> 4) & 0x0f) / 15.0;
     let r = f64::from(style_word & 0x0f) / 15.0;
-    let base_color = Color::new(r, g, b, a)?;
+    let Some(base_color) = Color::new(r, g, b, a) else {
+        return Ok(None);
+    };
     let id = inline_appearance_id(style_word);
+    ctx.charge_entities(1, "admit Solid Edge inline display appearance")?;
     ir.model.appearances.push(Appearance {
         id: id.clone(),
         name: None,
@@ -811,15 +785,17 @@ fn build_inline_appearance(style_word: u32, ir: &mut CadIr) -> Option<Appearance
         properties: BTreeMap::new(),
         textures: Vec::new(),
     });
-    Some(id)
+    Ok(Some(id))
 }
 
 fn push_binding(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     id: AppearanceBindingId,
     target: AppearanceTarget,
     appearance: AppearanceId,
-) {
+) -> Result<(), CodecError> {
+    ctx.charge_entities(1, "admit Solid Edge appearance binding")?;
     ir.model.appearance_bindings.push(AppearanceBinding {
         id,
         target: InstanceTarget::new(target),
@@ -830,6 +806,7 @@ fn push_binding(
         channels: BTreeMap::new(),
         native_ref: None,
     });
+    Ok(())
 }
 
 fn library_appearance_id(stream: &str, key: u32) -> AppearanceId {
@@ -870,7 +847,7 @@ fn tessellation_id(cache_name: &str) -> TessellationId {
 fn read_owner_styles(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
-    cluster_view: Option<cadmpeg_core::decode::View<'_>>,
+    cluster_view: Option<View<'_>>,
 ) -> Result<Option<BTreeMap<u32, u32>>, CodecError> {
     let (Some(cluster_view), Some(map_entry), Some(types_entry)) = (
         cluster_view,
@@ -915,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    fn emits_library_appearances_and_charges_default_body_style() {
+    fn emits_only_used_appearances_and_charges_default_body_style() {
         let mut lib_plain =
             library::synthetic_face_style(0x8000_0007, "Steel", [0.5, 0.5, 0.6, 1.0], 0.2);
         lib_plain.extend_from_slice(&library::synthetic_face_style(
@@ -937,15 +914,12 @@ mod tests {
         ];
         let decoded = test_support::decode(test_support::document(&streams));
         let ir = decoded.ir();
-        assert_eq!(ir.model.appearances.len(), 2);
-        let steel = ir
-            .model
-            .appearances
-            .iter()
-            .find(|a| a.name.as_deref() == Some("Steel"))
-            .unwrap();
-        let color = steel.base_color.unwrap();
-        assert!((color.a.get() - 0.8).abs() < 1e-6);
+        // sphere_partition() carries no role attribute, so it takes the construction default;
+        // the unused model style is omitted.
+        assert_eq!(ir.model.appearances.len(), 1);
+        assert_eq!(ir.model.appearances[0].name.as_deref(), Some("Ghost"));
+        let color = ir.model.appearances[0].base_color.unwrap();
+        assert!((color.a.get() - 0.5).abs() < 1e-6);
         assert_eq!(ir.model.appearance_bindings.len(), 1);
         let losses = &decoded.report().losses;
         assert!(losses
@@ -955,6 +929,28 @@ mod tests {
             .iter()
             .any(|l| l.code == SolidEdgeLossCode::DisplayBodyStyleAssumed.note("").code));
         assert!(!losses
+            .iter()
+            .any(|l| l.code == SolidEdgeLossCode::AttributesPending.note("").code));
+    }
+
+    #[test]
+    fn keeps_attributes_pending_when_no_style_binds() {
+        let lib_plain =
+            library::synthetic_face_style(0x8000_0007, "Steel", [0.5, 0.5, 0.6, 1.0], 0.0);
+        let streams = vec![
+            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+            (
+                "Display/Styles/Library0",
+                packed::encode_packed_stored(&lib_plain),
+            ),
+            ("Display/Styles/DefaultStyles", default_styles_bytes(0, 0)),
+        ];
+        let decoded = test_support::decode(test_support::document(&streams));
+        assert!(decoded.ir().model.appearances.is_empty());
+        assert!(decoded.ir().model.appearance_bindings.is_empty());
+        assert!(decoded
+            .report()
+            .losses
             .iter()
             .any(|l| l.code == SolidEdgeLossCode::AttributesPending.note("").code));
     }
@@ -997,9 +993,22 @@ mod tests {
                 format: cache::VERTEX_FORMAT_COLOR,
                 overstate: false,
             },
+            cache::SyntheticFace {
+                face_num: 30,
+                owner_id: Some(1),
+                style_word: Some(0x8000_0099),
+                format: cache::VERTEX_FORMAT_COLOR,
+                overstate: false,
+            },
         ]);
-        let lib_plain =
+        let mut lib_plain =
             library::synthetic_face_style(0x8000_0007, "Paint", [0.8, 0.2, 0.1, 1.0], 0.0);
+        lib_plain.extend_from_slice(&library::synthetic_face_style(
+            0x8000_0008,
+            "Unused",
+            [0.1, 0.1, 0.1, 1.0],
+            0.0,
+        ));
         let streams = vec![
             (
                 "Display/Styles/Library0",
@@ -1018,7 +1027,8 @@ mod tests {
             ir.model.tessellations[0].of,
             Meshed::Display { .. }
         ));
-        assert_eq!(ir.model.tessellations[0].triangle_groups().len(), 2);
+        assert_eq!(ir.model.tessellations[0].triangle_groups().len(), 3);
+        assert_eq!(ir.model.appearances.len(), 2);
         assert_eq!(ir.model.appearance_bindings.len(), 2);
         let losses = &decoded.report().losses;
         for code in [
@@ -1026,6 +1036,7 @@ mod tests {
             SolidEdgeLossCode::DisplayMeshVertexColorUnread,
             SolidEdgeLossCode::DisplayMeshFaceUnbound,
             SolidEdgeLossCode::DisplayMeshSizeOverstated,
+            SolidEdgeLossCode::DisplayStreamUnread,
         ] {
             assert!(
                 losses.iter().any(|l| l.code == code.note("").code),
@@ -1034,5 +1045,45 @@ mod tests {
         }
         let report = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
         assert!(report.is_ok(), "{:?}", report.findings);
+    }
+
+    #[test]
+    fn prefers_library_record_for_0x4006_style_without_loss() {
+        let level_plain = cache::synthetic_level(&[cache::SyntheticFace {
+            face_num: 10,
+            owner_id: Some(1),
+            style_word: Some(0x4006_2887),
+            format: cache::VERTEX_FORMAT_UV,
+            overstate: false,
+        }]);
+        let lib_plain = library::synthetic_face_style(
+            0x4006_2887,
+            "0x40062887",
+            [0.439, 0.502, 0.502, 1.0],
+            0.8667,
+        );
+        let streams = vec![
+            (
+                "Display/Styles/Library0",
+                packed::encode_packed_stored(&lib_plain),
+            ),
+            (
+                "Display/Cache0/L0-T1",
+                packed::encode_packed_stored(&level_plain),
+            ),
+        ];
+        let decoded = test_support::decode(test_support::document(&streams));
+        let ir = decoded.ir();
+        assert_eq!(ir.model.appearances.len(), 1);
+        assert_eq!(ir.model.appearances[0].name.as_deref(), Some("0x40062887"));
+        let color = ir.model.appearances[0].base_color.unwrap();
+        assert!((color.r.get() - 0.439).abs() < 1e-3);
+        assert!((color.a.get() - (1.0 - 0.8667)).abs() < 1e-3);
+        assert!(!ir.model.tessellations[0].texture_coordinates().is_empty());
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|l| l.code == SolidEdgeLossCode::DisplayFaceStyleAssumed.note("").code));
     }
 }

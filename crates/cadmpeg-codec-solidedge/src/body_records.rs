@@ -83,11 +83,6 @@ fn feature_list(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)> {
     Some((features, list.checked_add(count.checked_mul(4)?)?))
 }
 
-/// Offset of `body_id` (`u32`, little-endian) in `part_owner_body_tail` (§12.3).
-const TAIL_BODY_ID: usize = 0;
-/// Offset of `style` (`u32`, little-endian) in `part_owner_body_tail` (§12.3).
-const TAIL_STYLE: usize = 4;
-
 /// Explicit body styles (`body_id -> style_key`) from all `CLSID_JMPartOwner`
 /// records in `cluster` where `style != 0`.
 pub(crate) fn body_styles(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeMap<u32, u32> {
@@ -96,77 +91,55 @@ pub(crate) fn body_styles(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeMap<
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
     {
-        if let Some(found) = record_styles(object.bytes) {
-            for (body_id, style) in found {
-                styles.entry(body_id).or_insert(style);
+        if let Some(found) = parse_records(object.bytes) {
+            for record in found {
+                if record.style != 0 {
+                    styles.entry(record.body_id).or_insert(record.style);
+                }
             }
         }
     }
     styles
 }
 
-/// The `(body_id, style)` pairs of one owner object where `style != 0`.
-fn record_styles(bytes: &[u8]) -> Option<Vec<(u32, u32)>> {
-    let count_at = table_end(bytes)?.checked_add(record_count::RECORD_COUNT)?;
-    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    let mut at = count_at.checked_add(4)?;
-    if count == 0 || count > bytes.len().checked_sub(at)? / (record::LEN + tail::LEN) {
-        return None;
-    }
-    let mut found = Vec::new();
-    for _ in 0..count {
-        let (body_id, style, next) = record_style_at(bytes, at)?;
-        if style != 0 {
-            found.push((body_id, style));
-        }
-        at = next;
-    }
-    (View::u32_le_at(bytes, at)? == END).then_some(found)
-}
-
-/// The `(body_id, style)` and next offset of the record at `at`.
-fn record_style_at(bytes: &[u8], at: usize) -> Option<(u32, u32, usize)> {
-    let head = bytes.get(at..at.checked_add(record::LEN)?)?;
-    if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {
-        return None;
-    }
-    let form = View::u32_le_at(head, record::FORM)?;
-    let skip = if form & LONG_FORM == 0 { 0 } else { zeros::LEN };
-    let start = at.checked_add(record::LEN)?.checked_add(skip)?;
-    if bytes.get(start.checked_add(tail::ONE)?) != Some(&tail::ONE_VALUE) {
-        return None;
-    }
-    let body_id = View::u32_le_at(bytes, start.checked_add(TAIL_BODY_ID)?)?;
-    let style = View::u32_le_at(bytes, start.checked_add(TAIL_STYLE)?)?;
-    let (_, end) = feature_list(bytes, start.checked_add(tail::FEATURE_COUNT)?)?;
-    let value = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
-    let mut next = end.checked_add(4)?;
-    if form & NAMED != 0 {
-        next = next.checked_add(value.checked_mul(2)?)?.checked_add(4)?;
-    }
-    Some((body_id, style, next))
+/// One parsed body record of `CLSID_JMPartOwner`.
+struct Record {
+    body_id: u32,
+    style: u32,
+    design: Option<DesignBody>,
 }
 
 /// The design body records of one owner object. The record count follows the
 /// entry table. `None` unless the counted records end at [`END`].
 fn records(bytes: &[u8]) -> Option<Vec<DesignBody>> {
+    Some(
+        parse_records(bytes)?
+            .into_iter()
+            .filter_map(|record| record.design)
+            .collect(),
+    )
+}
+
+/// All body records of one owner object. `None` unless the counted records end
+/// at [`END`].
+fn parse_records(bytes: &[u8]) -> Option<Vec<Record>> {
     let count_at = table_end(bytes)?.checked_add(record_count::RECORD_COUNT)?;
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     let mut at = count_at.checked_add(4)?;
     if count == 0 || count > bytes.len().checked_sub(at)? / (record::LEN + tail::LEN) {
         return None;
     }
-    let mut design = Vec::new();
+    let mut out = Vec::with_capacity(count);
     for _ in 0..count {
-        let (body, next) = record_at(bytes, at)?;
-        design.extend(body);
+        let (record, next) = parse_record_at(bytes, at)?;
+        out.push(record);
         at = next;
     }
-    (View::u32_le_at(bytes, at)? == END).then_some(design)
+    (View::u32_le_at(bytes, at)? == END).then_some(out)
 }
 
-/// The record at `at`: its design body, if it is one, and the offset after it.
-fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
+/// The record at `at` and the offset after it.
+fn parse_record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
     let head = bytes.get(at..at.checked_add(record::LEN)?)?;
     if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {
         return None;
@@ -177,6 +150,8 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
     if bytes.get(start.checked_add(tail::ONE)?) != Some(&tail::ONE_VALUE) {
         return None;
     }
+    let body_id = View::u32_le_at(bytes, start.checked_add(tail::BODY_ID)?)?;
+    let style = View::u32_le_at(bytes, start.checked_add(tail::STYLE)?)?;
     let creator = View::u32_le_at(bytes, start.checked_add(tail::FEATURE)?)?;
     let (features, end) = feature_list(bytes, start.checked_add(tail::FEATURE_COUNT)?)?;
     let value = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
@@ -187,7 +162,14 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
     }
     let design =
         (head.get(record::KIND) == Some(&KIND_DESIGN)).then_some(DesignBody { creator, features });
-    Some((design, next))
+    Some((
+        Record {
+            body_id,
+            style,
+            design,
+        },
+        next,
+    ))
 }
 
 #[cfg(test)]
