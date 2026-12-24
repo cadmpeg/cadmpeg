@@ -432,18 +432,29 @@ fn texture_and_style_matching_requires_exact_names_and_whole_components() {
     };
     let body0 = find_seg("body0");
     let texdefs = find_seg("texturedefs");
-    let mut seg_app = vec![SegmentAppearance::default(); tree.segments.len()];
-    seg_app[body0.0]
+    let mut seg_app: std::collections::HashMap<SegmentId, SegmentAppearance> =
+        std::collections::HashMap::new();
+    seg_app
+        .entry(body0)
+        .or_default()
         .texture_defs
         .push(("texture10".to_owned(), "img10".to_owned()));
-    seg_app[body0.0]
+    seg_app
+        .entry(body0)
+        .or_default()
         .style_refs
         .push("../texturedefs".to_owned());
-    seg_app[texdefs.0]
+    seg_app
+        .entry(texdefs)
+        .or_default()
         .texture_defs
         .push(("tex".to_owned(), "img_tex".to_owned()));
-    let mut style_candidates = std::collections::BTreeMap::new();
-    style_candidates.insert("texturedefs", vec![texdefs]);
+    let incl = find_seg("include library");
+    let shared = find_seg("shared");
+    let mut style_by_child = std::collections::HashMap::new();
+    style_by_child.insert((tree.root(), "include library"), StyleMatch::Unique(incl));
+    style_by_child.insert((incl, "shared"), StyleMatch::Unique(shared));
+    style_by_child.insert((shared, "texturedefs"), StyleMatch::Unique(texdefs));
     let images = vec![super::ParsedImage {
         offset: 1,
         name: "img_tex".to_owned(),
@@ -462,11 +473,12 @@ fn texture_and_style_matching_requires_exact_names_and_whole_components() {
         images,
         seg_images: std::collections::BTreeMap::new(),
         global_images,
-        style_candidates,
+        style_by_child,
     };
     let mut emitter = Emitter {
         appearance_cache: std::collections::BTreeMap::new(),
         asset_cache: std::collections::BTreeMap::new(),
+        style_cache: std::collections::HashMap::new(),
         texture_notes: std::collections::BTreeMap::new(),
         next_binding: 0,
         next_asset: 0,
@@ -478,15 +490,22 @@ fn texture_and_style_matching_requires_exact_names_and_whole_components() {
     );
     assert_eq!(
         resolve_style_segment(&index, body0, "../texturedefs"),
+        StyleMatch::None
+    );
+    assert_eq!(
+        resolve_style_segment(&index, body0, "/include library/shared/texturedefs"),
         StyleMatch::Unique(texdefs)
     );
+    let mut index = index;
+    index.seg_app.get_mut(&body0).unwrap().style_refs =
+        vec!["/include library/shared/texturedefs".to_owned()];
     assert_eq!(
         find_image_for_texture(&index, body0, None, "tex", &mut emitter),
         Some(0)
     );
     assert_eq!(
         resolve_style_segment(&index, body0, "texturedefs"),
-        StyleMatch::Unique(texdefs)
+        StyleMatch::None
     );
 }
 
@@ -958,20 +977,20 @@ fn ambiguous_style_reference_reports_texture_reduced() {
     let jpg = sample_jpeg(7);
     let mut s = Stream::new();
     s.header(0).camera("default");
-    s.open("config0");
-    s.open("group_a").open("texturedefs");
-    texture_def(&mut s, "t", "img");
-    image_record(&mut s, "img", &jpg);
-    s.close().close();
-    s.open("group_b").open("texturedefs");
-    texture_def(&mut s, "t", "img");
-    image_record(&mut s, "img", &jpg);
-    s.close().close();
-    s.open("sheet0")
+    s.open("config0")
+        .open("sheet0")
         .open("view0")
         .open("3dmodel")
         .open("includes");
     s.open("instance0").open("part");
+    s.open("texturedefs");
+    texture_def(&mut s, "t", "img");
+    image_record(&mut s, "img", &jpg);
+    s.close();
+    s.open("texturedefs");
+    texture_def(&mut s, "t", "img");
+    image_record(&mut s, "img", &jpg);
+    s.close();
     s.open("/include library/shared/body0");
     s.style("../texturedefs");
     s.material("diffuse texture=(t)");
@@ -980,16 +999,17 @@ fn ambiguous_style_reference_reports_texture_reduced() {
     }
     s.close();
     s.include("/include library/shared/body0");
-    s.close().close().close().close().close().close();
+    s.close().close().close().close().close().close().close();
     s.separator();
     emit_box_shells(&mut s, 0, &box_uv_tail());
     s.separator().trailer_and_end();
 
     let (ir, losses) = decode_with_report(&part_package(&s.into_bytes()));
     assert!(ir.model.assets.is_empty());
-    assert!(losses
-        .iter()
-        .any(|l| l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()));
+    assert!(losses.iter().any(|l| {
+        l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()
+            && l.message.contains("matched more than one segment")
+    }));
 }
 
 #[test]
@@ -1031,61 +1051,75 @@ fn non_diffuse_material_channel_text_reports_texture_reduced() {
 
 #[test]
 fn single_instance_multi_body_applies_node_and_display_state_override() {
-    let mut s = Stream::new();
-    s.header(0).camera("default");
-    s.open("config0");
-    s.open("displaystates");
-    s.user_option("current=disp0");
-    s.open("disp0");
-    s.open("comp0")
-        .user_option("path=instance0,vis=on,color=0 1 0")
-        .close();
-    s.close().close();
-    s.open("sheet0")
-        .open("view0")
-        .open("3dmodel")
-        .open("includes");
-    s.open("instance0")
-        .user_option("defaultcolor=1 1 0")
-        .open("part");
-    s.open("/include library/shared/body0").colour([255, 0, 0]);
-    for _ in 0..6 {
-        s.shell_placeholder().slot();
-    }
-    s.close();
-    s.open("/include library/shared/body1").colour([0, 0, 255]);
-    for _ in 0..6 {
-        s.shell_placeholder().slot();
-    }
-    s.close();
-    s.include("/include library/shared/body0");
-    s.include("/include library/shared/body1");
-    s.close().close().close().close().close().close();
-    s.separator();
-    emit_box_shells(&mut s, 0, &[]);
-    emit_box_shells(&mut s, 6, &[]);
-    s.separator().trailer_and_end();
+    for lock in [false, true] {
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0");
+        s.open("displaystates");
+        s.user_option("current=disp0");
+        s.open("disp0");
+        s.open("comp0")
+            .user_option("path=instance0,vis=on,color=0 1 0")
+            .close();
+        s.close().close();
+        s.open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("instance0").user_option("defaultcolor=1 1 0");
+        if lock {
+            lock_face_colour_record(&mut s);
+        }
+        s.open("part");
+        s.open("/include library/shared/body0").colour([255, 0, 0]);
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.open("/include library/shared/body1").colour([0, 0, 255]);
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.include("/include library/shared/body0");
+        s.include("/include library/shared/body1");
+        s.close().close().close().close().close().close().close();
+        s.separator();
+        emit_box_shells(&mut s, 0, &[]);
+        emit_box_shells(&mut s, 6, &[]);
+        s.separator().trailer_and_end();
 
-    let ir = decode_bytes(&part_package(&s.into_bytes()));
-    assert_eq!(ir.geometry.bodies.len(), 2);
-    assert!(ir.model.occurrences.is_empty());
-    for body in &ir.geometry.bodies {
-        let binding = ir
-            .model
-            .appearance_bindings
-            .iter()
-            .find(|b| b.target.entity == AppearanceTarget::Body(body.id.clone()))
-            .expect("body binding");
-        let app = ir
-            .model
-            .appearances
-            .iter()
-            .find(|a| a.id == binding.appearance)
-            .unwrap();
-        let c = app.base_color.unwrap();
-        assert_near(c.r(), 0.0);
-        assert_near(c.g(), 1.0);
-        assert_near(c.b(), 0.0);
+        let ir = decode_bytes(&part_package(&s.into_bytes()));
+        assert_eq!(ir.geometry.bodies.len(), 2);
+        assert!(ir.model.occurrences.is_empty());
+        for (i, body) in ir.geometry.bodies.iter().enumerate() {
+            let binding = ir
+                .model
+                .appearance_bindings
+                .iter()
+                .find(|b| b.target.entity == AppearanceTarget::Body(body.id.clone()))
+                .expect("body binding");
+            let app = ir
+                .model
+                .appearances
+                .iter()
+                .find(|a| a.id == binding.appearance)
+                .unwrap();
+            let c = app.base_color.unwrap();
+            if lock {
+                assert_near(c.r(), 0.0);
+                assert_near(c.g(), 1.0);
+                assert_near(c.b(), 0.0);
+            } else if i == 0 {
+                assert_near(c.r(), 1.0);
+                assert_near(c.g(), 0.0);
+                assert_near(c.b(), 0.0);
+            } else {
+                assert_near(c.r(), 0.0);
+                assert_near(c.g(), 0.0);
+                assert_near(c.b(), 1.0);
+            }
+        }
     }
 }
 
@@ -1258,4 +1292,471 @@ fn material_xml_duplicate_differing_entity_reports_override_dropped() {
     assert!(losses
         .iter()
         .any(|l| l.code == crate::loss::EdrawingsLossCode::AppearanceOverrideDropped.kind()));
+}
+
+fn lock_face_colour_record(s: &mut Stream) {
+    s.raw(b"R");
+    s.raw(&0x10_0000_u32.to_le_bytes());
+    s.raw(&0x10_0000_u32.to_le_bytes());
+    s.raw(&4_u32.to_le_bytes());
+    s.raw(&4_u32.to_le_bytes());
+    s.raw(&1_u32.to_le_bytes());
+    s.raw(&1_u32.to_le_bytes());
+    s.raw(&0_u32.to_le_bytes());
+}
+
+#[derive(Clone, Copy)]
+struct PrecedenceCase {
+    as_assembly: bool,
+    node_colour: Option<[u8; 3]>,
+    ds_colour: Option<&'static str>,
+    node_texture: bool,
+    lock: bool,
+    non_current_ds: Option<&'static str>,
+}
+
+fn build_precedence_stream(case: PrecedenceCase) -> Vec<u8> {
+    let PrecedenceCase {
+        as_assembly,
+        node_colour,
+        ds_colour,
+        node_texture,
+        lock,
+        non_current_ds,
+    } = case;
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0");
+    if ds_colour.is_some() || non_current_ds.is_some() {
+        s.open("displaystates");
+        s.user_option("current=disp0");
+        let target = if as_assembly {
+            "assempart0"
+        } else {
+            "instance0"
+        };
+        s.open("disp0");
+        if let Some(colour) = ds_colour {
+            s.open("comp0")
+                .user_option(&format!("path={target},vis=on,color={colour}"))
+                .close();
+        }
+        s.close();
+        if let Some(colour) = non_current_ds {
+            s.open("disp1");
+            s.open("comp0")
+                .user_option(&format!("path={target},vis=on,color={colour}"))
+                .close();
+            s.close();
+        }
+        s.close();
+    }
+    s.open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    let node_name = if as_assembly {
+        "assempart0"
+    } else {
+        "instance0"
+    };
+    s.open(node_name);
+    if let Some(rgb) = node_colour {
+        s.colour(rgb);
+    }
+    if node_texture {
+        texture_def(&mut s, "ntex", "nimg");
+        image_record(&mut s, "nimg", &sample_jpeg(42));
+        s.material("diffuse texture=(ntex)");
+    }
+    if lock {
+        lock_face_colour_record(&mut s);
+    }
+    s.open("part");
+    s.open("/include library/shared/body0");
+    // Body colour green; sub0 red; sub1 has no own colour.
+    s.colour([0, 255, 0]);
+    s.open("body0sub0").colour([255, 0, 0]);
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.open("body0sub1");
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close().close();
+    s.include("/include library/shared/body0");
+    s.close().close();
+    if as_assembly {
+        s.open("assempart1").open("part");
+        s.open("/include library/shared/body1")
+            .colour([128, 128, 128]);
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.include("/include library/shared/body1");
+        s.close().close();
+    }
+    s.close().close().close().close().close();
+    s.separator();
+    let uv_tail = if node_texture {
+        box_uv_tail()
+    } else {
+        Vec::new()
+    };
+    emit_box_shells(&mut s, 0, &uv_tail);
+    if as_assembly {
+        emit_box_shells(&mut s, 6, &[]);
+    }
+    s.separator().trailer_and_end();
+    part_package(&s.into_bytes())
+}
+
+fn face_colours_for_body0(ir: &CadIr, is_assembly: bool) -> Vec<Option<[u8; 3]>> {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+    use cadmpeg_ir::references::InstanceTarget;
+
+    let body0 = &ir.geometry.bodies[0];
+    let path = is_assembly.then(|| {
+        OccurrencePath(vec![PathStep {
+            occurrence: StepRef::Occurrence(ir.model.occurrences[0].id.clone()),
+            configuration: None,
+        }])
+    });
+    let body_regions: std::collections::BTreeSet<_> = ir
+        .geometry
+        .regions
+        .iter()
+        .filter(|r| r.body == body0.id)
+        .map(|r| &r.id)
+        .collect();
+    let body_shells: std::collections::BTreeSet<_> = ir
+        .geometry
+        .shells
+        .iter()
+        .filter(|sh| body_regions.contains(&sh.region))
+        .map(|sh| &sh.id)
+        .collect();
+    let mut cols: Vec<Option<[u8; 3]>> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|f| body_shells.contains(&f.shell))
+        .map(|f| {
+            let target = InstanceTarget {
+                entity: AppearanceTarget::Face(f.id.clone()),
+                path: path.clone(),
+                state: None,
+            };
+            ir.effective_display_color(&target).unwrap().map(|c| {
+                let to_u8 = |v: f64| {
+                    (0_u8..=255)
+                        .find(|&b| (f64::from(b) / 255.0 - v).abs() < 0.5 / 255.0 + 1.0e-6)
+                        .unwrap()
+                };
+                [to_u8(c.r()), to_u8(c.g()), to_u8(c.b())]
+            })
+        })
+        .collect();
+    cols.sort();
+    cols
+}
+
+#[test]
+fn part_and_assembly_agree_across_node_ds_texture_and_lock_matrix() {
+    for node_colour in [false, true] {
+        for ds_colour in [false, true] {
+            for node_texture in [false, true] {
+                for lock in [false, true] {
+                    let part_ir = decode_bytes(&build_precedence_stream(PrecedenceCase {
+                        as_assembly: false,
+                        node_colour: node_colour.then_some([0, 0, 255]),
+                        ds_colour: ds_colour.then_some("1 1 0"),
+                        node_texture,
+                        lock,
+                        non_current_ds: None,
+                    }));
+                    let asm_ir = decode_bytes(&build_precedence_stream(PrecedenceCase {
+                        as_assembly: true,
+                        node_colour: node_colour.then_some([0, 0, 255]),
+                        ds_colour: ds_colour.then_some("1 1 0"),
+                        node_texture,
+                        lock,
+                        non_current_ds: None,
+                    }));
+                    let part_cols = face_colours_for_body0(&part_ir, false);
+                    let asm_cols = face_colours_for_body0(&asm_ir, true);
+                    let expected = if lock && ds_colour {
+                        vec![Some([255, 255, 0]); 6]
+                    } else if lock && node_colour {
+                        vec![Some([0, 0, 255]); 6]
+                    } else {
+                        let mut v = vec![Some([0, 255, 0]); 3];
+                        v.extend(vec![Some([255, 0, 0]); 3]);
+                        v.sort();
+                        v
+                    };
+                    assert_eq!(
+                        part_cols, expected,
+                        "part mismatch node_colour={node_colour} ds_colour={ds_colour} node_texture={node_texture} lock={lock}"
+                    );
+                    assert_eq!(
+                        asm_cols, expected,
+                        "assembly mismatch node_colour={node_colour} ds_colour={ds_colour} node_texture={node_texture} lock={lock}"
+                    );
+                    assert_eq!(part_cols, asm_cols);
+                }
+            }
+        }
+    }
+
+    // Non-current display state respects face-colour lock just like the occurrence binding.
+    for lock in [false, true] {
+        let ir = decode_bytes(&build_precedence_stream(PrecedenceCase {
+            as_assembly: true,
+            node_colour: None,
+            ds_colour: None,
+            node_texture: false,
+            lock,
+            non_current_ds: Some("0 1 1"),
+        }));
+        let disp1 = ir
+            .design
+            .arrangements
+            .iter()
+            .find(|a| {
+                a.name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+                    == Some("disp1")
+            })
+            .expect("disp1");
+        let prec = disp1.appearances[0].appearance.as_ref().unwrap().precedence;
+        let expected_prec = if lock {
+            AppearancePrecedence::Outer
+        } else {
+            AppearancePrecedence::Nearest
+        };
+        assert_eq!(prec, expected_prec, "disp1 precedence for lock={lock}");
+    }
+}
+
+#[test]
+fn style_lookup_uses_single_exact_index_and_stays_linear() {
+    use super::{index_tree, resolve_style_segment, StyleMatch};
+    use crate::hsf::structure::Structure;
+    use crate::hsf::tree::{SegmentId, SegmentTree};
+    use cadmpeg_core::decode::View;
+
+    let mut s = Stream::new();
+    s.open("config0").open("part0").open("body0");
+    s.open("../lit_tex").close();
+    s.style("../lit_tex");
+    s.style("../texturedefs");
+    s.style("texturedefs");
+    s.style("/include library/shared/texturedefs");
+    s.close().close();
+    s.open("dup").close();
+    s.open("dup").close();
+    s.style("dup");
+    s.close();
+    s.open("include library")
+        .open("shared")
+        .open("texturedefs")
+        .close()
+        .close()
+        .close();
+    s.raw(b"z");
+    let bytes = s.into_bytes();
+    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    let structure = Structure::from_tree(&tree);
+    let index = index_tree(&tree, &structure);
+    let find = |name: &str| {
+        (0..tree.segments.len())
+            .map(SegmentId)
+            .find(|&id| tree.segments[id.0].name == name)
+            .unwrap()
+    };
+    let config0 = find("config0");
+    let body0 = find("body0");
+    let lit_tex = find("../lit_tex");
+    let texdefs = find("texturedefs");
+
+    assert_eq!(
+        resolve_style_segment(&index, body0, "../lit_tex"),
+        StyleMatch::Unique(lit_tex)
+    );
+    assert_eq!(
+        resolve_style_segment(&index, body0, "/include library/shared/texturedefs"),
+        StyleMatch::Unique(texdefs)
+    );
+    assert_eq!(
+        resolve_style_segment(&index, body0, "../texturedefs"),
+        StyleMatch::None
+    );
+    assert_eq!(
+        resolve_style_segment(&index, body0, "texturedefs"),
+        StyleMatch::None
+    );
+    assert_eq!(
+        resolve_style_segment(&index, config0, "dup"),
+        StyleMatch::Ambiguous
+    );
+}
+
+#[test]
+fn seg_app_stores_only_segments_with_appearance_data() {
+    use super::{index_tree, SegmentAppearance};
+    use crate::hsf::structure::Structure;
+    use crate::hsf::tree::SegmentTree;
+    use cadmpeg_core::decode::View;
+
+    let size = std::mem::size_of::<SegmentAppearance>();
+    eprintln!(
+        "SegmentAppearance size={size} bytes; 1_000_000 empty={} bytes",
+        size * 1_000_000
+    );
+
+    let mut s = Stream::new();
+    s.open("config0");
+    for i in 0..100 {
+        s.open(&format!("empty{i}")).user_option("name=x").close();
+    }
+    s.open("coloured").colour([255, 0, 0]).close();
+    s.close().raw(b"z");
+    let bytes = s.into_bytes();
+    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    let structure = Structure::from_tree(&tree);
+    let index = index_tree(&tree, &structure);
+    assert_eq!(index.seg_app.len(), 1);
+}
+
+#[test]
+fn intern_image_asset_charges_before_copying_bytes() {
+    use super::{Emitter, ParsedImage};
+    use crate::hsf::tree::ClaimedSide;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_retained_bytes = 4;
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut emitter = Emitter {
+        appearance_cache: std::collections::BTreeMap::new(),
+        asset_cache: std::collections::BTreeMap::new(),
+        style_cache: std::collections::HashMap::new(),
+        texture_notes: std::collections::BTreeMap::new(),
+        next_binding: 0,
+        next_asset: 0,
+        admitted: 0,
+    };
+    let mut ir = CadIr::empty();
+    let mut claimed = ClaimedSide::default();
+    let raw_pixels = [1_u8; 16];
+    let image = ParsedImage {
+        offset: 0,
+        name: "raw".to_owned(),
+        compression: 0,
+        data: &raw_pixels,
+        alpha: None,
+        reopened_id: None,
+    };
+    let err = emitter.intern_image_asset(&ctx, &mut ir, &image, &mut claimed);
+    assert!(err.is_err(), "expected resource limit error");
+    assert!(
+        emitter.texture_notes.is_empty(),
+        "expected charge before copying/recording notes, got {:?}",
+        emitter.texture_notes
+    );
+}
+
+#[test]
+#[ignore = "timing benchmark for 20,000 and 200,000 segments"]
+fn style_lookup_benchmark_20k_and_200k() {
+    use super::{index_tree, Emitter};
+    use crate::hsf::structure::Structure;
+    use crate::hsf::tree::{SegmentId, SegmentTree};
+    use cadmpeg_core::decode::View;
+    use std::time::Instant;
+
+    for n in [20_000_usize, 200_000_usize] {
+        // Case A: n equal names under one parent with n references.
+        let mut s = Stream::new();
+        s.open("root");
+        for _ in 0..n {
+            s.open("dup").close();
+        }
+        for _ in 0..n {
+            s.style("dup");
+        }
+        s.close().raw(b"z");
+        let bytes = s.into_bytes();
+        let t0 = Instant::now();
+        let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+        let structure = Structure::from_tree(&tree);
+        let index = index_tree(&tree, &structure);
+        let root = SegmentId(1);
+        let mut emitter = Emitter {
+            appearance_cache: std::collections::BTreeMap::new(),
+            asset_cache: std::collections::BTreeMap::new(),
+            style_cache: std::collections::HashMap::new(),
+            texture_notes: std::collections::BTreeMap::new(),
+            next_binding: 0,
+            next_asset: 0,
+            admitted: 0,
+        };
+        let mut amb = 0_usize;
+        if let Some(app) = index.seg_app.get(&root) {
+            for r in &app.style_refs {
+                if emitter.resolve_style(&index, root, r) == super::StyleMatch::Ambiguous {
+                    amb += 1;
+                }
+            }
+        }
+        let elapsed_a = t0.elapsed();
+        assert_eq!(amb, n);
+        eprintln!("BENCH equal_under_one_parent n={n} elapsed={elapsed_a:?}");
+
+        // Case B: n equal last names under different parents with n references.
+        let mut s = Stream::new();
+        s.open("root");
+        for i in 0..n {
+            s.open(&format!("p{i}"))
+                .open("leaf")
+                .close()
+                .style("leaf")
+                .close();
+        }
+        s.close().raw(b"z");
+        let bytes = s.into_bytes();
+        let t0 = Instant::now();
+        let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+        let structure = Structure::from_tree(&tree);
+        let index = index_tree(&tree, &structure);
+        let mut emitter = Emitter {
+            appearance_cache: std::collections::BTreeMap::new(),
+            asset_cache: std::collections::BTreeMap::new(),
+            style_cache: std::collections::HashMap::new(),
+            texture_notes: std::collections::BTreeMap::new(),
+            next_binding: 0,
+            next_asset: 0,
+            admitted: 0,
+        };
+        let mut uniq = 0_usize;
+        for (&seg_id, app) in &index.seg_app {
+            for r in &app.style_refs {
+                if matches!(
+                    emitter.resolve_style(&index, seg_id, r),
+                    super::StyleMatch::Unique(_)
+                ) {
+                    uniq += 1;
+                }
+            }
+        }
+        let elapsed_b = t0.elapsed();
+        assert_eq!(uniq, n);
+        eprintln!("BENCH equal_last_diff_parents n={n} elapsed={elapsed_b:?}");
+    }
 }
