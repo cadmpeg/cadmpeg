@@ -417,9 +417,11 @@ fn project_with_tables(
         },
         None,
     );
+    let mut marked = carriers.to_vec();
+    crate::design::components::paths::mark_superseded(&mut marked, paths, components);
     ir.native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_component_occurrences", carriers)
+        .set_arena(&ctx, "design_component_occurrences", &marked)
         .unwrap();
     let poses = (20..)
         .zip(tables)
@@ -433,7 +435,9 @@ fn project_with_tables(
                 path_record_indices: path.to_vec(),
                 path_ordinal: None,
                 table_version: Some(1),
+                record: None,
                 overruled: false,
+                container_unconfirmed: false,
             };
             ((STREAM.to_owned(), path.to_vec()), Some(pose))
         })

@@ -130,12 +130,12 @@ pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
             }
             DrawingDefinition::Template(template) => {
-                let mut names = BTreeSet::new();
-                if !template
+                let names = template
                     .fields
                     .iter()
-                    .all(|field| names.insert(field.name.as_str()))
-                {
+                    .map(|field| field.name.as_str())
+                    .collect::<BTreeSet<_>>();
+                if names.len() != template.fields.len() {
                     error(crate::rule!(
                         "drawings.template-field-name-repeats",
                         "template field name repeats"
@@ -149,6 +149,19 @@ pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
                     error(crate::rule!(
                         "drawings.template-geometry-invalid",
                         "template geometry is invalid"
+                    ));
+                }
+                let texts = template
+                    .geometry
+                    .iter()
+                    .flat_map(|geometry| &geometry.texts);
+                if texts
+                    .filter_map(|text| text.field.as_ref())
+                    .any(|field| !names.contains(field.as_str()))
+                {
+                    error(crate::rule!(
+                        "drawings.template-text-names-no-field",
+                        "template text names no field of the template"
                     ));
                 }
             }
@@ -474,6 +487,33 @@ mod tests {
             ];
             assert_eq!(flagged(&ir).len(), flags);
         }
+    }
+
+    #[test]
+    fn a_template_text_names_a_field_of_its_template() {
+        let template = |shown: Option<&str>| {
+            DrawingDefinition::Template(Template {
+                fields: vec![crate::drawings::TitleBlockField {
+                    name: cadmpeg_core::nonblank_literal!("Title"),
+                    value: "Bracket".to_owned(),
+                }],
+                geometry: Some(TemplateGeometry {
+                    curves: Vec::new(),
+                    texts: vec![crate::drawings::TemplateText {
+                        text: "Bracket".to_owned(),
+                        position: FiniteVector::new([1.0, 2.0]).unwrap(),
+                        height: None,
+                        field: shown.map(|name| {
+                            cadmpeg_core::text::NonBlankString::new(name.to_owned()).unwrap()
+                        }),
+                    }],
+                }),
+                ..Template::default()
+            })
+        };
+        assert!(flagged_beside(template(None)).is_empty());
+        assert!(flagged_beside(template(Some("Title"))).is_empty());
+        assert_eq!(flagged_beside(template(Some("Author"))), ["first"]);
     }
 
     #[test]

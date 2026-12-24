@@ -40,6 +40,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{HashMap, HashSet};
 
+mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;
@@ -47,6 +48,7 @@ mod fast_index_and_lpt;
 mod later_curve_boundary;
 mod loft_sketch_profile_binding;
 mod native_profile_picks;
+mod only_profile;
 mod resolution_rules;
 mod revolve_axis;
 mod selection_fixtures;

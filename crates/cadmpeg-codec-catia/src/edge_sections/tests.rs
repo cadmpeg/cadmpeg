@@ -340,6 +340,136 @@ fn a_foot_is_found_on_the_right_turn_of_a_long_surface() {
     });
 }
 
+/// Where a [`grazing`] surface has its border.
+#[derive(Clone, Copy)]
+struct Border {
+    /// At the end of its parameter.
+    last: bool,
+    /// Along the second parameter.
+    along_v: bool,
+}
+
+const BORDERS: [Border; 4] = [
+    Border {
+        last: false,
+        along_v: false,
+    },
+    Border {
+        last: true,
+        along_v: false,
+    },
+    Border {
+        last: false,
+        along_v: true,
+    },
+    Border {
+        last: true,
+        along_v: true,
+    },
+];
+
+/// The place in a turned frame away from the origin, where each coordinate is
+/// rounded.
+fn turned(x: f64, y: f64, z: f64) -> Point3 {
+    Point3::new(-30.8, -12.2, 162.8)
+        .translated(Vector3::new(6.0, 2.0, -3.0), x / 7.0)
+        .translated(Vector3::new(2.0, 3.0, 6.0), y / 7.0)
+        .translated(Vector3::new(3.0, -6.0, 2.0), z / 7.0)
+}
+
+/// The place at `x` of the border of a [`grazing`] surface, a parabola.
+fn grazed(x: f64) -> Point3 {
+    turned(x, 0.06 * x * (10.0 - x), 0.0)
+}
+
+/// The surface that leaves the plane `z = 0` along a parabola and rises by the
+/// square of the way. Its first knot span beside that border is so narrow that
+/// the rounding of the poles gives their directions.
+fn grazing(border: Border) -> NurbsSurface {
+    const NARROW: f64 = 4.0e-14;
+    let mut knots = vec![
+        0.0, 0.0, 0.0, 0.0, NARROW, NARROW, NARROW, 1.0, 1.0, 1.0, 1.0,
+    ];
+    let mut columns = knots[1..10]
+        .windows(3)
+        .map(|at| {
+            let way = 20.0 * (at[0] + at[1] + at[2]) / 3.0;
+            let rise = 20.0 * (at[0] * at[1] + at[1] * at[2] + at[2] * at[0]) / 3.0;
+            [[0.0, 0.0], [5.0, 3.0], [10.0, 0.0]].map(|[x, y]| turned(x, y + way, rise))
+        })
+        .collect::<Vec<_>>();
+    if border.last {
+        columns.reverse();
+        knots.reverse();
+        for knot in &mut knots {
+            *knot = 1.0 - *knot;
+        }
+    }
+    let rows = (0..3)
+        .map(|row| columns.iter().map(|column| column[row]).collect())
+        .collect();
+    let mut surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(3, knots, false),
+        NurbsSurfaceLanes::new(rows, None),
+        false,
+    )
+    .expect("surface");
+    if border.along_v {
+        surface.transpose_parameter_axes();
+    }
+    surface
+}
+
+#[test]
+fn a_foot_on_a_narrow_knot_span_has_the_normal_of_the_surface() {
+    let up = turned(0.0, 0.0, 1.0).vector_from(turned(0.0, 0.0, 0.0));
+    for border in BORDERS {
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(Surface {
+            id: SurfaceId::mint("catia:test:surface#0").expect("surface"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(grazing(border))),
+            source_object: None,
+        });
+        let index = ModelIndex::new_model_only(&ir);
+        let support = Support::new(
+            &index,
+            &ir.geometry.surfaces[0],
+            |_| None,
+            |_| None,
+            |_| None,
+        )
+        .expect("support");
+        crate::test_support::with_service_context(|ctx| {
+            for point in [0.0, 3.1, 7.7, 10.0].map(grazed) {
+                let foot = support.foot(ctx, point, None).expect("work").expect("foot");
+                assert!(foot.point.distance(point) < 1.0e-8);
+                assert!(foot.normal.cross(up).norm() < 1.0e-6);
+            }
+        });
+    }
+}
+
+#[test]
+fn an_edge_on_a_narrow_knot_span_takes_the_border() {
+    let samples = [0.0, 1.3, 2.9, 4.6, 6.2, 8.1, 10.0].map(grazed);
+    let origin = turned(0.0, 0.0, -5.0e-5);
+    let below = plane(
+        origin,
+        turned(0.0, 0.0, 1.0).vector_from(turned(0.0, 0.0, 0.0)),
+        turned(1.0, 0.0, 0.0).vector_from(turned(0.0, 0.0, 0.0)),
+    );
+    for border in BORDERS {
+        let surface = SolvedSurfaceGeometry::Nurbs(grazing(border));
+        let mut ir = edge_between([surface, below.clone()], &samples, true);
+        assert!(complete(&mut ir).is_empty());
+        let SolvedCurveGeometry::Nurbs(curve) = curve(&ir).0 else {
+            panic!("the section is the border");
+        };
+        assert_eq!((curve.degree(), curve.control_points().len()), (2, 3));
+    }
+}
+
 #[test]
 fn a_foot_on_a_rolling_ball_has_the_partials_of_its_arc() {
     let construction = ProceduralSurface::new(

@@ -76,6 +76,32 @@ pub(super) struct Source<'a> {
     pub(super) ambiguous: bool,
 }
 
+impl Source<'_> {
+    /// Whether the joint is locked, and whether the light bulb of the joint or
+    /// of the rigid group is off.
+    fn locked_and_unlit(&self) -> (bool, bool) {
+        self.motion
+            .and_then(|motion| motion.activation)
+            .map_or((false, false), |state| {
+                (
+                    state.locked.is_some_and(|lock| lock.value),
+                    !state.light_bulb.value,
+                )
+            })
+    }
+}
+
+/// State a lock, and a light bulb that is off, as native options.
+fn insert_state(source: &Source<'_>, native_options: &mut NativeOptions) {
+    let (locked, unlit) = source.locked_and_unlit();
+    if locked {
+        insert_bool(native_options, "joint_locked", true);
+    }
+    if unlit {
+        insert_bool(native_options, "joint_light_bulb", false);
+    }
+}
+
 /// The occurrences a connector's context path walks.
 pub(super) struct Places<'a> {
     pub(super) occurrences: &'a [Occurrence],
@@ -429,6 +455,8 @@ pub(super) fn project(
     let mut assumed_ranges = Vec::new();
     let mut assumed_senses = Vec::new();
     let mut driven = Vec::new();
+    let mut native_states = Vec::new();
+    let mut assumed_bulbs = Vec::new();
     for feature in features.iter_mut() {
         let link = is_motion_link(&feature.definition.operation);
         if !link
@@ -547,6 +575,13 @@ pub(super) fn project(
         if source.motion.is_some_and(is_driven) {
             driven.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
+        let (locked, unlit) = source.locked_and_unlit();
+        if locked || unlit {
+            native_states.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
+        if unlit && matches!(&operation, FeatureOperation::RigidGroup(_)) {
+            assumed_bulbs.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
         if rigid && source.ambiguous {
             assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
@@ -642,6 +677,20 @@ pub(super) fn project(
             driven.join(", ")
         )));
     }
+    if !native_states.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
+            "{} Fusion joint feature(s) are locked or have their light bulb off; both states are native options: {}",
+            native_states.len(),
+            native_states.join(", ")
+        )));
+    }
+    if !assumed_bulbs.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.note(format!(
+            "{} Fusion rigid group feature(s) store the light-bulb byte 0 in their motion record; it is assumed to be the light bulb of the group, as in the motion record of a joint: {}",
+            assumed_bulbs.len(),
+            assumed_bulbs.join(", ")
+        )));
+    }
     if !assumed.is_empty() {
         losses.push(F3dLossCode::AssemblyJointMotionAssumedRigid.note(format!(
             "{} Fusion joint feature(s) are stated rigid: two or more motion records bind to their scope: {}",
@@ -651,9 +700,9 @@ pub(super) fn project(
     }
 }
 
-/// Give each joint feature of `stored` the suppression its joint's
-/// motion record stores, where its scope tail or the active configuration
-/// states none.
+/// Give each `Assemble` or `As-built` feature of `stored` the suppression its
+/// joint's motion record stores, where its scope tail or the active
+/// configuration states none.
 pub(super) fn motion_suppression(
     stored: &mut [crate::design::features::Feature<'_>],
     motions: &[crate::records::feature::joint_motion::DesignJointMotion],
@@ -960,6 +1009,7 @@ impl<'a> Site<'_, 'a> {
         if source.as_built {
             insert_text(&mut native_options, "joint_mode", "As-built".to_owned());
         }
+        insert_state(&source, &mut native_options);
         let connector = |index: usize| {
             self.connector(&joint.connectors[index])
                 .ok_or("its connector names no pick")
@@ -1115,7 +1165,9 @@ impl<'a> Site<'_, 'a> {
         let connectors = self.placed(joint);
         let mut members = BTreeSet::new();
         let mut native_options = NativeOptions::new();
-        let additional = self.inputs.source(joint).additional_members;
+        let source = self.inputs.source(joint);
+        insert_state(&source, &mut native_options);
+        let additional = source.additional_members;
         let mut seen = BTreeSet::new();
         for (index, (member_joint, connector)) in connectors.into_iter().enumerate() {
             let ordinal = if index < 2 || additional.is_empty() {

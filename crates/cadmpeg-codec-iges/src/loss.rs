@@ -572,6 +572,7 @@ mod tests {
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
                 "writer.shell-split",
+                "writer.face-loops-unchained",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",
                 "writer.unowned-topology-omitted",

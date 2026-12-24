@@ -26,6 +26,8 @@ fn made(thickness: Option<f64>) -> DesignConvertOperation {
                 value: real(0.3),
                 offset: 990,
             }),
+            reliefs: None,
+            name: Some("Steel (Convert)".to_owned()),
             values_assumed: false,
         }),
     }
@@ -51,9 +53,9 @@ fn a_conversion_states_the_thickness_of_the_rule_it_made() {
 fn the_rule_of_a_conversion_is_a_rule_of_its_definition() {
     let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
     let mut records = converted(made(Some(0.2))).records;
-    for native in [
-        records.design_parameter_scopes[0].id.clone(),
-        settings(None).id().to_owned(),
+    for (native, from_conversion) in [
+        (records.design_parameter_scopes[0].id.clone(), true),
+        (settings(None).id().to_owned(), false),
     ] {
         crate::test_support::with_decode_context(|ctx| {
             let rules = rules(ctx, &records, &definitions, &mut Vec::new()).unwrap();
@@ -62,6 +64,7 @@ fn the_rule_of_a_conversion_is_a_rule_of_its_definition() {
             };
             assert_eq!(rule.id, rule_id());
             assert_eq!(rule.thickness, length_mm(2.0));
+            assert_eq!(rule.name.is_some(), from_conversion);
             assert_eq!(rule.bend.radius, mm(5.0, NonNegativeLength::new));
             assert_eq!(
                 rule.allowance,

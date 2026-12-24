@@ -56,15 +56,15 @@ mod face_entries;
 pub(crate) mod occurrences;
 
 use appearance_index::{AppearanceIndex, BodySelections, Selection};
-use face_entries::{face_entries, is_body_entry, FaceEntries};
+use face_entries::{body_entry, face_entries, FaceEntries};
 
 /// The type versions of a body-presentation record for which Fusion shows the
 /// appearance of the last visual token on the body.
 const SETTLED_BODY_APPEARANCE_VERSIONS: [u32; 4] = [15, 16, 18, 19];
 
-/// The type versions of a body-presentation record that store the appearance
-/// entry of the body as the settled versions do, before the end of the record.
-const BODY_ENTRY_VERSIONS: [u32; 3] = [10, 12, 17];
+/// The type versions of a body-presentation record whose last members are the
+/// appearance entry of the body.
+const BODY_ENTRY_VERSIONS: [u32; 7] = [10, 12, 15, 16, 17, 18, 19];
 
 /// The largest difference between a component of a face entry, stored as f32,
 /// and the equal component of its appearance.
@@ -1918,19 +1918,24 @@ fn collect_body_appearances(
         if let Some(version) = bodies.get(&frame.entity_id) {
             let stored_record = &bytes[frame.start..frame.end];
             let record = lp_utf16_strings(stored_record);
-            // The entry that names the appearance of the body itself.
-            let own = stored_appearance(&record).filter(|(visual, _)| {
-                BODY_ENTRY_VERSIONS.contains(version)
-                    && is_body_entry(stored_record, record[*visual].0, *version, |entity| {
-                        containers.contains(&entity)
+            let stored = StoredAppearance::read(&record, |visual| {
+                BODY_ENTRY_VERSIONS
+                    .contains(version)
+                    .then(|| {
+                        body_entry(stored_record, record[visual].0, *version, |entity| {
+                            containers.contains(&entity)
+                        })
                     })
+                    .flatten()
             });
             let settled = |entity: u64, token: &str| {
                 SETTLED_BODY_APPEARANCE_VERSIONS.contains(version)
                     || (entity == frame.entity_id
-                        && own.is_some_and(|(visual, _)| record[visual].1 == token))
+                        && stored
+                            .as_ref()
+                            .is_some_and(|own| own.is_entry && record[own.visual].1 == token))
             };
-            let set = body_record_appearances(&record, &nodes);
+            let set = body_record_appearances(&record, &nodes, stored.as_ref(), frame.entity_id);
             out.version_assumed.extend(
                 set.iter()
                     .filter(|(entity, token)| !settled(*entity, token))
@@ -1944,21 +1949,27 @@ fn collect_body_appearances(
                 }
             }
             out.set.extend(set);
-            out.own
-                .extend(own_appearances(&record, &nodes, frame.entity_id));
-            let Some((visual, library)) = stored_appearance(&record) else {
+            out.own.extend(own_appearances(
+                &record,
+                &nodes,
+                stored.as_ref(),
+                frame.entity_id,
+            ));
+            let Some(stored) = &stored else {
                 if stores_unread_token(&record, &nodes) {
                     out.stored.push(frame.entity_id);
                 }
                 continue;
             };
             out.stored.push(frame.entity_id);
-            if library != crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
-                || record_node_candidate(&record, visual, &nodes) != Some(frame.entity_id)
+            if stored.origin != AppearanceOrigin::Material
+                || (!stored.is_entry
+                    && record_node_candidate(&record, stored.visual, &nodes)
+                        != Some(frame.entity_id))
             {
                 continue;
             }
-            if let Ok(token) = DesignVisualToken::try_from(record[visual].1.clone()) {
+            if let Ok(token) = DesignVisualToken::try_from(record[stored.visual].1.clone()) {
                 if !settled(frame.entity_id, &token) {
                     out.version_assumed.push((frame.entity_id, token.clone()));
                 }
@@ -1978,7 +1989,7 @@ fn preset_names_another_material(strings: &[(usize, String)], visual: usize) -> 
         named_physical_library(strings).and_then(|library| strings.get(library.checked_add(1)?));
     let preset_material = strings
         .get(visual + 2)
-        .and_then(|(_, preset)| preset.split_once("_physmat_aspects"));
+        .and_then(|(_, preset)| preset.split_once(MATERIAL_ASPECTS));
     preset_material
         .zip(material)
         .is_some_and(|((named, _), (_, material))| named != material)
@@ -1989,28 +2000,31 @@ fn preset_names_another_material(strings: &[(usize, String)], visual: usize) -> 
 fn own_appearances(
     strings: &[(usize, String)],
     nodes: &std::collections::HashMap<String, u64>,
+    own: Option<&StoredAppearance>,
     entity: u64,
 ) -> Vec<(u64, occurrences::OwnAppearance)> {
     use occurrences::OwnAppearance;
 
-    let stored = match stored_appearance(strings) {
-        Some((visual, crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)) => {
-            Some(if preset_names_another_material(strings, visual) {
+    let stored = match own {
+        Some(own) if own.origin == AppearanceOrigin::Material => {
+            Some(if preset_names_another_material(strings, own.visual) {
                 OwnAppearance::Assumed
             } else {
                 OwnAppearance::Unclear
             })
         }
-        Some((visual, APPEARANCE_LIBRARY_ID))
-            if record_node_candidate(strings, visual, nodes)
-                .is_none_or(|named| named == entity) =>
+        Some(own)
+            if own.origin == AppearanceOrigin::Set
+                && (own.is_entry
+                    || record_node_candidate(strings, own.visual, nodes)
+                        .is_none_or(|named| named == entity)) =>
         {
             Some(OwnAppearance::Set)
         }
         Some(_) => Some(OwnAppearance::Assumed),
         None => stores_unread_token(strings, nodes).then_some(OwnAppearance::Assumed),
     };
-    let named = body_record_appearances(strings, nodes)
+    let named = body_record_appearances(strings, nodes, own, entity)
         .into_iter()
         .filter(|(named, _)| *named != entity)
         .map(|(named, _)| (named, OwnAppearance::Assumed));
@@ -2021,26 +2035,103 @@ fn own_appearances(
         .collect()
 }
 
-/// The appearances that the strings of one body-presentation record state for its body
-/// through a browser-node GUID. The face entries of a record precede its
-/// physical-material library identifier, so no candidate window reaches them.
+/// The appearances that the strings of the body-presentation record of `entity`
+/// set on bodies: that of its appearance entry `own` on the body of the record,
+/// and each other through a browser-node GUID. The face entries of a record
+/// precede its physical-material library identifier, so no candidate window
+/// reaches them.
 fn body_record_appearances(
     strings: &[(usize, String)],
     nodes: &std::collections::HashMap<String, u64>,
+    own: Option<&StoredAppearance>,
+    entity: u64,
 ) -> Vec<(u64, DesignVisualToken)> {
-    let own = stored_appearance(strings).map(|(visual, _)| visual);
+    let own_visual = own.map(|own| own.visual);
     let mut window = BodyNodeWindow::new(strings, nodes);
-    marked_visual_tokens(strings)
+    let mut out = marked_visual_tokens(strings)
         .filter_map(|(index, visual)| {
-            let entity = if Some(index) == own {
+            let entity = if Some(index) == own_visual {
                 record_node_candidate(strings, index, nodes)
             } else {
                 window.candidate(index)
             };
             entity.map(|entity| (entity, visual))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    if let Some(token) = own
+        .filter(|own| own.is_entry && own.origin == AppearanceOrigin::Set)
+        .and_then(|own| DesignVisualToken::try_from(strings[own.visual].1.clone()).ok())
+    {
+        let given = (entity, token);
+        if !out.contains(&given) {
+            out.push(given);
+        }
+    }
+    out
 }
+
+/// What gives a body the appearance that its record stores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppearanceOrigin {
+    /// The appearance is set on the body.
+    Set,
+    /// The appearance comes from the library of the material of the body.
+    Material,
+    /// The library identifier has no settled meaning.
+    Unclear,
+}
+
+/// The visual token of the body of one body-presentation record.
+#[derive(Clone, Copy, Debug)]
+struct StoredAppearance {
+    /// The index of the token among the strings of the record.
+    visual: usize,
+    origin: AppearanceOrigin,
+    /// Whether the token is that of the appearance entry with which the record
+    /// ends.
+    is_entry: bool,
+}
+
+impl StoredAppearance {
+    /// Reads the token from `strings`. `entry` gives the appearance entry with
+    /// which the record ends, when the string at an index is its token.
+    fn read(
+        strings: &[(usize, String)],
+        entry: impl Fn(usize) -> Option<face_entries::NamedAppearance>,
+    ) -> Option<Self> {
+        if let Some((visual, library)) = stored_appearance(strings) {
+            return Some(Self {
+                visual,
+                origin: match library {
+                    APPEARANCE_LIBRARY_ID => AppearanceOrigin::Set,
+                    crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID => {
+                        AppearanceOrigin::Material
+                    }
+                    _ => AppearanceOrigin::Unclear,
+                },
+                is_entry: entry(visual).is_some(),
+            });
+        }
+        // The entry of an appearance of another library.
+        let (visual, named) = (0..strings.len())
+            .rev()
+            .filter(|&index| names_guid(&strings[index].1))
+            .find_map(|index| Some((index, entry(index)?)))?;
+        Some(Self {
+            visual,
+            origin: if named.preset.contains(MATERIAL_ASPECTS) {
+                AppearanceOrigin::Material
+            } else {
+                AppearanceOrigin::Set
+            },
+            is_entry: true,
+        })
+    }
+}
+
+/// The marker between the token of a physical material and the preset of its
+/// appearance.
+const MATERIAL_ASPECTS: &str = "_physmat_aspects";
 
 /// The index of the library identifier of the physical material: the one before
 /// the first physical-material token.
@@ -2168,9 +2259,11 @@ pub(crate) fn browser_body_appearances(
     bytes: &[u8],
 ) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let strings = lp_utf16_strings(bytes);
+    let own = StoredAppearance::read(&strings, |_| None);
     dedup_browser_body_appearances(
         ctx,
-        body_record_appearances(&lp_utf16_strings(bytes), &nodes),
+        body_record_appearances(&strings, &nodes, own.as_ref(), 0),
     )
 }
 

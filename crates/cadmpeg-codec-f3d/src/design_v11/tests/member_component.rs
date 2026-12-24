@@ -256,7 +256,7 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
         let stream = "f3d:outer.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
         let mut scope = scope(stream, DesignFeatureKind::Extrude, 10);
         scope.product_owner = Some(owner);
-        crate::design_v11::owning_definition(&definitions, &scope)
+        crate::design_v11::owning_definition(&definitions, &[], &scope)
     };
     let component = |id: &str| {
         crate::records::feature::owner::DesignScopeOwner::Component(
@@ -273,6 +273,80 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
         owner(crate::records::feature::owner::DesignScopeOwner::Document),
         id(member)
     );
+}
+
+/// The document owns the features of the root component without a definition in a
+/// stream that binds a naming space, and they name the root definition where the
+/// scope spans another one. The document of a stream that binds none gives its
+/// features no component, and neither does a scope without an owner.
+#[test]
+fn a_feature_of_the_document_names_the_root_definition() {
+    let root = crate::tree::file_root_id();
+    let part = "f3d:model:component#part";
+    let space = |record: u64| crate::records::recipes::DesignComponentNamingSpace {
+        id: format!("{STREAM}:component-naming-space#{record}"),
+        byte_offset: 0,
+        component_record_index: record,
+        context_uuid: format!("11111111-1111-1111-1111-{record:012}")
+            .try_into()
+            .unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+        body_context: None,
+    };
+    let document = Some(crate::records::feature::owner::DesignScopeOwner::Document);
+    for (spaces, product_owner, expected) in [
+        (vec![space(3)], document.clone(), Some(root.clone())),
+        (vec![space(3)], None, None),
+        (
+            vec![space(3), space(7)],
+            document.clone(),
+            Some(root.clone()),
+        ),
+        (Vec::new(), document, None),
+    ] {
+        let mut file = file_definition(root.as_str());
+        let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#part").unwrap();
+        file.occurrences.push(occurrence.clone());
+        let (mut ir, _, mut owners) = component_document(
+            root.as_str(),
+            vec![file, definition(part, Storage::Embedded, &[])],
+            &[("10", root.as_str())],
+        );
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                occurrence,
+                ProductDefinitionId::mint(part).unwrap(),
+                None,
+            ));
+        let mut stated = scope(STREAM, DesignFeatureKind::Extrude, 10);
+        stated.product_owner = product_owner;
+        let owner =
+            crate::design_v11::owning_definition(&ir.model.product_definitions, &spaces, &stated);
+        assert_eq!(owner, expected);
+        let id = ir.design.features[0].id.clone();
+        owners.clear();
+        owners.extend(owner.map(|owner| (id, owner)));
+        let projected = crate::design_v11::timeline::Projected {
+            features: std::mem::take(&mut ir.design.features),
+            containers: std::mem::take(&mut ir.design.containers),
+            ..Default::default()
+        };
+        ir.design.scopes.clear();
+        let mut scopes = BTreeMap::from([(String::new(), (root.clone(), projected))]);
+        let mut losses = Vec::new();
+        crate::design_v11::settle_projected_components(
+            &mut ir,
+            &mut scopes,
+            &owners,
+            &BTreeSet::new(),
+            &mut losses,
+        );
+        assert_eq!(scopes[""].1.features[0].component, expected);
+        assert!(losses.is_empty());
+    }
 }
 
 #[test]

@@ -3864,7 +3864,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             let lists = r.lists_from(end);
             WalkedThreadEnd::Face(lists.and_then(|lists| lists.into_iter().next()))
         }
-        Some(_) => WalkedThreadEnd::Edge,
+        Some(_) => WalkedThreadEnd::Edge(r.lists_from(end)),
         None => WalkedThreadEnd::Stated,
     };
     if face.obj_class() == Some("moSingleFaceRef_w") {
@@ -9128,14 +9128,16 @@ fn combine_tool_head(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// Reads a combine feature's closing word (u32 `0` or `1`, and an optional zero byte) when the next
-/// object follows it.
+/// Reads a combine feature's closing word (u32 `0` or `1`, its operation, and an optional zero
+/// byte) when the next object follows it.
 fn combine_end(r: &mut Reader<'_>) -> bool {
     for l in [4_usize, 5] {
-        let head = r.eq(r.p, &[1, 0, 0, 0]) || r.zeros(r.p, 4);
+        let word = u32::from(r.eq(r.p, &[1, 0, 0, 0]));
+        let head = word == 1 || r.zeros(r.p, 4);
         // The bytes from 4 to `l` are zero; none where `l` is 4.
         let pad = l == 4 || r.zeros(r.p + 4, l - 4);
         if head && pad && (r.p + l == r.len() || objat(r, r.p + l)) {
+            r.combine_words.push((r.p, word));
             r.skip(l);
             return true;
         }

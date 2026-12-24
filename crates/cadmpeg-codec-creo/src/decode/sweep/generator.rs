@@ -44,11 +44,13 @@ impl CylinderPatch {
         })
     }
 
-    /// Whether the patch holds a chart point.
+    /// Whether the patch holds a chart point to within the length `tolerance`,
+    /// around the cylinder and along it.
     fn holds(&self, [angle, height]: [f64; 2], tolerance: f64) -> bool {
         let [angular, axial] = self.bounds;
         let turn = (angle - angular[0]).rem_euclid(TAU);
-        (turn <= angular[1] - angular[0] + EPS_GENERATOR_ANGLE || turn >= TAU - EPS_GENERATOR_ANGLE)
+        let slack = (tolerance / self.frame.radius().get()).max(EPS_GENERATOR_ANGLE);
+        (turn <= angular[1] - angular[0] + slack || turn >= TAU - slack)
             && height >= axial[0].min(axial[1]) - tolerance
             && height <= axial[0].max(axial[1]) + tolerance
     }

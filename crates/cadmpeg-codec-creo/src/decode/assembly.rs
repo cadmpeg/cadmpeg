@@ -55,6 +55,7 @@ pub(super) fn transfer_assembly_members(
     let mut external_occurrences = 0_usize;
     let mut unresolved_placements = Vec::new();
     let mut unresolved_references = 0_usize;
+    let mut configured_occurrences = 0_usize;
     let mut transferred = 0_usize;
     let mut identifiers = BTreeSet::new();
     for member in &table.members {
@@ -119,6 +120,9 @@ pub(super) fn transfer_assembly_members(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo assembly member occurrences")?;
+        if member.config_name.is_some() {
+            configured_occurrences += 1;
+        }
         let mut occurrence = Occurrence::new(id.clone(), prototype, Some(transform));
         occurrence.name = Some(member.name.clone());
         source_carriers.admit_occurrence(ir, occurrence)?;
@@ -139,6 +143,12 @@ pub(super) fn transfer_assembly_members(
             "{external_occurrences} component occurrence(s) reference {} external model file(s); \
              the referenced files are not opened",
             external_documents.len()
+        )));
+    }
+    if configured_occurrences > 0 {
+        transfer_losses.push(CreoLossCode::AssemblyConfigurationNameAssumed.note(format!(
+            "{configured_occurrences} component occurrence(s) carry a ConfigName attribute; \
+             it is read as the prototype's family-table configuration name"
         )));
     }
     transfer_losses.extend(unresolved_placements.iter().map(|occurrence| {
