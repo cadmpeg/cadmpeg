@@ -13,28 +13,29 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity};
-use cadmpeg_parasolid::records::primary::bare::{neutral_from_bare, BareRead};
-use cadmpeg_parasolid::records::text::{self, TextStopReason, TextStream};
+use cadmpeg_parasolid::records::primary::bare;
+use cadmpeg_parasolid::records::text::{self, TextStream};
+use cadmpeg_parasolid::records::transcode::TransmitStopReason;
+use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
-use cadmpeg_parasolid::xt::file::{TransmitFile, TransmitFileForm};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, ParasolidIdentityProfile, XtIdentityKind, XtProfiles, XtScopeRole,
 };
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
-use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::xt::transfer::assembly::{attach_assembly, stream_assembly, StreamAssembly};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
-use cadmpeg_parasolid::xt::transfer::extras::primary_extras;
+use cadmpeg_parasolid::xt::transfer::extras::extras_from_records;
 use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, StreamGroups};
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 
-use crate::detect::{preamble, preamble_attributes, preamble_losses};
-use crate::dialect::{self, StreamForm, STREAM_CARRIER};
+use crate::detect::{preamble_attributes, preamble_losses};
+use crate::dialect::{StreamForm, STREAM_CARRIER};
 use crate::loss::{assembly_loss, completion_losses, project_issue_loss, xt_loss, XtLossCode};
+use crate::open::open;
 use crate::FORMAT;
 
 /// The transmit-file identity and annotation profiles.
@@ -49,25 +50,9 @@ const STREAM_LABEL: &str = "stream";
 /// Decode one transmit file.
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let decode_digest = Sha256Digest::digest(root.window());
-    let preamble = preamble(root.window())?;
-    let stored = dialect::stream_view(root, preamble.stream_start).unread();
-    let bare = neutral_from_bare(stored)?;
-    if let BareRead::Neutral(neutral) = &bare {
-        ctx.retain_bytes(
-            u64_from_index(neutral.len()),
-            "retain the neutral-binary form of a bare-binary XT stream",
-        )?;
-    }
-    let source_stream = match &bare {
-        BareRead::Neutral(neutral) => neutral.as_slice(),
-        BareRead::Unframed { offset } if preamble.form == TransmitFileForm::Binary => {
-            return unframed_bare(ctx, &preamble, decode_digest, *offset);
-        }
-        BareRead::NotBare | BareRead::Unframed { .. } => stored,
-    };
-    let form = dialect::stream_form(&preamble, source_stream);
-    if form == StreamForm::Unknown {
-        let (layers, _) = dialect::layers(form, source_stream);
+    let opened = open(root)?;
+    let (layers, layer_losses) = opened.layers();
+    if opened.form == StreamForm::Unknown {
         return Err(CodecError::UnsupportedDialect {
             dialects: Box::new(layers),
             message: "the transmit-file preamble names no stream form and the stream opens \
@@ -75,38 +60,20 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 .to_owned(),
         });
     }
-    let mut losses = preamble_losses(&preamble);
-    let text_header;
-    let text_stream;
-    let stream: &[u8] = match form {
-        StreamForm::Text if ctx.container_only() => {
-            text_header = dialect::text_binary_header(root, preamble.stream_start);
-            &text_header
-        }
-        StreamForm::Text => {
-            text_stream = text::read(ctx, dialect::stream_view(root, preamble.stream_start))?;
-            losses.extend(text_losses(&text_stream));
-            text_stream.binary.window()
-        }
-        StreamForm::Binary { .. } | StreamForm::Unknown => source_stream,
-    };
-    let (layers, layer_losses) = dialect::layers(form, stream);
-    losses.extend(layer_losses);
-    let mut attributes = preamble_attributes(&preamble);
-    if let Some(header) = read_transmit_header(stream, TransmitForm::Transmit) {
-        attributes.insert(
-            "transmit_description".to_owned(),
-            String::from_utf8_lossy(header.description).into_owned(),
-        );
+    let mut losses = preamble_losses(&opened.preamble);
+    let mut attributes = preamble_attributes(&opened.preamble);
+    if let Some(description) = opened.description() {
+        attributes.insert("transmit_description".to_owned(), description);
     }
-    if let Some(schema) = dialect::stream_schema(stream) {
-        attributes.insert("parasolid_schema".to_owned(), schema.to_string());
+    if let Some(schema) = opened.schema() {
+        attributes.insert("parasolid_schema".to_owned(), schema);
     }
     let source_meta = SourceMeta::classified(
         layers,
         cadmpeg_core::text::named_entries("the transmit-file preamble", attributes)?,
     );
     if ctx.container_only() {
+        losses.extend(layer_losses);
         return Ok(decoded(
             ctx,
             CadIr::decoded(source_meta),
@@ -115,11 +82,40 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             false,
         ));
     }
+    let stored = opened.stored.unread();
+    let stream_start = opened.preamble.stream_start;
+    let text_stream;
+    let bare_stream;
+    let mut bare_stopped = false;
+    let (stream, source_stream) = if opened.form == StreamForm::Text {
+        text_stream = text::read(ctx, opened.stored)?;
+        losses.extend(text_losses(&text_stream));
+        (text_stream.binary.window(), stored)
+    } else if opened.bare {
+        bare_stream = bare::read(stored)?;
+        ctx.retain_bytes(
+            u64_from_index(bare_stream.binary.len()),
+            "retain the neutral-binary form of a bare-binary XT stream",
+        )?;
+        if let Some(stop) = bare_stream.stop {
+            bare_stopped = true;
+            losses.extend(stop_losses(
+                XtLossCode::SourceBareStreamUnframed,
+                "bare-binary",
+                stream_start + stop.offset,
+                stop.reason,
+            ));
+        }
+        (&bare_stream.binary[..], &bare_stream.binary[..])
+    } else {
+        (stored, stored)
+    };
+    losses.extend(layer_losses);
     let streams = [XtStream {
         bytes: stream,
         origin: XtOrigin {
             carrier: Carrier::new(STREAM_CARRIER.to_owned()),
-            offset: preamble.stream_start,
+            offset: stream_start,
             compressed: false,
         },
         kind: XtKind::Plain,
@@ -162,6 +158,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )?;
             losses.extend(issues.iter().map(assembly_loss));
             if ir.model.occurrences.is_empty()
+                && !bare_stopped
                 && !cadmpeg_parasolid::xt::stream::holds_no_node(stream)
             {
                 losses.push(framed_without_carriers());
@@ -222,7 +219,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let model = &decoded.ir.geometry;
     let transferred =
         !(model.surfaces.is_empty() && model.points.is_empty() && model.faces.is_empty());
-    if !transferred {
+    if !transferred && !bare_stopped {
         losses.push(framed_without_carriers());
     }
     Ok(self::decoded(
@@ -231,41 +228,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         source_fidelity,
         losses,
         transferred,
-    ))
-}
-
-/// The decode result of a declared binary stream whose bare-binary node
-/// sequence does not convert to the neutral-binary form: the preamble
-/// metadata, and no nodes.
-fn unframed_bare(
-    ctx: &DecodeContext<'_>,
-    preamble: &TransmitFile<'_>,
-    decode_digest: Sha256Digest,
-    offset: usize,
-) -> Result<Decoded, CodecError> {
-    let form = StreamForm::Binary { declared: true };
-    let mut losses = preamble_losses(preamble);
-    let (layers, layer_losses) = dialect::layers(form, &[]);
-    losses.extend(layer_losses);
-    losses.push(XtLossCode::SourceBareStreamUnframed.note(format!(
-        "the bare-binary stream does not convert to the neutral-binary form at file byte {}: \
-         its node sequence does not frame to the terminator with the field lists its schema \
-         token selects; the nodes are not transferred",
-        preamble.stream_start + offset
-    )));
-    let source_meta = SourceMeta::classified(
-        layers,
-        cadmpeg_core::text::named_entries(
-            "the transmit-file preamble",
-            preamble_attributes(preamble),
-        )?,
-    );
-    Ok(decoded(
-        ctx,
-        CadIr::decoded(source_meta),
-        SourceFidelity::new(decode_digest),
-        losses,
-        false,
     ))
 }
 
@@ -360,9 +322,8 @@ impl XtHostHooks for XtFileHost<'_> {
         Ok(self.source_meta.clone())
     }
 
-    fn admit_entities(&mut self, ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<(), CodecError> {
-        ctx.admit_entities(
-            u64_from_index(ir.model.entity_count()),
+    fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
+        (
             &mut self.admitted_entities,
             "admit XT transmit-file entities",
         )
@@ -380,13 +341,17 @@ impl XtHostHooks for XtFileHost<'_> {
                      sequence is not framed, and only records of the fixed layouts transfer",
                 ));
             }
-            let extras = primary_extras(stream.source);
+            let extras = parsed
+                .primary(index)
+                .map(extras_from_records)
+                .unwrap_or_default();
             if !extras.groups.is_empty() {
                 self.groups
                     .push(stream_groups(&stream.graph, index, &extras));
             }
+            let facts = attribute_facts_with_primary(stream.source, parsed.primary(index))?;
             self.attributes
-                .push(stream_attributes(&stream.graph, stream.source, index)?);
+                .push(stream_attributes(&stream.graph, index, facts));
             self.assemblies.push(stream_assembly(stream.source, index));
         }
         Ok(())
@@ -461,34 +426,39 @@ impl XtHostHooks for XtFileHost<'_> {
     }
 }
 
+/// The losses of a `form` stream that stops at `file_byte`, before its
+/// terminator.
+fn stop_losses(
+    code: XtLossCode,
+    form: &str,
+    file_byte: usize,
+    reason: TransmitStopReason,
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    if let TransmitStopReason::UnestablishedBase { base } = reason {
+        losses.push(XtLossCode::KernelSchemaBaseUnestablished.note(format!(
+            "the {form} stream declares schema base {base}, which has no established field \
+             lists; its nodes from file byte {file_byte} on are not read"
+        )));
+    }
+    losses.push(code.note(format!(
+        "the {form} stream stops at file byte {file_byte}: {reason}; the nodes from there on are \
+         not transferred"
+    )));
+    losses
+}
+
 /// The losses of one text stream read: where it stopped before its
 /// terminator, and the token readings that apply an assumed encoding.
 fn text_losses(stream: &TextStream<'_>) -> Vec<LossNote> {
-    let mut losses = Vec::new();
-    if let Some(stop) = stream.stop {
-        let reason = match stop.reason {
-            TextStopReason::UnestablishedBase { base } => {
-                losses.push(XtLossCode::KernelSchemaBaseUnestablished.note(format!(
-                    "the text stream declares schema base {base}, which has no established \
-                     field lists; its node tokens from file byte {} on are not read",
-                    stop.offset
-                )));
-                "the declared schema base has no established field lists"
-            }
-            TextStopReason::Header => "its header tokens frame no transmit header",
-            TextStopReason::NotPrimary => "its header names no partition or transmit node sequence",
-            TextStopReason::InvalidToken => "a token is not a value of its field type",
-            TextStopReason::InvalidKind => "a node type is outside the declared range",
-            TextStopReason::InvalidDefinition => "a first-use declaration does not frame",
-            TextStopReason::UnsupportedField => "a field type has no established instance encoding",
-            TextStopReason::Truncated => "the stream ends before the terminator",
-        };
-        losses.push(XtLossCode::SourceTextStreamStopped.note(format!(
-            "the text stream stops at file byte {}: {reason}; the nodes from there on are not \
-             transferred",
-            stop.offset
-        )));
-    }
+    let mut losses = stream.stop.map_or_else(Vec::new, |stop| {
+        stop_losses(
+            XtLossCode::SourceTextStreamStopped,
+            "text",
+            stop.offset,
+            stop.reason,
+        )
+    });
     let assumed = stream.assumed;
     if assumed.any() {
         losses.push(XtLossCode::KernelTextReadingAssumed.note(format!(

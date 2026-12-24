@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::PcurveId;
@@ -560,28 +560,50 @@ pub(super) fn parameterized_lift(
     if constant_coordinate(&pcurve.control_points, 0).is_none() {
         return Ok(None);
     }
-    let points = (pcurve.control_points.iter().map(|uv| {
-        point3(cylinder_point(
+    Ok(lifted_spline(pcurve, |uv| {
+        cylinder_point(
             coordinates(*origin),
             components(frame.reference()),
             components(frame.axis()),
             radius.get(),
             angular_scale.get(),
-            uv.get(),
-        ))
+            uv,
+        )
     }))
-    .collect::<Vec<_>>();
-    let knots = (knots.into_iter().map(FiniteReal::get)).collect::<Vec<_>>();
-    let weights = pcurve
-        .weights
-        .as_ref()
-        .map(|weights| (weights.iter().copied().map(PositiveReal::get)).collect::<Vec<_>>());
-    Ok(
-        NurbsCurve::from_lanes(pcurve.degree, knots, points, weights, false)
-            .ok()
-            .map(SolvedCurveGeometry::Nurbs)
-            .map(CurveGeometry::Solved),
-    )
+}
+
+/// The pcurve of the record with each pole mapped by `map`. The record states
+/// clamped knots.
+pub(super) fn record_spline(
+    pcurve: &B5Pcurve,
+    map: impl Fn([f64; 2]) -> Point2,
+) -> Option<Result<PcurveNurbs, NurbsError>> {
+    let knots: Vec<_> = pcurve_nurbs_knots(pcurve)?
+        .into_iter()
+        .map(FiniteReal::get)
+        .collect();
+    let points: Vec<_> = pcurve
+        .control_points
+        .iter()
+        .map(|point| map(point.get()))
+        .collect();
+    let weights = pcurve.weights.as_ref();
+    let weights = weights.map(|weights| weights.iter().copied().map(PositiveReal::get).collect());
+    Some(PcurveNurbs::from_lanes(
+        pcurve.degree,
+        knots,
+        points,
+        weights,
+        false,
+    ))
+}
+
+/// The model curve of the record on a surface that `lift` states, where `lift`
+/// is affine over the poles.
+fn lifted_spline(pcurve: &B5Pcurve, lift: impl Fn([f64; 2]) -> [f64; 3]) -> Option<CurveGeometry> {
+    let nurbs = record_spline(pcurve, |[u, v]| Point2::new(u, v))?.ok()?;
+    let nurbs = nurbs.lift(|uv| point3(lift([uv.u, uv.v]))).ok()?;
+    Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)))
 }
 
 pub(super) fn lifted_curve_geometry(
@@ -589,9 +611,6 @@ pub(super) fn lifted_curve_geometry(
     pcurve: &B5Pcurve,
     surface: &B5Surface,
 ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError> {
-    let Some(native_knots) = pcurve_nurbs_knots(pcurve) else {
-        return Ok(None);
-    };
     if let B5Surface::Plane {
         origin,
         frame,
@@ -599,38 +618,13 @@ pub(super) fn lifted_curve_geometry(
         ..
     } = surface
     {
-        let knots = native_knots
-            .into_iter()
-            .map(FiniteReal::get)
-            .collect::<Vec<_>>();
         let (origin, direction_u) = (coordinates(*origin), components(frame.reference()));
-        let points = pcurve
-            .control_points
-            .iter()
-            .map(|uv| {
-                point3(add(
-                    origin,
-                    add(scale(direction_u, uv[0]), scale(direction_v.get(), uv[1])),
-                ))
-            })
-            .collect::<Vec<_>>();
-        let weights = pcurve.weights.as_ref().map(|weights| {
-            weights
-                .iter()
-                .copied()
-                .map(PositiveReal::get)
-                .collect::<Vec<_>>()
-        });
-        return Ok(cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-            pcurve.degree,
-            knots,
-            points,
-            weights,
-            false,
-        )
-        .ok()
-        .map(SolvedCurveGeometry::Nurbs)
-        .map(CurveGeometry::Solved));
+        return Ok(lifted_spline(pcurve, |[u, v]| {
+            add(
+                origin,
+                add(scale(direction_u, u), scale(direction_v.get(), v)),
+            )
+        }));
     }
     if let B5Surface::Nurbs(surface) = surface {
         return Ok(nurbs_isocurve(ctx, pcurve, surface)?

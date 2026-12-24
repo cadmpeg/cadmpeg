@@ -2,7 +2,7 @@
 //! paths, and the semantic annotations they depict.
 
 use cadmpeg_ir::design::options::NativeOptions;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::View;
@@ -640,9 +640,11 @@ fn face_index(
     index
 }
 
+/// Gives each tolerance of `systems` its datum system. A tolerance is marked
+/// where it has no references, because it names a datum that does not transfer.
 fn apply_datum_systems(
     projected: &mut Vec<PmiAnnotation>,
-    systems: Vec<(PmiId, Vec<DatumReference>)>,
+    systems: Vec<(PmiId, Option<Vec<DatumReference>>)>,
 ) -> Result<(), CodecError> {
     let mut positions = HashMap::new();
     for (index, annotation) in projected.iter().enumerate() {
@@ -654,11 +656,20 @@ fn apply_datum_systems(
         if positions.contains_key(&system) {
             continue;
         }
-        let Some(PmiDefinition::GeometricTolerance { datum_system, .. }) = positions
+        let Some(annotation) = positions
             .get(&tolerance)
             .and_then(|&index| projected.get_mut(index))
-            .map(|annotation| &mut annotation.definition)
         else {
+            continue;
+        };
+        let PmiDefinition::GeometricTolerance { datum_system, .. } = &mut annotation.definition
+        else {
+            continue;
+        };
+        annotation.unstated = references
+            .is_none()
+            .then_some(cadmpeg_ir::topology::Unstated::Members);
+        let Some(references) = references else {
             continue;
         };
         *datum_system = Some(system.clone());
@@ -685,6 +696,8 @@ struct Tolerance<'a> {
     kind: &'a GeometricToleranceKind,
     magnitude: Option<f64>,
     datum_system: Option<&'a PmiId>,
+    /// The stored references of the tolerance do not all read.
+    datums_unread: bool,
     faces: BTreeSet<&'a FaceId>,
 }
 
@@ -694,6 +707,8 @@ struct SemanticIndex<'a> {
     sources: Vec<(&'a str, BTreeSet<&'a str>)>,
     tolerances: Vec<Tolerance<'a>>,
     datums: HashMap<&'a str, Vec<&'a PmiId>>,
+    /// The identifiers of the datums that do not transfer.
+    unread_datums: HashSet<&'a str>,
     systems: HashMap<&'a PmiId, Vec<&'a PmiId>>,
 }
 
@@ -750,6 +765,7 @@ impl<'a> SemanticIndex<'a> {
                     kind: tolerance,
                     magnitude: magnitude.map(|magnitude| magnitude.get().value.get()),
                     datum_system: datum_system.as_ref(),
+                    datums_unread: annotation.unstated.is_some(),
                     faces: annotation
                         .targets
                         .iter()
@@ -779,12 +795,22 @@ impl<'a> SemanticIndex<'a> {
                 _ => {}
             }
         }
+        let unread_datums = root
+            .annotations
+            .entities
+            .iter()
+            .filter(|entity| short_class(&entity.class) == "GdtDatum")
+            .filter_map(|entity| entity.strings.get("DatumIdentifier"))
+            .map(String::as_str)
+            .filter(|identifier| !identifier.trim().is_empty() && !datums.contains_key(identifier))
+            .collect();
         Self {
             features_by_attribute,
             features_by_name,
             sources,
             tolerances,
             datums,
+            unread_datums,
             systems,
         }
     }
@@ -958,12 +984,14 @@ impl<'a> SemanticIndex<'a> {
     /// when each characteristic occurs once, and a composite profile's upper
     /// and lower tiers pair with its two rows in order. A row whose datum
     /// compartments disagree with an existing datum system withholds the
-    /// display's datum systems.
+    /// display's datum systems. A row that names a datum that does not transfer
+    /// gives its tolerance no references. For a tolerance whose stored references
+    /// do not all read, each label of the row must name a datum.
     fn row_datum_systems(
         &self,
         display: &GtolDisplay,
         depicted: &[PmiId],
-    ) -> Vec<(PmiId, Vec<DatumReference>)> {
+    ) -> Vec<(PmiId, Option<Vec<DatumReference>>)> {
         let mut by_id = HashMap::new();
         for tolerance in &self.tolerances {
             by_id.entry(tolerance.id).or_insert(tolerance);
@@ -977,6 +1005,16 @@ impl<'a> SemanticIndex<'a> {
         };
         let mut systems = Vec::new();
         for (row, tolerance) in pairs {
+            if row.labels.iter().any(|(label, _)| {
+                self.unread_datums.contains(label.as_str())
+                    || (tolerance.datums_unread && !self.datums.contains_key(label.as_str()))
+            }) {
+                if tolerance.datum_system.is_some() {
+                    return Vec::new();
+                }
+                systems.push((tolerance.id.clone(), None));
+                continue;
+            }
             let mut datums = Vec::new();
             for (label, modified) in &row.labels {
                 let Some(ids) = self.datums.get(label.as_str()) else {
@@ -1001,7 +1039,7 @@ impl<'a> SemanticIndex<'a> {
                     let Some(references) = datum_references(&datums) else {
                         return Vec::new();
                     };
-                    systems.push((tolerance.id.clone(), references));
+                    systems.push((tolerance.id.clone(), Some(references)));
                 }
             }
         }

@@ -80,6 +80,36 @@ pub(crate) fn annotate(
     )
 }
 
+/// Removes the topology and the pcurves of a trial that the route does not
+/// keep. The carriers that the trial added differ by route.
+pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
+    ir.geometry.bodies.clear();
+    ir.geometry.regions.clear();
+    ir.geometry.shells.clear();
+    ir.geometry.faces.clear();
+    ir.geometry.loops.clear();
+    ir.geometry.coedges.clear();
+    ir.geometry.edges.clear();
+    ir.geometry.pcurves.clear();
+}
+
+/// One give-up for each face, undecoded for `cause` under `code`.
+pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
+    faces: impl IntoIterator<Item = F>,
+    code: CatiaLossCode,
+    cause: &'static str,
+) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> {
+    let code = code.kind();
+    faces.into_iter().map(move |face| {
+        cadmpeg_ir::unknown::part::GivenUpRecord::new(
+            face,
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            format_args!("{code}: {cause}"),
+        )
+        .loss()
+    })
+}
+
 /// Judge one candidate neutral model after canonicalizing arena order.
 ///
 /// Matches [`DecodeResult::new`](cadmpeg_ir::codec::DecodeResult::new), which
