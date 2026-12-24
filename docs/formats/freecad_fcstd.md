@@ -1504,10 +1504,14 @@ Each keeps the identity of the stage's property and is named `<stage>.<property>
 (`LinearPatternY.Length`), so two stages with a property of one name have two parameters. The
 stage's layout names the parameters that its mode reads. A stage that two MultiTransforms list has
 one set of parameters, which the first in document order owns and both layouts name. The angle of
-a polar stage that is a whole turn is the native option `fcstd:<stage>.Angle`. A value that the
-mode does not read (`Offset` in Extent mode, `Length` in Spacing mode) is a parameter with its
-stored value and no relation to the other two (open item PT-01). A `Mirrored` stage stores no
-scalar value.
+a polar stage that is a whole turn is the native option `fcstd:<stage>.Angle`. A `Mirrored` stage
+stores no scalar value. In Extent mode the stored `Offset` is the gap that `Length` and
+`Occurrences` give: `core_operations.FCStd` stores a `Length` of 24, an `Occurrences` of 4, and an
+`Offset` of 8, and its authoring script sets only the first two. A second direction with
+`Occurrences2` equal to one stores a `Length2` of 100 and an `Offset2` of 10 there, so an inactive
+direction has no such relation. No expression binds `Offset`. CADIR decision: a length that the
+selected mode does not read is a parameter whose definition is its stored value, and the layout
+does not name it. The layout states the relation itself, as a span over a count or as a pitch.
 PartDesign `Hole` enumeration carriers use these indices: `ThreadType` `0` None, `1` ISO metric,
 `2` ISO metric fine, `3` UNC, `4` UNF, `5` UNEF, `6` NPT, `7` BSP, `8` BSW, `9` BSF, and `10`
 ISO tyre; `HoleCutType` `0` None, `1` Counterbore, `2` Countersink, and `3` Counterdrill;
