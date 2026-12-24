@@ -48,6 +48,7 @@ use crate::feature::rows::{
 };
 use crate::layout::cmnm_model_name_record as cmnm;
 use crate::legacy;
+use crate::legacy::compressed::{DirectoryRow, StoredRegion};
 use crate::legacy::type_code::LegacyTypeCode;
 use crate::loop_array::{self, LoopArrayScan};
 use crate::placement::{self, FeatureSectionTransform};
@@ -180,6 +181,9 @@ pub(crate) struct Section {
     length: usize,
     /// Expanded payload length from the TOC, excluding the section header.
     expanded_length: Option<usize>,
+    /// The compressed region of the stored file whose expansion the section
+    /// is, in a legacy file with a compressed body.
+    stored: Option<StoredRegion>,
 }
 
 /// One declared section together with the bytes it was admitted against.
@@ -223,6 +227,7 @@ impl Section {
                 offset,
                 length: region.len(),
                 expanded_length,
+                stored: None,
             },
             region,
             scalars: std::sync::OnceLock::new(),
@@ -354,7 +359,7 @@ pub(crate) struct ContainerScan<'a> {
     /// Model-space reference entities decoded from `MdlRefInfo`.
     pub(crate) references: ReferenceScan,
     /// The `NeuAsmSld` component table, when the file holds one.
-    pub(crate) assembly: Option<assembly::MemberTable>,
+    pub(crate) assembly: Option<assembly::Components>,
     /// Typed surface rows, parameter bodies, and prototypes across the model,
     /// non-visible, and cross-section namespaces.
     pub(crate) surfaces: SurfaceScan,
@@ -1014,7 +1019,7 @@ fn toc_scan_capped_loss(
     ))
 }
 
-fn legacy_toc_sections(data: &[u8], banner_offset: usize) -> Vec<ScannedSection<'_>> {
+fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow> {
     let Some(toc_offset) = find(data, b"\n@Toc ", banner_offset).map(|offset| offset + 1) else {
         return Vec::new();
     };
@@ -1086,7 +1091,7 @@ fn legacy_toc_sections(data: &[u8], banner_offset: usize) -> Vec<ScannedSection<
     {
         return Vec::new();
     }
-    let mut sections = Vec::new();
+    let mut rows = Vec::new();
     for _ in 0..count {
         let Some((entry, after_entry)) = legacy::line(data, next) else {
             break;
@@ -1121,14 +1126,39 @@ fn legacy_toc_sections(data: &[u8], banner_offset: usize) -> Vec<ScannedSection<
         ) else {
             continue;
         };
-        sections.extend(directory_row_section(
-            data,
-            raw_name.to_owned(),
-            banner_offset,
-            relative_offset,
+        let Some(offset) = banner_offset.checked_add(relative_offset) else {
+            continue;
+        };
+        rows.push(DirectoryRow {
+            raw_name: raw_name.to_owned(),
+            offset,
             length,
-            None,
-        ));
+            stored: None,
+        });
+    }
+    rows
+}
+
+/// The sections that `rows` bound. A row whose region is still compressed
+/// after expansion states no section header.
+fn legacy_sections(data: &[u8], rows: Vec<DirectoryRow>) -> Vec<ScannedSection<'_>> {
+    let mut sections = Vec::new();
+    for DirectoryRow {
+        raw_name,
+        offset,
+        length,
+        stored,
+    } in rows
+    {
+        let section = if legacy::compressed::is_compressed(data, offset) {
+            Section::scan(raw_name, offset, offset.saturating_add(length), None, data)
+        } else {
+            directory_row_section(data, raw_name, 0, offset, length, None)
+        };
+        sections.extend(section.map(|mut section| {
+            section.section.stored = stored;
+            section
+        }));
     }
     sorted_by_offset(sections)
 }
@@ -1178,7 +1208,7 @@ fn expanded_sections(
                 ),
             ))
         } else {
-            match crate::compress::decode(ctx, payload, expected_length) {
+            match crate::compress::decode(ctx, payload, Some(expected_length)) {
                 Ok(Some(expanded)) => Ok(expanded),
                 Ok(None) => Err((
                     Cause::Unreadable,
@@ -2894,14 +2924,25 @@ fn reference_scan(
     })
 }
 
-/// The unique component table across `NeuAsmSld` sections.
-fn assembly_scan(sections: &[ScannedSection<'_>]) -> Option<assembly::MemberTable> {
+/// The unique component table across `NeuAsmSld` sections, or the component
+/// features of a legacy ASCII file.
+fn assembly_scan(
+    sections: &[ScannedSection<'_>],
+    legacy_ascii: Option<&LegacyAsciiFraming>,
+) -> Option<assembly::Components> {
+    if let Some(framing) = legacy_ascii {
+        return assembly::features::component_features(&framing.persistence)
+            .map(assembly::Components::Features);
+    }
     let mut tables = sections
         .iter()
         .filter(|section| section.section.name() == "NeuAsmSld")
         .filter_map(|section| assembly::member_table(section.region)?.at(section.section.offset()));
     let table = tables.next()?;
-    tables.next().is_none().then_some(table)
+    tables
+        .next()
+        .is_none()
+        .then_some(assembly::Components::Table(table))
 }
 
 /// Copy outline planes and append positional planes without a matching outline.
@@ -2948,11 +2989,25 @@ pub(crate) fn scan_bytes<'a>(
     ctx: &DecodeContext<'_>,
     data: impl Into<Cow<'a, [u8]>>,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    let data = data.into();
+    let mut data = data.into();
     if !looks_like_creo(&data) {
         return Err(CodecError::WrongFormat(
             "missing Creo #UGC:1 or #UGC:2 signature".into(),
         ));
+    }
+
+    let mut legacy_ascii = legacy_ascii_framing(&data)?;
+    let mut expansion_losses = Vec::new();
+    let mut directory_rows = Vec::new();
+    if let Some(framing) = &legacy_ascii {
+        directory_rows = legacy_directory_rows(&data, framing.banner_offset);
+        if let Some(file) =
+            legacy::compressed::expand(ctx, &data, framing.banner_offset, directory_rows.clone())?
+        {
+            directory_rows = file.rows;
+            expansion_losses = file.losses;
+            data = Cow::Owned(file.bytes);
+        }
     }
 
     let version_line = line_at(&data, 0);
@@ -2970,9 +3025,8 @@ pub(crate) fn scan_bytes<'a>(
     let body_start = toc_end.or(header_end).unwrap_or(0);
 
     let mut local_work_cap_losses = Vec::new();
-    let mut legacy_ascii = legacy_ascii_framing(&data)?;
-    let sections = if let Some(legacy) = legacy_ascii.as_ref() {
-        legacy_toc_sections(&data, legacy.banner_offset)
+    let sections = if legacy_ascii.is_some() {
+        legacy_sections(&data, directory_rows)
     } else {
         toc_sections(&data, header_end.unwrap_or(0), &mut local_work_cap_losses)
     };
@@ -3005,7 +3059,6 @@ pub(crate) fn scan_bytes<'a>(
             model_name = Some(ModelName { name, offset });
         }
     }
-    let mut expansion_losses = Vec::new();
     let expanded_sections = expanded_sections(ctx, &data, &sections, &mut expansion_losses)?;
     let all_sections = sections;
     let mut readable_sections = Vec::new();
@@ -3026,7 +3079,7 @@ pub(crate) fn scan_bytes<'a>(
     };
     let primitives = scan_primitives(ctx, &expanded_sections)?;
     let references = reference_scan(sections, &mut local_work_cap_losses)?;
-    let assembly = assembly_scan(sections);
+    let assembly = assembly_scan(sections, legacy_ascii.as_ref());
     let layout = identify_layout(&data, &all_sections, legacy_ascii);
     if model_name.is_none() && !matches!(layout, Layout::LegacyAscii(_)) {
         if let Some((name, offset)) = native_model_name(sections) {
@@ -3759,7 +3812,8 @@ pub(crate) fn summarize(
     let mut entries = Vec::new();
     for s in &scan.framing.sections {
         let mut attributes = BTreeMap::new();
-        attributes.insert("offset".to_owned(), format!("{}", s.offset()));
+        let offset = s.stored.map_or(s.offset(), |stored| stored.offset);
+        attributes.insert("offset".to_owned(), format!("{offset}"));
         if s.raw_name != s.name() {
             attributes.insert("raw_name".to_owned(), s.raw_name.clone());
         }
@@ -3777,7 +3831,13 @@ pub(crate) fn summarize(
         entries.push(ContainerEntry {
             name,
             role: s.role().into(),
-            storage: if compressed {
+            storage: if let Some(stored) = s.stored {
+                EntryStorage::Compressed {
+                    method: CompressionMethod::UnixCompress,
+                    stored: Some(cadmpeg_core::decode::u64_from_index(stored.length)),
+                    expanded: Some(cadmpeg_core::decode::u64_from_index(s.length())),
+                }
+            } else if compressed {
                 EntryStorage::Compressed {
                     method: CompressionMethod::UnixCompress,
                     stored: Some(cadmpeg_core::decode::u64_from_index(s.length())),

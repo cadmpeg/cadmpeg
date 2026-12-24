@@ -722,7 +722,7 @@ fn real_scalar(records: &RealFieldIndex<'_>, parent: usize, name: &str) -> Optio
 }
 
 /// The twelve row-major slots of a `[4][3]` local-system real array.
-fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
+pub(crate) fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
     let NumericPayload::Array(array) = &record.payload else {
         return None;
     };
