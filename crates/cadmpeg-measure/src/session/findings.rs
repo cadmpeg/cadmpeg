@@ -34,7 +34,8 @@ use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
 use super::{
-    face_weight, faces_by_inverted_boundary, measured_faces_in_order, measured_in_order, Measurer,
+    face_weight, faces_by_inverted_boundary, measured_faces_in_order, measured_in_order,
+    MeasureSession,
 };
 use crate::body::{closure, BodyInput};
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
@@ -74,7 +75,7 @@ fn warning(
     }
 }
 
-impl<'ir> Measurer<'ir> {
+impl<'ir> MeasureSession<'_, 'ir> {
     /// The ring-order and orientation findings of the document, under one
     /// pass allowance. A session refusal of `ctx` ends the call.
     pub(super) fn orientation_findings(
@@ -179,8 +180,8 @@ struct CombinedScope<'ir> {
     needed_edges: BTreeSet<&'ir str>,
 }
 
-struct CombinedPass<'a, 'ir> {
-    measurer: &'a Measurer<'ir>,
+struct CombinedPass<'a, 'idx, 'ir> {
+    measurer: &'a MeasureSession<'idx, 'ir>,
     ctx: &'a DecodeContext<'a>,
     orientation_pass: &'a PassAllowance,
     declared_pass: &'a PassAllowance,
@@ -198,7 +199,7 @@ struct CombinedResults<'a, 'ir> {
     witness_exhausted: bool,
 }
 
-impl<'ir> CombinedPass<'_, 'ir> {
+impl<'ir> CombinedPass<'_, '_, 'ir> {
     fn collect_scope(&self) -> CombinedScope<'ir> {
         let mut declared_faces: BTreeSet<&'ir str> = BTreeSet::new();
         let mut declared_edges: BTreeSet<&'ir str> = BTreeSet::new();
@@ -240,7 +241,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
         starved: &mut BTreeSet<&'ir str>,
     ) -> Result<FastMap<&'ir str, EdgeGeometry<'ir>>, ResourceLimit> {
         let owners = &self.measurer.owners;
-        let index = &owners.index;
+        let index: &cadmpeg_ir::index::ModelIndex<'ir> = &owners.index;
         let placements = self.placements;
         let measure = |work: Work| {
             move |ctx: &DecodeContext<'_>,
@@ -362,7 +363,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
         starved: &mut BTreeSet<&'ir str>,
     ) -> Result<MeasuredFaces<'ir>, ResourceLimit> {
         let owners = &self.measurer.owners;
-        let index = &owners.index;
+        let index: &cadmpeg_ir::index::ModelIndex<'ir> = &owners.index;
         let placements = self.placements;
         let fidelity = self.measurer.input.fidelity;
         let geometry = &self.measurer.input.ir.geometry;
@@ -575,7 +576,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
     }
 }
 
-impl<'ir> Measurer<'ir> {
+impl<'ir> MeasureSession<'_, 'ir> {
     /// Whether a loop of `face` uses an edge in `starved`.
     fn uses_starved_edge(&self, face: &Face, starved: &BTreeSet<&str>) -> bool {
         face.loops
@@ -613,7 +614,7 @@ impl<'ir> Measurer<'ir> {
             }
         }
         let owners = &self.owners;
-        let index = &self.owners.index;
+        let index: &cadmpeg_ir::index::ModelIndex<'ir> = &self.owners.index;
         let needed_edges: Vec<(&'ir str, &'ir Edge)> = needed_edges
             .into_iter()
             .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
@@ -1060,7 +1061,7 @@ mod tests {
     use crate::edges::measure_edge;
     use crate::face::FaceInput;
     use crate::flux::Flux;
-    use crate::session::{MeasureInput, MeasureOptions, Measurer};
+    use crate::session::{MeasureInput, MeasureOptions, MeasureSession};
     use crate::test_support::builders::{
         rotated_cuboid, rotation, service_context, TEST_ABSOLUTE_FLOOR,
     };
@@ -1088,7 +1089,7 @@ mod tests {
             fidelity: None,
             geometry_transferred: true,
         };
-        Measurer::new(input, MeasureOptions::default())
+        MeasureSession::new(input, MeasureOptions::default())
             .findings_under(&ctx, &PassAllowance::new(allowance))
             .expect("findings")
     }
@@ -1176,7 +1177,7 @@ mod tests {
             fidelity: None,
             geometry_transferred: true,
         };
-        let measurer = Measurer::new(input, MeasureOptions::default());
+        let measurer = MeasureSession::new(input, MeasureOptions::default());
         let owners = &measurer.owners;
         let face = &ir.geometry.faces[0];
         let body = Placement::identity();
@@ -1368,7 +1369,7 @@ mod tests {
             fidelity: None,
             geometry_transferred: true,
         };
-        let measurer = Measurer::new(input, MeasureOptions::default());
+        let measurer = MeasureSession::new(input, MeasureOptions::default());
         let pass = PassAllowance::new(1 << 30);
         let placement = Ok(Placement::identity());
         let mut edges = fast_map();
