@@ -172,7 +172,7 @@ that identify the side of the travel.
 
 **Conflict.** None.
 
-## CL-01. Draft clone with a scale, with several sources, or with a fused result
+## CL-4800. Draft clone with a scale, with several sources, or with a fused result
 
 **Question.** Which neutral operation states a Draft clone whose `Scale` is not 1, whose `Objects` links more than one object, or whose `Fuse` or `ForceCompound` is true?
 
