@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Discover treatment supports once per immutable topology transition.
+use super::treatment_candidates::FaceBoundaryIndex;
 use crate::history_records::AsmHistoricalTopology;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 type TransitionKey = (*const AsmHistoricalTopology, *const AsmHistoricalTopology);
 pub(super) struct TreatmentIndex {
-    pub(super) result_boundaries: FastMap<i64, FastSet<i64>>,
-    pub(super) preceding_boundaries: FastMap<i64, FastSet<i64>>,
+    pub(super) result_boundaries: Arc<FaceBoundaryIndex>,
+    pub(super) preceding_boundaries: Arc<FaceBoundaryIndex>,
     pub(super) supports: FastMap<i64, (i64, Vec<i64>)>,
     pub(super) radii: FastMap<i64, Option<f64>>,
     pub(super) spines: FastMap<i64, super::blend_spine::BlendSpine>,
-    pub(super) preceding_edges: FastMap<i64, super::blend_spine::EdgeGeometry>,
 }
 impl TreatmentIndex {
-    fn new(result: &AsmHistoricalTopology, preceding: &AsmHistoricalTopology) -> Self {
-        let result_boundaries = super::topology_cache::complete_face_boundaries(result);
-        let preceding_boundaries = super::topology_cache::complete_face_boundaries(preceding);
-        let rows = super::treatment_candidates::treatment_face_supports(
+    fn new(
+        result: &AsmHistoricalTopology,
+        preceding: &AsmHistoricalTopology,
+        result_boundaries: Arc<FaceBoundaryIndex>,
+        preceding_boundaries: Arc<FaceBoundaryIndex>,
+    ) -> Self {
+        let rows = super::treatment_candidates::treatment_face_supports_indexed(
             &result.faces,
             result,
             preceding,
@@ -30,7 +33,10 @@ impl TreatmentIndex {
             .into_iter()
             .map(|(face, carrier, supports, _)| (face, (carrier, supports)))
             .collect::<FastMap<_, _>>();
-        let mut radii = FastMap::default();
+        let mut radii = FastMap::with_capacity_and_hasher(
+            result.surface_radii.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
         for radius in &result.surface_radii {
             radii
                 .entry(radius.surface)
@@ -43,23 +49,36 @@ impl TreatmentIndex {
             supports,
             radii,
             spines: super::blend_spine::blend_spines(result),
-            preceding_edges: super::blend_spine::edge_geometry(preceding),
         }
     }
 }
 #[derive(Default)]
 pub(super) struct TreatmentCache<'a> {
     entries: FastMap<TransitionKey, TreatmentIndex>,
+    boundaries: FastMap<*const AsmHistoricalTopology, Arc<FaceBoundaryIndex>>,
     snapshots: PhantomData<&'a AsmHistoricalTopology>,
 }
 impl<'a> TreatmentCache<'a> {
+    fn boundary_for(&mut self, topology: &'a AsmHistoricalTopology) -> Arc<FaceBoundaryIndex> {
+        self.boundaries
+            .entry(std::ptr::from_ref(topology))
+            .or_insert_with(|| Arc::new(FaceBoundaryIndex::new(topology)))
+            .clone()
+    }
+
     pub(super) fn get(
         &mut self,
         result: &'a AsmHistoricalTopology,
         preceding: &'a AsmHistoricalTopology,
     ) -> &TreatmentIndex {
-        self.entries
-            .entry((std::ptr::from_ref(result), std::ptr::from_ref(preceding)))
-            .or_insert_with(|| TreatmentIndex::new(result, preceding))
+        let key = (std::ptr::from_ref(result), std::ptr::from_ref(preceding));
+        if !self.entries.contains_key(&key) {
+            let result_boundaries = self.boundary_for(result);
+            let preceding_boundaries = self.boundary_for(preceding);
+            let index =
+                TreatmentIndex::new(result, preceding, result_boundaries, preceding_boundaries);
+            self.entries.insert(key, index);
+        }
+        &self.entries[&key]
     }
 }

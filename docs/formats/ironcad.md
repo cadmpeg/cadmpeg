@@ -235,6 +235,13 @@ schema token has the form `SCH_<modeller>_<schema>_<base>`, for example
 
 The bodies of the transmit transfer by the rules of [`parasolid.md`](parasolid.md). Their neutral boundary is then completed as that of a SolidWorks partition ([`sldprt.md`](sldprt.md) §6, §7): a complete cylindrical or spherical face receives its derived seam, a coedge whose face and edge carriers determine a parameter-space curve receives it, and a coedge that holds the pcurve of its FIN keeps only that pcurve. A vertexless ring EDGE also follows the partner rule of [`sldprt.md`](sldprt.md) §6.
 
+The attributes of the bodies, faces, loops, edges, and vertices of the transmit
+transfer as source attributes. The system colour attribute
+([`parasolid.md`](parasolid.md) §10) states the colour of its FACE, and the
+attribute `SDL/TYSA_NAME` states the name of its BODY or FACE. An attribute record
+or field that does not resolve reports
+`ironcad/metadata.attribute-unresolved`.
+
 ### 3.2 ACIS kernel bytes
 
 The kernel bytes are one interned ACIS binary save stream
@@ -422,7 +429,7 @@ The decoder gives up a part (CADIR §3.3) in these cases:
 | `kernel-record` | The kernel bytes of an ACIS result record whose save stream does not frame. | `record.unreadable` |
 | `kernel-record` | The kernel bytes of an ACIS record whose header does not read, of a result record whose framed ACIS records or Parasolid transmit the decode does not read, or of a result record whose identities do not move into its record namespace. | `record.undecoded` |
 
-Container depth and inspect check stream extents and hash the accessible bytes directly. A joined copy is made for a fragmented stream whose contents the scene reader uses.
+Container depth and inspect check stream extents and hash the accessible bytes of a stream that they give up. A joined copy is made for a fragmented stream whose contents the scene reader uses.
 
 The digest is bounded by the declared stream length. A chain that reaches
 no available sector gives the empty digest. A session-wide resource refusal

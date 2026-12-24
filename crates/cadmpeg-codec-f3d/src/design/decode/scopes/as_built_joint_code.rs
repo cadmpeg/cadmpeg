@@ -163,7 +163,6 @@ fn flag(view: &mut View<'_>) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
 
     use super::*;
     use crate::test_support::{indexed_header, push_marked_reference};
@@ -205,7 +204,10 @@ mod tests {
     }
 
     fn code(bytes: &[u8], version: u32) -> Option<(u32, u64)> {
-        let types = HashMap::from([(u64::from(JOINT), (JOINT_TYPE_GUID, version))]);
+        let types = crate::design::decode::meta::StreamTypes::from_iter([(
+            u64::from(JOINT),
+            (JOINT_TYPE_GUID, version),
+        )]);
         read(bytes, &IndexedRecordOffsets::build(bytes), SCOPE, &types)
             .map(|code| (code.value, code.offset))
     }

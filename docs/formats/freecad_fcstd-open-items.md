@@ -27,6 +27,19 @@ Center-line records contain branch geometry and the `HShift`, `VShift`, `Rotate`
 **Need.** Nonempty arc and center-line records whose sweep and adjustment values are set
 independently.
 
+## TD-4799. Line formats and cosmetic vertices of a view
+
+**Question.** Which line does each `Style` value and `LineNumber` select, what length does a
+`Weight` or a vertex `Size` state, what frame and scale do a cosmetic vertex's `Point` and
+`PermaPoint` have, and which projected edge does a `GeomFormat` `GeomIndex` name?
+
+**Known.** The specification gives the grammar of the records. Each view of the committed files stores
+the four lists empty. The decoder states the fields as options of the view, without these meanings,
+and charges one loss for each cosmetic vertex and each geometry format.
+
+**Need.** A saved view with cosmetic vertices, cosmetic edges, and center lines of two styles, weights,
+and colors, and with a line format on two edges whose positions differ, at a view scale other than 1.
+
 ## TD-05. Mesh placement expansion under the work allowance
 
 **Question.** How many mesh placements does a native reader expand, and in which order, when occurrence uses exceed the placement work allowance?
@@ -46,6 +59,30 @@ independently.
 **Need.** A source rule or a specimen with deep location chains near either cap must settle the reduction order and the truncation point. Until then the neutral occurrence set is an implementation-capped selection.
 
 **Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
+
+## TD-4799A. Position of an annotation on a view
+
+**Question.** Are the `X` and `Y` of an annotation whose `Owner` names a view measured from the
+centre of that view, along its unrotated axes, and does the scale of the view apply to them?
+
+**Known.** Each note and symbol of the committed files has an empty `Owner` and lies on the page that
+lists it. The decoder reads the position in the frame of the view that `Owner` names, and charges no
+loss for it. A position with an `Owner` that names nothing in the file is read in the frame of the
+page, and `drawing.annotation-position-frame-assumed` names that reading.
+
+**Need.** One file with the same note on a page and on a view, where the view has a scale other than 1
+and a rotation, and a print of the page.
+
+## TD-4799B. Dimensions of vertices and of two straight edges
+
+**Question.** Which points does a distance between two vertices, or between two parallel edges, have
+as its ends, and which end is the first reference's?
+
+**Known.** The dimensions of the committed files name one straight edge, one circular edge, or, for an
+angle, two straight edges. Their saved geometry gives the value and the anchors.
+
+**Need.** A saved distance between two vertices and one between two parallel edges, each with its
+reference list in both orders and a print of the page.
 
 ## TD-4065. Equal-matrix edge pcurves without a matching native location chain
 
@@ -93,6 +130,18 @@ that identify the side of the travel.
 **Conflict.** None.
 
 **Note.** A symmetric travel sweeps the same region in either sense, so it does not answer this question.
+
+## AX-01. Pull direction of a draft from a selected line
+
+**Question.** When `PullDirection` of a draft selects `AxisN` of a sketch or a straight `EdgeN`, which line does the draft use, and which way does the pull direction point along it?
+
+**Known.** Patterns, revolutions, grooves, and helices read the two selectors as [the specification](freecad_fcstd.md) states. The decoder reads the pull direction of a draft the same way and charges `fcstd/feature.axis-line-assumed` for it.
+
+**Need.** A saved document with two drafts of the same faces about the same neutral plane. One selects a sketch construction line that is not the first as `PullDirection`, the other a straight edge. The stored result shapes identify the line and the direction.
+
+**Conflict.** None.
+
+**Note.** `crates/cadmpeg-codec-freecad/src/design/dressup.rs` reads the pull direction.
 
 ## EX-01. Concurrent index and name constraint bindings
 
@@ -178,6 +227,28 @@ that identify the side of the travel.
 
 **Conflict.** None.
 
+## AJ-4797. Element types of a distance joint across files
+
+**Question.** Which facts of an assembly file give the surface or curve type of a joint element whose
+shape is in a linked file, where the saved connector frames fit more than one type?
+
+**Known.** `freecad_fcstd.md` §9 gives the sub-name, the mapped name, and the connector frames, and
+reads the `:G0;XTR` and `FAC` operations as planes. Other operations do not give the type: `:G;XTR`
+names planes and a cylinder in `design_history.FCStd`, and the face of the revolution in
+`recipes/1.1.4-A02a.FCStd` has the name `;#17:4;:H-c24,F`, whose `#17` is a string-table id of the
+linked file.
+
+**Need.** Saved assemblies of linked files with a distance joint for each other pair of the table in §9:
+plane and cylinder, plane and sphere, two cylinders, cylinder and sphere, and two circles, each with
+its linked files, at solved positions.
+
+**Conflict.** None.
+
+**Note.** These joints remain native and emit `fcstd/feature.joint-distance-unresolved`. The type is in
+the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
+
+---
+
 ## SM-04. Outlines, offsets, and angles of a sheet-metal corner relief with no stored example
 
 **Question.** What do the `ReliefSketch` values `Circle-Scaled`, `Square-Scaled`, `Weld`, `Weld-Scaled`, and `Sketch` cut, in which directions do `XOffset` and `YOffset` move the relief, and where is its centre at a corner other than a convex one of 90 degrees?
@@ -199,3 +270,15 @@ that identify the side of the travel.
 **Need.** Saved flat patterns with each option set, with the folded shape beside the flat shape.
 
 **Conflict.** None.
+
+## SM-06. K-factor and automatic miter of a sheet-metal wall with no stored example
+
+**Question.** Where does `maxExtendDist` bound a wall at a mitred corner, how does `AutoMiter` end the walls where the corner or a bend is not 90 degrees, and which flat length does a `kfactor` below 0 or above 1 give?
+
+**Known.** The stored mitred walls stand on two edges at 90 degrees, turn through 90 degrees, and have `maxExtendDist` 5. Each ends `minGap` short of the inner face of the other wall, with `minGap` 0.5 and 0.8. No wall reaches a length that 5 bounds. Each stored `kfactor` is 0.44, at an inside radius of 1, a thickness of 2, and a bend of 90 degrees, and gives the flat length `a (r + kfactor t)`.
+
+**Need.** Saved mitred walls with a `maxExtendDist` smaller than the distance to the other wall, at corners and bends of other angles, and unfolded walls with a second `kfactor`, radius, and thickness.
+
+**Conflict.** None.
+
+**Note.** `maxExtendDist` remains native and emits `fcstd/feature.operand-not-transferred`. A corner whose planes do not show `minGap`, and a `kfactor` below 0 or above 1, remain native under the same code.

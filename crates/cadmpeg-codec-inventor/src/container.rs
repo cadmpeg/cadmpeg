@@ -4,6 +4,7 @@
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::ContainerEntry;
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
     CompoundDeviation, CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
 };
@@ -21,7 +22,7 @@ use crate::rse::{
 };
 
 pub(crate) mod streams;
-use streams::Streams;
+use streams::stream_part;
 
 /// One parsed Inventor compound container.
 pub(crate) struct InventorContainer<'a> {
@@ -30,7 +31,7 @@ pub(crate) struct InventorContainer<'a> {
     pub(crate) property_sets: Vec<PropertySetDescriptor<'a>>,
     pub(crate) protein: ProteinState<'a>,
     pub(crate) ufrx: UfrxState<'a>,
-    pub(crate) streams: Streams<'a>,
+    pub(crate) streams: StreamLedger<'a>,
 }
 
 impl<'a> InventorContainer<'a> {
@@ -44,18 +45,14 @@ impl<'a> InventorContainer<'a> {
                 "Inventor document has no RSeStorage storage".into(),
             ));
         }
-        let mut streams = Streams::default();
+        let mut streams = StreamLedger::default();
         let rse = RseInventory::build(ctx, &snapshot, &mut streams)?;
         let protein = parse_protein(ctx, &snapshot, &mut streams)?;
         let ufrx = parse_ufrx(ctx, &snapshot, &mut streams, &rse.document_kind())?;
         let property_sets = property_set_inventory(ctx, &snapshot, &mut streams)?;
-        for entry in snapshot.entries() {
-            if let CompoundEntry::Stream(stream) = entry {
-                if !streams.has_outcome(stream.id()) {
-                    streams.inventory(&snapshot, stream, "compound-stream", None)?;
-                }
-            }
-        }
+        streams.inventory_rest(&snapshot, |entry, bytes| {
+            stream_part(entry, "compound-stream")(bytes)
+        })?;
         Ok(Self {
             snapshot,
             rse,

@@ -10,7 +10,7 @@ use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use super::operand::{
     allow_multi, face_maker_class, Links, ReadBoolean, ReadMultiFace, ReadProfile, ReadSelection,
 };
-use super::PropertyRecord;
+use super::{DesignReferenceGraph, PropertyRecord};
 
 /// How far one side of the revolution travels.
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +87,7 @@ pub(super) fn read(
     owner: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
+    references: DesignReferenceGraph<'_>,
 ) -> Result<Option<ReadRevolve>, CodecError> {
     let stored_class = if kind == "Part::Revolution" {
         match super::property(properties, "FaceMakerClass") {
@@ -165,9 +166,10 @@ pub(super) fn read(
     if !extent.within_turn() {
         return Ok(None);
     }
-    if kind.starts_with("PartDesign::")
-        && required!(super::bool_selector(ctx, properties, "Reversed", false)?)
-    {
+    let stored = (origin.get(), direction);
+    let reversed = kind.starts_with("PartDesign::")
+        && required!(super::bool_selector(ctx, properties, "Reversed", false)?);
+    if reversed {
         direction = direction.reversed();
     }
     let axis_link = super::property(properties, "AxisLink");
@@ -183,7 +185,11 @@ pub(super) fn read(
                 if super::singular_reference_link(property).is_none() {
                     return Ok(None);
                 }
-                Some(links.selection(property))
+                let mut pick = super::axis_line::stored_pick(ctx, property, references, stored)?;
+                if reversed {
+                    pick.reverse();
+                }
+                Some(super::axis_line::picked(links.selection(property), pick))
             } else {
                 None
             }

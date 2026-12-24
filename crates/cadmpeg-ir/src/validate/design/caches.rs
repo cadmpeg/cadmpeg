@@ -8,7 +8,6 @@
 //! measure with a kernel and stores it at its own precision (§5.13).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::f64::consts::TAU;
 
 pub(super) mod constructions;
 mod placements;
@@ -16,7 +15,6 @@ mod sketches;
 
 use super::dimensions::from_cache;
 use super::parameters::cache_in;
-use super::parameters::references;
 use super::records::DesignRecords;
 use super::Held;
 use crate::design::configuration::DesignConfiguration;
@@ -27,10 +25,10 @@ use crate::design::feature::FeatureOperation;
 use crate::design::ops::shared::{Coupling, JointKind};
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
 use crate::design::program::{ProgramBody, Statement};
-use crate::design::units::{Quantity, ValueKind};
+use crate::design::units::ValueKind;
 use crate::report::check::Finding;
 
-/// The relative tolerance of a value that is neither a length nor an angle.
+/// The relative tolerance of a coupling's ratio.
 const RELATIVE: f64 = 1e-9;
 
 pub(super) fn check_caches(
@@ -135,7 +133,7 @@ fn check_parameter(
     if depends_on_measure(index, &neutral.0) {
         return;
     }
-    if !agree(index, &evaluated, &cached, rotation) {
+    if !evaluated.agrees(&cached, &index.ir.tolerances, rotation) {
         super::warning(
             findings,
             id,
@@ -157,7 +155,7 @@ fn depends_on_measure(index: &DesignRecords<'_>, root: &Node<ParameterRef>) -> b
         if !super::expressions::measures(root).is_empty() {
             return true;
         }
-        for reference in super::parameters::node_references(root) {
+        for reference in root.references() {
             let RefTarget::Parameter(target) = &reference.target else {
                 return true;
             };
@@ -175,7 +173,7 @@ fn depends_on_measure(index: &DesignRecords<'_>, root: &Node<ParameterRef>) -> b
                     pending.push(&neutral.0);
                 }
                 ParameterDefinition::Expression(source @ Expression::Source { .. }) => {
-                    if !references(source).is_empty() {
+                    if !source.references().is_empty() {
                         return true;
                     }
                 }
@@ -222,45 +220,6 @@ fn program_reads<'a>(statements: &'a [Statement], parameter: &str) -> Vec<&'a No
         }
     }
     reads
-}
-
-/// Whether two values agree: a length within the linear tolerance, an angle
-/// within the angular tolerance, another number within a relative 1e-9, and
-/// a Boolean or a text exactly.
-fn agree(index: &DesignRecords<'_>, left: &Value, right: &Value, rotation: bool) -> bool {
-    match (left, right) {
-        (
-            Value::Number {
-                value: a,
-                quantity: q,
-            },
-            Value::Number {
-                value: b,
-                quantity: r,
-            },
-        ) => {
-            if q != r {
-                return false;
-            }
-            let (a, b) = (a.get(), b.get());
-            let tolerances = &index.ir.tolerances;
-            let allowed = match *q {
-                Quantity::LENGTH => tolerances.linear.get(),
-                Quantity::ANGLE => tolerances.angular.get(),
-                _ => RELATIVE * a.abs().max(b.abs()),
-            };
-            let difference = if rotation && *q == Quantity::ANGLE {
-                let turned = (a - b).rem_euclid(TAU);
-                turned.min(TAU - turned)
-            } else {
-                (a - b).abs()
-            };
-            difference <= allowed
-        }
-        (Value::Boolean(a), Value::Boolean(b)) => a == b,
-        (Value::Text(a), Value::Text(b)) => a == b,
-        _ => false,
-    }
 }
 
 /// A gear's or a belt's literal ratio against its literal radii: the ratio
