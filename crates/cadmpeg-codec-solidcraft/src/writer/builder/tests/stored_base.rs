@@ -7,7 +7,6 @@
 use super::*;
 use crate::test_support::solidcraft_cli;
 use crate::test_support::with_expr;
-use cadmpeg_ir::codec::write::{Consumption, EncodeInput};
 use cadmpeg_ir::design::feature::StoredOrigin;
 use cadmpeg_ir::design::options::{NativeOption, Targets};
 use cadmpeg_ir::topology::BodyKind;
