@@ -492,10 +492,13 @@ pub(crate) fn zero_entity_records_in_range(
     }
     let mut records = Vec::new();
     let mut position = range.start;
-    while position + a9_03::LEN <= range.end {
-        if data[position + a9_03::FAMILY..position + a9_03::TAG_HI] != [0xa9, 0x03] {
-            position += 1;
-            continue;
+    while let Some(skipped) = data
+        .get(position + a9_03::FAMILY..range.end)
+        .and_then(|rest| memchr::memmem::find(rest, &[0xa9, 0x03]))
+    {
+        position += skipped;
+        if position + a9_03::LEN > range.end {
+            break;
         }
         let tag = [
             data[position + a9_03::TAG_HI],
@@ -2412,8 +2415,7 @@ fn zero_entity_cylinder(payload: &[u8]) -> Option<SurfaceGeometry> {
 
 fn zero_entity_cone(payload: &[u8]) -> Option<SurfaceGeometry> {
     let mut c = crate::wire::cursor::Cursor::new_at(payload, 8)?;
-    let (geometry, _, _) = crate::analytic::cone_ozra(&mut c)?;
-    Some(geometry)
+    crate::analytic::cone_ozra(&mut c).map(|(geometry, _, _)| geometry)
 }
 
 fn zero_entity_torus(payload: &[u8]) -> Option<SurfaceGeometry> {
@@ -3174,6 +3176,15 @@ mod tests {
             matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
                 if { cone_surface.radius().get() == 2_000_000.0 })
         );
+
+        cone[112..120].copy_from_slice(&0.0_f64.to_le_bytes());
+        assert!(
+            matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
+                if { cone_surface.radius().get() == 0.0 })
+        );
+
+        cone[112..120].copy_from_slice(&(-1.0_f64).to_le_bytes());
+        assert!(zero_entity_cone(&cone).is_none());
 
         let mut torus = vec![0_u8; 120];
         torus[32..40].copy_from_slice(&1.0_f64.to_le_bytes());

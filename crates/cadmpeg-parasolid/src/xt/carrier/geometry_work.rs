@@ -84,8 +84,8 @@ pub(crate) fn lane_geometry_work_limit(floor: usize, records: usize, charts: usi
         .map_or(record_limit, |work| work.max(record_limit))
 }
 
-/// Local geometry work slice plus the cache of successful blend-geometry
-/// certificates earned within the same slice.
+/// Local geometry work slice plus the cache of the blend-geometry certificates
+/// and surface fits that the same slice paid for.
 pub struct GeometryWorkBudget<'a> {
     work: WorkBudget,
     limit: usize,
@@ -159,7 +159,7 @@ impl<'a> GeometryWorkBudget<'a> {
     /// A slice of at most `limit` work under the context of this budget, with
     /// a blend-frame cache of its own. The work of the slice reaches this
     /// budget through [`WorkBudget::consume_child`].
-    pub(super) fn isolated_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
+    pub(crate) fn isolated_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
         self.over(
             self.work.child_slice(limit),
             Rc::new(RefCell::new(super::blend::BlendSurfaceFrameCache::default())),
@@ -168,7 +168,7 @@ impl<'a> GeometryWorkBudget<'a> {
 
     /// Record the rail orders that `slice` read, from sections or by
     /// assumption.
-    pub(super) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) {
+    pub(crate) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) {
         let assumed = slice.take_blend_section_orders_assumed();
         let read = slice.take_blend_section_orders_read();
         let mut cache = self.blend_frame_cache.borrow_mut();
