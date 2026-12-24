@@ -327,7 +327,8 @@ pub(crate) fn text_option(text: &str) -> Option<NativeOption> {
 
 /// The value of a property whose meaning no member has. A length is in
 /// millimetres and an angle, which the source stores in degrees, in radians.
-/// A link is a list of object names. `Symbol` is a picture, not a text.
+/// A link is a list of object names. A `Symbol` that holds markup is a picture,
+/// not a text.
 fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
     if is_link_type(kind) {
@@ -382,11 +383,11 @@ fn option(property: &PropertyRecord) -> Option<NativeOption> {
         "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
             real(attribute(property, "Float")?)
         }
-        "App::PropertyString" | "App::PropertyFont" | "App::PropertyUUID"
-            if property.name != "Symbol" =>
-        {
+        "App::PropertyString" | "App::PropertyFont" | "App::PropertyUUID" => {
             let tag = property.values().first()?.tag.as_str();
-            text_option(attribute(property, tag)?)
+            let text = attribute(property, tag)?;
+            let picture = property.name == "Symbol" && text.contains('<');
+            text_option(text).filter(|_| !picture)
         }
         "App::PropertyFile" | "App::PropertyPath" => {
             let tag = property.values().first()?.tag.as_str();
