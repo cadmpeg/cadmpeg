@@ -305,3 +305,5 @@ rewrite_attached_record!(SketchCurveLink);
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) mod faults;

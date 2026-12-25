@@ -602,113 +602,34 @@ fn decode_grouped_recipe_references(
     }
 }
 
+/// Whether `prefix` is a paired recipe prefix whose operands read.
 pub(in crate::design) fn is_paired_recipe_reference_frame(prefix: &[u8]) -> bool {
-    if !recipe_reference_header(prefix)
-        || View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT) != Some(2)
-    {
-        return false;
-    }
-    let Some(pair_count) = View::u32_le_at(prefix, 18).map(index_from_u32) else {
-        return false;
-    };
-    if pair_count == 0
-        || prefix
-            .len()
-            .checked_sub(22)
-            .is_none_or(|remaining| pair_count > remaining / 42)
-    {
-        return false;
-    }
-    let mut at = 22usize;
-    for _ in 0..pair_count {
-        let Some(packed) =
-            scan_recipe_reference_operand(prefix, at, RecipeReferenceTokenFrame::Packed)
-        else {
-            return false;
-        };
-        let Some(length_prefixed) = scan_recipe_reference_operand(
-            prefix,
-            packed.next,
-            RecipeReferenceTokenFrame::LengthPrefixed,
-        ) else {
-            return false;
-        };
-        if packed.selector != length_prefixed.selector
-            || packed.reference_count != length_prefixed.reference_count
-            || (0..packed.reference_count).any(|ordinal| {
-                let offset = ordinal * 4;
-                View::u32_le_at(prefix, packed.references_at + offset)
-                    != View::u32_le_at(prefix, length_prefixed.references_at + offset)
-            })
-        {
-            return false;
-        }
-        at = length_prefixed.next;
-    }
-    at == prefix.len()
+    recipe_prefix_form(prefix) == Some(2) && !decode_paired_recipe_references(prefix, 0).is_empty()
 }
 
+/// Whether `prefix` is a grouped recipe prefix whose operands read.
 pub(crate) fn is_grouped_recipe_reference_frame(prefix: &[u8]) -> bool {
-    if !recipe_reference_header(prefix) {
-        return false;
-    }
-    let Some(group_count) = View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT)
-        .filter(|count| *count >= 4)
-        .map(index_from_u32)
-    else {
-        return false;
-    };
-    let Some(available) = prefix.len().checked_sub(grouped_recipe::LEN) else {
-        return false;
-    };
-    let Some(required) = group_count.checked_mul(21) else {
-        return false;
-    };
-    if required > available {
-        return false;
-    }
-    let mut at = grouped_recipe::LEN;
-    for _ in 0..group_count {
-        let Some(operand_count) = View::u32_le_at(prefix, at).map(index_from_u32) else {
-            return false;
-        };
-        let Some(next) = at.checked_add(4) else {
-            return false;
-        };
-        at = next;
-        if operand_count == 0
-            || prefix
-                .len()
-                .checked_sub(at)
-                .is_none_or(|remaining| operand_count > remaining / 17)
-        {
-            return false;
-        }
-        for _ in 0..operand_count {
-            let Some(operand) =
-                scan_recipe_reference_operand(prefix, at, RecipeReferenceTokenFrame::Packed)
-            else {
-                return false;
-            };
-            at = operand.next;
-        }
-    }
-    prefix.get(at..) == Some(&[0, 0, 0, 0])
+    recipe_prefix_form(prefix)
+        .filter(|groups| *groups >= 4)
+        .is_some_and(|groups| {
+            !decode_grouped_recipe_references(prefix, 0, index_from_u32(groups)).is_empty()
+        })
 }
 
 /// Whether `prefix` is a standard recipe prefix, whose operands each open with
 /// the count of their persistent names.
 pub(crate) fn is_standard_recipe_reference_frame(prefix: &[u8]) -> bool {
-    recipe_reference_header(prefix)
-        && View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT) == Some(3)
+    recipe_prefix_form(prefix) == Some(STANDARD_PREFIX_FORM)
 }
 
-fn recipe_reference_header(prefix: &[u8]) -> bool {
-    prefix
+/// The form word of a recipe prefix that no other recipe record precedes.
+fn recipe_prefix_form(prefix: &[u8]) -> Option<u32> {
+    let headed = prefix
         .get(..10)
         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
         && View::u32_le_at(prefix, 10) == Some(1)
-        && View::u32_le_at(prefix, 18).is_some_and(|value| value != 0)
+        && View::u32_le_at(prefix, 18).is_some_and(|value| value != 0);
+    View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT).filter(|_| headed)
 }
 
 #[derive(Clone, Copy)]
@@ -1004,6 +925,12 @@ impl<'a> RecipeTags<'a> {
         self.by_reference.get(&id).into_iter().flatten().copied()
     }
 
+    /// The tags of the current bodies, then those of the bodies outside the
+    /// current model.
+    pub(crate) fn current_then_past(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(self.past.as_deref())
+    }
+
     /// The active faces that the recipe of `owner` with the Design reference
     /// `id` and the bound prefix `names` joins by that reference alone. The
     /// attributes with a nonzero discriminator supply faces only where no
@@ -1014,11 +941,22 @@ impl<'a> RecipeTags<'a> {
         names: &[crate::records::dimensions::DesignRecipeReference],
         owner: &str,
     ) -> Vec<cadmpeg_ir::ids::FaceId> {
+        self.recipe_faces_where(id, names, owner, |_| true)
+    }
+
+    /// [`Self::recipe_faces`] of the tags that `admits` holds for.
+    pub(crate) fn recipe_faces_where(
+        &self,
+        id: i64,
+        names: &[crate::records::dimensions::DesignRecipeReference],
+        owner: &str,
+        admits: impl Fn(&PersistentSubentityTag) -> bool,
+    ) -> Vec<cadmpeg_ir::ids::FaceId> {
         let mut faces = Vec::new();
         let mut named = Vec::new();
         for tag in self
             .matching(id)
-            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, owner))
+            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, owner) && admits(tag))
         {
             let cadmpeg_ir::attributes::AttributeTarget::Face(face) = &tag.target else {
                 continue;

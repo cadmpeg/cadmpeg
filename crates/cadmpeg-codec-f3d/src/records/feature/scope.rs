@@ -715,6 +715,35 @@ pub(crate) struct DesignScopeTailFlags {
 }
 
 impl DesignScopeTailFlags {
+    /// The flags of a tail whose three state bytes lie at `state` and whose
+    /// no-result and rolled-back bytes lie at `lanes`. State bytes are set only
+    /// with the no-result flag.
+    pub(crate) fn read(bytes: &[u8], state: usize, lanes: usize) -> Option<Self> {
+        let stored: [u8; 3] = bytes.get(state..state.checked_add(3)?)?.try_into().ok()?;
+        let bit = |at: usize| match bytes.get(at)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
+        let no_result = bit(lanes)?;
+        if !no_result && stored != [0; 3] {
+            return None;
+        }
+        Some(Self {
+            suppression: [stored[0] != 0, stored[1] != 0],
+            unevaluated: stored[2] != 0,
+            wide_state: stored
+                .iter()
+                .any(|byte| *byte > 1)
+                .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
+            state_offset: cadmpeg_core::decode::u64_from_index(state),
+            no_result,
+            rolled_back: bit(lanes.checked_add(1)?)?,
+            no_result_offset: cadmpeg_core::decode::u64_from_index(lanes),
+            envelope_offset: None,
+        })
+    }
+
     /// Whether state byte 0 or 1 marks the feature suppressed.
     pub(crate) fn suppressed(&self) -> bool {
         self.suppression.contains(&true)
