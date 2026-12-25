@@ -380,28 +380,42 @@ fn feature_using_one_of_two_profiles_in_a_set_selects_only_its_own_entities() {
     assert!(chosen.as_str().ends_with("#200"));
 }
 
+fn two_profile_set_doc(
+    second_frame: &ProfileFrame,
+    first_members: &[u32],
+    second_members: &[u32],
+    extra: Vec<Object>,
+) -> Vec<u8> {
+    let mut objects = vec![
+        obj(10, "CLSID_JMPart", part_extrude(&[101, 111], 20, 21, 22)),
+        obj(20, "Double Value Object", double_body(13.0)),
+        obj(21, "Double Value Object", double_body(2.0)),
+        obj(22, "Double Value Object", double_body(0.01)),
+        obj(
+            100,
+            "CLSID_JProfileSet",
+            profile_set_body(&[101, 111], &[], true),
+        ),
+        obj(101, "CLSID_JProfile", profile_body(&XY, 102, 1)),
+        obj(102, "CLSID_JProfile2d", profile_2d(first_members)),
+        obj(111, "CLSID_JProfile", profile_body(second_frame, 112, 1)),
+        obj(112, "CLSID_JProfile2d", profile_2d(second_members)),
+    ];
+    objects.extend(extra);
+    build_doc(&[10], objects)
+}
+
 #[test]
 fn profiles_in_one_set_with_different_frames_stay_separate() {
     let raised = ProfileFrame {
         origin: [0.0, 0.0, 0.005],
         ..XY
     };
-    let doc = build_doc(
-        &[10],
+    let doc = two_profile_set_doc(
+        &raised,
+        &[200, 300],
+        &[201],
         vec![
-            obj(10, "CLSID_JMPart", part_extrude(&[101, 111], 20, 21, 22)),
-            obj(20, "Double Value Object", double_body(13.0)),
-            obj(21, "Double Value Object", double_body(2.0)),
-            obj(22, "Double Value Object", double_body(0.01)),
-            obj(
-                100,
-                "CLSID_JProfileSet",
-                profile_set_body(&[101, 111], &[], true),
-            ),
-            obj(101, "CLSID_JProfile", profile_body(&XY, 102, 1)),
-            obj(102, "CLSID_JProfile2d", profile_2d(&[200, 300])),
-            obj(111, "CLSID_JProfile", profile_body(&raised, 112, 1)),
-            obj(112, "CLSID_JProfile2d", profile_2d(&[201])),
             obj(200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
             obj(201, "CLSID_JLine2d", line_body(0.01, 0.0, 0.01, 0.01)),
             obj(300, "CLSID_JKeyPoint2d", keypoint_body(200, 201, 0x2, 0x1)),
@@ -421,22 +435,11 @@ fn profiles_in_one_set_with_different_frames_stay_separate() {
 
 #[test]
 fn open_chains_closing_together_in_one_set_have_no_open_profile_side() {
-    let doc = build_doc(
-        &[10],
+    let doc = two_profile_set_doc(
+        &XY,
+        &[200, 201, 202],
+        &[203],
         vec![
-            obj(10, "CLSID_JMPart", part_extrude(&[101, 111], 20, 21, 22)),
-            obj(20, "Double Value Object", double_body(13.0)),
-            obj(21, "Double Value Object", double_body(2.0)),
-            obj(22, "Double Value Object", double_body(0.01)),
-            obj(
-                100,
-                "CLSID_JProfileSet",
-                profile_set_body(&[101, 111], &[], true),
-            ),
-            obj(101, "CLSID_JProfile", profile_body(&XY, 102, 1)),
-            obj(102, "CLSID_JProfile2d", profile_2d(&[200, 201, 202])),
-            obj(111, "CLSID_JProfile", profile_body(&XY, 112, 1)),
-            obj(112, "CLSID_JProfile2d", profile_2d(&[203])),
             obj(200, "CLSID_JLine2d", line_body(0.01, 0.0, 0.0, 0.0)),
             obj(201, "CLSID_JLine2d", line_body(0.0, 0.0, 0.0, 0.01)),
             obj(202, "CLSID_JLine2d", line_body(0.0, 0.01, 0.01, 0.01)),
@@ -545,28 +548,17 @@ fn shared_profile_set_preserves_rollback_before_first_claimer() {
 
 #[test]
 fn conflicting_and_malformed_profile_sets_report_sketch_unread() {
-    let doc = build_doc(
-        &[10],
+    let doc = two_profile_set_doc(
+        &XY,
+        &[200],
+        &[201],
         vec![
-            obj(10, "CLSID_JMPart", part_extrude(&[101, 111], 20, 21, 22)),
-            obj(20, "Double Value Object", double_body(13.0)),
-            obj(21, "Double Value Object", double_body(2.0)),
-            obj(22, "Double Value Object", double_body(0.01)),
-            obj(
-                100,
-                "CLSID_JProfileSet",
-                profile_set_body(&[101, 111], &[], true),
-            ),
             obj(
                 103,
                 "CLSID_JProfileSet",
                 profile_set_body(&[101], &[], true),
             ),
             obj(104, "CLSID_JProfileSet", vec![0_u8; 16]),
-            obj(101, "CLSID_JProfile", profile_body(&XY, 102, 1)),
-            obj(102, "CLSID_JProfile2d", profile_2d(&[200])),
-            obj(111, "CLSID_JProfile", profile_body(&XY, 112, 1)),
-            obj(112, "CLSID_JProfile2d", profile_2d(&[201])),
             obj(200, "CLSID_JCircle2d", circle_body(0.0, 0.0, 0.005)),
             obj(201, "CLSID_JCircle2d", circle_body(0.02, 0.0, 0.004)),
         ],

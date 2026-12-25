@@ -153,7 +153,6 @@ fn an_embedded_body_without_a_mutual_link_belongs_to_an_unplaced_definition() {
 
 #[test]
 fn embedded_partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
-    use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
     let transmit = plain_transmit(&copied_body());
     for partition_first in [true, false] {
         let mut files =
@@ -174,37 +173,7 @@ fn embedded_partition_is_admitted_over_transmit_sharing_its_index_in_either_orde
             files.push(pb);
         }
         let result = decode(test_support::document_of(&files));
-        assert_eq!(result.ir().geometry.bodies.len(), 1);
-        let unread: Vec<_> = result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == PartitionOtherUnread.note("").code)
-            .collect();
-        assert_eq!(unread.len(), 1);
-        assert!(
-            unread[0].message.contains("STREAM0.X_B"),
-            "{}",
-            unread[0].message
-        );
-        assert!(
-            !unread[0].message.contains("STREAM0.P_B"),
-            "{}",
-            unread[0].message
-        );
-        assert!(
-            result.report().losses.iter().any(|loss| {
-                loss.code == PrimaryStateAssumed.note("").code
-                    && loss.message.contains("embedded kernel")
-                    && loss.message.contains("STREAM0.P_B")
-                    && loss.message.contains("STREAM0.X_B")
-                    && loss
-                        .message
-                        .contains("assumed to hold the current body state")
-            }),
-            "{:?}",
-            result.report().losses
-        );
+        super::assert_partition_admitted_over_transmit(&result, true);
     }
 }
 
