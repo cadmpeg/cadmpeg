@@ -45,7 +45,8 @@ pub(crate) const REFINED_CHORD_TOLERANCE_MM: f64 =
 /// Departure a piece at the split depth limit may keep; the chart's edges
 /// carry it as their tolerance.
 const REFINED_CHORD_LIMIT_MM: f64 = 1.0e-3;
-/// Distance between successive Newton iterates at which a point has converged.
+/// Distance between successive Newton iterates at which a point has converged,
+/// where the rounding of the point is smaller.
 const NEWTON_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 /// Newton iterations allowed for one point.
 // resource-cap: MAX_NEWTON_STEPS = 4
@@ -820,7 +821,7 @@ fn project_with_initial_feet(
         }
         let step = next.distance(current);
         current = next;
-        if step <= NEWTON_STEP_TOLERANCE_MM {
+        if step <= NEWTON_STEP_TOLERANCE_MM.max(evaluate::rounding_scale(current)) {
             // Both tangent planes hold `current`, but a support that ends short
             // of it does not.
             if [a, b]
