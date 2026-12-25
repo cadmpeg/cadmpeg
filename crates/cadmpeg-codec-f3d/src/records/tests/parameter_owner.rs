@@ -49,6 +49,8 @@ fn parameter_owner_frame_forms_are_closed() {
         (103, 40, None),
         (100, 41, None),
         (107, 44, None),
+        (99, 40, Some(0)),
+        (99, 40, Some(1)),
         (100, 41, Some(0)),
         (101, 41, Some(0)),
         (101, 41, Some(1)),
@@ -68,7 +70,7 @@ fn parameter_owner_frame_forms_are_closed() {
     }
     for (field, value) in [
         ("frame_length", cadmpeg_core::json!(0)),
-        ("frame_length", cadmpeg_core::json!(99)),
+        ("frame_length", cadmpeg_core::json!(98)),
         ("evaluated_value_offset", cadmpeg_core::json!(139)),
         ("variant", cadmpeg_core::json!(2)),
         ("variant", serde_json::Value::Null),

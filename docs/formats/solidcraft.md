@@ -182,18 +182,28 @@ index them: a `line` from `a` to `b`, a `circle` of centre `c` and radius
 centre `c`, major-axis end `m`, and minor radius `r`, a `spline` through
 `pts`, and a `conic`. A `spline` without `control` is the natural cubic
 interpolant of `pts` in the chord-length parameter: its second derivative
-vanishes at both ends, and each span is a cubic Bézier piece. With `control`,
-the spline is the clamped uniform B-spline of `degree` over `pts`. A curve
-marked `construction`, `centerline`, or `infinite` bounds no profile.
+vanishes at both ends, and each span is a cubic Bézier piece. With
+`control`, the spline is the clamped uniform B-spline of `degree` over
+`pts`. A line marked `infinite` has no ends: it passes through its two
+points, and the decoder keeps such a point only where another curve or a
+constraint refers to it. A curve marked `construction`, `centerline`, or
+`infinite` bounds no profile.
 
 ### 3.5 Operations
 
 An `extrude` sweeps the profiles of its `sketch` along the sketch normal.
 Its `extent` has a `distance`, a `direction` (`positive`, `negative`, or
 `symmetric`), and optionally `distance2` (the other side), `start_offset`,
-`through_all`, `to`, and `from`. A symmetric distance is the travel to
-each side under the `legacy_per_side` convention, and the total travel
-under `total_distance`. A negative distance reverses the side.
+`through_all`, `to`, and `from`. A symmetric distance is the travel to each
+side under the `legacy_per_side` convention, and the total travel under
+`total_distance`. A negative distance reverses the side. The `start_offset`
+is along the sketch normal, whatever the `direction`. A `taper` slopes the
+sides from the plane of the start offset, where the section equals the
+profile. A positive angle widens the outer loop and narrows the holes away
+from that plane. A symmetric extrude tapers both halves. With `distance2`,
+`taper` slopes the first side and `taper2` the second, which takes `taper`
+where `taper2` is absent. An optional `corner` names the rule for a sharp
+corner that the taper opens.
 
 A `revolve` turns the profiles of its `sketch` about its `axis` (a
 `sketch_axis` `x` or `y`, a `world` axis, a `sketch_line`, a model edge, or
@@ -241,8 +251,8 @@ that a feature made is listed in its `param_names`.
 
 ### 3.6 Sketch constraints
 
-The `constraints` of a sketch record refer to points by index (`p`, `q`)
-and to curves by index (`l`, `c`, `a`, `b`). Geometric constraints are
+The `constraints` of a sketch record refer to points by index (`p`, `q`) and
+to curves by index (`l`, `c`, `a`, `b`). Geometric constraints are
 `coincident`, `point_on_curve`, `horizontal`, `vertical`,
 `horizontal_points`, `vertical_points`, `parallel`, `perpendicular`,
 `collinear`, `tangent`, `equal`, `concentric`, `midpoint`, `symmetric`,
@@ -250,25 +260,28 @@ and to curves by index (`l`, `c`, `a`, `b`). Geometric constraints are
 millimetres or radians and, when it drives one, the `param` that holds it:
 `distance`, `distance_x`, `distance_y`, `point_line_distance`, `length`,
 `line_angle` (from sketch +X), `angle` (counterclockwise from `a` to `b`,
-plus a half turn when `flip`), `radius`, `diameter`, and the circle,
-slot, arc, and offset dimensions. A `driven` dimension measures and does
-not constrain. Two curves that index one point share it.
+plus a half turn when `flip`), `radius`, `diameter`, and the circle, slot,
+arc, and offset dimensions. A `driven` dimension measures and does not
+constrain. Two curves that index one point share it, and two points at one
+place are not joined: only a `coincident` constraint keeps them together.
 
 ### 3.7 Components and joints
 
 The design is its root component, id 0. A `component` has an `id`, a `name`,
-and a `parent`, and is authored in its own frame. A feature, a sketch, and a
-model body belong to the component named by their `component` (0 when it is
-absent). An `occurrence` places a component inside the component its
-`parent` names: its `transform` is a column-major 4×4 matrix `m[column][row]`
-with the translation in `m[3]`. The last entry of each column is 0, 0, 0,
-and 1. An occurrence whose `transform` is absent or has another form states
-no placement. An occurrence whose `component` or `parent` the document does
-not hold, or whose component would contain itself, is not placed
-(`solidcraft/assembly.occurrence-unplaced`). The geometry of an occurrence
-stays in the component's frame, so two occurrences of one component share its
-bodies. A `grounded` occurrence does not move. The `assembly` section holds the `joints`, the
-`links` between them, and the motion `studies`.
+and a `parent`, and is authored in its own frame. The design does not say
+whether a component is a part or an assembly, so its product definition has
+no kind. A feature, a sketch, and a model body belong to the component named
+by their `component` (0 when it is absent). An `occurrence` places a
+component inside the component its `parent` names: its `transform` is a
+column-major 4×4 matrix `m[column][row]` with the translation in `m[3]`. The
+last entry of each column is 0, 0, 0, and 1. An occurrence whose `transform`
+is absent or has another form states no placement. An occurrence whose
+`component` or `parent` the document does not hold, or whose component would
+contain itself, is not placed (`solidcraft/assembly.occurrence-unplaced`).
+The geometry of an occurrence stays in the component's frame, so two
+occurrences of one component share its bodies. A `grounded` occurrence does
+not move. The `assembly` section holds the `joints`, the `links` between
+them, and the motion `studies`.
 
 A joint mates the frame `a` of one occurrence to the frame `b` of another. A
 snap names a frame: `frame` (an `origin`, a `z` axis, and an `x` axis), or

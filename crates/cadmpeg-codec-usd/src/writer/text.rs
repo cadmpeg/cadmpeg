@@ -204,6 +204,22 @@ pub(super) struct ChunkedLayer {
     pub(super) stream_rollback: bool,
 }
 
+impl ChunkedLayer {
+    /// The layer with its chunks joined into one text.
+    pub(super) fn into_text(mut self) -> Finished {
+        let text = if self.chunks.len() <= 1 {
+            self.chunks.pop().unwrap_or_default()
+        } else {
+            let mut text = String::with_capacity(self.chunks.iter().map(String::len).sum());
+            for chunk in self.chunks {
+                text.push_str(&chunk);
+            }
+            text
+        };
+        Finished { text, ..self.meta }
+    }
+}
+
 /// Live streaming destination for flushed USDA chunks.
 ///
 /// Tracks leading header bytes so `holds_prims` matches the contiguous check
@@ -323,23 +339,7 @@ impl Emitter {
     /// The text, and what was left out because the layer does not state it.
     pub(crate) fn finish(self) -> Finished {
         debug_assert_eq!(self.drained_len, 0, "cannot finish a drained Emitter");
-        let text = if self.chunks.is_empty() {
-            self.text
-        } else {
-            let mut out = String::with_capacity(self.past_len + self.text.len());
-            for chunk in self.chunks {
-                out.push_str(&chunk);
-                drop(chunk);
-            }
-            out.push_str(&self.text);
-            out
-        };
-        Finished {
-            text,
-            depth: 0,
-            stored: self.stored.unwrap_or_default(),
-            ..self.left_out
-        }
+        self.into_chunks().into_text()
     }
 
     fn total_len(&self) -> usize {
