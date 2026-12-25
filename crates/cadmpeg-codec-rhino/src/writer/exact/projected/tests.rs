@@ -13,15 +13,12 @@ use super::{
 };
 
 const RADIUS: f64 = 10.0;
-/// The slope of the test cone's radius along its axis.
 const SLOPE: f64 = 0.25;
 
 fn cylinder() -> Support {
     cone(0.0)
 }
 
-/// The support about the z axis of radius [`RADIUS`] at height zero whose
-/// radius grows by `slope` per unit of height.
 fn cone(slope: f64) -> Support {
     Support {
         origin: Point3::new(0.0, 0.0, 0.0),
@@ -33,12 +30,6 @@ fn cone(slope: f64) -> Support {
     }
 }
 
-/// The cut of the cone of `slope` by the plane `z = height + tilt x` over
-/// the angles `[lo, hi]`, as rational quadratic arcs of `spans` equal spans.
-/// With `c = RADIUS + slope height` and `e = slope tilt`, its distance from
-/// the axis at the angle `φ` is `c / (1 - e cos φ)`: over the homogeneous
-/// unit arc `(C, S, W)`, its lanes are `c C`, `c S`,
-/// `height (W - e C) + tilt c C` and `W - e C`.
 fn cone_cut(
     slope: f64,
     height: f64,
@@ -58,7 +49,6 @@ fn cone_cut(
     HomogeneousSpline::new(2, knots, poles, true).expect("a spline of arcs")
 }
 
-/// `spline`, stated in the frame of `support`, in world coordinates.
 fn placed(mut spline: HomogeneousSpline, support: &Support) -> HomogeneousSpline {
     for pole in spline.poles_mut() {
         let [x, y, z, w] = *pole;
@@ -74,9 +64,6 @@ fn placed(mut spline: HomogeneousSpline, support: &Support) -> HomogeneousSpline
     spline
 }
 
-/// Checks that the pcurve of `edge` on `support` over the angles `angles`,
-/// run through the support at each of 49 edge parameters, lands on the
-/// edge within `1e-9`.
 fn assert_on_support(edge: &HomogeneousSpline, support: &Support, angles: [f64; 2]) {
     let projection = Projection::new(edge, support, 1e-9).expect("a projection");
     let arcs = conic_arcs(angles, false).expect("arcs");
@@ -109,15 +96,10 @@ fn assert_on_support(edge: &HomogeneousSpline, support: &Support, angles: [f64; 
     }
 }
 
-/// The cut of the cylinder by the plane `z = height + tilt x` over the
-/// angles `[lo, hi]`, as rational quadratic arcs of `spans` equal spans.
 fn tilted_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> HomogeneousSpline {
     bulged_arc(height, tilt, spans, [lo, hi], 1.0)
 }
 
-/// [`tilted_arc`] with the middle control point of each arc moved away
-/// from the axis by the factor `bulge`, which keeps the arc ends on the
-/// cylinder and moves its middle off it.
 fn bulged_arc(
     height: f64,
     tilt: f64,
@@ -136,7 +118,6 @@ fn bulged_arc(
     HomogeneousSpline::new(2, knots, poles, true).expect("a spline of arcs")
 }
 
-/// The homogeneous point of `spline` at `parameter`.
 fn at(spline: &HomogeneousSpline, parameter: f64) -> [f64; 4] {
     let spans = spline.bezier_spans().expect("knot spans");
     let span = spans
@@ -180,9 +161,6 @@ fn two_crossings_in_one_piece_are_both_found() {
     );
 }
 
-/// A cut of the cylinder by a tilted plane, over a whole turn in three
-/// spans that do not meet the four arcs of the patch, has a pcurve at the
-/// edge's own parameter that lands on the edge.
 #[test]
 fn a_tilted_cut_maps_onto_the_patch_parameters() {
     let edge = tilted_arc(5.0, 0.3, 3, [0.0, TAU]);
@@ -214,9 +192,6 @@ fn a_tilted_cut_maps_onto_the_patch_parameters() {
     }
 }
 
-/// A cut of the cone by a tilted plane over a whole turn in three spans
-/// has a pcurve at the edge's own parameter whose image on the cone patch,
-/// at its angle and height, lands on the edge.
 #[test]
 fn a_tilted_cut_of_a_cone_maps_onto_the_patch_parameters() {
     let (height, tilt) = (5.0, 0.3);
@@ -235,8 +210,6 @@ fn a_tilted_cut_of_a_cone_maps_onto_the_patch_parameters() {
     assert_on_support(&edge, &cone(SLOPE), [0.0, TAU]);
 }
 
-/// On a cone whose apex lies above the edge, in a frame moved off the
-/// world axes, the pcurve of a tilted cut lands on the edge.
 #[test]
 fn a_cut_below_the_apex_in_a_moved_frame_maps_onto_the_patch_parameters() {
     let support = Support {
@@ -250,11 +223,6 @@ fn a_cut_below_the_apex_in_a_moved_frame_maps_onto_the_patch_parameters() {
     assert_on_support(&edge, &support, [0.0, TAU]);
 }
 
-/// A quadratic on the cone whose middle control point lies past the apex
-/// while the curve stays on the near side: `x = a² - b²`, `y = 2ab`,
-/// `z = (a² + b²) / SLOPE - RADIUS / SLOPE` with `a` from `1` to `-1/2`
-/// and `b` from `0` to `√3/2`, which turns through 240 degrees. Its pieces
-/// are halved until their control points lie on the near side.
 #[test]
 fn an_edge_whose_control_point_passes_the_apex_is_halved() {
     let apex = -RADIUS / SLOPE;
@@ -273,8 +241,6 @@ fn an_edge_whose_control_point_passes_the_apex_is_halved() {
     assert_on_support(&edge, &cone(SLOPE), [0.0, 240.0_f64.to_radians()]);
 }
 
-/// An edge that reaches the apex of the cone, or passes it, has no pcurve on
-/// the cone's patch.
 #[test]
 fn an_edge_at_or_past_the_apex_is_refused() {
     let apex = -RADIUS / SLOPE;
@@ -314,8 +280,6 @@ fn a_reversed_use_runs_the_pcurve_backward() {
     }
 }
 
-/// A shifted projection keeps its heights and moves its angles by whole
-/// turns.
 #[test]
 fn a_shift_moves_the_angles_by_whole_turns() {
     let edge = tilted_arc(5.0, 0.0, 1, [0.0, 1.0]);
@@ -376,8 +340,6 @@ fn weights_that_are_not_positive_are_halved_until_they_are() {
     assert_eq!(pcurve.domain(), [0.0, 1.0]);
 }
 
-/// A denominator with a root on the piece never turns positive and is
-/// refused.
 #[test]
 fn a_denominator_with_a_root_is_refused() {
     let mut built = built();
@@ -396,8 +358,6 @@ fn a_denominator_with_a_root_is_refused() {
     );
 }
 
-/// An arc whose middle leaves the cylinder by more than the tolerance has
-/// no pcurve.
 #[test]
 fn an_edge_off_the_cylinder_is_refused() {
     let edge = bulged_arc(5.0, 0.3, 1, [0.0, 2.0 * FRAC_PI_4], 1.01);
@@ -428,8 +388,6 @@ fn an_edge_with_a_weight_that_is_not_positive_is_refused() {
     );
 }
 
-/// A generator line in as many knot spans as the piece limit is refused
-/// before any piece is built.
 #[test]
 fn an_edge_with_as_many_knot_spans_as_the_limit_is_refused() {
     let spans = MAX_PROJECTED_PIECES;
@@ -503,8 +461,6 @@ fn a_pcurve_past_the_piece_limit_is_refused() {
     );
 }
 
-/// A piece at the angle 80 degrees, outside the arc from -45 to 45 degrees
-/// that it is built in, maps past the end of that arc.
 #[test]
 fn a_piece_outside_its_arc_is_refused() {
     let mut built = built();

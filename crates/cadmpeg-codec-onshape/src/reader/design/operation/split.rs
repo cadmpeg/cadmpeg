@@ -35,8 +35,6 @@ fn controls(source: &Source<'_>, allowed: &[&str]) -> Reading<()> {
     Ok(())
 }
 
-/// The indices of the earlier `NEW` surface extrudes whose bodies `query` selects, when it
-/// selects nothing else.
 pub(super) fn extruded_sheets(
     query: &Value,
     source: &Source<'_>,
@@ -72,7 +70,6 @@ const SHEET_OMITTED: &str = "the rollback states omit the sheet tool, also direc
                              surface extrude that creates it; the sheet is read as present at \
                              the split";
 
-/// How the rollback states hold the sheet bodies that a split tool selects.
 enum SheetTool {
     Listed,
     /// No state lists the sheet, so its absence at the split does not show that it was consumed.
@@ -274,7 +271,6 @@ pub(super) fn project(
             {
                 let front = crate::reader::features::parameter(source.record, "keepFront").is_ok()
                     && source.flag("keepFront")?;
-                // The Onshape Front plane has the normal -Y, and `XzPlane` has +Y.
                 let opposite = plane.as_deref() == Some("Front");
                 Kept::Side {
                     side: super::Dimension::Literal(front == opposite),

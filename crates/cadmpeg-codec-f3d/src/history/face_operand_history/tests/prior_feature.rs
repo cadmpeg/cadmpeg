@@ -122,11 +122,6 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
     }
 }
 
-/// The faces that an operand of a `SurfaceDeleteFace` selects when the
-/// operation deletes `deleted`, with the codes of its losses. The first prefix
-/// operand names face 100. Without `complete`, face 103 is the one face that
-/// no reference names, and one node is unread. Without `linked`, no state
-/// chain joins the state to the one before it.
 fn removed_faces(
     deleted: i64,
     complete: bool,
@@ -141,8 +136,6 @@ fn removed_faces(
     )
 }
 
-/// `removed_faces` for a scope of `kind`, with `edit` applied to the operand.
-/// The operation also changes face 101 where it keeps it.
 pub(super) fn deletion_case(
     kind: DesignFeatureKind,
     deleted: i64,
@@ -154,8 +147,6 @@ pub(super) fn deletion_case(
     transition_case(kind, &group, deleted, (complete, linked), edit)
 }
 
-/// The tetrahedron with one named tag for each face, and the same topology
-/// without face `deleted`.
 pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut previous = tetrahedron_topology();
     for face in 0..4 {
@@ -176,7 +167,6 @@ pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHi
     (previous, result)
 }
 
-/// `topology` without face `deleted`.
 pub(super) fn without_face(
     topology: &AsmHistoricalTopology,
     deleted: i64,
@@ -196,7 +186,6 @@ pub(super) fn without_face(
     result
 }
 
-/// [`deletion_case`] for an operand of `group`.
 pub(super) fn transition_case(
     kind: DesignFeatureKind,
     group: &crate::records::topology::construction::DesignConstructionOperandGroup,
@@ -330,8 +319,6 @@ fn a_delete_face_drops_the_face_of_its_complete_boundary_that_the_operation_keep
     assert_eq!(losses, [F3dLossCode::FeatureDeleteFaceUnconfirmed.kind()]);
 }
 
-/// The prefix bytes of a grouped reference frame of four groups, each with one
-/// operand that names `reference`.
 pub(super) fn grouped_prefix(reference: u32) -> Vec<u8> {
     let mut prefix = vec![0; 10];
     for value in [1u32, 4] {
@@ -352,7 +339,6 @@ pub(super) fn grouped_prefix(reference: u32) -> Vec<u8> {
 
 #[test]
 fn a_delete_face_drops_a_kept_face_that_its_grouped_references_name() {
-    // The grouped references name face 101 as a topology face.
     let case = |deleted| {
         let prefix = grouped_prefix(101);
         assert!(

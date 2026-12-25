@@ -225,7 +225,6 @@ const CARRIER_START: usize = SCOPE_LENGTH + 30;
 const JOINT_ORIGIN: (&str, u32) = ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2);
 const COORDINATE_SYSTEM: (&str, u32) = ("4AE62DA3-1846-4C99-8B7F-41F09A397353", 0);
 
-/// A scope of `kind` whose first reference names a carrier.
 fn placed_scope(kind: DesignFeatureKind) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
@@ -244,8 +243,6 @@ fn placed_scope(kind: DesignFeatureKind) -> DesignParameterScope {
     scope
 }
 
-/// A version-16 placement carrier at `CARRIER_START`, whose count of `inputs`
-/// references is `input_count` bytes into the carrier.
 fn counted_carrier(input_count: usize, inputs: u32) -> Vec<u8> {
     let run = 11 * usize::try_from(inputs).unwrap();
     let length = input_count + 4 + run + 77 + 11;
@@ -272,7 +269,6 @@ fn counted_carrier(input_count: usize, inputs: u32) -> Vec<u8> {
     bytes
 }
 
-/// The admitted matrix and the length of the carrier in `bytes`.
 fn read(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -359,7 +355,6 @@ const IDENTITY: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// `counted_carrier` with the identity marker in place of the matrix.
 fn identity_carrier(input_count: usize, inputs: u32) -> Vec<u8> {
     let mut bytes = counted_carrier(input_count, inputs);
     bytes.drain(CARRIER_START + 69..CARRIER_START + 197);

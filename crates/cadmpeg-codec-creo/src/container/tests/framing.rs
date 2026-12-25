@@ -17,7 +17,6 @@ fn detect_matches_ugc_magic_only() {
         cadmpeg_test_support::detection::confidence(&codec, b"#UGC:2 P foo"),
         Confidence::High
     );
-    // A Siemens NX `.prt` (shares the extension) must not be claimed here.
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, b"\x0e\x93\x13\x01NX"),
         Confidence::No
@@ -497,7 +496,6 @@ fn nd_decoration_selects_nd_layout() {
     let data = build_prt("c", &[("ND:0:VisibGeom:1", visibgeom_payload(3, 4))]);
     let scan = container::scan_bytes_ok(data);
     assert_eq!(scan.framing.layout, Layout::Nd);
-    // The decorated name is normalized for classification and census.
     assert_eq!(scan.framing.sections[0].name(), "VisibGeom");
     assert_eq!(scan.framing.sections[0].raw_name, "ND:0:VisibGeom:1");
     assert_eq!(scan.framing.census.srf_array_count, Some(3));
@@ -635,7 +633,6 @@ fn depdb_data_with_sparse_sections_selects_depdb() {
     let scan = container::scan_bytes_ok(data);
     assert_eq!(scan.framing.layout, Layout::Depdb);
     assert!(scan.surfaces.rows.is_empty());
-    // Feature/operation routing is separate from this visible-geometry refusal.
     assert!(scan
         .features
         .definitions
@@ -653,7 +650,6 @@ fn depdb_data_with_sparse_sections_selects_depdb() {
 fn framing_names_are_not_mistaken_for_sections() {
     let data = build_prt("c", &[("VisibGeom", vec![0x00])]);
     let scan = container::scan_bytes_ok(data);
-    // Only VisibGeom — the header/TOC framing markers are excluded.
     assert_eq!(scan.framing.sections.len(), 1);
     assert_eq!(scan.framing.sections[0].name(), "VisibGeom");
 }
@@ -662,13 +658,10 @@ fn framing_names_are_not_mistaken_for_sections() {
 fn a_section_extent_the_file_does_not_hold_is_not_a_section() {
     let data = b"#Geomlists\n0123";
 
-    // One byte past the last byte of the file.
     assert!(
         container::Section::scan("Geomlists".to_string(), 0, data.len() + 1, None, data).is_none()
     );
 
-    // An offset and a length that state no address between them: the end is
-    // before the offset, which is what an overflowing `offset + length` leaves.
     assert!(
         container::Section::scan("Geomlists".to_string(), usize::MAX - 3, 12, None, data).is_none()
     );
@@ -688,10 +681,6 @@ fn a_section_that_ends_on_the_last_byte_is_admitted() {
     );
 }
 
-/// Inside the scan a section carries the bytes it was admitted against, so a
-/// reader reads them with no second bound and no `Option`. The reader below
-/// takes `ScannedSection`; the owned `Section` carries no region and does not
-/// compile in its place.
 #[test]
 fn an_in_scan_reader_reads_the_region_its_section_was_admitted_against() {
     let data = b"#VisibGeom\nsrf_array\0";
@@ -773,8 +762,6 @@ fn a_section_region_is_exactly_the_bytes_between_the_section_offset_and_its_end(
         .find(|section| section.name() == "Xsections")
         .expect("the scan enumerates the second section");
 
-    // The region is read through the scan that proved it, so it is the file's
-    // own bytes over the section's own extent, with no refusal in between.
     assert_eq!(
         container::section_region(&scan.framing.data, section)
             .expect("the scan enumerated the section over this file"),
@@ -785,10 +772,6 @@ fn a_section_region_is_exactly_the_bytes_between_the_section_offset_and_its_end(
         .starts_with(b"#Xsections\nABCD"));
 }
 
-/// `section_region` answers `None` on a slice the section's extent leaves. The
-/// bound is the slice's own, so this is a statement about the function, not
-/// about a decode route: no production caller passes anything but the scanned
-/// file.
 #[test]
 fn a_section_region_is_absent_from_a_slice_shorter_than_the_section() {
     let data = build_prt(

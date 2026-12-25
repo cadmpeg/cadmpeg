@@ -13,7 +13,6 @@ use crate::test_support::test_legacy_run::{class_link, Run};
 use crate::test_support::with_service_context;
 use crate::wire::tokens::entity_identity;
 
-/// The records of the graph that restates `run`.
 fn with_records<T>(run: &Run, read: impl FnOnce(&NamedRecords<'_>, &[NamedRecord<'_>]) -> T) -> T {
     let streams = RunStreams::of(&run.bytes);
     let runs = streams.runs();
@@ -38,7 +37,6 @@ fn with_records<T>(run: &Run, read: impl FnOnce(&NamedRecords<'_>, &[NamedRecord
 
 #[test]
 fn a_record_keeps_its_class_its_name_its_owner_and_its_fields() {
-    // The entity 11 of the document of the sketch elements.
     let link = class_link(
         &[
             0x09, 0xdc, 0x64, 0x11, 0, 0, 0, 0xeb, 0x35, 0xdc, 0x48, 0, 0, 0, 0, 0x01,
@@ -103,7 +101,6 @@ fn a_record_keeps_its_class_its_name_its_owner_and_its_fields() {
         let alias = properties.text("Alias").expect("a text");
         assert_eq!(alias.entry.value, "a name");
         assert!(properties.lacks("Absent"));
-        // A record whose type is no known class has the class that it names.
         assert_eq!((pad.class(), pad.entity.entity_id), ("Pad", 300));
         assert_eq!(pad.object.owner_entity_id(), None);
     });
@@ -160,7 +157,6 @@ fn a_value_record_keeps_its_type_its_name_and_its_value() {
     });
 }
 
-/// The types of the two stores differ by one constant.
 #[test]
 fn the_type_of_a_value_is_an_identity_token() {
     for (legacy, kind) in [
@@ -174,15 +170,12 @@ fn the_type_of_a_value_is_an_identity_token() {
     }
 }
 
-/// One node of a location: its key and its object record.
 struct Stored<'k> {
     key: &'k [u8],
     entity: Option<u32>,
     children: &'k [u32],
 }
 
-/// A run whose entity 2 selects the location that the node 3 opens. The nodes
-/// have the entities from 3 on.
 fn located(nodes: &[Stored<'_>]) -> Run {
     let mut run = Run::new(&[]);
     run.identity(1).head("BrpRsur", 7);
@@ -313,8 +306,6 @@ fn a_location_that_repeats_or_nests_too_deep_has_no_label() {
     }
 }
 
-/// A location without a label takes the nodes that it opens from the room of
-/// the run, and a list that is longer than a location opens none of its nodes.
 #[test]
 fn a_location_without_a_label_takes_room() {
     let opened = |children: &[u32]| {
@@ -339,7 +330,6 @@ fn a_location_without_a_label_takes_room() {
         (location.is_some(), room - locations.room)
     };
     assert_eq!(opened(&[4, 4]), (true, 3));
-    // The entity 9 is no node.
     assert_eq!(opened(&[4, 9]), (false, 3));
     assert_eq!(opened(&vec![4; MAX_LOCATION_NODES]), (false, 1));
 }

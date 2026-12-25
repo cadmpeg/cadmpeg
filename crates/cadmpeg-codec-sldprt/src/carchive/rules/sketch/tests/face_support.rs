@@ -4,9 +4,6 @@ use super::with_reader;
 use crate::carchive::rules::sketch::face_support::chain_and_body;
 use crate::test_support::carchive::{compressed_body, put_f64s, put_u32};
 
-/// A face support's chain and body: one identifier, the six f64, the words, two f64, u32 `1`,
-/// the body, the closing u16 `0`, the settings' u32 `0` and `02 00 01 00`. Returns the bytes and
-/// the offset of the settings.
 fn face_support(words: [u32; 4]) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     put_u32(&mut bytes, 1);

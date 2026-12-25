@@ -39,17 +39,11 @@ pub const MAX_MEASURE_PASS_WORK_PER_ITEM: usize = 1 << 22;
 // resource-cap: MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE = 4
 pub const MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE: usize = 1 << 18;
 
-/// The smallest pair allowance of an ID-free comparison, in body pair
-/// evaluations.
 const COMPARE_PAIR_WORK_FLOOR: usize = 1 << 20;
 
-/// Pair evaluations of an ID-free comparison per body of both documents
-/// under the desktop profile.
 // resource-cap: MAX_COMPARE_PAIR_WORK_PER_BODY = N
 const MAX_COMPARE_PAIR_WORK_PER_BODY: usize = 1 << 12;
 
-/// Pair evaluations of an ID-free comparison per body of both documents
-/// under the service profile.
 // resource-cap: MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE = N
 const MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE: usize = 1 << 8;
 
@@ -58,21 +52,15 @@ const MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE: usize = 1 << 8;
 // resource-cap: MAX_FACE_MEASURE_WORK = 4
 const MAX_FACE_MEASURE_WORK: usize = 1 << 26;
 
-/// One edge slice: length and box of one edge.
 // resource-cap: MAX_EDGE_MEASURE_WORK = 4
 const MAX_EDGE_MEASURE_WORK: usize = 1 << 22;
 
-/// Values of reusable evaluator calls one item slice keeps. A call past the
-/// cap runs again each time, with the same value.
 // resource-cap: MAX_REUSED_EVALUATIONS = N
 const MAX_REUSED_EVALUATIONS: usize = 1 << 16;
 
-/// Canal columns one item slice keeps. At the cap the slice forgets the
-/// columns it kept and keeps those it computes next.
 // resource-cap: MAX_REUSED_CANAL_COLUMNS = N
 const MAX_REUSED_CANAL_COLUMNS: usize = 1 << 15;
 
-/// Distinct canals whose columns one item slice keeps.
 // resource-cap: MAX_REUSED_CANALS = N
 const MAX_REUSED_CANALS: usize = 64;
 
@@ -114,14 +102,12 @@ impl WorkProfile {
     }
 }
 
-/// The kind of item a slice of a pass measures.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ItemKind {
     Face,
     Edge,
 }
 
-/// The work allowance of one measurement pass.
 pub(crate) struct PassAllowance {
     allowance: usize,
     work: WorkBudget,
@@ -131,15 +117,12 @@ pub(crate) struct PassAllowance {
     wanted: Option<Wanted>,
 }
 
-/// The item a pass measures ahead of a decision, and the last position
-/// that decision needs: every position while it is unknown.
 struct Wanted {
     position: usize,
     last: Arc<AtomicUsize>,
 }
 
 impl PassAllowance {
-    /// The measurement pass allowance of `allowance` work units.
     pub(crate) fn new(allowance: usize) -> Self {
         Self {
             allowance,
@@ -151,33 +134,26 @@ impl PassAllowance {
         }
     }
 
-    /// The allowance in work units.
     pub(crate) const fn allowance(&self) -> usize {
         self.allowance
     }
 
-    /// Work units the pass has used.
     pub(crate) fn used(&self) -> usize {
         self.work.consumed()
     }
 
-    /// Work units still available in this pass.
     pub(crate) fn remaining(&self) -> usize {
         self.work.remaining()
     }
 
-    /// Per-face slice cap of this pass.
     pub(crate) const fn face_limit(&self) -> usize {
         self.face_limit
     }
 
-    /// Per-edge slice cap of this pass.
     pub(crate) const fn edge_limit(&self) -> usize {
         self.edge_limit
     }
 
-    /// Build a standalone pass allowance with explicit item caps, used inside
-    /// parallel worker threads before committing total work back to the parent pass.
     pub(crate) fn with_limits(allowance: usize, face_limit: usize, edge_limit: usize) -> Self {
         Self {
             allowance,
@@ -189,28 +165,21 @@ impl PassAllowance {
         }
     }
 
-    /// The pass, measuring the item at `position`, with its charges
-    /// refused once `position` lies past `last`, the last position a
-    /// decision over the items needs.
     pub(crate) fn wanted_up_to(mut self, position: usize, last: Arc<AtomicUsize>) -> Self {
         self.wanted = Some(Wanted { position, last });
         self
     }
 
-    /// Whether the decision that the pass measures ahead of no longer
-    /// needs its item.
     fn unwanted(&self) -> bool {
         self.wanted
             .as_ref()
             .is_some_and(|wanted| wanted.position > wanted.last.load(Ordering::Relaxed))
     }
 
-    /// Charge work already executed by a parallel chunk against this pass.
     pub(crate) fn charge_committed(&self, units: usize) -> bool {
         self.work.charge_by(units)
     }
 
-    /// Whether an item ran out because the pass could not pay its slice.
     pub(crate) fn exhausted(&self) -> bool {
         self.starved.get()
     }
@@ -223,7 +192,6 @@ impl PassAllowance {
         self.slice(self.edge_limit)
     }
 
-    /// Per-item slice cap of this pass for `kind`.
     pub(crate) const fn limit(&self, kind: ItemKind) -> usize {
         match kind {
             ItemKind::Face => self.face_limit,
@@ -231,7 +199,6 @@ impl PassAllowance {
         }
     }
 
-    /// The slice of one item of `kind`.
     pub(crate) fn item_slice(&self, kind: ItemKind) -> ItemBudget<'_> {
         self.slice(self.limit(kind))
     }
@@ -249,10 +216,6 @@ impl PassAllowance {
         }
     }
 
-    /// A face slice that measures ahead of the item whose slice keeps
-    /// `memo` and forgot its columns `clears` times: it reads `memo`, and
-    /// records what it charged, the kept values it looked up and missed,
-    /// and the values it kept ([`ItemBudget::record`]).
     pub(crate) fn ahead_slice<'a>(&'a self, memo: &'a Memo, clears: usize) -> ItemBudget<'a> {
         let mut slice = self.face_slice();
         slice.ahead = Some(Ahead {
@@ -266,19 +229,14 @@ impl PassAllowance {
     }
 }
 
-/// Top-level item slices alive in this process: the threads that measure an
-/// item.
 static MEASURING: AtomicUsize = AtomicUsize::new(0);
 
-/// The worker threads of this call that no item measurement uses.
 pub(crate) fn idle_threads() -> usize {
     cadmpeg_core::parallelism()
         .checked_sub(MEASURING.load(Ordering::Relaxed))
         .map_or(0, |n| n)
 }
 
-/// An evaluator call whose value depends only on what it evaluates and
-/// where: the geometry's address and the parameter's bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Reusable {
     /// The parameter-plane point of a pcurve.
@@ -288,14 +246,12 @@ pub(crate) enum Reusable {
     PcurvePointTangent(usize, u64),
 }
 
-/// The value of a reusable call that an item slice keeps.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Kept {
     Point(FinitePoint2),
     PointTangent(PcurvePointTangent),
 }
 
-/// A value an item slice can keep for a reusable call.
 pub(crate) trait Keep: Copy {
     fn kept(self) -> Kept;
     fn of(kept: Kept) -> Option<Self>;
@@ -327,7 +283,6 @@ impl Keep for PcurvePointTangent {
     }
 }
 
-/// The capped work slice of one face or edge.
 pub(crate) struct ItemBudget<'pass> {
     work: WorkBudget,
     truncated: bool,
@@ -350,8 +305,6 @@ impl Drop for ItemBudget<'_> {
     }
 }
 
-/// The values an item slice keeps. A kept value was charged when it was
-/// computed; reading it again charges nothing.
 #[derive(Default)]
 pub(crate) struct Memo {
     /// Values of reusable calls.
@@ -360,7 +313,6 @@ pub(crate) struct Memo {
     columns: ReusedColumns,
 }
 
-/// A value an item slice keeps, by the identity of what it evaluates.
 #[derive(Clone, Copy, PartialEq)]
 enum MemoKey {
     Reused(Reusable),
@@ -369,7 +321,6 @@ enum MemoKey {
     Grid((usize, Placement), usize),
 }
 
-/// A value an item slice kept.
 enum Insert {
     Reused(Reusable, Kept),
     Frame((usize, Placement), f64, CanalFrame),
@@ -388,7 +339,6 @@ impl Insert {
     }
 }
 
-/// What a slice that measures ahead of an item reads and records.
 struct Ahead<'a> {
     memo: &'a Memo,
     clears: usize,
@@ -414,9 +364,6 @@ impl Ahead<'_> {
     }
 }
 
-/// What one computation under a slice that measured ahead of an item
-/// charged and kept, which the item's slice commits in place of running it
-/// ([`ItemBudget::admits`], [`ItemBudget::commit`]).
 pub(crate) struct Record {
     units: usize,
     clears: usize,
@@ -425,16 +372,12 @@ pub(crate) struct Record {
     diverged: bool,
 }
 
-/// Cached canal frame or full column at one spine parameter.
 #[derive(Clone, Copy)]
 enum CanalEntry {
     Frame(CanalFrame),
     Column(CanalColumn),
 }
 
-/// The canal columns an item slice keeps: each canal by its blend and body
-/// placement, each column by its canal and the bits of its spine parameter,
-/// and each support foot grid by its canal and support.
 #[derive(Default)]
 struct ReusedColumns {
     canals: Vec<(usize, Placement)>,
@@ -473,8 +416,6 @@ impl ReusedColumns {
         }
     }
 
-    /// The position of `canal`, added while fewer than
-    /// [`MAX_REUSED_CANALS`] are kept.
     fn canal(&mut self, canal: (usize, Placement)) -> Option<usize> {
         let known = self.canals.iter().position(|known| *known == canal);
         known.or_else(|| {
@@ -487,7 +428,6 @@ impl ReusedColumns {
 }
 
 impl ItemBudget<'_> {
-    /// A local allowance charged to this item.
     pub(crate) fn local_slice(&self, limit: usize) -> ItemBudget<'_> {
         ItemBudget {
             work: self.work.charging_slice(limit),
@@ -500,13 +440,10 @@ impl ItemBudget<'_> {
         }
     }
 
-    /// The values this slice keeps, which slices on other threads read
-    /// while it keeps none.
     pub(crate) const fn memo(&self) -> &RwLock<Memo> {
         &self.memo
     }
 
-    /// Times this slice forgot the canal columns it kept.
     pub(crate) fn clears(&self) -> usize {
         self.clears.get()
     }
@@ -519,9 +456,6 @@ impl ItemBudget<'_> {
         self.memo.write().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What this slice, measuring ahead of an item, charged and kept.
-    /// `None` for a slice that does not measure ahead, or that refused a
-    /// charge.
     pub(crate) fn record(&self) -> Option<Record> {
         let ahead = self.ahead.as_ref()?;
         (!self.work.exhausted()).then(|| Record {
@@ -533,12 +467,6 @@ impl ItemBudget<'_> {
         })
     }
 
-    /// Whether running the computation `record` records on this slice, now,
-    /// would charge what it records, refuse nothing and keep what it
-    /// records: every value the computation looked up and missed is still
-    /// missing here, this slice forgot no column since the record's memos,
-    /// keeps every value it records without forgetting any, and can pay
-    /// its units.
     pub(crate) fn admits(&self, ctx: &DecodeContext<'_>, record: &Record) -> bool {
         if record.diverged
             || record.clears != self.clears.get()
@@ -574,8 +502,6 @@ impl ItemBudget<'_> {
             && columns.canals.len() + canals.len() <= MAX_REUSED_CANALS
     }
 
-    /// Charge and keep what `record` records, which [`Self::admits`]
-    /// admitted.
     pub(crate) fn commit(&self, record: Record) {
         // discarded-value: `admits` checked that the slice can pay the units.
         let _ = self.work.charge_by(record.units);
@@ -591,23 +517,18 @@ impl ItemBudget<'_> {
         }
     }
 
-    /// The item's work slice, for an evaluator that charges it directly.
     pub(crate) const fn slice(&self) -> &WorkBudget {
         &self.work
     }
 
-    /// Work units a charge can still use.
     pub(crate) fn remaining(&self) -> usize {
         self.work.remaining()
     }
 
-    /// Whether the slice refused a charge.
     pub(crate) fn exhausted(&self) -> bool {
         self.work.exhausted()
     }
 
-    /// Charge `units` of work, or report the item's slice exhausted. A pass
-    /// whose item is no longer needed refuses every charge.
     #[inline]
     pub(crate) fn charge(&self, units: usize) -> Measure<()> {
         if !self.pass.unwanted() && self.work.charge_by(units) {
@@ -617,8 +538,6 @@ impl ItemBudget<'_> {
         }
     }
 
-    /// Run one evaluator call under the item slice. A session refusal behind
-    /// it propagates.
     pub(crate) fn evaluate<T, R>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -633,8 +552,6 @@ impl ItemBudget<'_> {
         result.map_err(MeasureFailure::from)
     }
 
-    /// Run one reusable evaluator call under the item slice. A call whose
-    /// value this slice kept returns it and charges nothing.
     pub(crate) fn evaluate_reusable<T: Keep, R>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -669,8 +586,6 @@ impl ItemBudget<'_> {
         Ok(value)
     }
 
-    /// The section frame of the canal of blend `blend` under `placement` at
-    /// spine parameter `t` that this slice kept.
     pub(crate) fn known_canal_frame(
         &self,
         canal: (usize, Placement),
@@ -681,9 +596,6 @@ impl ItemBudget<'_> {
         })
     }
 
-    /// The value `find` reads from the columns this slice kept, or from those
-    /// kept ahead of it. `key` names the value for the pass ahead when neither
-    /// holds it.
     fn known_column_value<T>(
         &self,
         key: MemoKey,
@@ -700,8 +612,6 @@ impl ItemBudget<'_> {
         })
     }
 
-    /// Keep `frame`, the section frame of the canal of `canal` at spine
-    /// parameter `t`.
     pub(crate) fn keep_canal_frame(&self, canal: (usize, Placement), t: f64, frame: CanalFrame) {
         let mut memo = self.write();
         let reused = &mut memo.columns;
@@ -723,8 +633,6 @@ impl ItemBudget<'_> {
         }
     }
 
-    /// The column of the canal of blend `blend` under `placement` at spine
-    /// parameter `t` that this slice kept.
     pub(crate) fn known_canal_column(
         &self,
         canal: (usize, Placement),
@@ -735,8 +643,6 @@ impl ItemBudget<'_> {
         })
     }
 
-    /// Keep `column`, the column of the canal of blend `blend` under
-    /// `placement` at spine parameter `t`.
     pub(crate) fn keep_canal_column(&self, canal: (usize, Placement), t: f64, column: CanalColumn) {
         let mut memo = self.write();
         let reused = &mut memo.columns;
@@ -758,8 +664,6 @@ impl ItemBudget<'_> {
         }
     }
 
-    /// The foot grid of support `support` of the canal of blend `blend`
-    /// under `placement` that this slice kept.
     pub(crate) fn known_foot_grid(
         &self,
         canal: (usize, Placement),
@@ -770,8 +674,6 @@ impl ItemBudget<'_> {
         })
     }
 
-    /// Keep `grid`, the foot grid of support `support` of the canal of blend
-    /// `blend` under `placement`.
     pub(crate) fn keep_foot_grid(&self, canal: (usize, Placement), support: usize, grid: FootGrid) {
         let mut memo = self.write();
         let reused = &mut memo.columns;
@@ -784,8 +686,6 @@ impl ItemBudget<'_> {
         }
     }
 
-    /// Whether this slice refused no charge and `ctx` no resource, so that
-    /// no refusal shaped a value computed under them.
     pub(crate) fn refused_nothing(&self, ctx: &DecodeContext<'_>) -> bool {
         !self.work.exhausted() && ctx.resource_refusal().is_none()
     }
@@ -796,7 +696,6 @@ impl ItemBudget<'_> {
         }
     }
 
-    /// The failure of a step that the item's slice stopped.
     pub(crate) fn exhaustion(&self) -> MeasureFailure {
         self.note_exhaustion();
         MeasureFailure::unavailable(
@@ -905,7 +804,6 @@ mod tests {
         assert!(!pass.exhausted());
     }
 
-    /// One pcurve point evaluation at `t`.
     fn pcurve_point(
         admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
         geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
@@ -914,7 +812,6 @@ mod tests {
         cadmpeg_ir::eval::decode::pcurve_uv(admission, geometry, t)
     }
 
-    /// One pcurve point and tangent evaluation at `t`.
     fn pcurve_point_tangent(
         admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
         geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,

@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compressed stream frame.
 
-use cadmpeg_container::compression::inflate_zlib_member;
+use cadmpeg_container::compression::inflate_zlib_exact;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
 use crate::layout::frame_header as header;
 
-/// The payload of a framed stream.
 pub(crate) struct Frame<'a> {
     pub(crate) payload: View<'a>,
-    /// Number of stream bytes after the last block.
     pub(crate) trailing: usize,
 }
 
-/// Inflates a framed stream and returns its payload.
 pub(crate) fn payload<'a>(
     ctx: &DecodeContext<'a>,
     stream: View<'_>,
@@ -58,8 +55,6 @@ pub(crate) fn payload<'a>(
     })
 }
 
-/// The number of blocks whose inflated bytes hold `length` payload bytes, and
-/// at least one.
 fn block_count(length: usize, block_bytes: usize) -> Result<usize, CodecError> {
     if block_bytes == 0 {
         return Err(CodecError::Malformed("frame block size is zero".into()));
@@ -82,14 +77,7 @@ fn block<'a>(
             ))
         })?;
     let source = cursor.req_take_child(compressed.get())?;
-    let (inflated, consumed) =
-        inflate_zlib_member(ctx, source, ExpandSpec::Exact(u64::from(block_size)))?;
-    if consumed != source.window().len() {
-        return Err(CodecError::Malformed(
-            "frame zlib stream ends before its compressed length".into(),
-        ));
-    }
-    Ok(inflated)
+    inflate_zlib_exact(ctx, source, ExpandSpec::Exact(u64::from(block_size)))
 }
 
 #[cfg(test)]

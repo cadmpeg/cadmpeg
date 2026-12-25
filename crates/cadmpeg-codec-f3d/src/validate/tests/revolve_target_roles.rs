@@ -54,7 +54,6 @@ fn scope(travel: DesignRevolveTravel, references: Vec<u32>) -> DesignParameterSc
     scope
 }
 
-/// A Revolve scope with one group of each given record and role.
 fn native(
     travel: DesignRevolveTravel,
     groups: &[(u32, DesignOperandRole)],

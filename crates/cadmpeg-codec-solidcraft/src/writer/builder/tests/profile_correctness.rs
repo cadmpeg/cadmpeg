@@ -5,7 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use crate::test_support::with_expr;
+use crate::test_support::{with_expr, without_assumed_joints};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityRole, Operand,
@@ -18,11 +18,8 @@ use cadmpeg_test_support::design::push_defining_point;
 use cadmpeg_test_support::solidcraft::feature;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-/// Cubic millimetres. A live solid agrees with its section formula within this.
 const VOLUME_AGREEMENT_MM3: f64 = 0.05;
-/// Radians. An emitted line angle agrees with the axis formula within this.
 const LINE_ANGLE_RESIDUAL_RAD: f64 = 1.0e-9;
-/// Millimetres. A snapped carrier point lies on the circle within this residual.
 const SNAPPED_RADIUS_RESIDUAL_MM: f64 = 1.0e-9;
 
 fn mm(value: f64) -> Dimension<Length> {
@@ -52,6 +49,7 @@ fn volume(report: &Value) -> f64 {
 fn written(ir: &CadIr) -> Value {
     let (output, _, imported, _, losses) = document(ir, Encoding::Json, None).unwrap();
     assert!(!imported);
+    let losses = without_assumed_joints(losses);
     assert!(losses.is_empty(), "{losses:?}");
     output
 }
@@ -636,6 +634,16 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
         &[
             ("Sketch-2", DefiningRole::End),
             ("Sketch-3", DefiningRole::Start),
+        ],
+    );
+    push_defining_point(
+        &mut ir,
+        "Sketch",
+        "corner",
+        [width, height],
+        &[
+            ("Sketch-1", DefiningRole::End),
+            ("Sketch-2", DefiningRole::Start),
         ],
     );
     coincident_origin(&mut ir, "Sketch", "origin");
@@ -1244,7 +1252,6 @@ fn parameterized_non_identity_axis_angle_is_refused() {
 
 #[test]
 fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
-    // Point at half-radius: center distance == inside edge gap (5.0 == 10.0 - 5.0).
     let mut half_radius = design::cube();
     design::push_sketch(
         &mut half_radius,
@@ -1274,7 +1281,6 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
         Err(CodecError::NotImplemented(_))
     ));
 
-    // Tangent point on circle: gap == 0 flips inside/outside on float noise.
     let mut tangent = design::cube();
     design::push_sketch(
         &mut tangent,
@@ -1304,7 +1310,6 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
         Err(CodecError::NotImplemented(_))
     ));
 
-    // Self-circle distance (a == b).
     let mut self_circle = design::cube();
     design::push_sketch(
         &mut self_circle,

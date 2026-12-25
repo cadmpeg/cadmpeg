@@ -10,7 +10,6 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Edge, IncreasingParameterInterval, Sense};
 
-/// How an open edge is written.
 pub(super) enum Split {
     /// As one `EDGE_CURVE`: its ends do not coincide.
     Whole,
@@ -23,8 +22,6 @@ pub(super) enum Split {
     Unsplittable,
 }
 
-/// How `edge` is written. An error is a decode-context or resource failure
-/// of the parameter search.
 pub(super) fn midpoint(
     index: &ModelIndex<'_>,
     edge: &Edge,

@@ -87,8 +87,6 @@ fn native_namespace_retains_and_validates_definition_schema_selections() {
     ));
 }
 
-/// Store `native`, rewrite its first object record with `tamper`, and return
-/// the message of the load failure the rewritten namespace produces.
 fn load_tampered_object_record(
     native: &crate::native::CatiaNative,
     tamper: impl FnOnce(&mut serde_json::Value),
@@ -374,9 +372,6 @@ fn entity_value_schema_selection_excludes_a_packet_crossing_its_boundary() {
     crate::native::CatiaNative::load(&namespace).expect("validate canonical packet ownership");
 }
 
-/// The minimal `7C05` frame the parser accepts carries four empty byte
-/// vectors, so `empty_nested` names a producible record rather than an
-/// unreachable one.
 #[test]
 fn the_minimal_parsed_entity_frame_is_the_empty_nested_body() {
     let frame = entity_table_record_with_definition_and_value(1, &[], &[]);
@@ -484,8 +479,6 @@ fn entity_value_selection_packets_match_a_pairwise_window_filter() {
             })
             .collect(),
     };
-    // One field per byte. The selector at 24 names no catalog entry, so the
-    // window opened at 12 runs on to the selector at 36.
     let fields = (0..48)
         .map(|offset| match offset {
             0 | 12 | 36 => ValueField::SchemaSelector { ordinal: 1, offset },

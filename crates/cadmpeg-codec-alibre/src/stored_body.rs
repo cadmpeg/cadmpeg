@@ -15,7 +15,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::history::{Frame, History, Operation, Vec2};
 
-/// Why the stored faces prove nothing.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Unproven {
     /// What the faces, the sections or the path do not show.
@@ -30,17 +29,12 @@ impl From<ResourceLimit> for Unproven {
     }
 }
 
-/// The surface of one stored face.
 pub(crate) struct StoredFace<'a> {
     pub(crate) surface: &'a SolvedSurfaceGeometry,
-    /// The distance within which the surface fits the exact one: the fit
-    /// tolerance of a solved cache, or zero.
     pub(crate) fit: f64,
 }
 
 impl StoredFace<'_> {
-    /// Whether `point` is within `limit` of the surface. A surface with no
-    /// closed distance holds no point.
     pub(crate) fn holds(&self, point: Point3, limit: f64) -> bool {
         self.surface
             .signed_distance(point)
@@ -48,8 +42,6 @@ impl StoredFace<'_> {
     }
 }
 
-/// The faces of the body that the feature at `at` made, where it is the only
-/// feature of `history` that makes or changes a body.
 pub(crate) fn faces_of<'a>(
     ir: &'a CadIr,
     history: &History,
@@ -112,12 +104,10 @@ pub(crate) fn faces_of<'a>(
         .collect()
 }
 
-/// The point `[u, v]` of a sketch with `frame`, in the frame of the part.
 pub(crate) fn placed(frame: &Frame, [u, v]: Vec2) -> Point3 {
     Point3::from(frame.origin) + Vector3::from(frame.x).scale(u) + Vector3::from(frame.y).scale(v)
 }
 
-/// The signed distance of `point` from the plane of a sketch with `frame`.
 pub(crate) fn height(frame: &Frame, point: Point3) -> f64 {
     point
         .vector_from(Point3::from(frame.origin))

@@ -121,8 +121,6 @@ fn object_attribute_items_are_written_in_ascending_order() {
     );
 }
 
-/// Sets `field` on the first record of the decoded `rhino` arena `arena` and
-/// returns the identity of that record.
 fn set_first_record_field(
     decoded: &mut cadmpeg_test_support::EditableDecodeResult,
     arena: &str,

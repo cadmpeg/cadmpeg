@@ -118,8 +118,6 @@ fn assembly_property_note_preserves_role_and_data_text() {
     );
 }
 
-/// A failed table without `RedirectionsStream.dat` or a manifest reference
-/// extension fails in `ComponentReferenceData.json`, whose entry is given up.
 #[test]
 fn an_invalid_component_reference_table_without_redirections_gives_up_its_own_entry() {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

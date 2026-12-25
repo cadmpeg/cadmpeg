@@ -17,9 +17,10 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity, SketchRegion};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 use self::constraints::{Constraint, Selector};
 use super::parameters::Parameters;
@@ -54,12 +55,26 @@ pub(super) struct SketchPlan {
     constraints: Vec<Constraint>,
 }
 
+/// Millimetres from the stated point of an infinite line to each written end.
+const INFINITE_LINE_REACH_MM: f64 = 50.0;
+
+/// The ends of the segment that `FreeCAD` gets for the infinite line through
+/// `through` along `direction`: a sketch there has no line without ends.
+fn segment_of(through: FinitePoint2, direction: UnitVector2) -> Option<[FinitePoint2; 2]> {
+    let (at, [du, dv]) = (through.get(), direction.get());
+    let end = |reach: f64| {
+        FinitePoint2::new(Point2 {
+            u: at.u + reach * du,
+            v: at.v + reach * dv,
+        })
+    };
+    Some([end(-INFINITE_LINE_REACH_MM)?, end(INFINITE_LINE_REACH_MM)?])
+}
+
 fn refuse(reason: impl Into<String>) -> CodecError {
     unsupported(format!("sketch: {}", reason.into()))
 }
 
-/// Whether the plane is the XY plane of the document or of its `owner`, or
-/// lies at a fixed distance from it.
 fn xy_support(input: &ConstructionInput, owner: Option<&ContainerId>) -> bool {
     let Some(role) = &input.role else {
         return false;
@@ -256,8 +271,20 @@ pub(super) fn lower(
             role_points.push(entity);
             continue;
         }
-        let construction = entity.construction == Some(true);
-        let item = match curve {
+        let segment = match curve {
+            PlanarCurve::InfiniteLine { through, direction } => segment_of(*through, *direction)
+                .filter(|[start, end]| start != end)
+                .map(|[start, end]| PlanarCurve::Line { start, end }),
+            _ => None,
+        };
+        if segment.is_some() {
+            losses.push(FreecadLossCode::WriterLineLengthAssumed.note(format!(
+                "FCStd export writes the infinite sketch line {id} as a construction line; the source states no length for it"
+            )));
+        }
+        // An infinite line bounds no profile.
+        let construction = entity.construction == Some(true) || segment.is_some();
+        let item = match segment.as_ref().unwrap_or(curve) {
             PlanarCurve::Line { start, end } if start != end => Curve::Line {
                 start: *start,
                 end: *end,

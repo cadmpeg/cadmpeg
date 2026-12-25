@@ -125,6 +125,18 @@ fn an_explicit_dialect_converts_between_the_two_encodings() {
 }
 
 #[test]
+fn a_container_after_other_bytes_is_detected_and_opened() {
+    let packed = container(&box_document("solidcraft/57"), &[]);
+    let mut prefixed = b"stub".to_vec();
+    prefixed.extend_from_slice(&packed);
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&SolidcraftCodec, &prefixed),
+        cadmpeg_ir::Confidence::High
+    );
+    assert_eq!(features(&prefixed), features(&packed));
+}
+
+#[test]
 fn a_source_less_model_is_generated_and_read_back() {
     let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
     let mut decoded = EditableDecodeResult::from(
@@ -186,7 +198,6 @@ fn a_feature_without_a_serializer_is_refused_by_name() {
     assert!(error.to_string().contains("Round"), "{error}");
 }
 
-/// The inherited write of the decode of `source` after `edit`.
 fn edited(
     source: &[u8],
     edit: impl FnOnce(&mut CadIr),
@@ -231,8 +242,6 @@ fn an_edit_that_no_record_holds_keeps_the_source_and_is_reported() {
     assert_eq!(dropped(&report).len(), 1, "{:?}", report.losses);
 }
 
-/// No generated file is of a dialect before the current one, so the source
-/// takes the expression and the report names the other edit.
 #[test]
 fn an_older_design_takes_an_expression_and_names_the_other_edit() {
     let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
@@ -269,8 +278,6 @@ fn an_edit_beyond_an_expression_is_written_by_the_generator() {
     ));
 }
 
-/// Where the generator refuses the document, the source is kept, and the
-/// report names the edit and the reason of the generator.
 #[test]
 fn an_edit_that_the_generator_does_not_write_keeps_the_source_and_names_the_reason() {
     let mut document = box_document("solidcraft/87");
@@ -298,8 +305,6 @@ fn an_edit_that_the_generator_does_not_write_keeps_the_source_and_names_the_reas
     );
 }
 
-/// The file computes a value from its expression, so a value that the
-/// document states beside another expression is not in the file.
 #[test]
 fn a_value_beside_an_edited_expression_is_not_dropped_silently() {
     let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
@@ -372,8 +377,6 @@ fn an_edited_container_is_repacked_without_its_stale_cache() {
     assert!(expressions(&out).iter().any(|(_, text)| text == "35 mm"));
 }
 
-/// Writes an unedited and an edited container for the native check
-/// (`scripts/verify-solidcraft-cli.py`) into `SOLIDCRAFT_WRITE_DIR`.
 #[test]
 #[ignore = "feeds scripts/verify-solidcraft-cli.py"]
 fn write_files_for_the_native_check() {
@@ -465,7 +468,6 @@ fn write_files_for_the_native_check() {
     let mut output = Vec::new();
     plan.write_to(&mut output).unwrap();
     std::fs::write(dir.join("formula.sc"), output).unwrap();
-    // Generated from the model alone, without its source.
     let mut decoded = EditableDecodeResult::from(
         SolidcraftCodec
             .decode(&mut Cursor::new(&json), &full())

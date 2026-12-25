@@ -20,16 +20,12 @@ use crate::records::feature::mesh_face_groups::DesignMeshFaceGroups;
 use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use crate::records::feature::mesh_sources::DesignMeshSource;
 
-/// A mesh operation on the mesh bodies of its source group. `None` where a
-/// source member selects its body in another form than a whole body.
 pub(super) fn mesh(
     stored: &DesignMeshOperation,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let scope = source.scope;
     let groups = scope.mesh_sources.as_slice();
-    // The later groups of a combine hold its tools. A conversion takes the
-    // bodies of all its groups.
     let (targets, tools) = match stored.settings {
         DesignMeshSettings::Combine { .. } => groups.split_at(groups.len().min(1)),
         _ => (groups, &[][..]),
@@ -148,7 +144,6 @@ pub(super) fn mesh(
                     "the kept side follows the normal of a cutting plane that is no work plane (MC-10)",
                 );
             }
-            // An identity matrix moves no plane, whichever its convention.
             let plane = if matrix.map(FiniteReal::get) == IDENTITY {
                 Some(super::draft::plane(group, "the cutting plane", source))
             } else {
@@ -173,7 +168,6 @@ pub(super) fn mesh(
             let fill = match (&cut, fill) {
                 (Some(_), 0) => Some(MeshFill::Open),
                 (Some(_), 1) => Some(MeshFill::Minimal),
-                // A cut that keeps the mesh whole leaves nothing to close.
                 (held, _) => {
                     let options = if held.is_some() {
                         native_setting(source, "the fill", fill);
@@ -200,7 +194,6 @@ pub(super) fn mesh(
                 cadmpeg_ir::codec_name!("f3d:mesh_repair_method"),
                 selector(method),
             );
-            // The rebuild settings act only where the method rebuilds.
             let rebuilds = method == REBUILD;
             let options = if rebuilds {
                 &mut native_options
@@ -263,7 +256,6 @@ pub(super) fn mesh(
             if target > BY_EDGE_LENGTH {
                 source.unstated("the remesh target");
             }
-            // The scope stores the owner of the target that it selects.
             let options = if target == BY_EDGE_LENGTH {
                 &mut source_settings
             } else {
@@ -389,16 +381,12 @@ pub(super) fn mesh(
                     source.unstated(operand);
                 }
             }
-            // The scope keeps the values of the two targets that it does not
-            // select.
             if let Some(held) = tolerance.filter(|_| target != 0) {
                 source_settings.insert(
                     cadmpeg_ir::codec_name!("f3d:tolerance"),
                     NativeOption::Length(parameter(held)),
                 );
             }
-            // The parameter is a percentage, so the fraction of the target does
-            // not bind it.
             if let Some(held) = proportion {
                 let options = if target == 1 {
                     &mut native_options
@@ -445,9 +433,6 @@ pub(super) fn mesh(
     })))
 }
 
-/// The generation of the face groups of a mesh body, with its stored bounds and
-/// method. `None` where the scope names no mesh operation group, or where a
-/// source member selects its body in another form than a whole body.
 pub(super) fn face_groups(
     stored: &DesignMeshFaceGroups,
     source: &mut Source<'_>,
@@ -510,21 +495,15 @@ pub(super) fn face_groups(
 const IDENTITY: [f64; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
-/// The repair method that rebuilds the mesh.
 const REBUILD: u32 = 3;
-/// The remesh targets.
 const BY_DENSITY: u32 = 0;
 const BY_EDGE_LENGTH: u32 = 1;
-/// The conversion method that makes a planar face of each facet.
 const FACETED: u32 = 3;
-/// The selection words of a source member that takes its whole body.
 const WHOLE_BODY: [u32; 2] = [1, 2];
 const PERCENT: f64 = 100.0;
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 const REAL: ValueKind = ValueKind::Quantity(Quantity::REAL);
 
-/// Whether each read member of `groups` selects a whole mesh body. Another form
-/// is reported.
 fn takes_whole_bodies(source: &mut Source<'_>, groups: &[DesignMeshSource]) -> bool {
     let whole = groups
         .iter()
@@ -572,8 +551,6 @@ fn native_setting(source: &mut Source<'_>, setting: &str, value: u32) {
     );
 }
 
-/// Keep the parameter of owner record `record` in `options`: under `key` where
-/// it has `kind`, else under its own name. Returns whether `key` holds it.
 fn keep(
     source: &Source<'_>,
     record: Option<u32>,
@@ -596,7 +573,6 @@ fn keep(
     false
 }
 
-/// State `held` in `options` under `key`, or without one under its own name.
 fn hold(held: &DesignParameter, key: Option<CodecName>, options: &mut NativeOptions) -> bool {
     let key = key.or_else(|| {
         let name = held.name.as_ref()?;
@@ -609,7 +585,6 @@ fn hold(held: &DesignParameter, key: Option<CodecName>, options: &mut NativeOpti
     true
 }
 
-/// The parameter of owner record `record`, where it has `role` and `kind`.
 fn owned<'a>(
     source: &Source<'a>,
     record: Option<u32>,
@@ -621,7 +596,6 @@ fn owned<'a>(
         .filter(|parameter| pattern::has_role(parameter, role))
 }
 
-/// The fraction that the percentage `parameter` states.
 fn percentage(parameter: &DesignParameter) -> Option<Fraction> {
     match &parameter.value {
         Some(ParameterValue::Number(value)) => Fraction::new(value.get() / PERCENT),
@@ -629,12 +603,10 @@ fn percentage(parameter: &DesignParameter) -> Option<Fraction> {
     }
 }
 
-/// Whether the evaluated value of `parameter` is a fraction from 0 to 1.
 fn holds_fraction(parameter: &DesignParameter) -> bool {
     matches!(&parameter.value, Some(ParameterValue::Number(value)) if Fraction::new(value.get()).is_some())
 }
 
-/// Whether the evaluated value of `parameter` is a length above zero.
 fn holds_positive_length(parameter: &DesignParameter) -> bool {
     matches!(&parameter.value, Some(ParameterValue::Number(value)) if PositiveLength::new(value.get()).is_some())
 }
@@ -647,7 +619,6 @@ fn selector(value: u32) -> NativeOption {
     NativeOption::Integer(Dimension::Literal(i64::from(value)))
 }
 
-/// A flag byte, as a number where it is neither `0` nor `1`.
 fn flag(value: u8) -> NativeOption {
     match value {
         0 | 1 => NativeOption::Bool(Dimension::Literal(value == 1)),

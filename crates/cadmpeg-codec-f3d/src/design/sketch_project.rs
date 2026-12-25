@@ -223,7 +223,6 @@ fn text_frame_curve_records<'a>(
     frame_curves
 }
 
-/// Borrowed inputs for projecting planar Design sketches and their entities.
 #[derive(Clone, Copy)]
 pub(crate) struct SketchProjectInputs<'a> {
     pub(crate) placements: &'a [DesignSketchPlacement],
@@ -231,7 +230,6 @@ pub(crate) struct SketchProjectInputs<'a> {
     pub(crate) curves: &'a [SketchCurveIdentity],
     pub(crate) relations: &'a [SketchRelation],
     pub(crate) texts: &'a [SketchText],
-    /// Ids of the placements that measure from the foot of the design origin.
     pub(crate) foot_origin: Option<&'a std::collections::BTreeSet<String>>,
 }
 
@@ -262,8 +260,6 @@ impl<'a> SketchProjectInputs<'a> {
     }
 }
 
-/// The plane of a placed sketch. `foot_origin` says that its coordinates start
-/// from the foot of the design origin.
 pub(crate) fn placement_frame(
     placement: &DesignSketchPlacement,
     foot_origin: bool,
@@ -277,8 +273,6 @@ pub(crate) fn placement_frame(
     )
 }
 
-/// The geometry of a curve record on the plane of its sketch, `None` where the
-/// record states no planar curve.
 pub(crate) fn planar_curve(
     curve: &SketchCurveIdentity,
     linear_tolerance: f64,
@@ -403,7 +397,6 @@ pub(crate) fn planar_curve(
     }))
 }
 
-/// Project placed Design sketches and their exact planar point/curve records.
 pub(crate) fn project_planar_sketches(
     inputs: &SketchProjectInputs<'_>,
     linear_tolerance: f64,
@@ -537,7 +530,6 @@ pub(crate) fn project_planar_sketches(
         let Some(scope) = native_stream(&text.id) else {
             continue;
         };
-        // A model-space sketch has no planar sketch to own a text entity.
         if spatial_owners.contains(&(scope, text.owner_reference)) {
             continue;
         }
@@ -566,8 +558,6 @@ pub(crate) fn project_planar_sketches(
     Ok((sketches, entities))
 }
 
-/// Close the profile loops of `sketches`. The curves in no closed loop, each
-/// with its loss note.
 pub(crate) fn close_profiles(
     ctx: &DecodeContext<'_>,
     sketches: &mut [Sketch],
@@ -601,15 +591,12 @@ pub(crate) fn close_profiles(
     Ok(unprofiled)
 }
 
-/// Model-space spatial sketches projected from one Design.
 pub(crate) struct SpatialSketchDesign {
     pub(crate) sketches: Vec<crate::design::sketches::SpatialSketch>,
     pub(crate) entities: Vec<crate::design::sketches::SpatialSketchEntity>,
-    /// Losses of the projection, such as a capped profile search.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// Project non-planar Design sketch curves into model-space spatial sketches.
 pub(crate) fn project_spatial_sketch_design(
     ctx: &DecodeContext<'_>,
     (placements, foot_origin): (
@@ -740,8 +727,6 @@ pub(crate) fn project_spatial_sketch_design(
             .get(&(scope, curve.record_index))
             .copied()
             .flatten();
-        // A curve that has no spatial geometry is still an entity of its
-        // sketch: the error names its source form.
         let geometry = match (segment, curve.geometry.as_ref()) {
             (Some([start, end]), _) => SpatialSketchGeometry::line(
                 transform_point(placement, &start),
@@ -1022,7 +1007,6 @@ pub(crate) fn project_spatial_sketch_design(
     })
 }
 
-/// Project exact aggregate relations owned by model-space spatial sketches.
 pub(crate) fn project_spatial_sketch_constraints(
     placements: &[DesignSketchPlacement],
     relations: &[SketchRelation],
@@ -1275,12 +1259,8 @@ mod tests;
 /// derived profiles.
 pub(crate) const SPATIAL_PROFILE_SEARCH_WORK: usize = 1 << 24;
 
-/// The closed-profile chain search of each spatial sketch.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpatialProfileSearch {
-    /// Distance within which two chain ends join.
     pub(crate) linear_tolerance: f64,
-    /// Work cap of one sketch's search; Design decode passes
-    /// [`SPATIAL_PROFILE_SEARCH_WORK`].
     pub(crate) work: usize,
 }

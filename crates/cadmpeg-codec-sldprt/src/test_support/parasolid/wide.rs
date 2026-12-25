@@ -4,12 +4,6 @@
 
 use cadmpeg_parasolid::test_support::sequence::{wide_sequence_of, F, NULL_REAL};
 
-/// A triangular planar sheet whose every node index is `base` plus its
-/// offset: PLANE 100, FACE 10, LOOP 20, FINs 30–32, EDGEs 40–42 on LINEs
-/// 70–72, VERTEXes 50–52 at POINTs 60–62 (the origin, `x = 1` mm, and
-/// `y = 1` mm), BODY 900, SHELL 901, and REGION 902. FIN `30 + i` runs from
-/// VERTEX `50 + i` to VERTEX `50 + (i + 1) % 3`. The result is a complete
-/// partition stream.
 pub(crate) fn triangle(base: u32) -> Vec<u8> {
     use F::{B, C, I, R, V};
     let p = |value: u32| F::W(if value > 1 { base + value } else { value });

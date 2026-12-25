@@ -20,7 +20,6 @@ fn appearance_id(key: u32) -> AppearanceId {
     AppearanceId::mint(format!("test:display:appearance#{key}")).unwrap()
 }
 
-/// Appends an appearance of `base` and its binding to `target`.
 fn bind(ir: &mut CadIr, target: impl Into<InstanceTarget<AppearanceTarget>>, base: Option<Color>) {
     let key = u32::try_from(ir.model.appearances.len()).unwrap();
     ir.model.appearances.push(Appearance {
@@ -59,7 +58,6 @@ fn once() -> OccurrencePath {
     }])
 }
 
-/// A cube that the root definition places once.
 fn placed_cube() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.model.product_definitions.clear();
@@ -170,7 +168,6 @@ fn a_binding_on_one_instance_colours_nothing_outside_it() {
     assert!(!ir.effective_visibility(&placed).unwrap());
 }
 
-/// Each gate alone hides a body and its faces.
 #[test]
 fn a_body_is_shown_where_no_gate_hides_it() {
     let shown = |ir: &CadIr| {
@@ -224,8 +221,6 @@ fn a_body_is_shown_where_no_gate_hides_it() {
     assert!(shown(&ir));
 }
 
-/// Where nothing on the path of an instance states a display, the instance
-/// shows what the index answers for the record outside it.
 #[test]
 fn the_index_answers_as_the_resolver_of_an_instance_does() {
     let mut ir = placed_cube();
@@ -289,7 +284,6 @@ fn the_index_answers_as_the_resolver_of_an_instance_does() {
     }
 }
 
-/// The rewritten document answers as the source does, from its fields alone.
 #[test]
 fn the_fields_of_a_rewritten_document_state_its_display() {
     let mut ir = placed_cube();

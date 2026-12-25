@@ -33,7 +33,6 @@ fn input(relation: &str, reference: &Value, value: Option<Value>) -> Value {
     input
 }
 
-/// The fixture with its extrude a datum of `element` built from `inputs`.
 fn datum(element: &str, inputs: &[Value]) -> CadIr {
     let mut ir = document();
     let construction = json!({"inputs": inputs, "after": [], "resolved_in": {}});

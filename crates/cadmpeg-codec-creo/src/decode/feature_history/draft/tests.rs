@@ -205,7 +205,6 @@ fn placed_plane() -> crate::surface::OutlinePlane {
     }
 }
 
-/// The unbounded plane of feature 5 is the datum at y = 1 that faces +y.
 #[track_caller]
 fn assert_unbounded_plane_datum(scan: &crate::container::ContainerScan<'_>, ir: &CadIr) {
     assert_eq!(
@@ -492,7 +491,6 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
         super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7).expect("admitted"),
         Some(((None, [0.0, 0.0, 1.0]), false))
     );
-    // The generated body follows the caps as the stated feature does.
     let definition = crate::test_support::blank_definition(7, Some(7));
     let transform = crate::placement::FeatureSectionTransform::new(
         7,
@@ -735,8 +733,6 @@ fn datum_places_its_owned_nonvisible_plane_from_the_prototype_local_system() {
     );
 }
 
-/// A scan of feature 4 with one definition whose `local_sys` turns the first
-/// axis of the model frame by `skew` toward the third.
 fn skewed_local_system_scan(skew: f64) -> crate::container::ContainerScan<'static> {
     use crate::feature::definitions::{
         FeatureParameterFrame, FeatureParameterFrameKind, FeatureParameterFrameOwner,
@@ -896,7 +892,6 @@ fn a_cap_extrusion_lies_between_its_caps_wherever_the_section_plane_is() {
     }
     let ir = CadIr::empty();
     let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
-    // The section normal is +y: cross of u = +x and v = -z.
     let section_at = |station| {
         FeatureSectionTransform::new(
             917,
@@ -917,8 +912,6 @@ fn a_cap_extrusion_lies_between_its_caps_wherever_the_section_plane_is() {
     };
     let symmetric = ExtrudeExtent::Symmetric(length(5.0));
     let definition = crate::test_support::blank_definition(917, Some(7));
-    // The section plane on the start cap, between the caps, halfway, on the end
-    // cap, and off both of them.
     for (station, extent, direction, meets_section, [lower, upper]) in [
         (15.0, one_sided, up, true, [0.0, 5.0]),
         (17.0, two_sided, up, true, [-2.0, 3.0]),

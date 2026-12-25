@@ -26,7 +26,6 @@ use super::output::{Output, OutputArgs};
 use super::print_json;
 use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
 
-/// Input selection for `query item`.
 #[derive(Debug, Args)]
 pub(crate) struct ItemArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
@@ -92,14 +91,12 @@ impl clap::FromArgMatches for ItemSelection {
     }
 }
 
-/// Where the requested arena lives in the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ArenaTarget {
     Neutral { home: ArenaHome, arena: String },
     Native { codec: String, arena: String },
 }
 
-/// Result of parsing an arena address before inspecting a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ParsedArena {
     Target(ArenaTarget),
@@ -186,7 +183,7 @@ fn last_segment(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
-pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<String> {
+fn did_you_mean(requested: &str, addressable: &[String]) -> Option<String> {
     let needle = last_segment(requested).to_ascii_lowercase();
     if needle.is_empty() {
         return None;
@@ -195,7 +192,6 @@ pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<St
         .iter()
         .map(String::as_str)
         .filter(|candidate| last_segment(candidate).to_ascii_lowercase() == needle)
-        .take(crate::selection::SHOWN)
         .collect();
     let matches = if !exact.is_empty() || needle.len() < 3 {
         exact
@@ -207,17 +203,14 @@ pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<St
                 let cand = last_segment(candidate).to_ascii_lowercase();
                 cand.contains(&needle) || (cand.len() >= 3 && needle.contains(&cand))
             })
-            .take(crate::selection::SHOWN)
             .collect()
     };
-    if matches.is_empty() {
-        None
-    } else {
-        Some(format!("did you mean: {}?", matches.join(", ")))
-    }
+    (!matches.is_empty()).then(|| {
+        let shown = crate::selection::listed(&matches, |name| (*name).to_owned());
+        format!("did you mean: {shown}?")
+    })
 }
 
-/// One `PATH=VALUE` equality predicate.
 #[derive(Debug, Clone)]
 pub(super) struct WhereClause {
     path: FieldPath,
@@ -288,8 +281,6 @@ fn quoted_string(value: &str) -> Result<Option<String>, String> {
 }
 
 impl WhereClause {
-    /// Any value at the path equals the expected value. An absent field
-    /// matches nothing, including `null`.
     fn matches(&self, record: &serde_json::Value) -> bool {
         reach(record, self.path.as_str())
             .values()
@@ -316,7 +307,6 @@ impl PredicateValue {
     }
 }
 
-/// Every predicate matches. An empty list matches every record.
 pub(super) fn record_matches(record: &serde_json::Value, clauses: &[WhereClause]) -> bool {
     clauses.iter().all(|clause| clause.matches(record))
 }
@@ -361,7 +351,6 @@ fn string_id(raw: &RawValue) -> Option<String> {
     }
 }
 
-/// Runs `query item` against one CADIR document or native CAD file.
 pub(super) fn run(
     inputs: &cadmpeg_registry::InputCatalog,
     args: &ItemArgs,
@@ -501,8 +490,6 @@ fn parse_kept(kept: &[&RawValue]) -> Result<Vec<serde_json::Value>> {
         .collect()
 }
 
-/// Selects the requested records out of the capture's matched records, each
-/// of which already carries the id the capture parsed out of it.
 fn resolve_ids(
     ids: &[String],
     matched: &[(String, &RawValue)],
@@ -547,7 +534,6 @@ fn where_rejected_message(arena: &str, id: &str) -> String {
     format!("record {id} in {arena} does not match --where")
 }
 
-/// Pretty-print records, TSV `--fields`, or the `--json` envelope.
 pub(super) fn emit_values(
     view: &str,
     output: Output<'_>,
@@ -585,13 +571,20 @@ pub(super) fn unknown_arena_message(requested: &str, addressable: &[String]) -> 
     } else {
         addressable.join(", ")
     };
+    format!(
+        "{} addressable arenas in this document: {list}; run \
+         `cadmpeg query counts FILE` for entries per arena",
+        unknown_arena(requested, addressable)
+    )
+}
+
+/// The start of the message for an arena that no document or schema has, with
+/// the names near it.
+pub(super) fn unknown_arena(requested: &str, addressable: &[String]) -> String {
     let hint = did_you_mean(requested, addressable)
         .map(|suggestion| format!(" {suggestion};"))
         .unwrap_or_default();
-    format!(
-        "unknown arena {requested};{hint} addressable arenas in this document: {list}; run \
-         `cadmpeg query counts FILE` for entries per arena"
-    )
+    format!("unknown arena {requested};{hint}")
 }
 
 fn empty_fields_message(values: &[serde_json::Value], empty_paths: &[String]) -> String {
@@ -629,11 +622,6 @@ fn first_parent_keys(values: &[serde_json::Value], path: &str) -> Option<Vec<Str
     None
 }
 
-/// Projects records to TSV. Returns every path that was empty in all rows.
-///
-/// Cell rules (projection-specific; not the other views' [`super::cell`]):
-/// JSON strings/numbers/bools are bare; tab/newline in a string become `\t`/
-/// `\n`; null or absent is an empty cell; arrays/objects are compact JSON.
 fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<String>> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())?;
@@ -672,8 +660,6 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<
     Ok(empty_paths)
 }
 
-/// The TSV cell of a value: scalars bare, strings through [`super::cell`],
-/// arrays and objects as compact JSON, null empty.
 pub(super) fn field_cell(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => String::new(),
@@ -686,7 +672,6 @@ pub(super) fn field_cell(value: &serde_json::Value) -> String {
     }
 }
 
-/// The TSV cell at `path`, or `None` when the path reaches no value or only null.
 fn path_cell(value: &serde_json::Value, path: &str) -> Option<String> {
     match reach(value, path) {
         Reached::One(None | Some(serde_json::Value::Null)) => None,
@@ -695,8 +680,6 @@ fn path_cell(value: &serde_json::Value, path: &str) -> Option<String> {
         Reached::Many(found) => Some(super::cell(&json::to_string(&found).unwrap_or_default())),
     }
 }
-
-// --- DeserializeSeed capture ------------------------------------------------
 
 enum Level {
     Document,

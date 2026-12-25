@@ -1,7 +1,6 @@
 use crate::nurbs::pole_count;
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// Distinct finite increasing knots paired with their multiplicities.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct A8KnotLane {
     distinct: Vec<FiniteReal>,
@@ -9,7 +8,6 @@ pub(super) struct A8KnotLane {
 }
 
 impl A8KnotLane {
-    /// Multiplicity of each distinct knot.
     #[cfg(test)]
     pub(super) fn multiplicities(&self) -> &[u32] {
         &self.multiplicities
@@ -28,11 +26,6 @@ impl A8KnotLane {
         })
     }
 
-    /// Expanded knot vector of a lane whose pole count exceeds `degree`.
-    ///
-    /// The multiplicities sum to the pole count plus `degree + 1`, so a lane
-    /// with more poles than its degree expands to fewer than twice its poles.
-    /// Another lane states no carrier and expands to `None`.
     pub(super) fn expanded(&self, degree: u32) -> Option<Vec<f64>> {
         if self.pole_count(degree)? <= degree {
             return None;

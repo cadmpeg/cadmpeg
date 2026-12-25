@@ -27,7 +27,6 @@ fn require_local_fields(fields: &[NativeBytes<[u8; 6]>]) -> Result<(), String> {
     }
 }
 
-/// Encoded compact Base Feature mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum DesignBaseFeatureCompactMode {
@@ -56,7 +55,6 @@ impl TryFrom<u8> for DesignBaseFeatureCompactMode {
     }
 }
 
-/// Layout of the legacy class-452/class-262 Base Feature envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignBaseFeatureBodyReferenceForm {
     /// One output body with an encoded compact mode.
@@ -70,7 +68,6 @@ pub(crate) enum DesignBaseFeatureBodyReferenceForm {
     },
 }
 
-/// One body in a legacy Base Feature envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignLegacyBaseFeatureBody {
     pub(crate) entity: DesignBaseFeatureEntry<u32>,
@@ -256,7 +253,6 @@ cadmpeg_core::named_optional_field!(
     "transform"
 );
 
-/// Source body of one pasted copy, joined through its browser-node GUID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignPasteSource {
     /// Design entity suffix that the source browser node names.
@@ -712,7 +708,6 @@ impl Serialize for DesignBaseFeatureConstruction {
     }
 }
 
-/// One aligned body, passive reference, and result record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignBaseFeatureResultBody {
     pub(crate) entity: DesignBaseFeatureEntry<u64>,
@@ -720,7 +715,6 @@ pub(crate) struct DesignBaseFeatureResultBody {
     pub(crate) result: DesignBaseFeatureEntry<u32>,
 }
 
-/// Result-body runs with either no repeated fields or one field per body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesignBaseFeatureResults {
     WithoutRepeatedFields(Vec<DesignBaseFeatureResultBody>),
@@ -744,7 +738,6 @@ impl DesignBaseFeatureResults {
     }
 }
 
-/// One Base Feature reference value, its location, and its six-byte field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignBaseFeatureEntry<T> {
     pub(crate) value: T,
@@ -765,7 +758,6 @@ enum DesignBaseFeatureBodyReferenceFormWire {
 
 /// Typed construction data carried by a Fusion direct-modeling Base Feature.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-// Untagged: required field sets are disjoint across variants.
 #[serde(untagged)]
 enum DesignBaseFeatureConstructionWire {
     /// Counted body, passive-reference, metadata, and result runs.
@@ -976,7 +968,6 @@ cadmpeg_core::named_optional_field!(
     "null_reference_flag_offset"
 );
 
-/// Join one column-wise run of local Base Feature references.
 fn entry_rows(
     values: Vec<u64>,
     offsets: Vec<u64>,
@@ -1000,7 +991,6 @@ fn entry_rows(
 
 impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstruction {
     type Error = String;
-    // Output cardinalities are bounded by already-materialized input vectors.
     fn try_from(wire: DesignBaseFeatureConstructionWire) -> Result<Self, Self::Error> {
         Ok(match wire {
             DesignBaseFeatureConstructionWire::ResultBodies {
@@ -1391,7 +1381,6 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
 
 #[cfg(test)]
 impl From<DesignBaseFeatureConstruction> for DesignBaseFeatureConstructionWire {
-    // Output cardinalities are bounded by already-materialized input vectors.
     #[allow(clippy::disallowed_methods)]
     fn from(value: DesignBaseFeatureConstruction) -> Self {
         match value {
@@ -1629,7 +1618,6 @@ impl From<DesignBaseFeatureConstruction> for DesignBaseFeatureConstructionWire {
 }
 
 impl DesignBaseFeatureConstruction {
-    /// Timeline object that gives this scope its authored position.
     pub(crate) fn timeline_owner(&self) -> Option<u32> {
         match self {
             Self::TimelineOwnedBodies { owner_record, .. } => Some(*owner_record),
@@ -1637,7 +1625,6 @@ impl DesignBaseFeatureConstruction {
         }
     }
 
-    /// Kind, ordinal and label that the owning object stores.
     pub(crate) fn owner_timeline_name(&self) -> Option<&DesignTimelineName> {
         match self {
             Self::TimelineOwnedBodies {
@@ -1648,7 +1635,6 @@ impl DesignBaseFeatureConstruction {
         }
     }
 
-    /// Source body suffix of each pasted copy, parallel to the body suffixes.
     pub(crate) fn copy_source_suffixes(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
         let sources = match self {
             Self::TimelineOwnedBodies { copy_sources, .. } => copy_sources.as_slice(),
@@ -1657,7 +1643,6 @@ impl DesignBaseFeatureConstruction {
         sources.iter().map(|source| source.entity_suffix)
     }
 
-    /// The bodies that the owning paste object takes out of their component.
     pub(crate) fn moved_bodies(&self) -> &[DesignMovedBody] {
         match self {
             Self::TimelineOwnedBodies { moved_bodies, .. } => moved_bodies,
@@ -1665,7 +1650,6 @@ impl DesignBaseFeatureConstruction {
         }
     }
 
-    /// Byte offset of a marked null reference flag that stores `1`.
     pub(crate) fn null_reference_flag_offset(&self) -> Option<u64> {
         match self {
             Self::ResultBodies {
@@ -1680,7 +1664,6 @@ impl DesignBaseFeatureConstruction {
         }
     }
 
-    /// Return the body suffixes in source order for any Base Feature form.
     pub(crate) fn body_entity_suffixes(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
         let count = match self {
             Self::BodySnapshot { bodies, .. }
@@ -1712,7 +1695,6 @@ impl DesignBaseFeatureConstruction {
         })
     }
 
-    /// Return passive body-reference records for forms that carry them.
     #[cfg(test)]
     pub(crate) fn body_reference_records(&self) -> impl Iterator<Item = u32> + '_ {
         let (results, legacy, single) = match self {

@@ -14,7 +14,6 @@ fn point(x: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap()
 }
 
-/// The records of entry D7 on the x axis, from `x = 0` to `end`.
 fn stage(end: Option<f64>, parameter_range: [f64; 2]) -> Result<FreeEdge, CodecError> {
     let line = LineCurve::new(
         point(0.0),

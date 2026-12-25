@@ -52,8 +52,6 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
             else {
                 panic!("body order")
             };
-            // The Body lists the primitive before what it is attached to, and
-            // builds it after.
             let expected_members = match variant {
                 'b' if version == "0.21.2" => &["Sketch", "SketchDatumPoint", "AdditiveBox"][..],
                 'b' => &["Sketch", "AdditiveBox"][..],
@@ -799,8 +797,6 @@ fn primitive_placement_with_multiple_part_parents_keeps_the_first_container() {
         .collect::<Vec<_>>();
     assert_eq!(given_up.len(), 1, "{given_up:?}");
     assert!(given_up[0].starts_with("record fcstd:native:property#Body:Group given up"));
-    // The primitive's frame and its occurrence both lie in OtherBody, the
-    // first container that lists it.
     assert!(!decoded
         .report()
         .losses

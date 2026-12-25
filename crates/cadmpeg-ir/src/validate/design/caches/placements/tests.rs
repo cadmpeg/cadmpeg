@@ -28,7 +28,6 @@ use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{design_findings, document, id};
 
-/// The linear tolerance in force in these tests, exact in binary64.
 const LINEAR: f64 = 1.0 / 1024.0;
 
 fn fixture() -> CadIr {

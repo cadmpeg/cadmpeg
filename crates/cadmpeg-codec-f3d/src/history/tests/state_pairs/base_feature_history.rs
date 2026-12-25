@@ -119,7 +119,6 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
     let contradictory = [binding(80, "second"), binding(80, "first")];
     assert!(!bind(&contradictory).contains_key(&scope.id));
 
-    // A partial suffix match (suffix 80 resolves, suffix 81 does not) must not bind.
     let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() else {
         panic!("Base Feature payload");
     };
@@ -163,9 +162,6 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
     assert_eq!(both_bound[&scope.id], histories[1].id);
 }
 
-/// A body-map suffix between a scope and the next scope that a later Base
-/// Feature stores as its result body is that Base Feature's result body, so
-/// it selects no history for the earlier scope.
 #[test]
 fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
     use crate::records::bodies::DesignBodyBinding;

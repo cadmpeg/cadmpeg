@@ -17,17 +17,9 @@ fn main() -> Result<(), SeedError> {
     Ok(())
 }
 
-// ============================================================================
-// F3D seeds
-// ============================================================================
-
 fn generate_f3d_seeds() {
     println!("f3d seeds already comprehensive, skipping regeneration");
 }
-
-// ============================================================================
-// SLDPRT seeds
-// ============================================================================
 
 fn generate_sldprt_seeds() -> Result<(), SeedError> {
     write_container_seeds("sldprt", || {
@@ -187,8 +179,6 @@ mod sldprt {
         b
     }
 
-    /// The loop, coedges, edge uses, and vertex uses of one triangle whose
-    /// record attributes start at `base`.
     fn triangle_ring(base: u16) -> Vec<u8> {
         let mut b = loop_head(base + 20, base + 30, base + 10);
         for (offset, next) in [(0, 1), (1, 2), (2, 0)] {
@@ -211,7 +201,6 @@ mod sldprt {
         b
     }
 
-    /// A unit right triangle at `x` on the XY plane, owned by `owner`.
     fn owned_triangle(plane: u16, base: u16, owner: u16, x: f64) -> Vec<u8> {
         let mut b = plane_carrier(plane, [x, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
         b.extend(bridge_owned(base + 10, base + 20, plane, owner));
@@ -323,8 +312,6 @@ mod sldprt {
         b.extend(f64_array(0x80, knot_attr, &[0.0, 1.0])?);
         body.extend(b);
 
-        // The body this function just built carries the edge tag, so the
-        // patch applies to every body reaching here.
         if let Some(edge) = body.windows(2).position(|w| w == [0x00, 0x10]) {
             body[edge + 24..edge + 26].copy_from_slice(&170u16.to_be_bytes());
         }
@@ -376,8 +363,6 @@ mod sldprt {
         b.extend(f64_array(0x80, v_knot_attr, &[0.0, 1.0])?);
         body.extend(b);
 
-        // The body this function just built carries the bridge tag, so the
-        // patch applies to every body reaching here.
         if let Some(bridge) = body.windows(2).position(|w| w == [0x00, 0x0e]) {
             body[bridge + 26..bridge + 28].copy_from_slice(&180u16.to_be_bytes());
         }
@@ -398,8 +383,6 @@ mod sldprt {
     pub(super) fn triangle_with_line_curve() -> Vec<u8> {
         let mut body = triangle_body();
         body.extend(line_carrier(70, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-        // The body this function just built carries the edge tag, so the
-        // patch applies to every body reaching here.
         if let Some(edge) = body.windows(2).position(|w| w == [0x00, 0x10]) {
             body[edge + 24..edge + 26].copy_from_slice(&70u16.to_be_bytes());
         }
@@ -446,10 +429,6 @@ mod sldprt {
         }
     }
 }
-
-// ============================================================================
-// CATIA seeds - comprehensive
-// ============================================================================
 
 fn generate_catia_seeds() -> Result<(), SeedError> {
     write_container_seeds("catia", || {
@@ -583,10 +562,6 @@ mod catia {
     }
 }
 
-// ============================================================================
-// CREO seeds - comprehensive
-// ============================================================================
-
 fn generate_creo_seeds() -> Result<(), SeedError> {
     write_container_seeds("creo", || {
         Ok(vec![
@@ -628,10 +603,6 @@ mod creo {
     }
 }
 
-// ============================================================================
-// NX seeds - comprehensive
-// ============================================================================
-
 fn generate_nx_seeds() -> Result<(), SeedError> {
     write_container_seeds("nx", || {
         Ok(vec![
@@ -651,9 +622,6 @@ mod nx {
         put_f64, put_ref, put_vec3, record, single_part_prt_with_partition,
     };
 
-    /// A connected sheet: body, shell, one face on a plane, one loop with a
-    /// one-fin ring, one edge on a line, one vertex on a point, and the
-    /// shell's region. Face, edge and vertex carry their tolerances.
     fn topology_partition_stream() -> Result<Vec<u8>, CodecError> {
         let mut s = Vec::new();
         s.extend_from_slice(
@@ -868,9 +836,6 @@ mod nx {
             CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
         };
 
-        /// Inspect and decode one seed. The container must catalogue the
-        /// `/Root/UG_PART/UG_PART` file entry and inflate exactly one
-        /// Parasolid partition stream from it.
         fn decode_single_partition(bytes: &[u8]) -> DecodeResult {
             let summary = NxCodec
                 .inspect(&mut Cursor::new(bytes), &InspectOptions::default())

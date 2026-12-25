@@ -202,9 +202,6 @@ fn zero_profile_flags_are_retained_without_an_assumption_loss() {
     );
 }
 
-/// Checks that the losses are the reason of the Revolve of scope 8, whose
-/// profile is a native pick, and that of the section of Loft scope 7, which
-/// has the same group.
 fn assert_native_revolve(losses: &[cadmpeg_ir::report::loss::LossNote], reason: &str) {
     assert!(losses
         .iter()

@@ -6,30 +6,23 @@ use super::{
     slot_object, Member2d, ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
 };
 
-/// The first slot object of a helix document.
 const SLOT_OBJECT: u32 = 600;
 
-/// The slots of a helical protrusion; lengths are in metres.
 #[derive(Clone)]
 pub(crate) struct HelixSpec {
-    /// The slot that names an object that is not in the cluster.
     pub(crate) unread_slot: Option<usize>,
     pub(crate) axis_point: [f64; 3],
     pub(crate) axis_direction: [f64; 3],
-    /// The start-end value: 29 or 30.
     pub(crate) from: f64,
-    /// The extent kind.
     pub(crate) kind: f64,
     pub(crate) height: f64,
     pub(crate) pitch: f64,
     pub(crate) turns: f64,
-    /// The hand value: 1 or 2.
     pub(crate) hand: f64,
     pub(crate) taper_angle: f64,
     pub(crate) radii: [f64; 2],
     pub(crate) thin_wall_options: Option<[f64; 5]>,
     pub(crate) pitch_options: [f64; 2],
-    /// The object the taper-side field names.
     pub(crate) taper_side: Slot,
     /// The `f64` at offset 21 of the first limit object of extent kind 15.
     pub(crate) first_limit_stored: f64,
