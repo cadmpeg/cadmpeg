@@ -167,12 +167,79 @@ pub(super) fn placed(
 const NO_SHAPE: &str = "its shape or that of the folded part is not decoded";
 const NO_FACE: &str = "the face it keeps in place is not planar";
 const NO_BEND: &str = "a bend at the face it keeps in place is not read";
+const NO_FURTHER_BEND: &str = "a bend beyond a wall of the folded part is not read";
 const NO_MATCH: &str = "its stored shape does not agree with its properties";
+
+/// How the flat state moves one planar face of the folded sheet.
+#[derive(Clone, Copy)]
+struct Motion {
+    /// A point in the folded sheet, and the same point in the flat sheet.
+    from: Point3,
+    to: Point3,
+    /// Three perpendicular unit directions in the folded sheet, each with its
+    /// direction in the flat sheet.
+    axes: [[Vector3; 2]; 3],
+}
+
+impl Motion {
+    /// The motion of the face that stays in place.
+    fn none(at: Point3) -> Self {
+        Self {
+            from: at,
+            to: at,
+            axes: [
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            ]
+            .map(|axis| [axis; 2]),
+        }
+    }
+
+    fn vector(&self, vector: Vector3) -> Vector3 {
+        let [first, second, third] = self
+            .axes
+            .map(|[folded, flat]| flat.scale(vector.dot(folded)));
+        first + second + third
+    }
+
+    fn point(&self, point: Point3) -> Point3 {
+        self.to
+            .translated(self.vector(point.vector_from(self.from)), 1.0)
+    }
+
+    /// The motion of the walls beyond `bend`, which starts on a face that this
+    /// motion moves.
+    fn beyond(&self, bend: &Bend<'_>) -> Option<Self> {
+        let along = bend.line[1].vector_from(bend.line[0]).unit()?;
+        let through = bend.through.unit()?;
+        let turned = (bend.through + bend.across[1] - bend.across[0]).unit()?;
+        let outward = self.vector(bend.outward);
+        Some(Self {
+            from: bend.line[0].translated(bend.across[0], 1.0),
+            to: self.point(bend.line[0]).translated(outward, bend.developed),
+            axes: [
+                [along, self.vector(along)],
+                [bend.beyond, outward],
+                [turned, self.vector(through)],
+            ],
+        })
+    }
+}
+
+/// A planar face of the folded sheet whose bends the comparison follows.
+struct Followed<'a> {
+    face: &'a str,
+    /// The cylindrical face of the bend that leads to the face. `None` for the
+    /// face that stays in place.
+    from: Option<&'a str>,
+    motion: Motion,
+}
 
 impl<'a> StoredShapes<'a> {
     /// Compares `flat` with the shape of `object`: the face it keeps in place,
     /// the one thickness of the flat sheet, and the free corners of each wall
-    /// that a bend joins to that face.
+    /// that a chain of bends joins to that face.
     pub(super) fn settle_flat(&self, object: &str, flat: &ReadFlat) -> Result<(), &'static str> {
         let (part, numbers) = bend_wall::element_numbers(&flat.face, "Face").ok_or(NO_FACE)?;
         let (shape, _) = self.shape(part).ok_or(NO_SHAPE)?;
@@ -197,16 +264,45 @@ impl<'a> StoredShapes<'a> {
         }
         let through = normal.scale(depth.ok_or(NO_MATCH)?);
 
-        for edge in self.face_edges.get(face).into_iter().flatten() {
-            if !self.starts_bend(edge, normal).ok_or(NO_BEND)? {
-                continue;
+        let mut seen = BTreeSet::from([face]);
+        let mut open = vec![Followed {
+            face,
+            from: None,
+            motion: Motion::none(origin),
+        }];
+        while let Some(Followed { face, from, motion }) = open.pop() {
+            let unread = if from.is_some() {
+                NO_FURTHER_BEND
+            } else {
+                NO_BEND
+            };
+            for edge in self.bend_edges(face, from).ok_or(unread)? {
+                let bend = self.bend(shape, edge, flat.k_factor.get()).ok_or(unread)?;
+                if (motion.vector(bend.through) - through).norm() > EPS_VERTEX_MM {
+                    return Err(NO_MATCH);
+                }
+                let motion = motion.beyond(&bend).ok_or(unread)?;
+                let walls = self.walls(&bend);
+                let mut shown = false;
+                for wall in walls {
+                    let corners = self.flat_vertices(wall);
+                    shown |= !corners.is_empty()
+                        || self
+                            .bend_edges(wall, Some(bend.face))
+                            .is_some_and(|edges| !edges.is_empty());
+                    compared.extend(corners.into_iter().map(|corner| motion.point(corner)));
+                    if seen.insert(wall) {
+                        open.push(Followed {
+                            face: wall,
+                            from: Some(bend.face),
+                            motion,
+                        });
+                    }
+                }
+                if !shown {
+                    return Err(NO_MATCH);
+                }
             }
-            let bend = self.bend(shape, edge, flat.k_factor.get()).ok_or(NO_BEND)?;
-            let corners = self.free_corners(&bend);
-            if (bend.through - through).norm() > EPS_VERTEX_MM || corners.is_empty() {
-                return Err(NO_MATCH);
-            }
-            compared.extend(corners);
         }
         (!compared.is_empty() && compared.iter().all(|vertex| holds(vertices, *vertex)))
             .then_some(())
@@ -276,9 +372,29 @@ impl<'a> StoredShapes<'a> {
         Some(starts)
     }
 
-    /// Where the flat state puts the vertices of the wall beyond `bend`, on the
-    /// face of its line.
-    fn free_corners(&self, bend: &Bend<'_>) -> Vec<Point3> {
+    /// The edges of planar face `face` at which a bend starts, without the bend
+    /// `from` that leads to the face. `None` where a surface that is neither a
+    /// plane nor a cylinder, or that is oblique, joins the face that stays in
+    /// place. Such a surface at another face starts no bend.
+    fn bend_edges(&self, face: &str, from: Option<&str>) -> Option<Vec<&'a str>> {
+        let normal = self.plane_normal(face)?;
+        let mut edges = Vec::new();
+        for edge in self.face_edges.get(face).into_iter().flatten().copied() {
+            if from.is_some_and(|from| self.neighbours(edge).any(|face| face == from)) {
+                continue;
+            }
+            match self.starts_bend(edge, normal) {
+                Some(true) => edges.push(edge),
+                Some(false) => {}
+                None if from.is_some() => {}
+                None => return None,
+            }
+        }
+        Some(edges)
+    }
+
+    /// The planar faces that start where `bend` ends, on the face of its line.
+    fn walls(&self, bend: &Bend<'_>) -> BTreeSet<&'a str> {
         let end = bend.line[0].translated(bend.across[0], 1.0);
         let along = bend.line[1].vector_from(bend.line[0]);
         let is_wall = |face: &str| {
@@ -291,24 +407,15 @@ impl<'a> StoredShapes<'a> {
                         .all(|vertex| vertex.vector_from(end).dot(normal).abs() <= EPS_VERTEX_MM)
             })
         };
-        let walls = self
-            .face_edges
+        self.face_edges
             .get(bend.face)
             .into_iter()
             .flatten()
             .flat_map(|edge| self.neighbours(edge))
             .filter(|face| is_wall(face))
-            .collect::<BTreeSet<_>>();
-        walls
-            .into_iter()
-            .flat_map(|wall| self.flat_vertices(wall))
-            .map(|vertex| {
-                let offset = vertex.vector_from(end);
-                let height = offset.dot(bend.beyond);
-                bend.line[0]
-                    .translated(offset - bend.beyond.scale(height), 1.0)
-                    .translated(bend.outward, bend.developed + height)
-            })
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests;
