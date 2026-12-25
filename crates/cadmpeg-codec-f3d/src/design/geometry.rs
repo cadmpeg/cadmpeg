@@ -478,6 +478,16 @@ impl ProfileGeometryWork {
         work
     }
 
+    /// Counts the selections that `other` finished as selections of this work.
+    pub(super) fn count_notes_of(&self, other: &Self) {
+        if let Some(limit) = other.join_envelope_limit.get() {
+            self.note_join_envelope_capped(limit);
+        }
+        for (count, add) in self.counters().into_iter().zip(other.counters()) {
+            count.set(count.get() + add.get());
+        }
+    }
+
     pub(super) fn note_skips_of(&self, other: &Self) {
         for (flag, skipped) in [
             (&self.arrangement_skipped, &other.arrangement_skipped),

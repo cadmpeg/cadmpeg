@@ -121,3 +121,30 @@ fn the_unresolved_profile_of_an_emboss_names_no_spatial_sketch() {
         PickTarget::Native { within: None }
     );
 }
+
+#[test]
+fn a_piece_of_a_spatial_curve_is_a_pick_with_its_interval() {
+    use cadmpeg_f3d_native::records::feature::swept_selection::DesignSpatialProfilePiece;
+    use cadmpeg_ir::design::selection::PickDomain;
+    use cadmpeg_ir::scalar::FiniteReal;
+    let (mut document, edge) = over_spatial_sketch(false);
+    let [start, end] = [2.0, 8.0].map(|value| FiniteReal::new(value).unwrap());
+    document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+        profile: Some(DesignSelectedProfile::SpatialPieces(vec![
+            DesignSpatialProfilePiece {
+                entity: edge.clone(),
+                interval: Some([start, end]),
+            },
+        ])),
+        ..DesignSweptSelection::default()
+    });
+    let stated = document.stated();
+    let Picks::Named(picks) = &extrude(&stated).profile.picks else {
+        panic!("named picks")
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one curve")
+    };
+    assert_eq!(pick.target, PickTarget::SpatialSketchEntity(edge));
+    assert_eq!(pick.domain, Some(PickDomain::EdgeInterval { start, end }));
+}
