@@ -109,6 +109,8 @@ const SKETCH_SUPPORT: &str = "SketchSupport";
 const LENGTH_LIMITS: [i32; 2] = [0, 1];
 /// The kinds of a limit that ends at the next face of the body.
 const NEXT_LIMITS: [i32; 2] = [2, 6];
+/// The kind of a limit that ends at the next face that the cut passes through.
+const THROUGH_NEXT_LIMIT: i32 = 6;
 /// The kind of a limit that ends at the last material.
 const LAST_LIMIT: i32 = 3;
 /// The kinds of a limit that ends at the element that `Init` selects.
@@ -277,7 +279,7 @@ impl Open {
             (
                 self.recesses,
                 CatiaLossCode::DesignHoleRecessAssumed,
-                "hole(s) are stated with an assumed recess that no section profile confirms (countersink modes zero and two are settled)",
+                "hole(s) are stated with an assumed recess (counterdrill, or countersink without a known mode)",
             ),
             (
                 self.unread_recesses,
@@ -1061,6 +1063,12 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn extrude(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let end = self.end(record, "EndLimit")?;
         let start = self.end(record, "StartLimit")?;
+        let mut options = Vec::new();
+        for role in ["StartLimit", "EndLimit"] {
+            if let Some(limit) = self.select(record, role) {
+                self.keep_through_next(limit, role, &mut options);
+            }
+        }
         let lengths = self
             .limit_length(record, "StartLimit")?
             .zip(self.limit_length(record, "EndLimit")?);
@@ -1080,6 +1088,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             reversed,
             ends,
             thickness: self.wall(record)?,
+            options,
             ..Operands::default()
         })
     }
@@ -1211,6 +1220,25 @@ impl<'r, 'a> Reader<'r, 'a> {
             .filter(|offset| offset.stored != 0.0)
             .map(|offset| offset.id);
         Ok(Some(End::Element { target, offset }))
+    }
+
+    /// Keep limit kind 6 (up through next) as a native option, because kinds
+    /// 2 and 6 both transfer as `Limit::Next`.
+    fn keep_through_next(
+        &self,
+        limit: &NamedRecord<'a>,
+        role: &str,
+        options: &mut Vec<(String, OptionValue)>,
+    ) {
+        if self
+            .kind(limit)
+            .is_some_and(|(_, number)| number == THROUGH_NEXT_LIMIT)
+        {
+            options.push((
+                format!("{role}Type"),
+                OptionValue::Integers(vec![THROUGH_NEXT_LIMIT]),
+            ));
+        }
     }
 
     fn revolve(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
@@ -1462,8 +1490,10 @@ impl<'r, 'a> Reader<'r, 'a> {
         let limit = self.select(record, "StartLimit");
         let mut hole_extent = None;
         let mut hole_bottom = None;
+        let mut options = Vec::new();
         if let Some(limit) = limit {
             hole_extent = self.known_end(limit)?;
+            self.keep_through_next(limit, "StartLimit", &mut options);
             if hole_extent.is_none() {
                 if let Some(length) = self.length(limit, "Length")? {
                     self.open.limits.push(record.object.id.clone());
@@ -1484,7 +1514,6 @@ impl<'r, 'a> Reader<'r, 'a> {
                 _ => None,
             };
         }
-        let mut options = Vec::new();
         if record.properties().integer("AnchorType") == Some(1) {
             options.push(("AnchorType".to_owned(), OptionValue::Integers(vec![1])));
         }
@@ -1507,19 +1536,13 @@ impl<'r, 'a> Reader<'r, 'a> {
         } else {
             None
         };
-        let bore_diameter = self
-            .value(record, "Diameter", ScalarKind::Length)?
-            .filter(|value| PositiveLength::new(value.stored).is_some());
-        let hole_recess = self.recess(
-            record,
-            section_sketch,
-            bore_diameter.as_ref().map(|value| value.stored),
-        )?;
+        let hole_diameter = self.positive(record, "Diameter")?;
+        let hole_recess = self.recess(record)?;
         Ok(Operands {
             hole_positions: positions,
             hole_section,
             hole_direction,
-            hole_diameter: bore_diameter.map(|value| value.id),
+            hole_diameter,
             hole_extent,
             hole_bottom,
             hole_recess,
@@ -1612,12 +1635,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     /// the depth and the angle, one the depth and the diameter, and two the
     /// diameter and the angle. A counterdrill is a counterbore with a cone from
     /// its wall to the bore.
-    fn recess(
-        &mut self,
-        record: &NamedRecord<'a>,
-        section: Option<&SketchRecord>,
-        bore_diameter: Option<f64>,
-    ) -> Result<Recess, CodecError> {
+    fn recess(&mut self, record: &NamedRecord<'a>) -> Result<Recess, CodecError> {
         let Some(stored) = self.select(record, "TypeObject") else {
             let head = match record.properties().integer("Type") {
                 Some(0) => Some(HoleHead::Plain),
@@ -1632,20 +1650,10 @@ impl<'r, 'a> Reader<'r, 'a> {
                 ..Recess::default()
             });
         };
-        let diameter_value = self
-            .value(stored, "Diameter", ScalarKind::Length)?
-            .filter(|value| PositiveLength::new(value.stored).is_some());
-        let depth_value = self
-            .value(stored, "Depth", ScalarKind::Length)?
-            .filter(|value| PositiveLength::new(value.stored).is_some());
-        let angle_value = self.value(stored, "Angle", ScalarKind::Angle)?;
-        let diameter = diameter_value
-            .as_ref()
-            .map(|value| Dimension::Parameter(value.id.clone()));
-        let depth = depth_value
-            .as_ref()
-            .map(|value| Dimension::Parameter(value.id.clone()));
-        let interior = angle_value
+        let diameter = self.positive(stored, "Diameter")?.map(Dimension::Parameter);
+        let depth = self.positive(stored, "Depth")?.map(Dimension::Parameter);
+        let angle = self.value(stored, "Angle", ScalarKind::Angle)?;
+        let interior = angle
             .as_ref()
             .filter(|value| InteriorAngle::new(degrees_to_radians(value.stored)).is_some())
             .map(|value| Dimension::Parameter(value.id.clone()));
@@ -1680,7 +1688,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     ..Recess::default()
                 })
             }
-            "HoleTaperedType" => angle_value
+            "HoleTaperedType" => angle
                 .as_ref()
                 .and_then(|angle| SlopeAngle::new(degrees_to_radians(angle.stored / 2.0)))
                 .map(|taper| Recess {
@@ -1690,18 +1698,8 @@ impl<'r, 'a> Reader<'r, 'a> {
                 }),
             _ => None,
         };
-        let confirmed = section.is_some_and(|section| {
-            section_confirms_recess(
-                section,
-                class,
-                mode,
-                diameter_value.as_ref().map(|value| value.stored),
-                depth_value.as_ref().map(|value| value.stored),
-                angle_value.as_ref().map(|value| value.stored),
-                bore_diameter,
-            )
-        });
-        let settled = confirmed || (class == "HoleCounterSunkType" && matches!(mode, Some(0 | 2)));
+        let settled = matches!(class, "HoleCounterBoredType" | "HoleTaperedType")
+            || (class == "HoleCounterSunkType" && matches!(mode, Some(0..=2)));
         if recess.is_none() {
             self.open.unread_recesses.push(record.object.id.clone());
         } else if !settled {
@@ -2113,101 +2111,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(plane) => self.pattern(record, Layout::Mirror { plane }),
             None => Ok(Operands::default()),
         }
-    }
-}
-
-/// Whether the lines of a hole's section sketch (axial `u`, radial `v`)
-/// confirm the stored values of its recess.
-fn section_confirms_recess(
-    section: &SketchRecord,
-    class: &str,
-    mode: Option<i32>,
-    diameter: Option<f64>,
-    depth: Option<f64>,
-    angle: Option<f64>,
-    bore_diameter: Option<f64>,
-) -> bool {
-    const LINEAR_EPS: f64 = 1.0e-3;
-    const ANGLE_EPS_DEG: f64 = 1.0e-2;
-    let lines = section.curves.iter().filter_map(|curve| match curve.curve {
-        PlanarCurve::Line { start, end } => {
-            let (start, end) = (start.get(), end.get());
-            Some(((start.u, start.v), (end.u, end.v)))
-        }
-        _ => None,
-    });
-    let mut axial = false;
-    let mut cone = false;
-    for ((u0, v0), (u1, v1)) in lines {
-        let du = (u1 - u0).abs();
-        let dv = (v1 - v0).abs();
-        let is_axial = dv <= LINEAR_EPS;
-        let is_cone = du > LINEAR_EPS && dv > LINEAR_EPS;
-        let at_mouth = u0.min(u1).abs() <= LINEAR_EPS || u0.max(u1).abs() <= LINEAR_EPS;
-        let max_r = v0.max(v1);
-        let min_r = v0.min(v1);
-        let included_deg = 2.0 * dv.atan2(du).to_degrees();
-        match class {
-            "HoleCounterBoredType" => {
-                if let (Some(d), Some(h)) = (diameter, depth) {
-                    axial |= is_axial
-                        && at_mouth
-                        && (v0 - d / 2.0).abs() <= LINEAR_EPS
-                        && (du - h).abs() <= LINEAR_EPS;
-                }
-            }
-            "HoleCounterDrilledType" => {
-                if let (Some(d), Some(h), Some(a)) = (diameter, depth, angle) {
-                    axial |= is_axial
-                        && at_mouth
-                        && (v0 - d / 2.0).abs() <= LINEAR_EPS
-                        && (du - h).abs() <= LINEAR_EPS;
-                    cone |= is_cone
-                        && (max_r - d / 2.0).abs() <= LINEAR_EPS
-                        && (included_deg - a).abs() <= ANGLE_EPS_DEG;
-                }
-            }
-            "HoleCounterSunkType" => match mode {
-                Some(0) => {
-                    if let (Some(h), Some(a)) = (depth, angle) {
-                        cone |= is_cone
-                            && (du - h).abs() <= LINEAR_EPS
-                            && (included_deg - a).abs() <= ANGLE_EPS_DEG;
-                    }
-                }
-                Some(1) => {
-                    if let (Some(d), Some(h)) = (diameter, depth) {
-                        cone |= is_cone
-                            && at_mouth
-                            && (max_r - d / 2.0).abs() <= LINEAR_EPS
-                            && (du - h).abs() <= LINEAR_EPS;
-                    }
-                }
-                _ => {
-                    if let (Some(d), Some(a)) = (diameter, angle) {
-                        cone |= is_cone
-                            && (max_r - d / 2.0).abs() <= LINEAR_EPS
-                            && (included_deg - a).abs() <= ANGLE_EPS_DEG;
-                    }
-                }
-            },
-            "HoleTaperedType" => {
-                if let (Some(a), Some(bore_d)) = (angle, bore_diameter) {
-                    let narrows_toward_bottom = (u1 - u0) * (v1 - v0) < 0.0;
-                    cone |= is_cone
-                        && narrows_toward_bottom
-                        && (min_r - bore_d / 2.0).abs() <= LINEAR_EPS
-                        && (included_deg - a).abs() <= ANGLE_EPS_DEG;
-                }
-            }
-            _ => return false,
-        }
-    }
-    match class {
-        "HoleCounterBoredType" => axial,
-        "HoleCounterDrilledType" => axial && cone,
-        "HoleCounterSunkType" | "HoleTaperedType" => cone,
-        _ => false,
     }
 }
 

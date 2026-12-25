@@ -31,8 +31,16 @@ fn a_limit_kind_selects_the_end_of_a_hole() {
                 kind(14, "HoleLimitType", stored),
             ],
         );
-        let extent = operation(result.ir(), USER)["extent"].clone();
+        let op = operation(result.ir(), USER);
+        let extent = op["extent"].clone();
         assert_eq!(extent["kind"], end, "kind {stored}");
+        let start_option = &op["native_options"]["catia:StartLimitType"];
+        if stored == 6 {
+            assert_eq!(start_option["value"]["value"], 6);
+        } else {
+            assert!(start_option.is_null(), "kind {stored}: {start_option}");
+        }
+        assert!(op["native_options"]["catia:EndLimitType"].is_null());
         assert_eq!(
             has_loss(&result, CatiaLossCode::DesignLimitKindAssumed, ""),
             assumed,
@@ -209,33 +217,89 @@ fn a_hole_takes_its_direction_from_its_section_or_rev_and_owns_its_section() {
     }
 }
 
-/// The section sketch confirms a counterbore (including anchor 1), a
-/// counterdrill, a mode-1 countersink, and a narrowing taper; mismatches and
-/// missing sections keep `design.hole-recess-assumed`.
+/// A pocket records limit kind 6 per end so readers can distinguish it from
+/// kind 2, which also transfers as `Limit::Next`.
 #[test]
-fn a_hole_section_sketch_confirms_recesses() {
-    let run =
-        |recess: NamedEntity, anchor: u8, bore: f64, extra: Vec<NamedEntity>, lines: &[Segment]| {
-            let mut ops = vec![length(10, "Diameter", bore), recess];
-            ops.extend(extra);
-            if !lines.is_empty() {
-                ops.extend(section_sketch(
-                    30,
-                    31,
-                    USER,
-                    [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-                    lines,
-                ));
-            }
-            let mut hole = NamedEntity::new(USER, "Hole")
-                .one("Diameter", 10)
-                .one("TypeObject", 15)
-                .property("AnchorType", Property::Integer(anchor));
-            if !lines.is_empty() {
-                hole = hole.one("Profile", 30);
-            }
-            user(hole, ops)
-        };
+fn a_pocket_records_limit_kind_six_per_end() {
+    for (start_kind, end_kind, start_opt, end_opt) in [
+        (6, 0, Some(6), None),
+        (2, 6, None, Some(6)),
+        (6, 6, Some(6), Some(6)),
+        (2, 2, None, None),
+    ] {
+        let mut records = vec![
+            NamedEntity::new(SKETCH, "PRTSketch")
+                .named("Sketch")
+                .owned_by(9),
+            NamedEntity::new(9, "Profile").list("ProfileList", &[SKETCH]),
+            NamedEntity::new(16, "Axis1")
+                .one("Direction", 9)
+                .property("Rev", Property::Integer(0)),
+        ];
+        for (limit_id, stored) in [(13, start_kind), (10, end_kind)] {
+            records.push(
+                NamedEntity::new(limit_id, "Limit")
+                    .one("Length", limit_id + 1)
+                    .one("Type", limit_id + 2),
+            );
+            records.push(length(limit_id + 1, "Length", 5.0));
+            records.push(kind(limit_id + 2, "PrismLimitType", stored));
+        }
+        let result = user(
+            NamedEntity::new(USER, "Pocket")
+                .one("Profile", 9)
+                .one("StartLimit", 13)
+                .one("EndLimit", 10)
+                .one("Direction", 16),
+            records,
+        );
+        let op = operation(result.ir(), USER);
+        assert_eq!(
+            op["span"]["start"]["kind"],
+            if start_kind == 0 { "amount" } else { "next" }
+        );
+        assert_eq!(
+            op["span"]["end"]["kind"],
+            if end_kind == 0 { "amount" } else { "next" }
+        );
+        let options = &op["native_options"];
+        assert_eq!(
+            options["catia:StartLimitType"]["value"]["value"].as_i64(),
+            start_opt,
+            "start {start_kind}, end {end_kind}: {options}"
+        );
+        assert_eq!(
+            options["catia:EndLimitType"]["value"]["value"].as_i64(),
+            end_opt,
+            "start {start_kind}, end {end_kind}: {options}"
+        );
+    }
+}
+
+/// Counterbores (including anchor 1), tapers, and countersinks with modes 0, 1,
+/// and 2 transfer without `design.hole-recess-assumed` regardless of a section
+/// sketch; counterdrills and countersinks without a known mode always charge it.
+#[test]
+fn a_hole_recess_charges_loss_only_for_unsettled_classes() {
+    let run = |recess: NamedEntity, anchor: u8, extra: Vec<NamedEntity>, lines: &[Segment]| {
+        let mut ops = vec![length(10, "Diameter", 5.0), recess];
+        ops.extend(extra);
+        let mut hole = NamedEntity::new(USER, "Hole")
+            .one("Diameter", 10)
+            .one("TypeObject", 15)
+            .property("AnchorType", Property::Integer(anchor));
+        if !lines.is_empty() {
+            ops.extend(section_sketch(
+                30,
+                31,
+                USER,
+                [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                lines,
+            ));
+            hole = hole.one("Profile", 30);
+        }
+        user(hole, ops)
+    };
     let cb = || {
         NamedEntity::new(15, "HoleCounterBoredType")
             .one("Diameter", 16)
@@ -243,11 +307,11 @@ fn a_hole_section_sketch_confirms_recesses() {
     };
     let cb_vals = || vec![length(16, "Diameter", 10.0), length(17, "Depth", 4.0)];
     assert!(!has_loss(
-        &run(cb(), 0, 5.0, cb_vals(), &[((0.0, 5.0), (4.0, 5.0))]),
+        &run(cb(), 0, cb_vals(), &[]),
         CatiaLossCode::DesignHoleRecessAssumed,
         ""
     ));
-    let anchor1 = run(cb(), 1, 5.0, cb_vals(), &[((-4.0, 5.0), (0.0, 5.0))]);
+    let anchor1 = run(cb(), 1, cb_vals(), &[]);
     assert!(!has_loss(
         &anchor1,
         CatiaLossCode::DesignHoleRecessAssumed,
@@ -257,75 +321,69 @@ fn a_hole_section_sketch_confirms_recesses() {
         operation(anchor1.ir(), USER)["native_options"]["catia:AnchorType"]["value"]["value"],
         1
     );
-    assert!(has_loss(
-        &run(cb(), 0, 5.0, cb_vals(), &[((0.0, 6.0), (4.0, 6.0))]),
-        CatiaLossCode::DesignHoleRecessAssumed,
-        ""
-    ));
-    assert!(has_loss(
-        &run(cb(), 0, 5.0, cb_vals(), &[]),
-        CatiaLossCode::DesignHoleRecessAssumed,
-        ""
-    ));
-    let cd = NamedEntity::new(15, "HoleCounterDrilledType")
-        .one("Diameter", 16)
-        .one("Depth", 17)
-        .one("Angle", 18);
-    assert!(!has_loss(
-        &run(
-            cd,
-            0,
-            2.459,
-            vec![
-                length(16, "Diameter", 6.0),
-                length(17, "Depth", 0.1),
-                angle(18, "Angle", 90.0),
-            ],
-            &[((0.0, 3.0), (0.1, 3.0)), ((0.1, 3.0), (1.8705, 1.2295))],
-        ),
-        CatiaLossCode::DesignHoleRecessAssumed,
-        ""
-    ));
-    let cs1 = NamedEntity::new(15, "HoleCounterSunkType")
-        .one("Diameter", 16)
-        .one("Depth", 17)
-        .one("Angle", 18)
-        .property("Mode", Property::Integer(1));
-    assert!(!has_loss(
-        &run(
-            cs1,
-            0,
-            10.0,
-            vec![
-                length(16, "Diameter", 18.0),
-                length(17, "Depth", 4.0),
-                angle(18, "Angle", 90.0),
-            ],
-            &[((4.0, 5.0), (0.0, 9.0))],
-        ),
-        CatiaLossCode::DesignHoleRecessAssumed,
-        ""
-    ));
     let tap = NamedEntity::new(15, "HoleTaperedType").one("Angle", 18);
-    let y0 = 5.0 + 10.0 * 10.0_f64.to_radians().tan();
     assert!(!has_loss(
-        &run(
-            tap.clone(),
-            0,
-            10.0,
-            vec![angle(18, "Angle", 20.0)],
-            &[((0.0, y0), (10.0, 5.0))],
-        ),
+        &run(tap, 0, vec![angle(18, "Angle", 20.0)], &[]),
+        CatiaLossCode::DesignHoleRecessAssumed,
+        ""
+    ));
+    for (mode, assumed) in [
+        (Some(0), false),
+        (Some(1), false),
+        (Some(2), false),
+        (Some(3), true),
+        (None, true),
+    ] {
+        let mut cs = NamedEntity::new(15, "HoleCounterSunkType")
+            .one("Diameter", 16)
+            .one("Depth", 17)
+            .one("Angle", 18);
+        if let Some(mode) = mode {
+            cs = cs.property("Mode", Property::Integer(mode));
+        }
+        assert_eq!(
+            has_loss(
+                &run(
+                    cs,
+                    0,
+                    vec![
+                        length(16, "Diameter", 18.0),
+                        length(17, "Depth", 4.0),
+                        angle(18, "Angle", 90.0),
+                    ],
+                    &[],
+                ),
+                CatiaLossCode::DesignHoleRecessAssumed,
+                ""
+            ),
+            assumed,
+            "countersink mode {mode:?}"
+        );
+    }
+    let cd = || {
+        NamedEntity::new(15, "HoleCounterDrilledType")
+            .one("Diameter", 16)
+            .one("Depth", 17)
+            .one("Angle", 18)
+    };
+    let cd_vals = || {
+        vec![
+            length(16, "Diameter", 6.0),
+            length(17, "Depth", 0.1),
+            angle(18, "Angle", 90.0),
+        ]
+    };
+    assert!(has_loss(
+        &run(cd(), 0, cd_vals(), &[]),
         CatiaLossCode::DesignHoleRecessAssumed,
         ""
     ));
     assert!(has_loss(
         &run(
-            tap,
+            cd(),
             0,
-            10.0,
-            vec![angle(18, "Angle", 20.0)],
-            &[((0.0, 5.0), (10.0, y0))],
+            cd_vals(),
+            &[((0.0, 3.0), (0.1, 3.0)), ((0.1, 3.0), (1.8705, 1.2295))],
         ),
         CatiaLossCode::DesignHoleRecessAssumed,
         ""

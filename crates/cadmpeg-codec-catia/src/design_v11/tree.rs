@@ -557,10 +557,7 @@ fn hole_sections(
         if !matches!(record.class(), "Hole" | "CATSm_Hole3D") {
             continue;
         }
-        let Some([profile]) = (match record.fields().entities("Profile") {
-            [one] => Some([*one]),
-            _ => None,
-        }) else {
+        let [profile] = *record.fields().entities("Profile") else {
             continue;
         };
         if anchors.contains_key(&profile) || !is_sketch(profile) {

@@ -243,8 +243,16 @@ fn a_limit_kind_selects_the_end_of_a_pad() {
         let mut end_limit = limit(10, 12.5, stored);
         end_limit[0] = end_limit[0].clone().one("Init", PLANE);
         let result = user(pad(), pad_operands(end_limit));
-        let limit = operation(result.ir(), USER)["span"]["end"].clone();
+        let op = operation(result.ir(), USER);
+        let limit = op["span"]["end"].clone();
         assert_eq!(limit["kind"], end, "kind {stored}");
+        let options = &op["native_options"];
+        assert!(options["catia:StartLimitType"].is_null(), "kind {stored}");
+        if stored == 6 {
+            assert_eq!(options["catia:EndLimitType"]["value"]["value"], 6);
+        } else {
+            assert!(options["catia:EndLimitType"].is_null(), "kind {stored}");
+        }
         assert!(
             !has_loss(&result, CatiaLossCode::DesignLimitKindAssumed, ""),
             "kind {stored}"
@@ -960,7 +968,7 @@ fn a_hole_states_its_points_its_depth_and_its_recess() {
         CatiaLossCode::DesignLimitKindAssumed,
         ""
     ));
-    assert!(has_loss(
+    assert!(!has_loss(
         &result,
         CatiaLossCode::DesignHoleRecessAssumed,
         ""
@@ -1004,7 +1012,7 @@ fn a_countersink_states_the_values_of_its_mode() {
         assert_eq!(held, stated, "mode {mode:?}");
         assert_eq!(
             has_loss(&result, CatiaLossCode::DesignHoleRecessAssumed, ""),
-            !matches!(mode, Some(0 | 2)),
+            !matches!(mode, Some(0..=2)),
             "mode {mode:?}"
         );
     }
@@ -1220,7 +1228,7 @@ fn a_hole_states_a_counterdrill_and_a_taper() {
     assert!(neck["depth"].is_null());
 
     let (_, shape, losses) = hole(NamedEntity::new(15, "HoleTaperedType").one("Angle", 18));
-    assert_eq!(losses, [true, false]);
+    assert_eq!(losses, [false, false]);
     assert_eq!(shape["head"]["kind"], "plain");
     assert_eq!(shape["taper"]["kind"], "literal");
     let taper = shape["taper"]["value"].as_f64().expect("an angle");

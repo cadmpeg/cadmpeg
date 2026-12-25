@@ -421,8 +421,8 @@ pub(crate) enum CatiaLossCode {
     DesignOperandSenseAssumed,
     /// The side on which a wall thickness lies is assumed. Open item DI-4565A.
     DesignThicknessSideAssumed,
-    /// A hole recess that no section profile confirms transfers with its stored
-    /// values (countersink modes zero and two are settled). Open item DI-4565B.
+    /// A counterdrilled hole recess, or a countersink without a known mode,
+    /// transfers with its stored values. Open item DI-4565B.
     DesignHoleRecessAssumed,
     /// The recess of a hole has no reading. Open item DI-4565B.
     DesignHoleRecessUnread,

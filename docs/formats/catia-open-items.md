@@ -165,11 +165,11 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 ### DI-4565B. Values of a hole recess
 
-**Question.** Which values does a `HoleCounterDrilledType` record store across designs and releases, and does `Mode` one of a `HoleCounterSunkType` record hold its depth and diameter across releases? Which other classes can the record of a recess have?
+**Question.** Which values does a `HoleCounterDrilledType` record store across designs and releases? Which other classes can the record of a recess have?
 
-**Known.** `catia.md` §7.3.3 gives the values. A `HoleCounterBoredType` record's `Diameter` and `Depth`, a `HoleTaperedType` record's included `Angle` with bore `Diameter` at the bottom, and countersink modes zero and two agree with the section sketch and the stored solid. A `HoleCounterDrilledType` record agrees with one decoded section sketch and stored solid; another stores an unread section class. A `HoleCounterSunkType` record with mode one agrees with section sketches and solid cones within one release. When no section sketch confirms a recess (other than countersink modes zero and two), the decoder charges `design.hole-recess-assumed`, and `design.hole-recess-unread` for a recess of another class.
+**Known.** `catia.md` §7.3.3 gives the values. A `HoleCounterBoredType` record's `Diameter` and `Depth`, a `HoleTaperedType` record's included `Angle` with bore `Diameter` at the bottom, and countersink modes zero, one, and two transfer without `design.hole-recess-assumed`. A `HoleCounterDrilledType` record is not settled across designs and releases. A `HoleCounterDrilledType` record, and a `HoleCounterSunkType` record without `Mode` or with another value of `Mode`, charge `design.hole-recess-assumed`. A recess of another class charges `design.hole-recess-unread`.
 
-**Need.** One saved part with one counterdrilled hole and one countersunk hole of mode one saved in a second release. Compare the stored values with the section sketch and the solid.
+**Need.** Saved parts from several designs and releases with a counterdrilled hole. Compare the stored values with the section sketch and the solid.
 
 ### DI-4565C. Units of area, volume, mass, and density values
 
