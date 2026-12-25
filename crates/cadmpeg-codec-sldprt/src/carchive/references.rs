@@ -74,6 +74,7 @@ mod tests {
     use crate::carchive::reader::{Trace, WalkedEntity};
     use crate::test_support::carchive::{declaration, read_with};
     use cadmpeg_test_support::bytes::push_fields;
+    use cadmpeg_test_support::bytes::push_fields;
 
     /// The lists of objects of the classes `objects`, each after its u16 lead
     /// and with a component at its body.

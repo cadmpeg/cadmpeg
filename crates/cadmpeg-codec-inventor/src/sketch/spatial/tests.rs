@@ -5,6 +5,7 @@ use crate::test_support::reference_list::push_list;
 use crate::test_support::test_fixtures::{content_at, parse as with_source};
 use crate::test_support::truncation::assert_exact_frame;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn record() -> Vec<u8> {
     let mut bytes = content_at(7, 31, &[]);

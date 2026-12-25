@@ -355,6 +355,7 @@ pub(crate) fn joins(
 mod tests {
     use super::*;
     use crate::test_support::test_fixtures::{content_at, push_u16, push_u32};
+    use cadmpeg_test_support::bytes::push_fields;
 
     /// The reference that selects the record at `position` of the segment.
     fn reference(position: u32) -> u32 {
@@ -369,9 +370,7 @@ mod tests {
         push_u32(&mut bytes, 0xFFFF_FFFF);
         push_u32(&mut bytes, reference(0));
         push_u32(&mut bytes, reference(holder_ordinal));
-        push_u32(&mut bytes, 7);
-        push_u16(&mut bytes, 2);
-        push_u16(&mut bytes, 0x3000);
+        push_fields(&mut bytes, "u32:7 u16:2 u16:0x3000");
         push_u32(
             &mut bytes,
             u32::try_from(participant_ordinals.len()).expect("participant count fits u32"),

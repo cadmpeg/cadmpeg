@@ -4,6 +4,7 @@
 /// Appends the 16-byte block of a dimension child and the end of the child, and
 /// returns the offset of the block.
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn push_child_block(payload: &mut Vec<u8>) -> usize {
     let block = payload.len();

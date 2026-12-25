@@ -17,6 +17,7 @@ use cadmpeg_parasolid::test_support::fixed_streams::{
 };
 use cadmpeg_parasolid::xt::carrier::intersection as shared_intersection;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 
 /// A synthetic Parasolid partition stream: the `PS 00 00` header, a prologue with
 /// a `(partition)` subtype and a schema token, then one POINT, one PLANE, one

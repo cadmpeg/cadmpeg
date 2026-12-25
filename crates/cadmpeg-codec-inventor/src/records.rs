@@ -911,6 +911,7 @@ fn skip_counted_bytes(
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
         frame_bulk_records, parse_extended_record_trailer, parse_meta_tables, selector_reading,
@@ -924,9 +925,7 @@ mod tests {
     #[test]
     fn record_trailer_type_diagnostic_names_the_type() {
         let mut bytes = vec![1_u8];
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 99);
+        push_fields(&mut bytes, "u32:1 u32:0 u32:99");
         with_view(&bytes, |view| {
             let error = parse_extended_record_trailer(&mut Cursor::scoped("RSe", view))
                 .expect_err("unsupported trailer type");
@@ -1027,12 +1026,7 @@ mod tests {
             let tables =
                 parse_meta_tables(meta_view, None).expect("synthetic metadata tables parse");
             let mut bulk = Vec::new();
-            push_u32(&mut bulk, 0x100);
-            bulk.extend_from_slice(&[0x41; 3]);
-            push_u32(&mut bulk, 3);
-            push_u32(&mut bulk, 0x100);
-            bulk.extend_from_slice(&[0x42; 5]);
-            push_u32(&mut bulk, 5);
+            push_fields(&mut bulk, "u32:0x100 41*3 u32:3 u32:0x100 42*5 u32:5");
             push_u32(&mut bulk, u32::MAX);
             bulk.extend_from_slice(&[7, 8]);
             with_view(&bulk, |bulk_view| {
@@ -1251,10 +1245,7 @@ mod tests {
         // so the take states the truncation at the offset already read. The
         // outcome is the same on every target.
         let mut trailer = vec![1_u8];
-        push_u32(&mut trailer, 1);
-        push_u32(&mut trailer, 0);
-        push_u32(&mut trailer, 14);
-        trailer.extend_from_slice(&[0, 0]);
+        push_fields(&mut trailer, "u32:1 u32:0 u32:14 00 00");
         push_u32(&mut trailer, u32::MAX);
         assert_eq!(trailer.len(), 19);
         with_view(&trailer, |view| {

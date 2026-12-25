@@ -7,6 +7,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, Decoded};
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::container::InventorContainer;
 use crate::decode::rse_native_projection;
@@ -983,24 +984,14 @@ fn external_references_stream() -> Vec<u8> {
     }
     bytes.extend_from_slice(&[0; 32]);
     push_utf16(&mut bytes, "");
-    bytes.extend_from_slice(&[0; 48]);
-    push_u32(&mut bytes, 0);
-    bytes.extend_from_slice(&[0; 16]);
+    push_fields(&mut bytes, "00*48 u32:0 00*16");
     push_utf16(&mut bytes, "assembly.iam");
-    push_u16(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
-    bytes.extend_from_slice(&[0; 4]);
+    push_fields(&mut bytes, "u16:0 u32:0 u32:0 00*4");
     push_utf16(&mut bytes, "Default");
-    bytes.extend_from_slice(&[0; 4]);
-    push_u16(&mut bytes, 0);
-    push_u32(&mut bytes, 3);
-    push_u16(&mut bytes, 0);
-    push_u16(&mut bytes, 1);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 2);
+    push_fields(
+        &mut bytes,
+        "00*4 u16:0 u32:3 u16:0 u16:1 u32:1 u32:0 u32:0 u32:2",
+    );
     push_utf16(&mut bytes, "References");
     push_u32(&mut bytes, 0);
     for (path, id) in [("", 7), ("part.ipt", 8)] {
@@ -1009,10 +1000,7 @@ fn external_references_stream() -> Vec<u8> {
         push_utf16(&mut bytes, "");
         push_u16(&mut bytes, 0);
         push_utf16(&mut bytes, "");
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0);
-        push_u16(&mut bytes, 0);
-        bytes.extend_from_slice(&[0; 32]);
+        push_fields(&mut bytes, "u32:0 u16:0 u16:0 00*32");
         for value in [id, 0, 12, 4] {
             push_u32(&mut bytes, value);
         }

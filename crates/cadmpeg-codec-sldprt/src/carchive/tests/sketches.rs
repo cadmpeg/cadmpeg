@@ -8,6 +8,7 @@ use crate::test_support::carchive::{read_whole, read_with, reader_over};
 use crate::test_support::put_cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 /// A 3D plane-backed curve record of `kind`: an attribute record whose

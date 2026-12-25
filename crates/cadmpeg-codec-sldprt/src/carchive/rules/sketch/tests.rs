@@ -13,6 +13,7 @@ use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{inline_declaration, put_f64s, put_u32};
 use crate::test_support::cstring;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 

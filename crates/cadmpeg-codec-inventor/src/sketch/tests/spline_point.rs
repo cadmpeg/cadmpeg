@@ -3,6 +3,7 @@
 use super::*;
 use super::{face_placement, projection};
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn spline_point_bytes(ordinal: u32, spline: u32, point: u32, mapped: bool) -> Vec<u8> {
     let mut bytes = if mapped {

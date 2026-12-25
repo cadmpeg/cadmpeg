@@ -4,6 +4,7 @@ use super::*;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 fn header_bytes(end_condition: u32, depth: f64) -> Vec<u8> {

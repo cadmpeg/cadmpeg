@@ -3,6 +3,7 @@ use crate::carchive::rules::feature::{placement, shell};
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 /// The classes a synthetic shell stream refers to by tag: `0x8001` to `0x8004`.

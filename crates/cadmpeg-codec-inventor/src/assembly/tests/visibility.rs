@@ -3,13 +3,12 @@
 //! tests.
 
 use super::*;
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn visibility_off_reference_names_the_selected_occurrence_path() {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 5);
-    push_u32(&mut bytes, 0x8000_0012);
+    push_fields(&mut bytes, "u32:0 u16:5 u32:0x80000012");
     bytes.push(0);
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
@@ -28,9 +27,7 @@ fn visibility_off_reference_names_the_selected_occurrence_path() {
 #[test]
 fn visibility_off_reference_selecting_no_path_is_refused() {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 5);
-    push_u32(&mut bytes, 0x8000_0012);
+    push_fields(&mut bytes, "u32:0 u16:5 u32:0x80000012");
     bytes.push(0);
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
@@ -49,16 +46,10 @@ fn visibility_off_reference_selecting_no_path_is_refused() {
 #[test]
 fn occurrence_path_reads_its_key_list_and_tail() {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 0x24);
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 2);
-    push_u32(&mut bytes, 7);
-    push_u32(&mut bytes, 8);
-    push_u32(&mut bytes, 13);
-    push_u32(&mut bytes, 16);
-    bytes.extend_from_slice(&[0x03, 0x02, 0x00, 0x00]);
+    push_fields(
+        &mut bytes,
+        "u32:0 u16:0x24 u16:2 u16:0x3000 u32:2 u32:7 u32:8 u32:13 u32:16 03 02 00 00",
+    );
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic occurrence path fits policy");
@@ -116,9 +107,7 @@ fn an_occurrence_identity_without_a_ufrx_occurrence_is_counted() {
 #[test]
 fn a_segment_version_15_visibility_off_references_an_occurrence_path() {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 0x0c);
-    push_u32(&mut bytes, 0x8000_0005);
+    push_fields(&mut bytes, "u32:0 u16:0x0c u32:0x80000005");
     bytes.push(0);
     let arena = DecodeArena::new();
     let mut paths = HashMap::new();
@@ -139,15 +128,10 @@ fn a_segment_version_15_visibility_off_references_an_occurrence_path() {
 #[test]
 fn a_segment_version_15_occurrence_path_stores_no_version_word() {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 0x0d);
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 6);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 87);
-    bytes.extend_from_slice(&[0x03, 0x02, 0x00, 0x00]);
+    push_fields(
+        &mut bytes,
+        "u32:0 u16:0x0d u16:2 u16:0x3000 u32:1 u32:6 u32:0 u32:87 03 02 00 00",
+    );
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic occurrence path fits policy");

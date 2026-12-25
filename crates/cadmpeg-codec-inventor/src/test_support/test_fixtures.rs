@@ -8,6 +8,7 @@ use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 pub(crate) use cadmpeg_test_support::bytes::push_lp_utf16 as push_utf16;
 use cadmpeg_test_support::bytes::{push_lp, put_u16, put_u32};
 use cadmpeg_test_support::compound::directory_entry;
@@ -502,10 +503,7 @@ pub(crate) fn base_envelope_fixture(
 
 pub(crate) fn stored_kernel_body_fixture(kernel: &[u8], reference: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 1);
-    push_u16(&mut bytes, 2);
-    push_u32(&mut bytes, 3);
-    push_u32(&mut bytes, 4);
+    push_fields(&mut bytes, "u32:1 u16:2 u32:3 u32:4");
     bytes.extend_from_slice(kernel);
     push_u32(&mut bytes, reference);
     bytes.push(1);
@@ -909,9 +907,7 @@ fn registry_fixture(
     for segment in segments {
         push_utf16(&mut bytes, segment.display_name);
         bytes.extend_from_slice(&segment.segment_id);
-        bytes.extend_from_slice(&[0x20; 16]);
-        push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 1);
+        push_fields(&mut bytes, "20*16 u32:3 u32:1");
         for value in 4..9 {
             push_u32(&mut bytes, value);
         }
@@ -933,25 +929,15 @@ fn registry_fixture(
                 18
             },
         );
-        push_u32(&mut bytes, 12);
-        bytes.extend_from_slice(&[0x20; 16]);
-        bytes.extend_from_slice(&[0x30; 9]);
+        push_fields(&mut bytes, "u32:12 20*16 30*9");
         bytes.extend_from_slice(&segment.segment_id);
-        push_u32(&mut bytes, 13);
-        push_u32(&mut bytes, 2);
-        push_u32(&mut bytes, 14);
-        bytes.extend_from_slice(&(-1_i16).to_le_bytes());
-        bytes.extend_from_slice(&2_i16.to_le_bytes());
+        push_fields(&mut bytes, "u32:13 u32:2 u32:14 i16:-1 i16:2");
         for value in 15_u16..21 {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&21_u16.to_le_bytes());
     }
-    bytes.extend_from_slice(&22_u16.to_le_bytes());
-    bytes.extend_from_slice(&23_u16.to_le_bytes());
-    push_u32(&mut bytes, 1);
-    bytes.extend_from_slice(&[0x61; 16]);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:22 u16:23 u32:1 61*16 u32:0");
     bytes
 }
 
@@ -1013,10 +999,7 @@ fn meta_table_body(
     push_u32(&mut body, type_count);
     for (type_id, _) in records {
         body.extend_from_slice(type_id);
-        body.extend_from_slice(&1_u16.to_le_bytes());
-        push_u32(&mut body, 2);
-        body.extend_from_slice(&3_u16.to_le_bytes());
-        push_u32(&mut body, 4);
+        push_fields(&mut body, "u16:1 u32:2 u16:3 u32:4");
     }
     push_u32(&mut body, 4 + type_count * 28);
     let mut payloads = [

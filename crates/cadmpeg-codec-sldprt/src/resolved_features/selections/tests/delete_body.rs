@@ -2,6 +2,7 @@
 //! Compact delete-body selection decode and native-store tests.
 
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};

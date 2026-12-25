@@ -6,6 +6,7 @@ use crate::test_support::carchive::{put_f64s, put_u32};
 use crate::test_support::carchive::{read_whole, read_with, read_with_classes};
 use crate::test_support::put_cstring;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 #[test]

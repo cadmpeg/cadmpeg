@@ -246,6 +246,7 @@ pub(crate) fn sketch_pairs(bytes: &[u8]) -> Vec<Binary64Pair<SketchBinary64PairF
 #[cfg(test)]
 mod tests {
     use cadmpeg_test_support::bytes::push_fields;
+    use cadmpeg_test_support::bytes::push_fields;
     fn datum_plane_pairs(bytes: &[u8]) -> Vec<super::Binary64Pair<super::DatumPlanePairForm>> {
         super::datum_plane_pairs(bytes)
     }

@@ -17,6 +17,7 @@ use super::{
 };
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 mod literals;

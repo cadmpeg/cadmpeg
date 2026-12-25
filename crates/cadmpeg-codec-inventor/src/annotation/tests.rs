@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::bytes::push_lp_utf16;
 use std::collections::{HashMap, HashSet};
 
@@ -85,11 +86,7 @@ fn push_i32(bytes: &mut Vec<u8>, value: i32) {
 /// A state content header of segment major version 25.
 fn state_header(source: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 3);
-    push_u16(&mut bytes, 0x1234);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0x200);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u32:3 u16:0x1234 u32:0 u32:0x200 u32:0");
     push_u32(&mut bytes, source);
     bytes
 }
@@ -177,18 +174,11 @@ fn face_selector(source: u32, state: i32, key: u32) -> Vec<u8> {
     bytes.push(1);
     bytes.push(5);
     push_u32(&mut bytes, qref(BODY_AT));
-    push_u32(&mut bytes, 77);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 77);
-    push_u16(&mut bytes, 8);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 1);
-    push_u16(&mut bytes, 1);
-    push_u16(&mut bytes, 0);
-    push_u32(&mut bytes, 210);
-    push_u16(&mut bytes, 8);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 0);
+    push_fields(
+        &mut bytes,
+        "u32:77 u32:0 u32:77 u16:8 u16:0x3000 u32:1 u16:1 u16:0 u32:210 u16:8 u16:0x3000 \
+             u32:0",
+    );
     bytes.push(0);
     push_u32(&mut bytes, qref(TABLE_AT));
     push_u32(&mut bytes, key);
@@ -201,10 +191,7 @@ fn face_selector(source: u32, state: i32, key: u32) -> Vec<u8> {
 
 fn naming_table_record(entries: &[(u32, u32)]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 0x1e);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 999);
+    push_fields(&mut bytes, "u32:0 u16:0x1e u32:0 u32:999");
     push_u32(
         &mut bytes,
         u32::try_from(entries.len()).expect("entry count"),
@@ -221,10 +208,7 @@ fn name_prefix(form: u32) -> Vec<u8> {
     push_u32(&mut bytes, 0);
     push_u16(&mut bytes, 0x1234);
     push_u32(&mut bytes, form);
-    push_u32(&mut bytes, 0x3000_0002);
-    bytes.extend([0; 24]);
-    push_u32(&mut bytes, 0xb4);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u32:0x30000002 00*24 u32:0xb4 u32:0");
     bytes
 }
 
@@ -728,14 +712,10 @@ fn edge_name_reads_the_makers_near_entries_and_the_two_faces() {
 
 fn edge_sketch_name_record(makers: &[(u32, i32)], entity: u32, kind: u32) -> Vec<u8> {
     let mut bytes = edge_name_head([46, 48], makers);
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 0x1000_0000);
-    push_u32(&mut bytes, 186);
-    push_i32(&mut bytes, -1);
+    push_fields(
+        &mut bytes,
+        "u32:0 u16:2 u16:0x3000 u32:1 u32:1 u32:0x10000000 u32:186 i32:-1",
+    );
     push_u32(&mut bytes, qref(TABLE_AT));
     push_u32(&mut bytes, 3);
     push_u32(&mut bytes, 0);
@@ -871,9 +851,7 @@ fn tolerance_owner(source: u32, trailing: Option<u32>) -> Vec<u8> {
     let mut bytes = annotation_header(source);
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, qref(PLANE_AT));
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 0);
-    bytes.extend([0; 12]);
+    push_fields(&mut bytes, "u32:1 u32:0 00*12");
     if let Some(trailing) = trailing {
         push_u32(&mut bytes, trailing);
     }
@@ -1060,9 +1038,7 @@ fn version_28_frame_reference_withholds_the_datum_system() {
     let mut owner = annotation_header_v28(906);
     push_u32(&mut owner, 0);
     push_u32(&mut owner, qref(PLANE_AT));
-    push_u32(&mut owner, 1);
-    push_u32(&mut owner, 0);
-    owner.extend([0; 12]);
+    push_fields(&mut owner, "u32:1 u32:0 00*12");
     push_u32(&mut owner, ROW_AT + 1);
     fixture.put(FRAME_OWNER_AT, FRAME_OWNER, owner);
     let arena = DecodeArena::new();
@@ -1105,12 +1081,7 @@ fn version_28_frame_reference_withholds_the_datum_system() {
 /// An annotation header of segment major version 28.
 fn annotation_header_v28(source: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 3);
-    push_u16(&mut bytes, 0x1234);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0x200);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u32:3 u16:0x1234 u32:0 u32:0x200 u32:0 u32:0");
     push_u32(&mut bytes, source);
     push_i32(&mut bytes, -1);
     bytes
@@ -1427,13 +1398,9 @@ fn edge_selector_record() -> Vec<u8> {
     bytes.push(1);
     bytes.push(5);
     push_u32(&mut bytes, qref(BODY_AT));
-    push_u32(&mut bytes, 77);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 77);
+    push_fields(&mut bytes, "u32:77 u32:0 u32:77");
     for _ in 0..2 {
-        push_u16(&mut bytes, 8);
-        push_u16(&mut bytes, 0x3000);
-        push_u32(&mut bytes, 0);
+        push_fields(&mut bytes, "u16:8 u16:0x3000 u32:0");
     }
     bytes.push(0);
     push_u32(&mut bytes, qref(ITEM_AT));

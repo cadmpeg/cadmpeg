@@ -12,6 +12,7 @@ use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{declaration, face_support_9000};
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 

@@ -2,6 +2,7 @@
 //! Synthetic complete Studio allocation from the independently checked byte grammar.
 
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn payload() -> Vec<u8> {
     let mut bytes = vec![0x14, 0, 0, 1, 0];

@@ -1,6 +1,7 @@
 //! Tests for the `terminations` module.
 
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 mod body_path_boundary;
 mod vertex_positions;

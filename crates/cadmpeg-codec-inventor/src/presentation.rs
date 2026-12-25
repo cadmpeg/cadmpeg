@@ -1011,6 +1011,7 @@ fn short_digest_key(bytes: &[u8]) -> cadmpeg_ir::ids::IdentityKey {
 #[cfg(test)]
 mod tests {
     use cadmpeg_test_support::bytes::push_fields;
+    use cadmpeg_test_support::bytes::push_fields;
     use cadmpeg_test_support::ids::mint;
     use std::collections::BTreeMap;
     use std::num::NonZeroUsize;

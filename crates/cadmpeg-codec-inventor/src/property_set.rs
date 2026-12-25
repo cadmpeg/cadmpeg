@@ -495,6 +495,7 @@ mod tests {
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_test_support::bytes::push_fields;
+    use cadmpeg_test_support::bytes::push_fields;
 
     use crate::test_support::truncation::located_truncation;
 

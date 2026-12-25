@@ -9,6 +9,7 @@ use crate::carchive::rules::refs::selector_words_end;
 use crate::test_support::carchive::{declaration, inline_declaration, put_f64s, put_u32};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 

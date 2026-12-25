@@ -4,6 +4,7 @@ use super::test_fixtures::{
     acis_sphere_kernel_stream, primary_envelope_fixture_with_design, push_u16, push_u32, push_utf16,
 };
 use crate::test_support::reference_list::push_reference_list;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn type_id(value: &str) -> [u8; 16] {
     assert_eq!(value.len(), 32);
@@ -37,11 +38,7 @@ fn label(owner: u32, participants: &[u32], class: [u8; 16]) -> Vec<u8> {
 
 pub(crate) fn fixture() -> Vec<u8> {
     let mut root = Vec::new();
-    push_u32(&mut root, 0);
-    push_u16(&mut root, 16);
-    push_u32(&mut root, 0);
-    push_u32(&mut root, 0);
-    root.extend_from_slice(&[0x39; 16]);
+    push_fields(&mut root, "u32:0 u16:16 u32:0 u32:0 39*16");
     push_utf16(&mut root, "Synthetic model");
     push_reference_list(&mut root, &[0x8000_0002]);
     let mut values = [0; 15];

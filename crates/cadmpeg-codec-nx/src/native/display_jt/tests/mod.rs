@@ -10,6 +10,7 @@ use crate::test_support::test_wire::assert_borrowed_wire;
 use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn with_jt_context<T>(
     container: &crate::container::Container,
