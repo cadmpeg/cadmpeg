@@ -247,7 +247,7 @@ the record grammar does not identify one construction.
 
 **Question.** What does the angle stored before the path of a `helix_spl_circ` control, and does the profile angle keep its origin when that angle, the apex factor, or the path start is not zero?
 
-**Known.** `asm.md` §6.3 `helix_spl_circ` gives the chart `S(u,t)` for a stored angle of zero, a positive radius, a zero apex factor, and a path that starts at `t=0`, on right-handed and left-handed paths. The stored angle is `0`, `π`, or `-π`. The map `u ↦ C(t)+r·(-cos(u+a)·ρ̂(t)+sin(u+a)·n)`, with `a` the stored angle, puts the pcurves of helix and spline edges on their edges. Outside the conditions of the chart it puts some pcurves of circular cap edges a quarter or half turn away from their edges.
+**Known.** `asm.md` §6.3 `helix_spl_circ` gives the chart `S(u,t)` for a stored angle of zero, a positive radius, a zero apex factor, and `0` as the lower bound of both path intervals, on right-handed and left-handed paths. The stored angle is `0`, `π`, or `-π`. The map `u ↦ C(t)+r·(-cos(u+a)·ρ̂(t)+sin(u+a)·n)`, with `a` the stored angle, puts the pcurves of helix and spline edges on their edges. Outside the conditions of the chart it puts some pcurves of circular cap edges a quarter or half turn away from their edges.
 
 **Need.** A surface with a stored angle of `π` or `-π`, one with a nonzero path start, and one with a nonzero apex factor, each with the other two values zero and with its cap-edge pcurves and edges, separate the three effects. A negative radius needs the same evidence.
 

@@ -578,7 +578,8 @@ impl HelixSurfaceConstruction {
     /// `helix_spl_circ` stores the profile angle as `u`, measured from the
     /// side that faces the path axis toward the stored axis direction. That
     /// chart is settled for a positive radius, a zero stored angle, a zero
-    /// apex factor, and a path that starts at angle zero.
+    /// apex factor, and a path that starts at angle zero, both in the interval
+    /// of the surface and in that of the path itself.
     #[must_use]
     pub fn chart_is_settled(&self) -> bool {
         let HelixSurfaceProfile::Circle(circle) = self.profile() else {
