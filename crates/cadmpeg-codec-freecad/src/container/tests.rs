@@ -598,7 +598,9 @@ fn inspects_and_closes_physical_ledger() {
 
 #[test]
 fn members_recovered_from_local_headers_are_charged() {
-    let bytes = archive("<Document SchemaVersion=\"4\" FileVersion=\"1\" ProgramVersion=\"1.0\"><Object/></Document>");
+    let bytes = archive(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
+    );
     let cut = cadmpeg_test_support::zip_fixture::local_members(&bytes);
     let result = FcstdCodec
         .decode(&mut Cursor::new(cut), &DecodeOptions::default())

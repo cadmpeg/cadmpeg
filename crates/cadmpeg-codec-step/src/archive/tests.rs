@@ -974,10 +974,7 @@ fn valid_forwarded_root_anchor_keeps_archive_target_resource_qualified() {
         .contains(&"external reference #10 -> #target".into()));
 
     let missing = step_zip(&[(ROOT_NAME, root, CompressionMethod::Stored)]);
-    assert!(matches!(
-        codec.inspect(&mut Cursor::new(missing), &InspectOptions::default()),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert_root_decodes_past_the_reference(&missing, "the archive has no such member");
 }
 
 #[test]
