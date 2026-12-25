@@ -1783,13 +1783,6 @@ fn validate_brep_topology<'a>(
                 // discarded-value: a solid region must state an exterior shell; ? states the refusal and the split has no reader here
                 let _ = solid_shell_roles(region, region_shells)?;
             }
-            if body.kind == BodyKind::Sheet && region_shells.len() != 1 {
-                return Err(CodecError::NotImplemented(format!(
-                    "IGES B-rep writer requires one shell for a sheet body ({})",
-                    body.id
-                ))
-                .into());
-            }
             if !owned_regions.insert(region.id.as_str().to_owned()) {
                 return Err(CodecError::malformed(format_args!(
                     "IGES region {} is owned more than once",
@@ -2740,6 +2733,13 @@ fn brep_entities(
                 face_indices.insert(face_id.as_str().to_owned(), index);
             }
 
+            if body.kind == BodyKind::Sheet && shells.len() > 1 {
+                losses.push(IgesLossCode::WriterShellSplit.note(format!(
+                    "sheet body {} was written as its {} shells, which no entity joins; each reads back as a sheet body of its own",
+                    body.id,
+                    shells.len()
+                )));
+            }
             let mut shell_indices = BTreeMap::new();
             for shell in &shells {
                 let shell_faces = ir
