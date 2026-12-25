@@ -686,7 +686,7 @@ fn counted_coincident_ring_cuts_a_line_at_an_arc_end_short_by_roundoff() {
     let selected = counted_selection(&sketch, &entities, &[quarter_disc_ring(&entities, [1, 2])])
         .expect("the arc end cuts the line into two pieces");
     assert_eq!(selected.regions.len(), 1);
-    assert!(selected.assumptions.coincident);
+    assert!(selected.assumptions.holds(RingAssumptions::COINCIDENT));
     assert!(selected.identity_unique);
 
     // The line is not whole in the ring.
