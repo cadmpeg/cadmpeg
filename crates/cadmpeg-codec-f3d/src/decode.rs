@@ -1477,35 +1477,41 @@ fn model_brep_candidates<'s>(
 /// so the caller runs this after the binary candidate loop. Every `.sat` and
 /// `.smt` entry that parses and produces geometry joins the merged graph;
 /// with more than one contributing entry, each graph is qualified by its
-/// entry basename.
+/// entry basename. An entry that does not decode is given up alone; the
+/// result counts them.
 fn try_decode_text_model(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     given_up: &mut Vec<GivenUpPart>,
-) -> Result<Option<(BrepFacts, Brep)>, CodecError> {
+) -> Result<Option<(BrepFacts, Brep, usize)>, CodecError> {
     let mut parts: Vec<(BrepFacts, Brep)> = Vec::new();
+    let mut undecoded = 0;
     for name in container::text_brep_names(scan) {
         let bytes = scan.entry_bytes(name)?;
-        let stream = match scan.text_breps.get(name) {
-            Some(crate::container::TextBrepFraming::Parsed(stream)) => stream,
-            Some(crate::container::TextBrepFraming::Unframed(error)) => {
-                return Err(CodecError::malformed(format_args!(
-                    "text BREP entry {name} failed to parse: {error}"
-                )));
-            }
-            Some(crate::container::TextBrepFraming::Malformed(error)) => {
-                return Err(CodecError::malformed(error));
-            }
+        let framed = match scan.text_breps.get(name) {
+            Some(crate::container::TextBrepFraming::Parsed(stream)) => Ok(stream),
+            Some(
+                crate::container::TextBrepFraming::Unframed(error)
+                | crate::container::TextBrepFraming::Malformed(error),
+            ) => Err(CodecError::malformed(error)),
             Some(crate::container::TextBrepFraming::UnsupportedLength(error)) => {
-                return Err(CodecError::NotImplemented(error.to_string()));
+                Err(CodecError::NotImplemented(error.to_string()))
             }
-            None => {
-                return Err(CodecError::malformed(format_args!(
-                    "text BREP entry {name} was not framed"
-                )));
+            None => Err(CodecError::malformed("the text stream was not framed")),
+        };
+        let read = framed.and_then(|stream| {
+            brep::decode_text(ctx, stream, bytes, name, crate::ids::ID_FORMAT)
+                .map(|decoded| (stream, decoded))
+        });
+        let (stream, mut decoded) = match read {
+            Ok(read) => read,
+            Err(error) => {
+                let cause = Cause::Unreadable.of(&error);
+                given_up.extend(scan.give_up_entry(ctx, name, cause, error)?);
+                undecoded += 1;
+                continue;
             }
         };
-        let mut decoded = brep::decode_text(ctx, stream, bytes, name, crate::ids::ID_FORMAT)?;
         if decoded.asm.surfaces.is_empty()
             && decoded.asm.points.is_empty()
             && decoded.asm.faces.is_empty()
@@ -1552,7 +1558,7 @@ fn try_decode_text_model(
             Some((_, whole)) => whole.append(part),
         }
     }
-    Ok(merged)
+    Ok(merged.map(|(facts, whole)| (facts, whole, undecoded)))
 }
 
 /// Optional geometry index after a successful B-rep transfer.
@@ -1804,7 +1810,7 @@ struct F3dDecodeSession<'a> {
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
-    prefetched_act: Option<Result<crate::act::DecodedAct, CodecError>>,
+    prefetched_act: Option<crate::act::DecodedAct>,
     native_compact: NativeCompact,
 }
 
@@ -2448,10 +2454,15 @@ impl<'a> F3dDecodeSession<'a> {
         material_assets: materials::DecodedMaterialAssets,
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
-        let act = match self.prefetched_act.take() {
-            Some(result) => result?,
-            None => crate::act::decode(scan)?,
-        };
+        let act = self
+            .prefetched_act
+            .take()
+            .unwrap_or_else(|| crate::act::decode(scan));
+        for (stream, error) in act.unread {
+            let cause = Cause::Unreadable.of(&error);
+            self.given_up
+                .extend(scan.give_up_entry(self.ctx, &stream, cause, error)?);
+        }
         self.native.act_entities = act.entities;
         self.native.act_guids = act.guids;
         self.native.act_registry_channels = act.registry_channels;
@@ -3706,14 +3717,16 @@ fn decode_scanned_document<'a>(
 
     // No binary stream decoded: the model may be carried only in the text
     // encoding.
-    if let Some((text_facts, text_brep)) = try_decode_text_model(ctx, scan, &mut brep_given_up)? {
+    if let Some((text_facts, text_brep, undecoded)) =
+        try_decode_text_model(ctx, scan, &mut brep_given_up)?
+    {
         let (session, path) = F3dDecodeSession::from_geometry(
             ctx,
             scan,
             &text_facts,
             text_brep,
             Vec::new(),
-            0,
+            undecoded,
             DecodeSessionState {
                 token,
                 admitted_entities,
@@ -3837,6 +3850,24 @@ fn collect_mesh_outcome(
     Ok(())
 }
 
+/// The asset of an image file that the document names and does not hold.
+fn external_image(
+    id: cadmpeg_ir::assets::AssetId,
+    filename: &str,
+) -> Result<cadmpeg_ir::assets::Asset, CodecError> {
+    cadmpeg_ir::assets::Asset::try_new(
+        id,
+        Some(filename.to_owned()),
+        cadmpeg_ir::assets::image_media_type(filename).map(str::to_owned),
+        cadmpeg_ir::assets::AssetContent::External {
+            uri: cadmpeg_core::text::NonBlankString::new(filename)
+                .ok_or_else(|| CodecError::malformed("a mesh texture file has a blank name"))?,
+        },
+        None,
+    )
+    .map_err(CodecError::Malformed)
+}
+
 fn insert_mesh_texture_table(
     tables: &mut std::collections::HashMap<String, Vec<(String, cadmpeg_ir::assets::AssetId)>>,
     tessellation_id: &str,
@@ -3851,42 +3882,6 @@ fn insert_mesh_texture_table(
     let key = tessellation_id.to_owned();
     tables.insert(key, table.to_vec());
     Ok(())
-}
-
-/// Embed the archive entry of one mesh texture file as a neutral asset.
-fn mesh_texture_asset(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    file: &crate::records::mesh::DesignMeshTextureFile,
-    asset: &cadmpeg_ir::assets::AssetId,
-) -> Result<cadmpeg_ir::assets::Asset, CodecError> {
-    let media_type = std::path::Path::new(file.filename())
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .and_then(|extension| {
-            if extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg") {
-                Some("image/jpeg")
-            } else if extension.eq_ignore_ascii_case("png") {
-                Some("image/png")
-            } else {
-                None
-            }
-        })
-        .map(str::to_owned);
-    let bytes = scan.entry_bytes(file.archive_entry_name())?;
-    // The asset keeps a decoded copy of the source texture bytes.
-    ctx.retain_bytes(u64_from_index(bytes.len()), "retain F3D mesh texture bytes")?;
-    cadmpeg_ir::assets::Asset::try_new(
-        asset.clone(),
-        Some(file.filename().to_owned()),
-        media_type,
-        cadmpeg_ir::assets::AssetContent::Embedded {
-            data: cadmpeg_ir::assets::AssetData::new(bytes.to_vec())
-                .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
-        },
-        None,
-    )
-    .map_err(CodecError::Malformed)
 }
 
 /// The meshes that `Mesh` scopes store in the Design streams, each a triangle
@@ -4057,12 +4052,15 @@ fn project_mesh_bodies(
         {
             continue;
         }
-        texture_assets.push(mesh_texture_asset(
-            ctx,
-            scan,
-            &texture.file,
-            &texture.asset,
-        )?);
+        let filename = texture.file.filename();
+        let embedded = match texture.file.archive_entry_name() {
+            Some(_) => crate::design::decode::image::embedded_image_asset(ctx, scan, filename)?,
+            None => None,
+        };
+        texture_assets.push(match embedded {
+            Some(asset) => asset,
+            None => external_image(texture.asset.clone(), filename)?,
+        });
     }
     extend_unique_assets(&[], &mut ir.model.assets, texture_assets)?;
     let mut texture_tables = std::collections::HashMap::new();

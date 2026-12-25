@@ -73,6 +73,3 @@ impl DesignDeletedMembers {
         grid_holds && owner_holds && members_hold
     }
 }
-
-rewrite_native_record!(DesignRecordTimestamp, []; {record_index, timestamp});
-rewrite_native_record!(DesignDeletedMembers, []; {table_record_index, table_byte_offset, table_class_tag, table_bytes, entries, owner, members});

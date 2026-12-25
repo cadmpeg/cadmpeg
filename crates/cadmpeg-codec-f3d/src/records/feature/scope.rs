@@ -660,8 +660,6 @@ pub(crate) struct DesignSplitScope {
     pub(crate) extend_tool: Option<crate::records::identity::Located<bool>>,
 }
 
-rewrite_native_record!(DesignSplitScope, []; {extend_tool});
-
 impl ScopePayloadCompleteness for DesignSplitScope {
     fn is_uninterpreted(&self) -> bool {
         false
@@ -1031,33 +1029,6 @@ macro_rules! design_feature_kinds {
             $($unit,)+
             /// Source name without a specialized construction grammar.
             Native(DesignNativeFeatureName),
-        }
-
-        impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for DesignScopePayload {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("walk native typed references")?;
-                match self {
-                    $(Self::$variant(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$fixed(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$required(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$unit => Ok(()),)+
-                    Self::Native(name) => name.visit_identity_references(ctx, visitor),
-                }
-            }
-            fn rewrite_identities(
-                self,
-                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-            ) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("rewrite native scope payload")?;
-                match self {
-                    $(Self::$variant(value) => Ok(Self::$variant(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$fixed(value) => Ok(Self::$fixed(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$required(value) => Ok(Self::$required(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$unit => Ok(Self::$unit),)+
-                    Self::Native(name) => Ok(Self::Native(name)),
-                }
-            }
         }
 
         /// Mutable construction fields with a fixed feature family.
@@ -5634,8 +5605,6 @@ impl DesignParameterScope {
 mod tests;
 
 mod serialize;
-
-mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(
     deserialize_bend_operation,
