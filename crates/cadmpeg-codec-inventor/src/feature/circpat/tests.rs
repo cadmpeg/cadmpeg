@@ -7,12 +7,13 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal};
 use super::{losses, read_suppression, tail, tail_slots};
 use crate::design::ParameterValue;
 use crate::feature::node::{Node, Nodes};
+use crate::feature::operation::{Operation, PatternLaw};
 use crate::feature::tests::{
     neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
     test_projection_index, test_property,
 };
 use crate::feature::{
-    history, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
+    history, pattern, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
     PmDcPatternFeature, PmDcPatternFeaturePayload, CIRCULAR_PATTERN_FEATURE_TYPE,
 };
 use crate::record_identity::{Located, RecordTypeId};
@@ -295,7 +296,7 @@ fn a_circular_count_keeps_the_parameter_that_drives_it() {
                 },
             ..
         }) => count_parameter,
-        operation => panic!("circular pattern: {operation:?}"),
+        _ => panic!("circular pattern"),
     };
     assert_eq!(driver(&pattern::Operands::default()), None);
     let mut operands = pattern::Operands::default();
