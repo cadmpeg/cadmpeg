@@ -236,7 +236,7 @@ fn a_ring_against_the_flag_of_a_line_comes_after_the_cap_with_a_loss() {
         .iter()
         .map(|loss| loss.code.clone())
         .collect::<Vec<_>>();
-    assert_eq!(codes, [direction.clone()]);
+    assert_eq!(codes, std::slice::from_ref(&direction));
 
     let bound = bind(&shapes, &[103, 106, 109, 112], &ring, true);
     assert!(bound
