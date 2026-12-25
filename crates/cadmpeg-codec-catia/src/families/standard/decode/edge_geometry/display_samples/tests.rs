@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic branches selected by stored display samples.
 
+use crate::test_support::test_geometry::circle_curve;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
+use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -16,15 +17,12 @@ fn on_circle(angle: f64) -> Point3 {
 }
 
 fn circle() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            RADIUS,
-        )
-        .expect("circle"),
-    ))
+    circle_curve(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        RADIUS,
+    )
 }
 
 fn axis_z(conic: &CurveGeometry) -> f64 {
