@@ -3102,7 +3102,6 @@
           "bom_properties": {},
           "id": "solidcraft:design:product#0",
           "instance_bodies": [],
-          "kind": "part",
           "label": "Probe",
           "occurrences": [],
           "source_name": "Probe",
@@ -3411,7 +3410,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "3ee711a1b0993b9145112034e44f51d35e194537817ad44d24ad809aed1cf1f3",
+    "content_digest": "cb0ed1c181de052769c24d9307fd2a446f210cd29d6302b7b732e7580433700d",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},
     "retained_records": {

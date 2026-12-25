@@ -6,7 +6,7 @@ mod at_target;
 pub(super) mod chain;
 mod opposed_normal;
 mod other_component;
-mod profile_place;
+pub(super) mod profile_place;
 mod target_side;
 
 use cadmpeg_ir::design::construction::{

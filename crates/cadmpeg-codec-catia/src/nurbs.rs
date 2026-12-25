@@ -4,7 +4,7 @@
 //! decode/transfer paths: knot expansion and pole counting, degree-5 jet to
 //! B-spline conversion, and circular interval canonicalization.
 
-use cadmpeg_ir::eval::edge_range::{self, snap_to_domain};
+use cadmpeg_ir::eval::edge_range::{self, within_domain};
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
@@ -1316,23 +1316,6 @@ fn non_finite_knots() -> NurbsError {
     NurbsError::Structure("knots contains a non-finite value".to_owned())
 }
 
-/// State one trim endpoint inside the carrier domain, or refuse it.
-///
-/// The record states the interval and the IR carrier states the domain, so the
-/// two agree only inside the parameter rounding the knot lane carries.
-/// `tolerance` names that band. An endpoint beyond the band states a different
-/// interval rather than a rounded one, so it is refused; only the excess the
-/// band admits is mapped onto the domain end.
-fn domain_endpoint(
-    parameter: f64,
-    domain: IncreasingParameterInterval,
-    tolerance: f64,
-) -> Option<f64> {
-    let parameter = snap_to_domain(parameter, domain, [tolerance; 2]);
-    let [lower, upper] = domain.endpoints();
-    (lower..=upper).contains(&parameter).then_some(parameter)
-}
-
 /// Normalize the parameter interval for a model-space carrier.
 ///
 /// The interval is a value the record states, so a non-finite bound, a bound
@@ -1382,8 +1365,8 @@ pub(crate) fn canonical_model_curve_range(
                 // Correct only endpoints outside the domain; retain interior trims.
                 let [start, end] = range;
                 Some([
-                    domain_endpoint(start, domain, tolerance)?,
-                    domain_endpoint(end, domain, tolerance)?,
+                    within_domain(start, domain, tolerance)?,
+                    within_domain(end, domain, tolerance)?,
                 ])
             }
         }
