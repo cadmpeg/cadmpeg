@@ -7,9 +7,9 @@ use std::ops::Deref;
 
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::approximation;
 use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
-use cadmpeg_ir::codec::write::taken_names::TakenNames;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::display::{DisplayIndex, Look};
@@ -19,6 +19,7 @@ use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstructi
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
@@ -26,7 +27,7 @@ use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, LayerId, OccurrenceId,
     ProductDefinitionId, ShellId, VertexId,
 };
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::PresentationItem;
@@ -320,7 +321,7 @@ fn write_step_outcome_inner(
     let mut redrawn = redrawn_pcurves(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
         &ir,
-        |_, definition| !will_emit_procedural_surface(None, definition, &FastMap::default()),
+        |_, definition| !states_construction(None, definition, &FastMap::default()),
     )?;
     let undrawn = undrawn_message("STEP", &redrawn.undrawn);
     let ir = if undrawn.is_some() || !redrawn.subsets.is_empty() {
@@ -729,6 +730,9 @@ pub(crate) struct Builder<'a> {
 
     surface_refs: FastMap<&'a str, WrittenSurface>,
     curve_refs: FastMap<&'a str, Ref>,
+    /// Curves a written record states in another chart, so no record of
+    /// their own stands in `curve_refs`.
+    consumed_curves: BTreeSet<&'a str>,
     edge_refs: FastMap<&'a str, Vec<Ref>>,
     edge_midpoints: FastMap<&'a str, Ref>,
     /// The encode's evaluation session, under the caller's limits.
@@ -987,13 +991,6 @@ fn sanitize_neutral_product_id(raw: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-fn make_unique_id(candidate: String, used: &mut TakenNames) -> String {
-    if used.take(&candidate) {
-        return candidate;
-    }
-    used.take_numbered(&mut 2, |number| format!("{candidate}-{number}"))
-}
-
 /// The meshes of the document by what they display, as indices into the
 /// tessellation arena.
 #[derive(Default)]
@@ -1074,7 +1071,7 @@ fn neutral_product_ids(
                         .and_then(sanitize_neutral_product_id)
                 })
                 .unwrap_or_else(|| "root".to_owned());
-            let id = make_unique_id(candidate, &mut used);
+            let id = used.unique(&candidate, "-", 2);
             base_ids.insert(base, id);
         }
     }
@@ -1109,7 +1106,7 @@ fn neutral_product_ids(
                         .and_then(sanitize_neutral_product_id)
                 })
                 .unwrap_or_else(|| "root".to_owned());
-            make_unique_id(candidate, &mut used)
+            used.unique(&candidate, "-", 2)
         } else {
             let candidate = product
                 .part_number
@@ -1128,7 +1125,7 @@ fn neutral_product_ids(
                         .and_then(sanitize_neutral_product_id)
                 });
             match candidate {
-                Some(name) => make_unique_id(name, &mut used),
+                Some(name) => used.unique(&name, "-", 2),
                 None => used.take_numbered(&mut unnamed, |number| format!("product-{number}")),
             }
         };
@@ -1583,6 +1580,7 @@ impl<'a> Builder<'a> {
                 geom.curves.len(),
                 FastBuildHasher::default(),
             ),
+            consumed_curves: BTreeSet::new(),
             edge_refs: FastMap::with_capacity_and_hasher(
                 geom.edges.len(),
                 FastBuildHasher::default(),
@@ -4275,6 +4273,9 @@ impl<'a> Builder<'a> {
                     .insert(surface.id.as_str().to_owned());
             }
         }
+        // A moved copy stands for a consumed curve, but an edge still needs the
+        // curve's own record.
+        let used = UsedCarriers::of(&self.ir.geometry, WireCarriers::OfTheBody);
         for curve in self.ir.geometry.curves.iter().chain(
             self.tables
                 .extra_model_index
@@ -4284,6 +4285,8 @@ impl<'a> Builder<'a> {
             if !self.curve_refs.contains_key(curve.id.as_str())
                 && !self.point_loop_curves.contains(curve.id.as_str())
                 && !self.loose.contains(CarrierRef::Curve(&curve.id))
+                && (used.contains(CarrierRef::Curve(&curve.id))
+                    || !self.consumed_curves.contains(curve.id.as_str()))
             {
                 self.unwritten_geometry_carriers
                     .insert(curve.id.as_str().to_owned());
@@ -4747,8 +4750,10 @@ impl<'a> Builder<'a> {
                 if let Some(procedural) = self.tables.procedural_surfaces.get(surface).copied() {
                     let definition = procedural.definition();
                     if will_emit_procedural_surface(
+                        &self.tables.model_index,
                         solved,
                         definition,
+                        Some(procedural),
                         &self.tables.procedural_surfaces,
                     ) {
                         match definition {
@@ -5080,6 +5085,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
 
     fn insert_curve(&mut self, id: &'a str, r: Ref) {
         self.curve_refs.insert(id, r);
+    }
+
+    fn note_consumed_curve(&mut self, id: &'a str) {
+        self.consumed_curves.insert(id);
     }
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>> {
@@ -6438,12 +6447,39 @@ impl Builder<'_> {
     }
 }
 
+/// Whether `payload` states no source field that could move its chart away from
+/// its directrix.
+fn is_neutral_extrusion(payload: &ExtrusionSurfaceConstruction) -> bool {
+    payload.parameter_interval().is_none()
+        && payload.native_position().is_none()
+        && payload.revision_form().is_none()
+}
+
 /// Whether `Builder::emit_procedural_surface` states `definition`, over the
-/// carrier's `solved` geometry, as a STEP construction. A replica under a
+/// carrier's `solved` geometry, as a STEP construction. A source extrusion is a
+/// STEP sweep when it has no solved carrier, which has its own chart, and its
+/// directrix can be stated in the chart the model evaluator uses.
+fn will_emit_procedural_surface<'ir>(
+    index: &ModelIndex<'ir>,
+    solved: Option<&SolvedSurfaceGeometry>,
+    definition: &ProceduralSurfaceDefinition,
+    source: Option<&'ir ProceduralSurface>,
+    procedural_surfaces: &FastMap<&str, &ProceduralSurface>,
+) -> bool {
+    states_construction(solved, definition, procedural_surfaces)
+        || (matches!(definition, ProceduralSurfaceDefinition::Extrusion(_))
+            && matches!(solved, None | Some(SolvedSurfaceGeometry::Unknown { .. }))
+            && source.is_some_and(|source| {
+                approximation::linear_sweep_directrix(index, source).is_some()
+            }))
+}
+
+/// Whether `definition`, over the carrier's `solved` geometry, has a STEP
+/// construction in its own parameters. A replica under a
 /// transform that is not a similarity has no `SURFACE_REPLICA`; the solved
 /// carrier is written in its place, or the face is left out as on an
 /// unsupported surface.
-fn will_emit_procedural_surface(
+fn states_construction(
     solved: Option<&SolvedSurfaceGeometry>,
     definition: &ProceduralSurfaceDefinition,
     procedural_surfaces: &FastMap<&str, &ProceduralSurface>,
@@ -6453,11 +6489,7 @@ fn will_emit_procedural_surface(
         | ProceduralSurfaceDefinition::AxisRevolution(_)
         | ProceduralSurfaceDefinition::ParallelOffset(_)
         | ProceduralSurfaceDefinition::Subset(_) => true,
-        ProceduralSurfaceDefinition::Extrusion(payload) => {
-            payload.parameter_interval().is_none()
-                && payload.native_position().is_none()
-                && payload.revision_form().is_none()
-        }
+        ProceduralSurfaceDefinition::Extrusion(payload) => is_neutral_extrusion(payload),
         ProceduralSurfaceDefinition::Offset(payload) => {
             // The linear extension continues a B-spline support past its knot
             // rectangle, so it states nothing on a linear sweep.

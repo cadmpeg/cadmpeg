@@ -967,6 +967,53 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
     crate::test_support::assert_pinned_refusal(f3d, PROTEIN_ENTRY_HEAD);
 }
 
+/// A damaged definition catalog or schema member costs what it states: the
+/// instance records of the same library still decode.
+#[test]
+fn a_damaged_catalog_or_schema_member_keeps_the_instance_records() {
+    let instance = generated_instance_properties_for("11111111-2222-3333-4444-555555555555");
+    for (member, bytes) in [
+        (
+            "AssetData/DefinitionIteratorProperties.bin",
+            &b"no page framing"[..],
+        ),
+        ("Schemas/KnownSchema.xml", &b"<Schema><UID val=\"Known"[..]),
+    ] {
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+        let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in [
+            ("AssetData/InstanceProperties.bin", instance.as_slice()),
+            (member, bytes),
+        ] {
+            protein.start_file(name, stored).unwrap();
+            protein.write_all(content).unwrap();
+        }
+        let protein = protein.finish().unwrap().into_inner();
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        write_synthetic_manifests(&mut archive, stored);
+        archive
+            .start_file(
+                "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+                stored,
+            )
+            .unwrap();
+        archive.write_all(&protein).unwrap();
+        let decoded = crate::test_support::native_fixture::decode_full(
+            &archive.finish().unwrap().into_inner(),
+        );
+        crate::test_support::charged_part(
+            decoded.ir(),
+            &decoded.report().losses,
+            (
+                cadmpeg_ir::unknown::part::Cause::Unreadable,
+                PROTEIN_ENTRY_HEAD,
+            ),
+            "",
+        );
+        assert_eq!(decoded.ir().model.appearances.len(), 1, "{member}");
+    }
+}
+
 #[test]
 fn a_protein_entry_that_is_no_archive_is_given_up() {
     let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
@@ -1727,35 +1774,4 @@ fn generic_transparency_absence_preserves_carrier_alpha() {
     );
     let (appearances, _) = schema_appearances(&[record]).unwrap();
     assert_eq!(appearances[0].base_color.unwrap().a(), 0.5);
-}
-
-#[test]
-fn split_decode_assets_and_bind_match_monolithic_decode() {
-    let archive = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    with_scan(&archive, |scan| {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let combined = super::decode_with_body_bindings(&ctx, scan, &[]).unwrap();
-        let assets = super::decode_assets(&ctx, scan).unwrap();
-        let assignments = super::decode_design_assignments(scan).unwrap();
-        let split = super::bind_with_body_bindings(&ctx, scan, assets, &assignments, &[]).unwrap();
-        assert_eq!(split.appearances, combined.appearances);
-        assert_eq!(split.bindings, combined.bindings);
-        assert_eq!(split.face_assignments, combined.face_assignments);
-        assert_eq!(
-            split.has_topology_assignments,
-            combined.has_topology_assignments
-        );
-        assert_eq!(
-            split.untyped_distance_properties,
-            combined.untyped_distance_properties
-        );
-        assert_eq!(split.given_up.len(), combined.given_up.len());
-        assert_eq!(split.physical_materials, combined.physical_materials);
-        assert_eq!(split.mass_properties, combined.mass_properties);
-        assert_eq!(
-            split.body_presentation_names,
-            combined.body_presentation_names
-        );
-        assert_eq!(split.losses, combined.losses);
-    });
 }

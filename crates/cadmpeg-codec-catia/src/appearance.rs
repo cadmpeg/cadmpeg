@@ -471,19 +471,11 @@ impl Appearances {
         let id = format!("catia:appearance:rgba#{}", LowerHex(&rgba));
         let id = AppearanceId::mint(id).map_err(CodecError::malformed)?;
         ctx.charge_entities(1, "admit CATIA appearance")?;
-        ir.model.appearances.push(Appearance {
-            id: id.clone(),
-            name: None,
-            library_id: None,
-            asset_guid: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some("CATIA V5 display color".to_owned()),
-            category: None,
-            base_color: Some(Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3])),
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
-        });
+        ir.model.appearances.push(Appearance::of_color(
+            id.clone(),
+            "CATIA V5 display color",
+            Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]),
+        ));
         self.0.insert(rgba, id.clone());
         Ok(id)
     }
@@ -502,17 +494,11 @@ pub(crate) fn bind_material(
     let id = AppearanceId::mint(id).map_err(CodecError::malformed)?;
     ctx.charge_entities(1, "admit CATIA material appearance")?;
     ir.model.appearances.push(Appearance {
-        id: id.clone(),
         name: material.name.clone(),
-        library_id: None,
-        asset_guid: None,
-        visual_guid: None,
-        physical_token: None,
         schema: Some("CATIA V5 rendering material".to_owned()),
-        category: None,
         base_color: rendering.diffuse,
         properties: rendering.properties.clone(),
-        textures: Vec::new(),
+        ..Appearance::new(id.clone())
     });
     let target = AppearanceTarget::Record {
         arena: nonblank_literal!("physical_materials"),
@@ -534,16 +520,12 @@ fn insert_binding(
     let id = AppearanceBindingId::mint(id).map_err(CodecError::malformed)?;
     ctx.charge_entities(1, "admit CATIA appearance binding")?;
     ir.model.appearance_bindings.push(AppearanceBinding {
-        id,
-        target: target.into(),
-        appearance,
         precedence,
         source_entity_id: source
             .as_ref()
             .and_then(|source| Some(source.entity?.to_string())),
-        visible: None,
-        channels: BTreeMap::new(),
         native_ref: source.and_then(|source| native_record_id(source.block.to_owned())),
+        ..AppearanceBinding::new(id, target, appearance)
     });
     Ok(())
 }

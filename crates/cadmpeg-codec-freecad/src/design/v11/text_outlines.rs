@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The outlines of Draft `ShapeString` texts that a `PartDesign` step takes as
-//! its profile, as v11 planar sketches (§6.1).
+//! The filled outlines of Draft texts and curves that an extrusion or a
+//! revolution takes as its profile, as v11 planar sketches (§6.1).
 //!
-//! The document stores the text, its font file name, and the faces of its
+//! The document stores the values of the Draft object and the faces of its
 //! outline. The faces are the stored result, so the sketch holds their curves
-//! and one loop region per face. The font file is not read.
+//! and one loop region per face. The font file of a text is not read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -26,9 +27,10 @@ use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Su
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::{
     Body, Coedge, Edge, Face, FaceBoundary, Loop, LoopBoundary, Point, Region, Sense, Shell, Vertex,
 };
@@ -36,6 +38,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use super::{History, Source};
+use crate::design::draft;
 use crate::design::feature::ReadFeature;
 use crate::design::operand::ReadProfile;
 use crate::design::operation::ReadOperation;
@@ -49,6 +52,9 @@ const MAX_TEXT_FACES: usize = 4096;
 /// The curves of one text that a sketch states.
 // resource-cap: MAX_TEXT_CURVES = 4
 const MAX_TEXT_CURVES: usize = 65_536;
+
+/// How far the parameter range of a whole circle can be from a full turn.
+const ROUND: f64 = 1e-9;
 
 /// Why a text outline is not stated.
 type Reason = &'static str;
@@ -92,8 +98,8 @@ impl TextOutlines {
     }
 }
 
-/// Read the outline of each text of `history` that a `PartDesign` extrusion or
-/// revolution takes whole as its profile. A text whose stored faces do not
+/// Read the outline of each Draft object of `history` that an extrusion or a
+/// revolution takes whole as its profile. An object whose stored faces do not
 /// make such an outline has a loss that names the reason, and keeps its native
 /// kind.
 ///
@@ -111,8 +117,10 @@ pub(super) fn read(
         .features
         .values()
         .copied()
-        .filter(|feature| is_text(feature, source))
-        .map(|feature| (feature.object.as_str(), feature))
+        .filter_map(|feature| {
+            let drawn = drawn(feature, source)?;
+            Some((feature.object.as_str(), (feature, drawn)))
+        })
         .collect::<HashMap<_, _>>();
     let mut out = TextOutlines::default();
     if texts.is_empty() {
@@ -129,37 +137,52 @@ pub(super) fn read(
                 .map(move |(member, feature)| (feature, (body, member)))
         })
         .collect::<HashMap<_, _>>();
-    let mut uses = BTreeMap::<&FeatureId, (&ReadFeature, Vec<&FeatureId>)>::new();
+    let mut uses = BTreeMap::<&FeatureId, (&ReadFeature, Drawn, Vec<&FeatureId>)>::new();
     for consumer in history.features.values().copied() {
-        let Some(text) = profile_object(consumer, source).and_then(|object| texts.get(object))
-        else {
+        let Some((object, filled)) = profile_object(consumer, source) else {
             continue;
         };
+        let Some((text, drawn)) = texts.get(object).copied() else {
+            continue;
+        };
+        // The profile of curves with no face is the result of their object. The
+        // whole of a text in a Body is always read as an outline.
+        let in_body = consumer.kind.starts_with("PartDesign::");
+        let taken = filled || (in_body && drawn == Drawn::Text);
+        if !taken {
+            continue;
+        }
         let precedes = match (positions.get(&text.id), positions.get(&consumer.id)) {
             (Some((home, at)), Some((body, index))) => home == body && at < index,
+            (None, None) => !in_body && text.ordinal < consumer.ordinal,
             _ => false,
         };
         if precedes {
             uses.entry(&text.id)
-                .or_insert_with(|| (*text, Vec::new()))
-                .1
+                .or_insert_with(|| (text, drawn, Vec::new()))
+                .2
                 .push(&consumer.id);
         } else {
             losses.push(unstated(
                 text,
-                "the step that uses it does not follow it in one Body",
+                drawn,
+                if in_body {
+                    "the step that uses it does not follow it in one Body"
+                } else {
+                    "the step that uses it does not follow it outside a Body"
+                },
             ));
         }
     }
     if uses.is_empty() {
         return Ok(out);
     }
-    let records = Records::of(ir, uses.values().flat_map(|(text, _)| &text.outputs));
-    for (id, (text, consumers)) in uses {
+    let records = Records::of(ir, uses.values().flat_map(|(text, ..)| &text.outputs));
+    for (id, (text, drawn, consumers)) in uses {
         let shape = match shape(&records, text, source) {
             Ok(shape) => shape,
             Err(reason) => {
-                losses.push(unstated(text, reason));
+                losses.push(unstated(text, drawn, reason));
                 continue;
             }
         };
@@ -174,57 +197,83 @@ pub(super) fn read(
                 .into_iter()
                 .map(|consumer| (consumer.clone(), id.clone())),
         );
-        losses.push(FreecadLossCode::DesignTextOutlineAsCurves.note(format!(
-            "text {} is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch",
-            text.object
-        )));
+        let object = &text.object;
+        losses.push(match drawn {
+            Drawn::Text => FreecadLossCode::DesignTextOutlineAsCurves.note(format!(
+                "text {object} is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch"
+            )),
+            Drawn::Curves => FreecadLossCode::DesignDraftOutlineAsCurves.note(format!(
+                "Draft object {object} is stated as the curves of its stored outline, which do not follow its stored values; the values are native options of the sketch"
+            )),
+        });
     }
     Ok(out)
 }
 
-fn unstated(text: &ReadFeature, reason: Reason) -> LossNote {
-    FreecadLossCode::DesignTextOutlineUnstated.note(format!(
-        "text {} is the profile of a step, and its outline is not stated as a sketch: {reason}",
+/// What a Draft object draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    /// A `ShapeString`.
+    Text,
+    /// An object of another class, such as a rectangle.
+    Curves,
+}
+
+fn unstated(text: &ReadFeature, drawn: Drawn, reason: Reason) -> LossNote {
+    let (code, noun) = match drawn {
+        Drawn::Text => (FreecadLossCode::DesignTextOutlineUnstated, "text"),
+        Drawn::Curves => (FreecadLossCode::DesignDraftOutlineUnstated, "Draft object"),
+    };
+    code.note(format!(
+        "{noun} {} is the profile of a step, and its outline is not stated as a sketch: {reason}",
         text.object
     ))
 }
 
-/// Whether `feature` is a Draft `ShapeString`, as its stored Proxy names it.
-fn is_text(feature: &ReadFeature, source: &Source<'_>) -> bool {
-    feature.kind == "Part::Part2DObjectPython"
-        && matches!(feature.operation, ReadOperation::Native(_))
-        && source
-            .property(&feature.object, "Proxy")
-            .filter(|proxy| proxy.type_name == "App::PropertyPythonObject")
-            .is_some_and(|proxy| {
-                proxy.values().iter().any(|value| {
-                    let attribute = |name| value.attributes.get(name).map(String::as_str);
-                    attribute("module") == Some("draftobjects.shapestring")
-                        && attribute("class") == Some("ShapeString")
-                })
-            })
-}
-
-/// The one object that a `PartDesign` extrusion or revolution takes whole as
-/// its `Profile`, where no typed profile is read from the link.
-fn profile_object<'a>(feature: &ReadFeature, source: &Source<'a>) -> Option<&'a str> {
-    if !feature.kind.starts_with("PartDesign::") {
+/// What the Draft object of `feature` draws in its plane, as its stored Proxy
+/// names it. `None` where it is no such object.
+fn drawn(feature: &ReadFeature, source: &Source<'_>) -> Option<Drawn> {
+    if !matches!(
+        feature.kind.as_str(),
+        "Part::Part2DObjectPython" | "Part::FeaturePython"
+    ) || !matches!(feature.operation, ReadOperation::Native(_))
+    {
         return None;
     }
+    let class = draft::class(source.property(&feature.object, "Proxy")?)?;
+    Some(match class {
+        ("shapestring", Some("ShapeString")) => Drawn::Text,
+        _ => Drawn::Curves,
+    })
+}
+
+/// The one object that an extrusion or a revolution takes whole as its
+/// profile, where no sketch is read from the link, and whether the link has no
+/// typed profile at all.
+fn profile_object<'a>(feature: &ReadFeature, source: &Source<'a>) -> Option<(&'a str, bool)> {
+    let carrier = match feature.kind.as_str() {
+        "Part::Extrusion" => "Base",
+        "Part::Revolution" => "Source",
+        kind if kind.starts_with("PartDesign::") => "Profile",
+        _ => return None,
+    };
     let profile = match &feature.operation {
         ReadOperation::Extrude(extrude) => &extrude.profile,
         ReadOperation::Revolve(revolve) => revolve.profile.as_ref()?,
         _ => return None,
     };
-    if !matches!(profile, ReadProfile::Native(_) | ReadProfile::Feature(_)) {
-        return None;
-    }
-    let [Some(link)] = source.property(&feature.object, "Profile")?.links() else {
+    let filled = match profile {
+        ReadProfile::Native(_) => true,
+        ReadProfile::Feature(_) => false,
+        _ => return None,
+    };
+    let [Some(link)] = source.property(&feature.object, carrier)?.links() else {
         return None;
     };
     (link.document().is_none() && link.subelements().iter().all(String::is_empty))
         .then(|| link.object())
         .flatten()
+        .map(|object| (object, filled))
 }
 
 /// The records of the current geometry that the texts' shapes consist of.
@@ -580,7 +629,11 @@ fn ring<'a>(
             FinitePoint2::new(Point2::new(point.x, point.y)).ok_or(OUT_OF_PLANE)
         };
         let corners = [flat(from.0)?, flat(to.0)?];
-        let (curve, hull) = curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
+        let Drawing {
+            curve,
+            hull,
+            against,
+        } = curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
         for point in &hull {
             ring.low = Point2::new(ring.low.u.min(point.u), ring.low.v.min(point.v));
             ring.high = Point2::new(ring.high.u.max(point.u), ring.high.v.max(point.v));
@@ -593,7 +646,10 @@ fn ring<'a>(
         start.get_or_insert(enters);
         joint = Some(leaves);
         ring.corners.extend(corners.map(FinitePoint2::get));
-        ring.uses.push(Use { curve, reversed });
+        ring.uses.push(Use {
+            curve,
+            reversed: reversed != against,
+        });
     }
     match (joint, start) {
         (Some(end), Some(start)) if joined(records, end, start) => Ok(ring),
@@ -607,8 +663,17 @@ fn joined(records: &Records<'_>, a: End, b: End) -> bool {
     a.0.distance(b.0.get()) <= records.tolerance([a.1, b.1])
 }
 
+/// A curve of the sketch.
+struct Drawing {
+    curve: PlanarCurve,
+    /// Points whose box holds the curve.
+    hull: Vec<FinitePoint2>,
+    /// Whether the curve is against the direction of its edge.
+    against: bool,
+}
+
 /// The planar curve of `edge` between its vertices `ends`, which are `corners`
-/// in the sketch, and points whose box holds it.
+/// in the sketch.
 fn curve(
     records: &Records<'_>,
     edge: &Edge,
@@ -616,7 +681,7 @@ fn curve(
     corners: [FinitePoint2; 2],
     tolerance: f64,
     flat: impl Fn(FinitePoint3) -> Result<FinitePoint2, Reason>,
-) -> Result<(PlanarCurve, Vec<FinitePoint2>), Reason> {
+) -> Result<Drawing, Reason> {
     const UNBOUNDED: Reason = "a curve of its stored shape has no stated ends";
     const APART: Reason = "a curve of its stored shape does not end on its corners";
     let carrier = edge.curve().ok_or(UNBOUNDED)?;
@@ -650,7 +715,65 @@ fn curve(
                 return Err("a line of its stored shape has no length");
             }
             let [start, end] = corners;
-            Ok((PlanarCurve::Line { start, end }, corners.to_vec()))
+            Ok(Drawing {
+                curve: PlanarCurve::Line { start, end },
+                hull: corners.to_vec(),
+                against: false,
+            })
+        }
+        Some(SolvedCurveGeometry::Circle(circle)) => {
+            let center = flat(circle.center())?;
+            let radius = circle.radius();
+            let x = *circle.frame().reference().as_raw();
+            let y = *circle.frame().binormal().as_raw();
+            // The deviation of the far side of the circle from the plane.
+            if (x.z.abs() + y.z.abs()) * radius.get() > tolerance {
+                return Err(OUT_OF_PLANE);
+            }
+            if !meets(range.map(|parameter| {
+                let (sin, cos) = parameter.portable_sin_cos();
+                circle
+                    .center()
+                    .get()
+                    .translated(x.scale(cos) + y.scale(sin), radius.get())
+            })) {
+                return Err(APART);
+            }
+            let hull = [-1.0, 1.0]
+                .map(|side| {
+                    let reach = side * radius.get();
+                    FinitePoint2::new(Point2::new(center.u + reach, center.v + reach))
+                        .ok_or(OUT_OF_PLANE)
+                })
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()?;
+            let against = circle.frame().axis().as_raw().z < 0.0;
+            let [first, last] = range;
+            let turn = last - first;
+            let whole = ends[0].distance(ends[1].get()) <= tolerance;
+            let curve = if whole && (turn - TAU).abs() <= ROUND {
+                PlanarCurve::Circle { center, radius }
+            } else if whole || !(0.0..TAU).contains(&turn) {
+                return Err("an arc of its stored shape has no certain length");
+            } else {
+                let zero = x.y.portable_atan2(x.x);
+                let [start, end] = if against {
+                    [zero - last, zero - first]
+                } else {
+                    [zero + first, zero + last]
+                };
+                PlanarCurve::Arc {
+                    center,
+                    radius,
+                    start: Angle::new(start).ok_or(OUT_OF_PLANE)?,
+                    end: Angle::new(end).ok_or(OUT_OF_PLANE)?,
+                }
+            };
+            Ok(Drawing {
+                curve,
+                hull,
+                against,
+            })
         }
         Some(SolvedCurveGeometry::Nurbs(spline)) => {
             let poles = spline.control_points();
@@ -662,7 +785,7 @@ fn curve(
             }
             planar_spline(spline, flat)
         }
-        _ => Err("a curve of its stored shape is neither a line nor a spline"),
+        _ => Err("a curve of its stored shape is not a line, a circle, or a spline"),
     }
 }
 
@@ -689,11 +812,11 @@ fn is_whole(spline: &NurbsCurve, range: [f64; 2]) -> bool {
             .is_some_and(|knots| knots.iter().all(|knot| *knot == last))
 }
 
-/// `spline` in the sketch, and its poles.
+/// `spline` in the sketch, with its poles as the hull.
 fn planar_spline(
     spline: &NurbsCurve,
     flat: impl Fn(FinitePoint3) -> Result<FinitePoint2, Reason>,
-) -> Result<(PlanarCurve, Vec<FinitePoint2>), Reason> {
+) -> Result<Drawing, Reason> {
     const UNSTATED: Reason = "a spline of its stored shape has no planar form";
     let hull = spline
         .control_points()
@@ -723,7 +846,11 @@ fn planar_spline(
     };
     let curve = PcurveNurbs::new(spline.degree(), spline.knots().clone(), poles, false)
         .map_err(|_| UNSTATED)?;
-    Ok((PlanarCurve::Nurbs(curve), hull))
+    Ok(Drawing {
+        curve: PlanarCurve::Nurbs(curve),
+        hull,
+        against: false,
+    })
 }
 
 /// The sketch of `text` that `shape` states.

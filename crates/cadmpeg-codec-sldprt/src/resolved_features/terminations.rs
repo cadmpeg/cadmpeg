@@ -2,7 +2,7 @@
 
 use super::component_paths::{
     component_feature_precedes, component_path_features, component_path_terminal_feature,
-    is_dissected_profile_feature, is_profile_feature_object,
+    is_dissected_profile_feature, is_profile_feature_object, same_component_path_semantics,
 };
 use super::extrusion_start::WalkedStartTags;
 use super::feature_sources::FeatureIndex;
@@ -23,7 +23,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header};
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureInputComponentPathEntry, FeatureInputLane};
-use crate::sole::{sole, unanimous};
+use crate::sole::{sole, unanimous, unanimous_by};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use std::collections::{HashMap, HashSet};
@@ -287,13 +287,15 @@ impl Termination {
 
 /// One extrusion end spec in a feature-input lane: the lane's index, the
 /// anchor's offset in its payload, whether the reversal word at anchor +12
-/// is `1`, and whether the Boolean word at anchor +8 is `1`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// is `1`, whether the Boolean word at anchor +8 is `1`, and the unit vector
+/// of the face or line that the end spec names as its direction.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct EndSpecAnchor {
     pub(crate) lane: usize,
     pub(crate) offset: usize,
     pub(crate) reversed: bool,
     pub(crate) outside: bool,
+    pub(crate) direction: Option<[f64; 3]>,
 }
 
 /// What the end specs of every lane say of each extrusion record, by record
@@ -357,6 +359,10 @@ pub(crate) struct EndSpec {
     /// coordinates, that its depth dimension stores in every lane that
     /// stores one.
     pub(crate) travel: Option<[f64; 3]>,
+    /// The unit vector, in model coordinates, of the face or line that the end
+    /// spec names as the direction of the extrusion, the same in every lane
+    /// that names one. `None` for an extrusion along its profile normal.
+    pub(crate) direction: Option<[f64; 3]>,
     /// The dimension of an offset start, where every lane that holds one
     /// names the same dimension; its span where every lane that writes one
     /// puts it on the same side.
@@ -410,6 +416,7 @@ impl EndSpec {
             self.reversed = base.reversed;
             self.outside = base.outside;
             self.travel = base.travel;
+            self.direction = base.direction;
         }
         unread
     }
@@ -466,6 +473,12 @@ pub(crate) fn extrusion_end_specs(
                 .get(&record)
                 .filter(|_| blind)
                 .and_then(|travels| common_travel(travels));
+            let direction = anchors.get(&record).and_then(|anchors| {
+                let directions = anchors
+                    .iter()
+                    .map(|anchor| anchor.and_then(|at| at.direction));
+                common_travel(&directions.collect::<Vec<_>>())
+            });
             let start = start_conditions
                 .get(&record)
                 .map(|conditions| super::extrusion_start::common_condition(conditions));
@@ -485,6 +498,7 @@ pub(crate) fn extrusion_end_specs(
                 reversed,
                 outside,
                 travel,
+                direction,
                 start_offset,
                 start_face,
                 start_entity,
@@ -559,10 +573,12 @@ fn end_specs(
                 let Some(value) = feature.parameters.get(name.value.as_str()) else {
                     continue;
                 };
-                if crate::history::literals::parse_dimension_length_mm(value).is_some_and(|value| {
-                    (value.get() - scalar_value.get() * 1000.0).abs()
-                        <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
-                }) {
+                if crate::history::literals::parse_dimension_display_length(value).is_some_and(
+                    |value| {
+                        (value.get() - scalar_value.get() * 1000.0).abs()
+                            <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
+                    },
+                ) {
                     owners.push(feature);
                 }
             }
@@ -832,6 +848,7 @@ fn end_specs(
                                 &lane.native_payload,
                                 offset + end_spec::BOOLEAN_WORD,
                             ) == Some(1),
+                            direction: None,
                         };
                         candidates.push((candidate, Some(anchor), travel));
                     }
@@ -848,7 +865,16 @@ fn end_specs(
                         candidates.push((read.first, Some(read.anchor), None));
                         second = read.second;
                     }
-                } else if let [(vote, ..)] = candidates.as_mut_slice() {
+                } else if let [(vote, anchor, _)] = candidates.as_mut_slice() {
+                    if let Some(anchor) = anchor {
+                        anchor.direction = walked.direction;
+                    }
+                    if after_end(vote, lane_key, walked) {
+                        let read = walked_end(lane, feature_id, lane_key, lane_index, walked);
+                        if let Some(read) = read {
+                            *vote = read.first;
+                        }
+                    }
                     walked_target(vote, lane_key, walked);
                     if let Termination::BlindTwoDirections {
                         second: SecondDirection::Unresolved,
@@ -1307,6 +1333,20 @@ pub(crate) struct CombineSelection {
     pub(crate) tools: String,
 }
 
+/// What one lane states for a combine.
+struct CombineVote {
+    selection: CombineSelection,
+    /// The body paths of the target and of the last tool.
+    paths: [Vec<FeatureInputComponentPathEntry>; 2],
+}
+
+impl CombineVote {
+    fn names_the_bodies_of(&self, other: &Self) -> bool {
+        let mut pairs = self.paths.iter().zip(&other.paths);
+        pairs.all(|(left, right)| same_component_path_semantics(left, right))
+    }
+}
+
 /// Add target and tool body paths carried by compact combine objects.
 pub(crate) fn enrich_history_combine_selections(
     histories: &mut [crate::records::FeatureHistory],
@@ -1335,14 +1375,14 @@ pub(crate) fn enrich_history_combine_selections(
 }
 
 /// The operands of each combine, by its history record, where every lane
-/// that holds its object agrees, and the number of combines whose object
+/// that holds its object names the same two bodies, and the number of combines whose object
 /// holds an ambiguous body path.
 pub(crate) fn combine_selections(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> (HashMap<String, CombineSelection>, usize) {
     let mut ambiguous_features = HashSet::new();
-    let mut selections = HashMap::<String, Vec<Option<CombineSelection>>>::new();
+    let mut selections = HashMap::<String, Vec<Option<CombineVote>>>::new();
     for lane in lanes {
         let objects = FeatureObjects::new(histories, lane);
         for feature in histories.iter().flat_map(|history| &history.features) {
@@ -1363,11 +1403,12 @@ pub(crate) fn combine_selections(
             ) {
                 for marker in scan_start..scan_end {
                     match compact_body_component_path_state_at(&lane.native_payload, marker) {
-                        Some(CompactBodyPath::Complete(_)) => {
+                        Some(CompactBodyPath::Complete(path)) => {
                             if first.is_none() {
-                                first = Some(marker);
+                                first = Some((marker, path));
+                            } else {
+                                last = Some((marker, path));
                             }
-                            last = Some(marker);
                         }
                         Some(CompactBodyPath::Ambiguous) => {
                             ambiguous = true;
@@ -1378,11 +1419,14 @@ pub(crate) fn combine_selections(
                 }
             }
             let selection = match (first, last) {
-                (Some(target), Some(tools)) if target != tools && !ambiguous => {
+                (Some((target, target_path)), Some((tools, tools_path))) if !ambiguous => {
                     let lane_key = lane.key();
-                    Some(CombineSelection {
-                        target: format!("sldprt:feature-input:body-path:{lane_key}:{target}"),
-                        tools: format!("sldprt:feature-input:body-path:{lane_key}:{tools}"),
+                    Some(CombineVote {
+                        selection: CombineSelection {
+                            target: format!("sldprt:feature-input:body-path:{lane_key}:{target}"),
+                            tools: format!("sldprt:feature-input:body-path:{lane_key}:{tools}"),
+                        },
+                        paths: [target_path, tools_path],
                     })
                 }
                 _ => None,
@@ -1395,7 +1439,14 @@ pub(crate) fn combine_selections(
     }
     let selections = selections
         .into_iter()
-        .filter_map(|(feature, votes)| Some((feature, unanimous(votes).flatten()?)))
+        .filter_map(|(feature, votes)| {
+            let agree =
+                |left: &Option<CombineVote>, right: &Option<CombineVote>| match (left, right) {
+                    (Some(left), Some(right)) => left.names_the_bodies_of(right),
+                    (left, right) => left.is_none() && right.is_none(),
+                };
+            Some((feature, unanimous_by(votes, agree).flatten()?.selection))
+        })
         .collect();
     (selections, ambiguous_features.len())
 }
@@ -2024,6 +2075,7 @@ fn walked_end(
         offset,
         reversed: word(end_spec::REVERSAL)? == 1,
         outside: word(end_spec::BOOLEAN_WORD)? == 1,
+        direction: walked.direction,
     };
     Some(WalkedEnds {
         first,
@@ -2061,6 +2113,21 @@ fn walked_face(
         });
     }
     vote
+}
+
+/// Whether the compact scan took for `vote` a face reference that stands after the end spec `end`,
+/// such as that of the extrusion's start. It passes over a target whose reference it cannot read.
+fn after_end(vote: &Termination, lane_key: &str, end: &WalkedEndSpec) -> bool {
+    let Termination::Face {
+        reference: FaceReference::Lane { reference, .. },
+        ..
+    } = vote
+    else {
+        return false;
+    };
+    let prefix = single_face_reference(lane_key, String::new());
+    let marker = reference.strip_prefix(&prefix);
+    marker.is_some_and(|marker| marker.parse::<usize>().is_ok_and(|at| at >= end.end))
 }
 
 /// Gives the vote `vote` of the compact scan what the archive walk read at the same reference: the
@@ -2107,7 +2174,7 @@ fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
 }
 
 /// The reference of the face reference whose marker stands at `marker` in the lane `lane_key`.
-fn single_face_reference(lane_key: &str, marker: usize) -> String {
+fn single_face_reference(lane_key: &str, marker: impl std::fmt::Display) -> String {
     format!("sldprt:feature-input:single-face-ref:{lane_key}:{marker}")
 }
 

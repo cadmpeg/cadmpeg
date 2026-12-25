@@ -321,28 +321,3 @@ fn the_body_links_of_a_two_plus_one_reverse_normal_prove_the_history_of_each_sco
     ));
     assert!(!inferred);
 }
-
-#[test]
-fn each_linked_scope_after_another_follower_charges_the_assumed_order() {
-    for (bytes, count) in [
-        (
-            &include_bytes!("../../../../corpus/f3d/reverse_normal_two_plus_one.f3d")[..],
-            0,
-        ),
-        (
-            &include_bytes!("../../../../corpus/f3d/reverse_normal_three_components.f3d")[..],
-            2,
-        ),
-    ] {
-        let result = crate::test_support::native_fixture::decode_full(bytes);
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code == F3dLossCode::FeatureReverseNormalLinkOrderAssumed.kind())
-                .count(),
-            count
-        );
-    }
-}

@@ -17,6 +17,8 @@ pub(crate) enum SolidcraftLossCode {
     /// The container marker or the document format tag selects no declared
     /// dialect row.
     SourceDialectUnverified,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// The ZIP central directory was unreadable and members were recovered
     /// from local headers.
     ContainerDirectoryRecovered,
@@ -119,6 +121,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterPositionHistoryBaked,
     /// A mirror keeps the stored plane, because its source names the plane by a record that the writer cannot follow.
     WriterMirrorPlaneBaked,
+    /// An offset plane keeps its place, and the component of its parent plane is not written.
+    WriterPlaneComponentOmitted,
     /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
     WriterSuppressedOccurrenceOmitted,
     /// A component that only suppressed occurrences reach is left out with its bodies and features.
@@ -131,6 +135,7 @@ impl SolidcraftLossCode {
     #[cfg(test)]
     const ALL: &'static [SolidcraftLossCode] = &[
         Self::SourceDialectUnverified,
+        Self::HeaderControlsOmitted,
         Self::ContainerDirectoryRecovered,
         Self::BlobReferenceMalformed,
         Self::BlobMissing,
@@ -177,6 +182,7 @@ impl SolidcraftLossCode {
         Self::WriterProductMarkerOmitted,
         Self::WriterPositionHistoryBaked,
         Self::WriterMirrorPlaneBaked,
+        Self::WriterPlaneComponentOmitted,
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
@@ -186,6 +192,7 @@ impl SolidcraftLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::BlobReferenceMalformed => "container.blob-reference-malformed",
             Self::BlobMissing => "container.blob-missing",
@@ -232,6 +239,7 @@ impl SolidcraftLossCode {
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
             Self::WriterMirrorPlaneBaked => "writer.mirror-plane-baked",
+            Self::WriterPlaneComponentOmitted => "writer.plane-component-omitted",
             Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
             Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
             Self::WriterSuppressedOccurrenceFeatureOmitted => {
@@ -255,6 +263,7 @@ impl SolidcraftLossCode {
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted => Severity::Info,
             Self::SourceDialectUnverified
+            | Self::HeaderControlsOmitted
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
             | Self::BlobMissing
@@ -288,6 +297,7 @@ impl SolidcraftLossCode {
             | Self::WriterSketchTextOmitted
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
+            | Self::WriterPlaneComponentOmitted
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
@@ -318,7 +328,8 @@ impl SolidcraftLossCode {
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
             | Self::WriterPositionHistoryBaked
-            | Self::WriterMirrorPlaneBaked => LossTaxonomy::FeatureHistoryRetained,
+            | Self::WriterMirrorPlaneBaked
+            | Self::WriterPlaneComponentOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
             | Self::AssemblyJointLimitsUnread
@@ -347,6 +358,7 @@ impl SolidcraftLossCode {
             }
             Self::LookOpacityUnread
             | Self::WriterSketchTextOmitted
+            | Self::HeaderControlsOmitted
             | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
@@ -401,6 +413,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "source.dialect-unverified",
+                "metadata.header-controls-omitted",
                 "container.directory-recovered",
                 "container.blob-reference-malformed",
                 "container.blob-missing",
@@ -447,6 +460,7 @@ mod tests {
                 "writer.product-marker-omitted",
                 "writer.position-history-baked",
                 "writer.mirror-plane-baked",
+                "writer.plane-component-omitted",
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",

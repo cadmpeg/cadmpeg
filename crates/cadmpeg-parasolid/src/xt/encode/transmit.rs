@@ -990,7 +990,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     allocate_edge_trims(sources, &index)?;
     let display = DisplayIndex::of(sources.ir);
     for face in &sources.ir.geometry.faces {
-        let Some(color) = display.stated(&face.id).and_then(|look| look.color) else {
+        let Some(color) = sources.profile.face_colour(&display, &face.id) else {
             continue;
         };
         let attribute = sources.take()?;
@@ -3251,6 +3251,12 @@ fn homogeneous_surface_poles(
 fn write_real_array(out: &mut Sink, xmt: u32, values: &[f64]) -> Result<(), CodecError> {
     let count = u32::try_from(values.len())
         .map_err(|_| CodecError::malformed("XT real array length does not fit u32"))?;
+    if !values.iter().all(|value| value.is_finite()) {
+        return Err(CodecError::NotImplemented(
+            "XT transmit cannot store a pole that has no finite value in metres times its weight"
+                .into(),
+        ));
+    }
     node_with_count(out, kind::BSPLINE_VERTICES, Some(count), xmt, |f| {
         for value in values {
             f.real(*value);

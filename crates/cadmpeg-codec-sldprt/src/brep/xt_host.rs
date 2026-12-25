@@ -12,7 +12,7 @@ use cadmpeg_ir::ids::ProceduralSurfaceId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
@@ -464,9 +464,6 @@ fn decode_site_suffix(
     extras
         .losses
         .extend(super::xt_loss::completion_losses(&decode.ir, &decode.stats));
-    extras
-        .losses
-        .extend(super::xt_loss::intersection_rejection_loss(&decode.stats));
     if let Some(annotations) = attribute_annotations.take() {
         decode.annotations.append(annotations.build())?;
     }
@@ -875,21 +872,15 @@ impl XtHostHooks for SldprtXtHost {
         &[cadmpeg_core::decode::ArenaClass::Model]
     }
 
+    /// Keeps no bytes: `release_retained_streams` drops the record, and the container section holds
+    /// the stream.
     fn retain_stream_data(
         &mut self,
-        ctx: &DecodeContext<'_>,
+        _ctx: &DecodeContext<'_>,
         _stream_index: usize,
-        stream: &XtStream<'_>,
-        unknown: &mut UnknownRecord,
+        _stream: &XtStream<'_>,
+        _unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(stream.bytes.len()),
-            "retain SLDPRT Parasolid stream bytes",
-        )?;
-        unknown.retain_data(stream.bytes.to_vec());
         Ok(())
     }
 

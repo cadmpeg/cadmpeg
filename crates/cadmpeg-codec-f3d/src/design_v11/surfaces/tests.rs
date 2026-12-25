@@ -3,10 +3,11 @@
 use super::*;
 use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
-    assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, picks, reference,
-    referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
+    assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, noted_with, picks,
+    reference, referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
+use crate::records::feature::direction_frame::DesignDirectionFrame;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
@@ -22,7 +23,9 @@ use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 const BODIES: DesignOperandRole = DesignOperandRole::BODIES_A;
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
@@ -464,6 +467,54 @@ fn a_manual_untrim_extends_the_edges_of_its_loops() {
 }
 
 #[test]
+fn an_untrim_names_the_loop_groups_beside_its_choice_of_loops_in_a_loss() {
+    for (groups, assumed) in [(Vec::new(), false), (vec![110], true)] {
+        let stated = untrimmed(Some(DesignSurfaceUntrimOperation {
+            loop_group_record_indices: groups,
+            ..untrimming(DesignSurfaceUntrimLoops::Internal)
+        }));
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::SurfaceUntrimStoredLoopGroupsAssumed,
+                "the loop groups "
+            ),
+            assumed
+        );
+        let FeatureOperation::Extend(extend) = &stated.operation else {
+            panic!("expected an extension")
+        };
+        let rule = SelectionRule::Of {
+            kind: NameKind::Edge,
+        };
+        assert_eq!(seeds(&extend.edges, &rule), [101]);
+    }
+}
+
+#[test]
+fn an_untrim_by_a_negative_distance_keeps_its_sign_with_a_loss() {
+    for (extension, assumed) in [(0.5, false), (-0.5, true)] {
+        let stated = untrimmed(Some(DesignSurfaceUntrimOperation {
+            extension: Some(real(extension)),
+            ..untrimming(DesignSurfaceUntrimLoops::External)
+        }));
+        assert_eq!(
+            stated.noted(F3dLossCode::SurfaceUntrimNegativeExtensionAssumed),
+            assumed
+        );
+        let FeatureOperation::Extend(extend) = &stated.operation else {
+            panic!("expected an extension")
+        };
+        assert_eq!(
+            extend.native_options[&cadmpeg_ir::codec_name!("f3d:untrim_extension")],
+            NativeOption::Length(Dimension::Literal(
+                Length::new(if assumed { -5.0 } else { 5.0 }).unwrap()
+            ))
+        );
+    }
+}
+
+#[test]
 fn an_untrim_with_an_unread_frame_does_not_state_its_loops() {
     let stated = untrimmed(None);
     assert!(stated.noted(F3dLossCode::SurfaceUntrimFrameAssumed));
@@ -494,6 +545,8 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
             carrier_record_index: 130,
             selector_record_index: 131,
             vector: [0.0, 2.0, 0.0].map(crate::test_support::real),
+            frame: DesignDirectionFrame::Owner,
+            selection: None,
         }),
     }
 }
@@ -634,6 +687,184 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
     );
     let stored = ruling(DesignRuledSurfaceMethod::Direction, false);
     assert!(ruled_surface(stored, true).lost("the direction"));
+}
+
+#[test]
+fn a_ruled_surface_turns_its_direction_into_the_frame_of_its_component() {
+    use crate::test_support::direction_frame::{
+        assumed_direction, located_direction, root_direction,
+    };
+    let unplaced = DesignDirectionFrame::Unplaced {
+        owner: 140,
+        source: 141,
+    };
+    for (frame, expected, assumed) in [
+        (DesignDirectionFrame::Owner, [0.0, 0.0, 1.0], false),
+        (located_direction(), [1.0, 0.0, 0.0], false),
+        (root_direction(), [0.0, 1.0, 0.0], false),
+        (assumed_direction(), [1.0, 0.0, 0.0], true),
+        (unplaced, [0.0, 0.0, 1.0], true),
+        (DesignDirectionFrame::Unstated, [0.0, 0.0, 1.0], true),
+        (DesignDirectionFrame::Unread, [0.0, 0.0, 1.0], true),
+    ] {
+        let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+        let direction = stored.direction.as_mut().unwrap();
+        direction.vector = [0.0, 0.0, 2.0].map(real);
+        direction.frame = frame;
+        let stated = ruled_surface(stored, true);
+        let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
+            panic!("expected a direction")
+        };
+        let resolved = Vector3::from(direction.resolved.unwrap());
+        let turn = resolved - Vector3::from(expected);
+        assert!(turn.norm() < 1.0e-12, "{resolved:?}");
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureDirectionFrameAssumed),
+            assumed
+        );
+    }
+}
+
+#[test]
+fn a_ruled_surface_keeps_the_stored_vector_that_no_turn_changes() {
+    let vector = [0.3, 0.4, 0.5];
+    let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+    let direction = stored.direction.as_mut().unwrap();
+    direction.vector = vector.map(real);
+    direction.frame = crate::test_support::direction_frame::own_direction();
+    let stated = ruled_surface(stored, true);
+    let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
+        panic!("expected a direction")
+    };
+    let [x, y, z] = vector;
+    let expected = UnitVector3::normalized(Vector3::new(x, y, z));
+    assert_eq!(direction.resolved, expected);
+    assert!(!stated.noted(F3dLossCode::FeatureDirectionFrameAssumed));
+}
+
+/// The target of the direction pick of a ruled surface along `vector` whose
+/// selector stores the persistent identity `identity`, and the stated sense.
+/// The origin has its axes at the identities 40 to 42 and its planes at 43 to
+/// 45. The Work Plane of identity 899 has the normal Z, and the Work Axis of
+/// identity 949 has the direction Z.
+fn direction_target(identity: u64, vector: [f64; 3]) -> (PickTarget, Option<bool>) {
+    owned_direction_target(identity, vector, None)
+}
+
+/// [`direction_target`] in a design with two components, where `owners` are
+/// the owner of the ruled surface and that of the Work Plane and Work Axis.
+fn owned_direction_target(
+    identity: u64,
+    vector: [f64; 3],
+    owners: Option<[&str; 2]>,
+) -> (PickTarget, Option<bool>) {
+    use crate::bytes::reference_fields::ReadField;
+    use crate::design_v11::body::tests::{scope_at, work_plane};
+    use crate::records::feature::owner::DesignScopeOwner;
+    use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
+    use crate::test_support::origin_types::{
+        axis_row, component_row, origin_design_types, plane_row,
+    };
+    let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+    let direction = stored.direction.as_mut().unwrap();
+    direction.vector = vector.map(real);
+    direction.selection = Some(DesignWorkPlaneInputSelection {
+        record_index: 131,
+        primary_identity: identity,
+        primary_identity_offset: 0,
+    });
+    let axis = DesignScopePayload::WorkAxis(Some(DesignWorkAxisConstruction {
+        candidates: vec![DesignWorkAxisCandidate {
+            displacement: [0.0, 0.0, 3.0].map(|value| ReadField::Value(real(value))),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    let mut document = Document::new([
+        scope(DesignScopePayload::SurfaceRuled(stored)),
+        work_plane(900),
+        scope_at(axis, 950),
+    ]);
+    let meta_stream = "f3d:Design/MetaStream.dat";
+    document.records.design_types = origin_design_types(meta_stream, 40);
+    let mut components = vec![1];
+    if let Some([ruled, datum]) = owners {
+        for (scope, owner) in document
+            .records
+            .design_parameter_scopes
+            .iter_mut()
+            .zip([ruled, datum, datum])
+        {
+            scope.product_owner = Some(DesignScopeOwner::Component(
+                ProductDefinitionId::mint(format!("f3d:model:component#{owner}")).unwrap(),
+            ));
+        }
+        document
+            .records
+            .design_types
+            .extend(origin_design_types(meta_stream, 70));
+        components.push(60);
+    }
+    document.records.design_types.extend([
+        component_row(meta_stream, components),
+        plane_row(meta_stream, 899),
+        axis_row(meta_stream, 949),
+    ]);
+    let stated = document.stated();
+    let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
+        panic!("expected a direction")
+    };
+    let [input] = direction.inputs.as_slice() else {
+        panic!("expected one input")
+    };
+    let [pick] = picks(reference(input)) else {
+        panic!("expected one pick")
+    };
+    (pick.target.clone(), input.reversed)
+}
+
+#[test]
+fn a_direction_selector_names_an_origin_entity_that_agrees_with_the_vector() {
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    let principal = |entity| PickTarget::Principal {
+        entity,
+        container: None,
+    };
+    for (y, reversed) in [(2.0, None), (-2.0, Some(true))] {
+        let target = |identity| direction_target(identity, [0.0, y, 0.0]);
+        assert_eq!(target(41), (principal(PrincipalEntity::YAxis), reversed));
+        assert_eq!(target(44), (principal(PrincipalEntity::XzPlane), reversed));
+        for across in [40, 43] {
+            assert_eq!(target(across), (PickTarget::Native { within: None }, None));
+        }
+    }
+}
+
+#[test]
+fn a_direction_selector_names_a_construction_plane_or_axis_that_agrees_with_the_vector() {
+    use crate::design_v11::body::tests::scope_at;
+    for (identity, kind) in [
+        (899, DesignFeatureKind::WorkPlane),
+        (949, DesignFeatureKind::WorkAxis),
+    ] {
+        let record = u32::try_from(identity).unwrap() + 1;
+        let datum = PickTarget::Datum {
+            feature: crate::record_ids::neutral_feature_id(&scope_at(kind, record)),
+            part: None,
+        };
+        let target = |vector| direction_target(identity, vector);
+        assert_eq!(target([0.0, 0.0, 1.0]), (datum.clone(), None));
+        assert_eq!(target([0.0, 0.0, -1.0]), (datum.clone(), Some(true)));
+        let native = (PickTarget::Native { within: None }, None);
+        assert_eq!(target([0.0, 1.0, 0.0]), native);
+
+        // The frame of the vector is that of the component of the feature.
+        for (z, reversed) in [(1.0, None), (-1.0, Some(true))] {
+            let owned = |owners| owned_direction_target(identity, [0.0, 0.0, z], Some(owners));
+            assert_eq!(owned(["a", "a"]), (datum.clone(), reversed));
+            assert_eq!(owned(["a", "b"]), native);
+        }
+    }
 }
 
 #[test]
@@ -900,6 +1131,8 @@ fn outlined(mode_word: u32, planar_cut: bool, body_ordinal: u32) -> Stated {
                 position: [FiniteReal::ZERO; 3],
                 direction: [0.0, 0.0, 2.0].map(real),
                 reference_type: 7,
+                frame: DesignDirectionFrame::Owner,
+                selection: None,
             }),
         });
     }

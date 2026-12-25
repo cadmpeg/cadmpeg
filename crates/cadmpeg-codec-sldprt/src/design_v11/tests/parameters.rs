@@ -353,6 +353,7 @@ fn parameters_with_scalars_and_records(
         stated: stated.iter().copied().collect(),
         named: std::collections::HashMap::new(),
         numbered: std::collections::HashSet::new(),
+        shown: std::collections::HashSet::new(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {
@@ -1490,27 +1491,13 @@ fn scalars_one_number_apart_state_one_length_and_further_apart_none() {
     );
 }
 
-#[test]
-fn a_bare_display_number_states_no_unit() {
-    use super::super::parameters::bare_display_number;
-
-    assert_eq!(bare_display_number("14.39"), Some(14.39));
-    assert_eq!(bare_display_number("R0.25"), Some(0.25));
-    assert_eq!(bare_display_number("<MOD-DIAM>3.7(72t gear)"), Some(3.7));
-    assert_eq!(bare_display_number("&lt;MOD-DIAM&gt;12"), Some(12.0));
-    assert_eq!(bare_display_number("4X <MOD-DIAM>6"), Some(6.0));
-    assert_eq!(bare_display_number("12.5mm"), None);
-    assert_eq!(bare_display_number("<MOD-DIAM>12.7mm"), None);
-    assert_eq!(bare_display_number("\"wall\" * 2"), None);
-    assert_eq!(bare_display_number("17/32\""), None);
-}
-
 mod display_rounded;
 mod enriched;
 mod literal_cache;
 mod outside_timeline;
 mod pmi_bounds;
 mod sheet_metal_thickness;
+mod shown;
 mod text;
 mod unclassed;
 mod unread;

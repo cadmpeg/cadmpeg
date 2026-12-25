@@ -29,6 +29,7 @@ use crate::layout::sketch_curve_members_v8 as members_v8;
 use crate::layout::sketch_curve_members_v9 as members_v9;
 use crate::layout::sketch_explicit_member_head as marked_head;
 use crate::layout::sketch_item_geometry_member_run_head as member_run_head;
+use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use crate::loss::F3dLossCode;
@@ -327,11 +328,7 @@ fn sketch_container_row(
             "F3D sketch container {entity_suffix} has an invalid Geometry-member class tag"
         )));
     };
-    let member_type = class_tag
-        .parse::<usize>()
-        .ok()
-        .and_then(|tag| tag.checked_sub(256))
-        .and_then(|ordinal| metadata.types.get(ordinal));
+    let member_type = metadata.tagged_type(class_tag).map(|(_, row)| row);
     if after_tag != member_at + 7
         || !member_type.is_some_and(|member_type| {
             member_type
@@ -888,6 +885,18 @@ fn parse_member_run_head_placement(
                     .is_some() =>
             {
                 DesignSketchFrameForm::MemberTypedCompact {
+                    paired_byte_offset: u64_from_index(paired_at),
+                }
+            }
+            null_compact::LEN
+                if bytes.get(head_at + null_compact::ZERO_RUN..head_at + null_compact::FLAGS)
+                    == Some(&null_compact::ZERO_RUN_VALUE[..])
+                    && bytes.get(
+                        head_at + null_compact::FLAGS..head_at + null_compact::CLOSING_REFERENCE,
+                    ) == Some(&null_compact::FLAGS_VALUE[..])
+                    && bytes.get(head_at + null_compact::CLOSING_REFERENCE) == Some(&0) =>
+            {
+                DesignSketchFrameForm::MemberNullCompact {
                     paired_byte_offset: u64_from_index(paired_at),
                 }
             }
@@ -5197,8 +5206,8 @@ fn decode_sketch_curve_geometry(
     let decoded = match class {
         SketchCurveClass::Line => {
             if let Some((geometry, form)) = decode_line_family(geometry_payload, record_at)? {
-                if form == COMPACT_PLANAR_LINE_VALUES {
-                    payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
+                if form == COMPACT_LINE_VALUES {
+                    payload_len = COMPACT_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(geometry_payload);
                 }
                 Some((geometry, 133))
@@ -5206,9 +5215,9 @@ fn decode_sketch_curve_geometry(
                 let decoded = decode_line_family(referenced, record_at)?;
                 if decoded
                     .as_ref()
-                    .is_some_and(|(_, form)| *form == COMPACT_PLANAR_LINE_VALUES)
+                    .is_some_and(|(_, form)| *form == COMPACT_LINE_VALUES)
                 {
-                    payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
+                    payload_len = COMPACT_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(referenced);
                 }
                 decoded.map(|(geometry, _)| (geometry, 11 + 133))
@@ -5600,20 +5609,17 @@ fn decode_legacy_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
-    decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::PlainFour)
-        .or_else(|| {
-            decode_reference_run_sketch_nurbs(
-                payload,
-                record_at,
-                NurbsReferenceRunLayout::TypedFour,
-            )
-        })
-        .or_else(|| {
-            decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::PlainTwo)
-        })
-        .or_else(|| {
-            decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::TypedTwo)
-        })
+    [
+        NurbsReferenceRunLayout::PlainFour,
+        NurbsReferenceRunLayout::TypedFour,
+        NurbsReferenceRunLayout::PlainTwo,
+        NurbsReferenceRunLayout::TypedTwo,
+    ]
+    .into_iter()
+    .flat_map(|layout| [(layout, true), (layout, false)])
+    .find_map(|(layout, stores_word)| {
+        decode_reference_run_sketch_nurbs(payload, record_at, layout, stores_word)
+    })
 }
 
 /// Decode the NURBS record whose local references precede the degree:
@@ -5621,10 +5627,14 @@ fn decode_legacy_sketch_nurbs(
 /// - `TypedFour`: four 51-byte references.
 /// - `PlainTwo`: two 11-byte references, followed by `00 00`.
 /// - `TypedTwo`: two 51-byte references, followed by `00 00`.
+///
+/// `stores_word` states whether the u32 word follows the fit tolerance: version
+/// `4` of the nested NURBS class stores it, and version `3` does not.
 fn decode_reference_run_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
     layout: NurbsReferenceRunLayout,
+    stores_word: bool,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
     let base = 133usize;
     let carrier = View::u64_le_at(payload, base)?;
@@ -5635,16 +5645,15 @@ fn decode_reference_run_sketch_nurbs(
     };
     let first = base + 27;
     let tolerance_at = first + reference_len + 4;
-    let second = tolerance_at + 8 + 5;
+    let word_len = if stores_word { 4 } else { 0 };
+    let second = tolerance_at + 8 + word_len + 1;
     let (refs_ok, flags_at) = match layout {
         NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::TypedFour => {
             let third = second + reference_len;
             let fourth = third + reference_len;
-            let tail_ok = typed || payload.get(fourth + 3..fourth + 11) == Some(&[0; 8]);
             let ok = [first, second, third, fourth]
                 .iter()
-                .all(|at| crate::bytes::local_reference_target(payload, *at, typed).is_some())
-                && tail_ok;
+                .all(|at| crate::bytes::local_reference_target(payload, *at, typed).is_some());
             (ok, fourth + reference_len)
         }
         NurbsReferenceRunLayout::PlainTwo | NurbsReferenceRunLayout::TypedTwo => {
@@ -5659,7 +5668,7 @@ fn decode_reference_run_sketch_nurbs(
         || payload.get(base + 19..base + 27) != Some(&[0; 8])
         || !refs_ok
         || payload.get(first + reference_len..tolerance_at) != Some(&[0; 4])
-        || !matches!(View::u32_le_at(payload, tolerance_at + 8), Some(0 | 5))
+        || (stores_word && !matches!(View::u32_le_at(payload, tolerance_at + 8), Some(0 | 5)))
         || !matches!(payload.get(second - 1), Some(0 | 1))
         || payload.get(flags_at).is_none_or(|value| *value > 1)
         || payload.get(flags_at + 1).is_none_or(|value| *value > 1)
@@ -5781,10 +5790,10 @@ fn decode_line(
     decode_line_values(payload, 133, record_at)
 }
 
-/// Value count that `decode_line_family` reports for the compact planar line.
-const COMPACT_PLANAR_LINE_VALUES: usize = 9;
+/// Value count that `decode_line_family` reports for the compact line.
+const COMPACT_LINE_VALUES: usize = 9;
 
-fn decode_compact_planar_line(
+fn decode_compact_line(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
@@ -5796,14 +5805,32 @@ fn decode_compact_planar_line(
         };
         *value = parsed;
     }
-    // Each z component is zero or floating-point noise below the resolution
-    // of the same vector's own coordinates; the projection reads it as zero.
-    for z in [2, 5, 8] {
-        if !planar_z_is_zero(values[z - 2], values[z - 1], values[z]) {
+    // A z component that is floating-point noise below the resolution of the
+    // same vector's own coordinates reads as zero.
+    let planar = [2, 5, 8]
+        .iter()
+        .all(|&z| planar_z_is_zero(values[z - 2], values[z - 1], values[z]));
+    let normal = if planar {
+        for z in [2, 5, 8] {
+            values[z] = 0.0;
+        }
+        Vector3::new(0.0, 0.0, 1.0)
+    } else {
+        // A line out of the sketch plane states no normal. Its third triple is
+        // the direction of its displacement, which is the check on the form. A
+        // normal parallel to the line selects the perpendicular basis vector.
+        let direction = Vector3::new(values[6], values[7], values[8]);
+        let Some(displaced) =
+            UnitVector3::normalized(Vector3::new(values[3], values[4], values[5]))
+        else {
+            return Ok(None);
+        };
+        let apart = (*displaced.as_raw() - direction).norm();
+        if !apart.is_finite() || apart > EPS_SKETCH_DECODE_LINE_COMPONENTS_E12 {
             return Ok(None);
         }
-        values[z] = 0.0;
-    }
+        direction
+    };
     // The values are followed by one reference: the plain eleven-byte
     // spelling or the 51-byte typed spelling.
     let reference_at = values_at + 9 * 8;
@@ -5813,7 +5840,7 @@ fn decode_compact_planar_line(
     if !plain && crate::bytes::typed_local_reference_target(payload, reference_at).is_none() {
         return Ok(None);
     }
-    decode_line_components(&values, Vector3::new(0.0, 0.0, 1.0), record_at)
+    decode_line_components(&values, normal, record_at)
 }
 
 /// Largest z noise of a planar vector, in units of `f64::EPSILON` times the
@@ -5827,11 +5854,15 @@ pub(in crate::design) fn planar_z_is_zero(x: f64, y: f64, z: f64) -> bool {
 }
 
 /// Raw z components of a compact planar line at `payload` offset 133 when
-/// at least one is nonzero noise admitted by [`planar_z_is_zero`].
+/// at least one is nonzero and each is noise admitted by [`planar_z_is_zero`].
 pub(in crate::design) fn compact_planar_line_z_noise(payload: &[u8]) -> Option<[f64; 3]> {
-    let raw = [2usize, 5, 8].map(|index| View::f64_le_at(payload, 133 + index * 8));
-    let raw = [raw[0]?, raw[1]?, raw[2]?];
-    raw.iter().any(|z| *z != 0.0).then_some(raw)
+    let values = f64s_at::<9>(payload, 133)?;
+    let raw = [values[2], values[5], values[8]];
+    let noise = raw.iter().any(|z| *z != 0.0)
+        && values
+            .chunks_exact(3)
+            .all(|vector| planar_z_is_zero(vector[0], vector[1], vector[2]));
+    noise.then_some(raw)
 }
 
 fn decode_line_family(
@@ -5841,8 +5872,7 @@ fn decode_line_family(
     if let Some(geometry) = decode_line(payload, record_at)? {
         return Ok(Some((geometry, 12)));
     }
-    Ok(decode_compact_planar_line(payload, record_at)?
-        .map(|geometry| (geometry, COMPACT_PLANAR_LINE_VALUES)))
+    Ok(decode_compact_line(payload, record_at)?.map(|geometry| (geometry, COMPACT_LINE_VALUES)))
 }
 
 fn decode_line_values(

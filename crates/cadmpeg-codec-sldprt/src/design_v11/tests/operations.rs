@@ -31,7 +31,12 @@ use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
 
 mod class_operations;
+mod extensions;
 mod helix;
+mod patches;
+mod projected_curves;
+mod sweep_paths;
+mod thin_cuts;
 mod thread_ends;
 
 /// The operation that a record of `class` alone, with the dimensions
@@ -1411,6 +1416,9 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         name: "Sweep1".to_owned(),
         section: None,
         path: Some(8),
+        options: None,
+        curve: crate::carchive::reader::WalkedSweepCurve::Unread,
+        chain: None,
     };
     exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
     // The sketch is a rectangle with a circle in it.

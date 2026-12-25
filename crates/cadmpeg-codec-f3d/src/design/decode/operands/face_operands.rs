@@ -11,6 +11,7 @@ use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::decal::DesignRecordHeader;
+use crate::records::feature::patterns::DesignCircularPatternConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -264,6 +265,8 @@ pub(crate) fn decode_face_operands(
             crate::records::feature::scope::DesignFeatureKind::Bend
                 | crate::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
         ) && group.role() == DesignOperandRole::ROLE_0X10;
+        let is_rip_face = scope.kind() == crate::records::feature::scope::DesignFeatureKind::Rip
+            && group.role() == DesignOperandRole::BODIES_B;
         let is_split_face_operand = scope.kind()
             == crate::records::feature::scope::DesignFeatureKind::SplitFace
             && matches!(
@@ -329,6 +332,7 @@ pub(crate) fn decode_face_operands(
             && !is_pattern_face_seed
             && !is_split_face_operand
             && !is_bend_stationary
+            && !is_rip_face
             && !is_delete_face_operand
             && !is_surface_untrim_face_group(scope, group)
             && !is_emboss_face
@@ -495,6 +499,7 @@ pub(crate) fn decode_face_operands(
                     | DesignFeatureFamily::Thicken
                     | DesignFeatureFamily::Split
                     | DesignFeatureFamily::ReplaceFace
+                    | DesignFeatureFamily::CircularPattern
             )
         ) || matches!(
             scope.kind(),
@@ -534,6 +539,13 @@ pub(crate) fn decode_face_operands(
                 | crate::records::feature::scope::DesignFeatureKind::WorkAxis
         )
         .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
+        // Of the direct references of a circular pattern, its axis alone can
+        // select a face.
+        let circular =
+            design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern);
+        let axis_selection = scope
+            .circular_pattern_construction()
+            .and_then(DesignCircularPatternConstruction::axis_selection);
         for ordinal in (0..scope.reference_members().len())
             .filter(|ordinal| !legacy_as_built || matches!(*ordinal, 1 | 3))
         {
@@ -548,6 +560,9 @@ pub(crate) fn decode_face_operands(
                     )
                 })
             }) {
+                continue;
+            }
+            if circular && axis_selection != Some(record_index) {
                 continue;
             }
             if scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReplaceFace

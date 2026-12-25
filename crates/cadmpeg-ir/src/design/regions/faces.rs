@@ -351,31 +351,6 @@ impl Faces {
 /// Disjoint sets of positions.
 struct Sets(Vec<usize>);
 
-#[test]
-fn disjoint_single_loop_parts_do_not_need_face_masks() {
-    let count = 4096;
-    let faces = Faces {
-        bounded: (0..count)
-            .map(|_| Face {
-                outer: Vec::new(),
-                holes: Vec::new(),
-                pinched: false,
-                open: BTreeSet::new(),
-            })
-            .collect(),
-        pinched_outside: false,
-        edges: (0..count)
-            .map(|i| Border {
-                sides: [None, Some(i)],
-                joints: [i, i],
-            })
-            .collect(),
-        pieces: (0..count).map(|i| vec![Some(i)]).collect(),
-        ends: (0..count).map(|i| [i, i]).collect(),
-    };
-    assert!(!faces.met_inside(&(0..count).collect(), &Sets::new(count)));
-}
-
 impl Sets {
     fn new(count: usize) -> Self {
         Self((0..count).collect())
@@ -621,6 +596,8 @@ impl<'a> Graph<'a> {
         let ends = found
             .iter()
             .flat_map(|(_, curve, piece)| [piece.from, piece.to].map(|at| curve.point_at(at)))
+            // A chain of short lines joins the pieces at its ends.
+            .chain(arrangement.short.iter().flatten().copied())
             .collect::<Vec<_>>();
         let joints = joints(&ends, near.gap);
         let mut edges = Vec::<Edge>::new();
@@ -906,7 +883,7 @@ impl Arrangement {
     /// all others.
     pub fn whole_loops(&self) -> Option<Vec<WholeLoop<'_>>> {
         let faces = self.faces().ok()?.faces();
-        if !self.unread.is_empty() {
+        if !(self.unread.is_empty() && self.short.is_empty()) {
             return None;
         }
         let mut loop_of = BTreeMap::new();
@@ -941,20 +918,10 @@ impl Arrangement {
         Some(loops)
     }
 
-    /// Whether no curve that is not read, and no crossing that is not found,
-    /// bounds a face: each such curve is open and clear of every other curve.
-    fn unread_bounds_nothing(&self) -> bool {
-        (0..self.curves.len()).all(|curve| !self.known_cuts(curve).lost)
-            && self.unread.iter().enumerate().all(|(at, unread)| {
-                let Some(around) = unread.bounds.filter(|_| unread.open) else {
-                    return false;
-                };
-                let clear = |other: Bounds| !around.meets(other, self.near.end);
-                self.curves.iter().all(|curve| clear(curve.bounds()))
-                    && self.unread[at + 1..]
-                        .iter()
-                        .all(|other| other.bounds.is_some_and(clear))
-            })
+    /// Whether every curve that may bound a face is read, with all of its
+    /// crossings.
+    fn every_curve_is_read(&self) -> bool {
+        self.unread.is_empty() && (0..self.curves.len()).all(|curve| !self.known_cuts(curve).lost)
     }
 
     fn find_faces(&self) -> Projected<Faces> {
@@ -1157,7 +1124,7 @@ impl Arrangement {
                 } => return Err(NO_PROFILE),
                 Picked { target, .. } => match target {
                     PickTarget::Sketch(sketch) if *sketch == self.sketch => {
-                        if !self.unread_bounds_nothing() {
+                        if !self.every_curve_is_read() {
                             return Err(UNREAD_CURVE);
                         }
                         picked.extend(0..self.curves.len());
@@ -1236,3 +1203,6 @@ impl Arrangement {
         Ok(found)
     }
 }
+
+#[cfg(test)]
+mod tests;

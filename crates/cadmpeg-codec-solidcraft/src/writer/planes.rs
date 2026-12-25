@@ -8,9 +8,12 @@
 //! The plane then follows the face. An unread offset
 //! parent is recovered when the resolved frame is that offset of one principal
 //! plane and the offset's number agrees. A mirror plane that the source names
-//! only by a native record keeps its resolved frame, and a loss reports the
-//! link. Anything else is refused. A parameterized plane is never frozen into
-//! a custom frame.
+//! only by a native record, or that belongs to another component, keeps its
+//! resolved frame, and a loss reports the link. An offset plane whose parent
+//! belongs to another component stays live where the parent, read in the
+//! component of the plane, gives the resolved frame, and a loss reports the
+//! component. Anything else is refused. A parameterized plane is never frozen
+//! into a custom frame.
 
 use std::collections::BTreeMap;
 
@@ -72,10 +75,10 @@ pub(super) fn mirror_plane_ref(
     lineage: &Lineage,
     mirror: &str,
 ) -> Result<Value, CodecError> {
-    if let Some(resolved) = native_plane(plane) {
+    if let Some(resolved) = unlinked_plane(plane) {
         lineage.losses.borrow_mut().push(
             crate::loss::SolidcraftLossCode::WriterMirrorPlaneBaked.note(format!(
-                "mirror {mirror} keeps its stored plane; the link to the native record of that plane is not written"
+                "mirror {mirror} keeps its stored plane; the link to the source of that plane is not written"
             )),
         );
         return Ok(custom_plane(resolved));
@@ -84,8 +87,8 @@ pub(super) fn mirror_plane_ref(
 }
 
 /// The resolved value of a plane whose only statement is that it coincides
-/// with one native record.
-fn native_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
+/// with one native record or with one entity of another component.
+fn unlinked_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
     let [input] = plane.inputs.as_slice() else {
         return None;
     };
@@ -99,15 +102,14 @@ fn native_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
     let [pick] = picks.as_slice() else {
         return None;
     };
-    let native = matches!(pick.target, PickTarget::Native { .. })
-        && pick.context.is_none()
+    let unlinked = (pick.context.is_some() || matches!(pick.target, PickTarget::Native { .. }))
         && pick.domain.is_none()
         && selection.at == Anchor::Input;
     let coincident = role.subject == Subject::Whole
         && matches!(role.relation, Relation::Coincident)
         && input.value.is_none()
         && input.reversed != Some(true);
-    (native && coincident && plane.after.is_empty() && !has_native_options(plane))
+    (unlinked && coincident && plane.after.is_empty() && !has_native_options(plane))
         .then_some(plane.resolved.as_ref())?
 }
 
@@ -252,8 +254,17 @@ fn base_plane(
     let [pick] = picks.as_slice() else {
         return Err(refuse("reference is not one pick"));
     };
-    if pick.context.is_some() || pick.domain.is_some() {
+    // The caller compares an offset plane with its resolved frame.
+    let compared = offset.is_some() && plane.resolved.is_some();
+    if pick.domain.is_some() || (pick.context.is_some() && !compared) {
         return Err(refuse("reference pick has unsupported fields"));
+    }
+    if pick.context.is_some() {
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::WriterPlaneComponentOmitted.note(
+                "an offset plane keeps its place; the component that holds its parent plane is not written",
+            ),
+        );
     }
     match &pick.target {
         PickTarget::Principal {
@@ -474,6 +485,7 @@ mod tests {
     use cadmpeg_ir::design::construction::{InputRole, SourceMode};
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{DefinitionRef, Members, PickContext, Picked, Selection};
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_test_support::design;
 
@@ -607,6 +619,101 @@ mod tests {
         unresolved.resolved = None;
         for refused in [reversed, unresolved] {
             assert!(mirror_plane_ref(&ir, &refused, &lineage, "Mirror").is_err());
+        }
+    }
+
+    #[test]
+    fn a_mirror_plane_of_another_component_keeps_its_stored_value() {
+        let ir = design::cube();
+        let lineage = Lineage::default();
+        let value = PlaneValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 7.0)).unwrap(),
+            normal: UnitVector3::Z_AXIS,
+            x_axis: UnitVector3::X_AXIS,
+        };
+        let pick = Picked {
+            context: Some(PickContext::Definition(DefinitionRef {
+                definition: ir.design.scopes[0].definition.clone(),
+                configuration: None,
+            })),
+            ..Picked::new(PickTarget::Principal {
+                entity: PrincipalEntity::XyPlane,
+                container: None,
+            })
+        };
+        let selection = Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(vec![pick]).unwrap()),
+            native: None,
+        };
+        let plane = Construction::new(vec![ConstructionInput::coincident(selection)], Some(value));
+        assert_eq!(
+            mirror_plane_ref(&ir, &plane, &lineage, "Mirror").unwrap()["type"],
+            "custom"
+        );
+        let losses = lineage.losses.borrow();
+        assert_eq!(
+            losses[0].code.to_string(),
+            "solidcraft/writer.mirror-plane-baked"
+        );
+    }
+
+    #[test]
+    fn an_offset_plane_with_a_parent_of_another_component_stays_live_at_its_place() {
+        let ir = design::cube();
+        let offset_plane = |height: f64, resolved: bool| {
+            let pick = Picked {
+                context: Some(PickContext::Definition(DefinitionRef {
+                    definition: ir.design.scopes[0].definition.clone(),
+                    configuration: None,
+                })),
+                ..Picked::new(PickTarget::Principal {
+                    entity: PrincipalEntity::XyPlane,
+                    container: None,
+                })
+            };
+            let input = ConstructionInput {
+                reference: Some(InputReference::Picks(Selection {
+                    picks: Picks::Named(Members::new(vec![pick]).unwrap()),
+                    ..design::picked(PickTarget::Native { within: None })
+                })),
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Offset,
+                }),
+                reversed: None,
+                value: Some(ScalarDimension::Length(Dimension::Literal(
+                    Length::new(7.0).unwrap(),
+                ))),
+            };
+            let value = PlaneValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap(),
+                normal: UnitVector3::Z_AXIS,
+                x_axis: UnitVector3::X_AXIS,
+            };
+            Construction::new(vec![input], resolved.then_some(value))
+        };
+        let lower = |plane: &Construction<kinds::Plane>, lineage: &Lineage| {
+            let ownership = PlaneOwnership {
+                non_root_component: true,
+                body_components: &BTreeMap::new(),
+            };
+            construction_plane_ref(&ir, plane, lineage, ownership).map(|lowered| lowered.plane)
+        };
+        let lineage = Lineage::default();
+        let written = lower(&offset_plane(7.0, true), &lineage).unwrap();
+        assert_eq!(written["type"], "offset");
+        assert_eq!(written["base"], json!({"type": "origin", "name": "XY"}));
+        let codes = lineage
+            .losses
+            .borrow()
+            .iter()
+            .map(|loss| loss.code.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, ["solidcraft/writer.plane-component-omitted"]);
+        // The parent is elsewhere, or no frame shows where it is.
+        for refused in [offset_plane(9.0, true), offset_plane(7.0, false)] {
+            assert!(lower(&refused, &Lineage::default()).is_err());
         }
     }
 }

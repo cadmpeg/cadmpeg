@@ -9,8 +9,10 @@ use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 
-use crate::resolved_features::hole_profile::{HoleHead, HoleTip};
-use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};
+use crate::resolved_features::hole_profile::{
+    display_length, hole_sketch_construction, HoleHead, HoleProfile, HoleTip, ProfileSizes,
+};
+use crate::resolved_features::holes::{outlined_hole, ProfileGeometry};
 
 const EPS_ANGLE: f64 = 1.0e-12;
 
@@ -33,7 +35,7 @@ fn profiled_hole_construction(
     profile: &crate::records::Feature,
     sketch: &SketchId,
     entities: &[SketchEntity],
-) -> Option<crate::resolved_features::hole_profile::HoleProfile> {
+) -> Option<HoleProfile> {
     let mut geometry = ProfileGeometry::default();
     for entity in entities {
         if entity.sketch != *sketch || entity.construction {
@@ -45,12 +47,8 @@ fn profiled_hole_construction(
             _ => {}
         }
     }
-    axial_hole_profile(
-        profile,
-        &geometry,
-        &crate::resolved_features::hole_profile::display_length,
-    )
-    .map(crate::resolved_features::hole_profile::HoleProfile::values)
+    let sizes = ProfileSizes::of(profile, &display_length)?;
+    outlined_hole(&sizes, &geometry).map(HoleProfile::values)
 }
 
 #[test]
@@ -92,14 +90,15 @@ fn axial_profile_uses_read_lengths_instead_of_unscaled_display_numbers() {
         };
         cadmpeg_ir::scalar::PositiveLength::new(mm)
     };
-    let hole = axial_hole_profile(&profile, &geometry, &lengths).unwrap();
+    let sizes = ProfileSizes::of(&profile, &lengths).unwrap();
+    let hole = outlined_hole(&sizes, &geometry).unwrap();
     assert_eq!(hole.depth, None);
     assert_eq!(hole.diameter.name, Some("bore"));
     assert!(
         matches!(hole.head, HoleHead::Counterbore { diameter, depth }
         if diameter.name == Some("recess") && depth.name == Some("recess_depth"))
     );
-    assert!(axial_hole_profile(&profile, &geometry, &|_, _| None).is_none());
+    assert!(ProfileSizes::of(&profile, &|_, _| None).is_none());
 }
 
 #[test]
@@ -342,9 +341,7 @@ fn single_diameter_axial_profile_resolves_flat_and_drilled_holes() {
     ]
     .into_iter()
     .collect();
-    let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
-
-    let flat = profiled_hole_construction(&profile, &sketch, &[]).expect("exact flat profile");
+    let flat = hole_sketch_construction(&profile).expect("exact flat profile");
     assert_eq!(
         flat.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(14.5).unwrap()
@@ -359,8 +356,7 @@ fn single_diameter_axial_profile_resolves_flat_and_drilled_holes() {
     profile
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("point"), "118°".into());
-    let drilled =
-        profiled_hole_construction(&profile, &sketch, &[]).expect("exact drilled profile");
+    let drilled = hole_sketch_construction(&profile).expect("exact drilled profile");
     assert!(matches!(
         (drilled.head, drilled.tip),
         (HoleHead::Plain, Some(HoleTip::Point(angle))) if (angle.get() - 118_f64.to_radians()).abs() < EPS_ANGLE
@@ -371,6 +367,49 @@ fn single_diameter_axial_profile_resolves_flat_and_drilled_holes() {
             cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap()
         ))
     );
+}
+
+/// A profile can show one size with several dimensions, of which none then names it. A radius of
+/// the profile is no size of the hole.
+#[test]
+fn a_profile_that_shows_a_size_twice_draws_the_hole_that_one_dimension_draws() {
+    let mut profile = native_history().features.remove(0);
+    profile.parameters = [
+        (cadmpeg_core::nonblank_literal!("a"), "<MOD-DIAM>5".into()),
+        (cadmpeg_core::nonblank_literal!("b"), "9".into()),
+        (cadmpeg_core::nonblank_literal!("c"), "<MOD-DIAM>5".into()),
+        (cadmpeg_core::nonblank_literal!("d"), "9".into()),
+        (cadmpeg_core::nonblank_literal!("e"), "<MOD-RHO>0.5".into()),
+        (cadmpeg_core::nonblank_literal!("f"), "118°".into()),
+    ]
+    .into_iter()
+    .collect();
+    let sizes = ProfileSizes::of(&profile, &display_length).unwrap();
+    let hole = sizes.drawn_hole().expect("a drilled hole");
+    assert_eq!((hole.diameter.get(), hole.diameter.name), (5.0, None));
+    let depth = hole.depth.unwrap();
+    assert_eq!((depth.get(), depth.name), (9.0, None));
+    assert!(matches!(hole.tip, Some(HoleTip::Point(angle)) if angle.name == Some("f")));
+}
+
+/// A plain sign marks a dimension as a tag does, and a fit or a comment is no part of its size.
+#[test]
+fn a_profile_reads_the_mark_and_the_number_of_each_dimension_text() {
+    let mut profile = native_history().features.remove(0);
+    profile.parameters = [
+        (cadmpeg_core::nonblank_literal!("a"), "\u{2300}5 H7".into()),
+        (cadmpeg_core::nonblank_literal!("b"), "9 (REF)".into()),
+        (cadmpeg_core::nonblank_literal!("c"), "R0.5".into()),
+    ]
+    .into_iter()
+    .collect();
+    let hole = hole_sketch_construction(&profile).expect("a drilled hole");
+    assert_eq!(hole.diameter.get(), 5.0);
+    assert_eq!(
+        hole.depth.map(cadmpeg_ir::scalar::PositiveLength::get),
+        Some(9.0)
+    );
+    assert_eq!(hole.tip, Some(HoleTip::Flat));
 }
 
 /// The first native feature, with an entry diameter `12.2`, a terminal
@@ -514,12 +553,8 @@ fn axial_profile_names_the_dimension_of_each_role() {
             ],
             points: Vec::new(),
         };
-        let hole = axial_hole_profile(
-            &profile,
-            &geometry,
-            &crate::resolved_features::hole_profile::display_length,
-        )
-        .expect("exact profile");
+        let sizes = ProfileSizes::of(&profile, &display_length).unwrap();
+        let hole = outlined_hole(&sizes, &geometry).expect("exact profile");
         assert_eq!(hole.diameter.name, Some("e"));
         assert_eq!(hole.depth.unwrap().name, Some("d"));
         let HoleHead::Counterbore { diameter, depth } = hole.head else {

@@ -6,7 +6,37 @@
 //! source order; the first row the grammar does not admit ends the table and
 //! is recorded as its stop.
 
+pub(crate) mod features;
+
 use cadmpeg_core::decode::View;
+
+use features::ComponentFeatures;
+
+/// The component records of an assembly file.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Components {
+    /// The `members` table of a `NeuAsmSld` section.
+    Table(MemberTable),
+    /// The component features of a legacy ASCII file.
+    Features(ComponentFeatures),
+}
+
+impl Components {
+    /// The components that read, in source order.
+    pub(crate) fn members(&self) -> &[Member] {
+        match self {
+            Self::Table(table) => &table.members,
+            Self::Features(features) => &features.members,
+        }
+    }
+
+    pub(crate) fn table(&self) -> Option<&MemberTable> {
+        match self {
+            Self::Table(table) => Some(table),
+            Self::Features(_) => None,
+        }
+    }
+}
 
 /// Named field that opens the component table.
 const MEMBERS_FIELD: &[u8] = b"\xe0\x00members\0";
@@ -47,7 +77,7 @@ pub(crate) enum RowFault {
     Unread,
 }
 
-use crate::psb::complete_compact;
+use crate::psb::{complete_compact, expect};
 use RowFault::{Broken, Unread};
 
 /// One component placed by the assembly.
@@ -62,10 +92,13 @@ pub(crate) struct Member {
     pub(crate) name: String,
     pub(crate) family_name: String,
     /// `e1`, `e2`, `e3`, then `origin`: the child x, y, and z axes and its
-    /// origin in assembly coordinates.
-    pub(crate) frame: [f64; 12],
-    /// `ConfigName` attribute naming a family-table configuration of the
-    /// referenced model, when the assembly states one for this member.
+    /// origin in assembly coordinates. `None` where the file states that the
+    /// component is not placed.
+    pub(crate) frame: Option<[f64; 12]>,
+    /// Whether the file suppresses the component, where it states so.
+    pub(crate) suppressed: Option<bool>,
+    /// Family-table configuration of the referenced model that the assembly
+    /// states for this member.
     pub(crate) config_name: Option<String>,
 }
 
@@ -252,10 +285,6 @@ pub(crate) fn member_fields(payload: &[u8]) -> impl Iterator<Item = usize> + '_ 
     })
 }
 
-fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
-}
-
 /// [`expect`] inside a row, where a differing token breaks the grammar.
 fn token(view: &mut View<'_>, bytes: &[u8]) -> Result<(), RowFault> {
     expect(view, bytes).ok_or(Broken)
@@ -360,7 +389,8 @@ fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFaul
             kind,
             name: child,
             family_name,
-            frame,
+            frame: Some(frame),
+            suppressed: None,
             config_name: None,
         },
         terminator,
@@ -387,7 +417,8 @@ fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), Row
             kind,
             name: child,
             family_name,
-            frame,
+            frame: Some(frame),
+            suppressed: None,
             config_name: None,
         },
         terminator,

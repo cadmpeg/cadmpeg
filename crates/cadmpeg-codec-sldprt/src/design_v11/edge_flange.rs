@@ -52,9 +52,10 @@ const MM_PER_M: f64 = 1000.0;
 /// The widest angle, in radians, of a flange.
 const ANGLE_CEILING: f64 = std::f64::consts::PI;
 
-/// The native kinds of features that make no geometry between a base flange
-/// and an edge flange: the template's sheet-metal records, the flat pattern's
-/// bookkeeping and the cut list.
+/// The native kinds, in English and in German, of the features that make no
+/// geometry between a base flange and an edge flange: the template's
+/// sheet-metal records, the flat pattern's bookkeeping and the cut list. A
+/// record whose class is known is told by it.
 const NEUTRAL_KINDS: [&str; 9] = [
     "sldprt:Sheet-Metal",
     "sldprt:Flat-Pattern",
@@ -290,13 +291,24 @@ fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::design::ids::Sketch
     }
 }
 
-/// Whether the feature `feature` makes no change to the sheet.
-fn leaves_sheet(feature: &Feature) -> bool {
+/// Whether the feature `feature`, a record of `histories`, makes no change to
+/// the sheet.
+fn leaves_sheet(feature: &Feature, histories: &[crate::records::FeatureHistory]) -> bool {
+    let bookkeeping = || {
+        let native = feature.native_ref.as_ref()?.as_str();
+        histories.iter().find_map(|history| {
+            let record = history.features.iter().find(|record| record.id == native)?;
+            Some(super::sheet_native::is_bookkeeping(
+                record,
+                &history.features,
+            ))
+        })
+    };
     let operation = &feature.definition.operation;
     operation.cannot_change_state()
         || match operation {
             FeatureOperation::Native { kind, .. } => {
-                NEUTRAL_KINDS.iter().any(|known| *known == kind.as_str())
+                NEUTRAL_KINDS.contains(&kind.as_str()) || bookkeeping() == Some(true)
             }
             FeatureOperation::SheetMetal(sheet) => {
                 matches!(sheet.kind, SheetMetalKind::FlatPattern { .. })
@@ -406,7 +418,9 @@ fn picked_edge(
         }
         if !features.iter().all(|between| {
             source_of(between).is_none_or(|between_source| {
-                between_source <= wall_source || between_source >= source || leaves_sheet(between)
+                between_source <= wall_source
+                    || between_source >= source
+                    || leaves_sheet(between, inputs.histories)
             })
         }) {
             return Err("a feature that changes the sheet lies between the wall and the flange");

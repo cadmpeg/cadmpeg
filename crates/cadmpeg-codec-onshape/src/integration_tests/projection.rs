@@ -853,6 +853,73 @@ fn a_midpoint_between_arc_ends_keeps_its_carrier() {
 }
 
 #[test]
+fn mirrored_curves_and_a_line_centered_on_the_origin_are_symmetric() {
+    let line = |name: &str, point: [f64; 2], direction: [f64; 2]| {
+        json!({"btType":"BTMSketchCurveSegment-155","entityId":name,
+            "startPointId":format!("{name}.start"),"endPointId":format!("{name}.end"),
+            "startParam":-0.001,"endParam":0.001,
+            "geometry":{"btType":"BTCurveGeometryLine-117","pntX":point[0],"pntY":point[1],
+                "dirX":direction[0],"dirY":direction[1]}})
+    };
+    let constraint = |kind: &str, name: &str, operands: Value| json!({"constraintType":kind,"entityId":name,"parameters":operands});
+    let symmetric = |origin: &str| {
+        let bytes = changed(|response| {
+            response["features"][0]["entities"]
+                .as_array_mut()
+                .unwrap()
+                .extend([
+                    line("axis", [0.0, 0.0], [1.0, 0.0]),
+                    line("above", [0.0, 0.002], [1.0, 0.0]),
+                    line("below", [0.0, -0.002], [1.0, 0.0]),
+                ]);
+            let mirror = |name: &str, first: &str, second: &str| {
+                let operands = json!([
+                    {"parameterId":"localFirst","value":first},
+                    {"parameterId":"localSecond","value":second},
+                    {"parameterId":"localMirror","value":"axis"}]);
+                constraint("MIRROR", name, operands)
+            };
+            let centered = json!([
+                {"parameterId":"externalEntity1","queries":[{"deterministicIds":[origin]}]},
+                {"parameterId":"localEntity2","value":"axis"}]);
+            response["features"][0]["constraints"] = json!([
+                mirror("curves", "above", "below"),
+                mirror("starts", "above.start", "below.start"),
+                constraint("MIDPOINT", "centered", centered),
+            ]);
+        });
+        let (model, report) = super::bundle::read(&bytes).unwrap();
+        let mut about: Vec<Value> = model
+            .ir
+            .design
+            .sketch_constraints
+            .iter()
+            .filter(|c| matches!(c.relation, SketchRelation::Symmetric { .. }))
+            .map(|c| json::to_value(&c.relation).unwrap()["value"]["about"]["kind"].clone())
+            .collect();
+        about.sort_by_key(Value::to_string);
+        (
+            about,
+            report
+                .losses()
+                .iter()
+                .any(|l| l.code.as_deref() == Some("onshape/sketch.constraint-not-supported")),
+        )
+    };
+    assert_eq!(
+        symmetric("IB"),
+        (
+            vec![json!("entity"), json!("entity"), json!("frame")],
+            false
+        )
+    );
+    assert_eq!(
+        symmetric("KHxB"),
+        (vec![json!("entity"), json!("entity")], true)
+    );
+}
+
+#[test]
 fn an_opaque_external_id_is_not_assumed_to_be_the_origin() {
     let bytes = changed(|response| {
         response["features"][0]["entities"]
@@ -1223,21 +1290,17 @@ fn a_suppressed_feature_keeps_its_definition_and_charges_what_it_drops() {
                         .is_some_and(|code| code.starts_with("onshape/history."))
                 })
                 .collect();
+            assert!(history.is_empty(), "{context}: {history:?}");
             if suppress_variable {
                 assert!(
-                    history
-                        .iter()
-                        .any(|loss| loss.detail.ends_with("subject: Corner round")),
-                    "{context}: {history:?}"
-                );
-                assert!(
-                    history
-                        .iter()
-                        .all(|loss| !loss.detail.ends_with("subject: round-variable")),
-                    "{context}: {history:?}"
+                    report.losses().iter().any(|loss| {
+                        loss.code.as_deref() == Some("onshape/parameter.expression-text")
+                            && loss.detail.ends_with("Corner%20round/radius")
+                    }),
+                    "{context}: {:?}",
+                    report.losses()
                 );
             } else {
-                assert!(history.is_empty(), "{context}: {history:?}");
                 assert_eq!(
                     super::bundle::design_kinds(&model)[3],
                     "fillet",

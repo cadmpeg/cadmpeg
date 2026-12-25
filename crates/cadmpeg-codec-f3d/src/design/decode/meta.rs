@@ -217,6 +217,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::sampled_fingerprint;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::{
     entity_header::{DesignFeatureTimeline, SegmentType, SegmentTypeData, DESIGN_MODULE_FUSION},
     recipes::DesignComponentNamingSpace,
@@ -908,12 +909,7 @@ fn collect_design_primary_frames_with_cache<'a>(
     given_up: &mut Vec<super::record::GivenUpFrame>,
 ) -> Result<(Vec<DesignPrimaryFrame<'a>>, Vec<CachedDesignPrimaryFrame>), CodecError> {
     let indexed = crate::metastream::primary_record_frames(meta, bytes.len())?;
-    let mut registered_entities = HashSet::new();
-    for (ordinal, design_type) in meta.types.iter().enumerate() {
-        for &entity_id in design_type.entities.values() {
-            registered_entities.insert((ordinal, entity_id));
-        }
-    }
+    let registered_entities = meta.registered_entities();
     let mut cached = Vec::with_capacity(indexed.len());
     let mut frames = Vec::with_capacity(indexed.len());
     for frame in indexed {
@@ -965,22 +961,9 @@ fn design_primary_frame<'a>(
             "F3D indexed header exceeds its registered member extent",
         ));
     }
-    let Some(class_tag) = record_header_class_tag(bytes, frame.start, frame.member_end, entity_id)
-    else {
-        return Err(CodecError::Malformed(
-            "F3D primary record index points to an invalid record header".into(),
-        ));
-    };
-    let Some((type_ordinal, design_type)) = meta.tagged_type(class_tag.as_str()) else {
-        return Err(CodecError::Malformed(
-            "F3D primary record class tag is outside its type table".into(),
-        ));
-    };
-    if !registered_entities.contains(&(type_ordinal, entity_id)) {
-        return Err(CodecError::Malformed(
-            "F3D primary record type does not register its indexed entity ID".into(),
-        ));
-    }
+    let (class_tag, type_ordinal) = meta.registered_tag(registered_entities, bytes, frame)?;
+    let class_tag = crate::design::decode::text::class_tag_from_view(class_tag)
+        .map_err(CodecError::malformed)?;
     if frame.member_end < frame.end {
         let Some(nested_class_tag) =
             record_header_class_tag(bytes, frame.member_end, frame.end, entity_id)
@@ -1003,7 +986,7 @@ fn design_primary_frame<'a>(
             start: frame.start,
             member_end: frame.member_end,
             end: frame.end,
-            design_type,
+            design_type: &meta.types[type_ordinal],
         },
     ))
 }
@@ -1164,6 +1147,37 @@ pub(super) fn typed_primary_frames_from<'a>(
         )));
     }
     Ok(frames)
+}
+
+/// Locate the unique indexed header frame for `record_index` whose class tag
+/// resolves in `meta_types` to `expected_guid` at a version that `accepts`
+/// takes; also returns that version.
+pub(crate) fn unique_typed_frame_where(
+    offsets: &IndexedRecordOffsets,
+    meta_types: &[(String, u32)],
+    bytes_len: usize,
+    record_index: u32,
+    expected_guid: &str,
+    accepts: impl Fn(u32) -> bool,
+) -> Option<(usize, usize, u32)> {
+    let mut found = None;
+    for &start in offsets.offsets(record_index) {
+        let ordinal = offsets
+            .header_at(start)?
+            .design_class_tag()?
+            .dynamic_ordinal()?;
+        let (guid, version) = meta_types.get(ordinal)?;
+        if accepts(*version) && guid.eq_ignore_ascii_case(expected_guid) {
+            if found.is_some() {
+                return None;
+            }
+            let end = offsets
+                .next_offset(start.checked_add(11)?)
+                .unwrap_or(bytes_len);
+            found = Some((start, end, *version));
+        }
+    }
+    found
 }
 
 /// The types that the `MetaStream` sibling of `bulk_entry_name` declares.
@@ -1622,15 +1636,7 @@ pub(crate) fn is_construction_plane_entity(
     stream: &str,
     identity: u64,
 ) -> bool {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-    else {
-        return false;
-    };
-    with_origin_summary(types, &entry, |summary| {
-        summary.roles.get(&identity) == Some(&OriginRole::Plane)
-    })
+    has_origin_role(types, stream, identity, OriginRole::Plane)
 }
 
 /// Return whether the Design type table lists `identity` under the axis type
@@ -1640,15 +1646,18 @@ pub(crate) fn is_construction_axis_entity(
     stream: &str,
     identity: u64,
 ) -> bool {
-    let Some(entry) = stream
+    has_origin_role(types, stream, identity, OriginRole::Axis)
+}
+
+fn has_origin_role(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
+    stream
         .strip_prefix("f3d:")
         .and_then(crate::ids::decode_identity_key_component)
-    else {
-        return false;
-    };
-    with_origin_summary(types, &entry, |summary| {
-        summary.roles.get(&identity) == Some(&OriginRole::Axis)
-    })
+        .is_some_and(|entry| {
+            with_origin_summary(types, &entry, |summary| {
+                summary.roles.get(&identity) == Some(&role)
+            })
+        })
 }
 
 /// Complete type-table row keyed by the segment-local dynamic class tag.
@@ -1658,14 +1667,10 @@ pub(super) fn stream_types_by_class_tag<'a>(
 ) -> HashMap<u32, &'a SegmentType> {
     let mut by_class_tag = HashMap::new();
     for (ordinal, design_type) in bulk_stream_types(types, bulk_entry_name).enumerate() {
-        let Some(class_tag) = u32::try_from(ordinal)
-            .ok()
-            .and_then(|ordinal| ordinal.checked_add(256))
-        else {
-            continue;
+        let Some(class_tag) = crate::records::references::row_tag(ordinal) else {
+            break;
         };
-
-        by_class_tag.insert(class_tag, design_type);
+        by_class_tag.insert(class_tag.code(), design_type);
     }
     by_class_tag
 }
@@ -1864,16 +1869,12 @@ impl TimelineStream<'_> {
                 "Design feature-timeline type has incompatible registration metadata".into(),
             ));
         }
-        let expected_class_tag = u32::try_from(type_ordinal)
-            .ok()
-            .and_then(|ordinal| ordinal.checked_add(256))
-            .filter(|class_tag| *class_tag <= 999)
-            .ok_or_else(|| {
+        let expected_class_tag =
+            crate::records::references::row_tag(type_ordinal).ok_or_else(|| {
                 CodecError::Malformed(
                     "Design feature-timeline class tag is not three digits".into(),
                 )
-            })?
-            .to_string();
+            })?;
         let mut matches = self
             .meta
             .records
@@ -1910,7 +1911,7 @@ impl TimelineStream<'_> {
             self.bytes,
             self.name,
             start..end,
-            (&expected_class_tag, entity_id),
+            (expected_class_tag.as_str(), entity_id),
             source_ordinal,
             self.type_guids_by_entity,
         )

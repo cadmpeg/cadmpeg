@@ -122,14 +122,15 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     let keywords = br#"<Keywords Name="Bracket">
         <Feature Name="Rule" Type="Sheet-Metal" id="31"/>
         <Feature Name="Base" Type="Base-Flange" id="32"/>
-        <Feature Name="Edge" Type="Edge-Flange" id="33"/>
-        <Feature Name="Bend" Type="OneBend" id="34">
+        <Feature Name="Sheet" Type="Localized-Sheet" id="33"/>
+        <Feature Name="Edge" Type="Edge-Flange" id="34"/>
+        <Feature Name="Bend" Type="OneBend" id="35">
             <Dimension Name="D7">12.5</Dimension>
             <Dimension Name="D4">1.25</Dimension>
             <Dimension Name="D1">2</Dimension>
         </Feature>
     </Keywords>"#;
-    let ir = super::super::tests::part_with_history(keywords, &[]);
+    let ir = super::super::tests::part_with_history(keywords, &[("moSheetMetal_c", "Sheet", 33)]);
     let native = crate::test_support::native::sldprt_native(&ir);
     let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
     let entries = Entries::new(
@@ -270,7 +271,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     }];
     let flanges = [EdgeFlange {
         feature: edge_record.to_string(),
-        source: Some(33),
+        source: Some(34),
         bend: Some(bend_record.to_string()),
         bends: vec![bend_record.to_string()],
         children_disagree: false,
@@ -538,6 +539,6 @@ fn localized_bookkeeping_kinds_leave_the_sheet_unchanged() {
             }}}
         }))
         .unwrap();
-        assert_eq!(leaves_sheet(&feature), unchanged, "{kind}");
+        assert_eq!(leaves_sheet(&feature, &[]), unchanged, "{kind}");
     }
 }

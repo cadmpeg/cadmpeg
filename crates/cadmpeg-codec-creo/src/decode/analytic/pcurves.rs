@@ -286,7 +286,7 @@ pub(in crate::decode) fn canonicalized_pcurve_endpoints(
     std::array::from_fn(|side| {
         faces[side].map_or(endpoint_sets[side], |face| {
             scan.surfaces
-                .legacy_pcurve_v_signs
+                .legacy_chart_signs
                 .canonicalize(face.get(), endpoint_sets[side])
         })
     })
@@ -385,13 +385,8 @@ fn map_two_chart_endpoint_sets(
             };
         }
     }
-    let canonical = canonicalized_pcurve_endpoints(
-        scan,
-        pcurve.faces.map(NonZeroU32::new),
-        [first[0], last[0]],
-        [first[1], last[1]],
-    );
-    let endpoint_sets = std::array::from_fn(|index| mapped[index].then_some(canonical[index]));
+    let endpoint_sets =
+        std::array::from_fn(|index| mapped[index].then_some([first[index], last[index]]));
     let mut endpoint_sets = match endpoint_sets {
         [Some(first), Some(second)] => Some(TwoChartEndpointSets::Both([first, second])),
         [Some(first), None] => Some(TwoChartEndpointSets::First(first)),
@@ -1371,7 +1366,15 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         {
             paths.push(path);
         }
-        let endpoint_tolerance = EPS_STORED_SAMPLE;
+        // Only the binary layouts round a stored sample.
+        let endpoint_tolerance = if matches!(
+            scan.framing.layout,
+            crate::container::Layout::LegacyAscii(_)
+        ) {
+            EPS_CURVE_SAMPLE
+        } else {
+            EPS_STORED_SAMPLE
+        };
         process_paths(
             pcurve.curve_id,
             faces,
@@ -1856,7 +1859,20 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             }
             Ok(false)
         };
-        for pcurve in &scan.curves.pcurves {
+        // The endpoints of a sampled path state no chord carrier.
+        let sampled_curve_ids: BTreeSet<u32> = scan
+            .curves
+            .two_chart_pcurves
+            .iter()
+            .filter(|path| path.samples.len() > 2)
+            .map(|path| path.curve_id)
+            .collect();
+        for pcurve in scan
+            .curves
+            .pcurves
+            .iter()
+            .filter(|pcurve| !sampled_curve_ids.contains(&pcurve.curve_id))
+        {
             let endpoint_sets = canonicalized_pcurve_endpoints(
                 scan,
                 pcurve.faces,
@@ -2397,11 +2413,7 @@ pub(in crate::decode) fn bounded_cylinder_circle_parameter_range(
         else {
             continue;
         };
-        let Some([angular, axial]) =
-            crate::surface::cylinder_frame_readers::rotation_cylinder_parameter_bounds(
-                &record.body,
-                frame,
-            )
+        let Some([angular, axial]) = crate::surface::bends::parameter_bounds(&record.body, frame)
         else {
             continue;
         };
