@@ -429,7 +429,9 @@ fn a_driven_value_of_the_base_does_not_give_another_configuration_an_expression(
         after.value = Some(number(21.0));
         let parameters = &mut ir.design.parameters;
         let measured = parameters.iter_mut().find(|record| record.id == id);
-        measured.unwrap().definition = ParameterDefinition::Driven;
+        let measured = measured.unwrap();
+        measured.definition = ParameterDefinition::Driven;
+        measured.value = Some(number(20.0));
         parameters.push(after);
         ir
     };
@@ -461,7 +463,7 @@ fn a_driven_value_of_the_base_does_not_give_another_configuration_an_expression(
     let mut ir = part();
     let stored = [("D2", length(20.0)), ("C", length(21.0))];
     let (large, losses) = project_samples(&mut ir, &[base, ("Large", &stored)]);
-    assert!(large.overrides.parameters.is_empty());
+    assert_eq!(large.overrides.parameters, [].into());
     assert!(losses.is_empty(), "{losses:#?}");
 }
 
