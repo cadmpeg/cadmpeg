@@ -13,10 +13,11 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{DeviationPair, FitDeviations, Tolerance};
+use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::{
     DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits, Movable,
     PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
@@ -577,9 +578,12 @@ pub(super) fn decode(
                 .flatten();
             if let (Some(lower), Some(upper)) = (lower, upper) {
                 let annotation = &mut ir.model.pmi[index.get()];
-                if let Some(why) =
-                    deviation_quantity_mismatch(&annotation.definition, &lower, &upper)
-                {
+                let stated = StatedTolerance::Deviations { lower, upper };
+                let quantity = match &annotation.definition {
+                    PmiDefinition::Dimension(dimension) => dimension.quantity(),
+                    _ => None,
+                };
+                if let Err(why) = stated.check(quantity) {
                     exchange.lost().give_up_for(
                         id,
                         Cause::Unreadable,
@@ -587,7 +591,7 @@ pub(super) fn decode(
                             "PLUS_MINUS_TOLERANCE #{id}: {why}; the dimension has no tolerance from it"
                         )),
                     );
-                } else if state_deviations(annotation, lower, upper) {
+                } else if state_deviations(annotation, stated) {
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -939,60 +943,34 @@ fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> 
 /// State the deviations of a `PLUS_MINUS_TOLERANCE` on its dimension; `false`
 /// where the dimension already holds a tolerance they cannot join. Two equal
 /// deviations are no tolerance and stay native.
-fn state_deviations(annotation: &mut PmiAnnotation, lower: PmiValue, upper: PmiValue) -> bool {
-    match DeviationPair::new(lower.value, upper.value) {
-        DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations) => {
-            set_dimension_tolerance(
-                &mut annotation.definition,
-                Tolerance::Deviations(deviations),
-            )
-        }
-        DeviationPair::Equal(_) => {
-            let lower_name = cadmpeg_ir::codec_name!("step:lower_deviation");
-            let PmiDefinition::Dimension(PmiDimension {
-                tolerance:
-                    None
-                    | Some(Tolerance::Fit {
-                        deviations: None, ..
-                    }),
-                ..
-            }) = &annotation.definition
-            else {
-                return false;
-            };
-            if annotation.native_options.contains_key(&lower_name) {
-                return false;
-            }
-            for (name, value) in [
-                (lower_name, lower),
-                (cadmpeg_ir::codec_name!("step:upper_deviation"), upper),
-            ] {
-                annotation
-                    .native_options
-                    .insert(name, NativeOption::measured(value));
-            }
-            true
-        }
+fn state_deviations(annotation: &mut PmiAnnotation, stated: StatedTolerance) -> bool {
+    if let Some(deviations) = stated.deviations(None) {
+        return set_dimension_tolerance(
+            &mut annotation.definition,
+            Tolerance::Deviations(deviations),
+        );
     }
-}
-
-/// Why the deviations `lower` and `upper` cannot tolerance the dimension
-/// `definition`, where their quantities disagree.
-fn deviation_quantity_mismatch(
-    definition: &PmiDefinition,
-    lower: &PmiValue,
-    upper: &PmiValue,
-) -> Option<&'static str> {
-    if lower.quantity != upper.quantity {
-        return Some("dimension tolerance quantities disagree");
-    }
-    let PmiDefinition::Dimension(dimension) = definition else {
-        return None;
+    let lower_name = cadmpeg_ir::codec_name!("step:lower_deviation");
+    let PmiDefinition::Dimension(PmiDimension {
+        tolerance: None
+        | Some(Tolerance::Fit {
+            deviations: None, ..
+        }),
+        ..
+    }) = &annotation.definition
+    else {
+        return false;
     };
-    dimension
-        .quantity()
-        .is_some_and(|quantity| quantity != lower.quantity)
-        .then_some("dimension tolerance quantity disagrees with its kind or nominal")
+    if annotation.native_options.contains_key(&lower_name) {
+        return false;
+    }
+    let names = [lower_name, cadmpeg_ir::codec_name!("step:upper_deviation")];
+    for (name, value) in names.into_iter().zip(stated.values()) {
+        annotation
+            .native_options
+            .insert(name, NativeOption::measured(value));
+    }
+    true
 }
 
 /// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
@@ -1064,53 +1042,31 @@ fn admit_dimension(
     nominal: Option<PmiValue>,
     limits: Option<(PmiValue, PmiValue)>,
     notes: &[String],
-) -> Result<AdmittedDimension, String> {
-    let expected = kind.quantity().or(nominal.map(|value| value.quantity));
-    if nominal.is_some_and(|value| Some(value.quantity) != expected) {
-        return Err("dimension nominal quantity disagrees with its kind".into());
-    }
+) -> Result<AdmittedDimension, &'static str> {
+    let stated = limits.map(|(lower, upper)| StatedTolerance::Limits { lower, upper });
+    let mut dimension = PmiDimension::admit(kind.clone(), nominal, stated)?;
     let mut native_options = cadmpeg_ir::design::options::NativeOptions::new();
     let mut source_settings = cadmpeg_ir::design::options::NativeOptions::new();
-    let mut tolerance = None;
-    if let Some((lower, upper)) = limits {
-        if lower.quantity != upper.quantity {
-            return Err("dimension tolerance quantities disagree".into());
-        }
-        if expected.is_some_and(|quantity| lower.quantity != quantity) {
-            return Err("dimension tolerance quantity disagrees with its kind or nominal".into());
-        }
-        if lower.value.get() > upper.value.get() {
-            return Err("dimension lower limit exceeds its upper limit".into());
-        }
-        let pair = nominal
-            .and_then(|nominal| DeviationPair::of_limits(nominal.value, lower.value, upper.value));
-        if let Some(DeviationPair::Ordered(deviations) | DeviationPair::Reversed(deviations)) = pair
-        {
-            tolerance = Some(Tolerance::Deviations(deviations));
-            source_settings.insert(
-                cadmpeg_ir::codec_name!("step:tolerance_display"),
-                NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
-                    "limits"
-                ))),
-            );
-        } else {
-            for (name, limit) in [
-                (cadmpeg_ir::codec_name!("step:lower_limit"), lower),
-                (cadmpeg_ir::codec_name!("step:upper_limit"), upper),
-            ] {
-                native_options.insert(name, NativeOption::measured(limit));
-            }
+    if dimension.tolerance.is_some() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("step:tolerance_display"),
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                "limits"
+            ))),
+        );
+    } else if let Some((lower, upper)) = limits {
+        for (name, limit) in [
+            (cadmpeg_ir::codec_name!("step:lower_limit"), lower),
+            (cadmpeg_ir::codec_name!("step:upper_limit"), upper),
+        ] {
+            native_options.insert(name, NativeOption::measured(limit));
         }
     }
-    let modifiers = notes
+    dimension.modifiers = notes
         .iter()
         .filter(|note| !pmi_words::is_theoretical(note))
         .filter_map(|note| pmi_words::dimension_modifier(note))
         .collect();
-    let mut dimension = PmiDimension::new(kind.clone());
-    dimension.nominal = nominal.map(Dimension::Literal);
-    dimension.tolerance = tolerance;
-    dimension.modifiers = modifiers;
     Ok(AdmittedDimension {
         dimension,
         native_options,
