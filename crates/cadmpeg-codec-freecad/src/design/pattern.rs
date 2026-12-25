@@ -19,6 +19,7 @@ use crate::native::{LinkTarget, ObjectRecord};
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadSpacing {
     Extent(FiniteReal),
+    Fit,
     Gaps(ReadGaps),
 }
 
@@ -55,6 +56,8 @@ pub(super) struct ReadLinear {
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
     pub(super) count: u32,
+    pub(super) count_name: Option<&'static str>,
+    pub(super) offset_name: Option<&'static str>,
     pub(super) spacing: Option<ReadSpacing>,
 }
 
@@ -65,6 +68,7 @@ pub(super) struct ReadPolar {
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
     pub(super) count: u32,
+    pub(super) count_name: Option<&'static str>,
     pub(super) spacing: Option<ReadSpacing>,
 }
 
@@ -102,6 +106,7 @@ pub(super) enum ReadSeeds {
     WholeShape {
         base: Option<FeatureId>,
         originals: Vec<FeatureId>,
+        join: bool,
     },
 }
 
@@ -205,6 +210,7 @@ pub(super) fn read(
         Some(1) => ReadSeeds::WholeShape {
             base: base(owner, properties, sources),
             originals: originals.unwrap_or_default(),
+            join: true,
         },
         _ => ReadSeeds::Features(required!(originals)),
     };
@@ -410,10 +416,168 @@ fn read_layout(
             reference: reference(properties, "Axis", links, pick),
             reversed,
             count,
+            count_name: None,
             spacing,
         }))));
     }
     Ok(None)
+}
+
+const FULL_TURN_DEGREES: f64 = 360.0;
+const FULL_TURN_ANGLE_TOLERANCE_DEG: f64 = 1e-9;
+
+pub(super) fn read_legacy_draft_array(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    sources: Sources<'_, '_>,
+) -> Result<Option<ReadPattern>, CodecError> {
+    let base_prop = required!(super::property(properties, "Base"));
+    let [Some(link)] = base_prop.links() else {
+        return Ok(None);
+    };
+    if link.document().is_some() || !link.subelements().is_empty() {
+        return Ok(None);
+    }
+    let base_object = required!(link.object());
+    let base_feature = required!(sources.features.get(base_object)).clone();
+    let fuse = required!(super::bool_selector(ctx, properties, "Fuse", false)?);
+    let array_type = required!(super::enumeration_selector(
+        ctx,
+        properties,
+        "ArrayType",
+        0
+    )?);
+    let layout = match array_type {
+        0 => {
+            let mut runs = Vec::new();
+            for (count_prop, interval_prop) in [
+                ("NumberX", "IntervalX"),
+                ("NumberY", "IntervalY"),
+                ("NumberZ", "IntervalZ"),
+            ] {
+                let raw_count = required!(super::unsigned_selector(
+                    ctx,
+                    properties,
+                    count_prop,
+                    &["App::PropertyInteger", "App::PropertyIntegerConstraint"],
+                    1,
+                )?);
+                let count = required!(admitted_count(raw_count));
+                if count <= 1 {
+                    continue;
+                }
+                let vector = required!(super::property(properties, interval_prop)
+                    .filter(|p| matches!(
+                        p.type_name.as_str(),
+                        "App::PropertyVector" | "App::PropertyVectorDistance"
+                    ))
+                    .and_then(|p| p.sole_value("PropertyVector"))
+                    .and_then(crate::facts::vector_value));
+                let [vx, vy, vz] = vector.get();
+                let length = (vx * vx + vy * vy + vz * vz).sqrt();
+                if !length.is_finite() || length <= 0.0 {
+                    return Ok(None);
+                }
+                let direction = required!(UnitVector3::normalized(cadmpeg_ir::math::Vector3 {
+                    x: vx,
+                    y: vy,
+                    z: vz,
+                }));
+                let offset = required!(FiniteReal::new(length));
+                runs.push(ReadLinear {
+                    direction: Some(direction),
+                    reference: ReadReference::Vector,
+                    reversed: false,
+                    count,
+                    count_name: Some(count_prop),
+                    offset_name: None,
+                    spacing: Some(ReadSpacing::Gaps(ReadGaps {
+                        offset,
+                        spacings: Vec::new(),
+                        pattern: Vec::new(),
+                        fits: true,
+                    })),
+                });
+            }
+            let mut runs = runs.into_iter();
+            match (runs.next(), runs.next(), runs.next()) {
+                (Some(first), None, None) => ReadLayout::Single(ReadStage::Linear(first)),
+                (Some(first), Some(second), None) => {
+                    ReadLayout::Single(ReadStage::Grid(Box::new([first, second])))
+                }
+                _ => return Ok(None),
+            }
+        }
+        1 => {
+            let raw_count = required!(super::unsigned_selector(
+                ctx,
+                properties,
+                "NumberPolar",
+                &["App::PropertyInteger", "App::PropertyIntegerConstraint"],
+                1,
+            )?);
+            let count = required!(admitted_count(raw_count));
+            let angle = required!(super::scalar_named(ctx, properties, "Angle")?);
+            if count > 1
+                && (angle.get() <= 0.0
+                    || angle.get() > FULL_TURN_DEGREES + FULL_TURN_ANGLE_TOLERANCE_DEG)
+            {
+                return Ok(None);
+            }
+            let axis_vec = required!(super::property(properties, "Axis")
+                .filter(|p| p.type_name == "App::PropertyVector")
+                .and_then(|p| p.sole_value("PropertyVector"))
+                .and_then(crate::facts::vector_value));
+            let [ax, ay, az] = axis_vec.get();
+            let norm = (ax * ax + ay * ay + az * az).sqrt();
+            if !norm.is_finite() || norm <= 0.0 {
+                return Ok(None);
+            }
+            let direction = required!(UnitVector3::normalized(cadmpeg_ir::math::Vector3 {
+                x: ax,
+                y: ay,
+                z: az,
+            }));
+            let center_vec = required!(super::property(properties, "Center")
+                .filter(|p| matches!(
+                    p.type_name.as_str(),
+                    "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyPosition"
+                ))
+                .and_then(|p| p.sole_value("PropertyVector"))
+                .and_then(crate::facts::vector_value));
+            let [cx, cy, cz] = center_vec.get();
+            let origin = required!(FinitePoint3::new(cadmpeg_ir::math::Point3 {
+                x: cx,
+                y: cy,
+                z: cz
+            }));
+            let spacing =
+                if (angle.get() - FULL_TURN_DEGREES).abs() <= FULL_TURN_ANGLE_TOLERANCE_DEG {
+                    ReadSpacing::Fit
+                } else {
+                    ReadSpacing::Extent(angle)
+                };
+            ReadLayout::Single(ReadStage::Polar(ReadPolar {
+                origin,
+                direction,
+                reference: ReadReference::Vector,
+                reversed: false,
+                count,
+                count_name: Some("NumberPolar"),
+                spacing: Some(spacing),
+            }))
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(ReadPattern {
+        seeds: ReadSeeds::WholeShape {
+            base: Some(base_feature),
+            originals: Vec::new(),
+            join: fuse,
+        },
+        layout,
+        mode_is_read: true,
+    }))
 }
 
 fn admitted_count(count: u64) -> Option<u32> {
@@ -480,6 +644,12 @@ fn read_linear(
         reference: reference(properties, &name("Direction"), links, pick),
         reversed,
         count,
+        count_name: None,
+        offset_name: Some(if suffix.is_empty() {
+            "Offset"
+        } else {
+            "Offset2"
+        }),
         spacing,
     }))
 }

@@ -228,9 +228,9 @@ or assign its semantic role.
 
 **Question.** How are sketch constraints, driving dimensions, construction/reference flags, non-conic curves (splines, ellipses), and the `feature_history` scalar-pair fallback records serialized and linked to solved sketch entities?
 
-**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, and `Arc` entities. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded.
+**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, `Arc`, and polynomial `Nurbs` entities. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded.
 
-**Need.** We must identify the `model`-section encoding of sketch constraints, driving dimensions, construction/reference flags, and spline/conic sketch entities, as well as the coordinate space and owner roles of the `feature_history` scalar-pair lanes.
+**Need.** We must identify the `model`-section encoding of sketch constraints, driving dimensions, construction/reference flags, and rational spline or ellipse sketch entities, as well as the coordinate space and owner roles of the `feature_history` scalar-pair lanes.
 
 ### OM-03. `DATUM_PLANE` parametric inputs and matrix-free planes
 
@@ -246,7 +246,7 @@ or assign its semantic role.
 
 **Question.** Which serialized relations identify the parametric construction inputs (references, offsets, and orientation rules) of a `DATUM_CSYS` operation?
 
-**Known.** `siemens_nx.md` §7.1 defines the eight-reference `DATUM_CSYS` lane whose slots 2, 3, and 4 resolve through the external-object link table to `model`-section `DatumAxis` objects stating the resolved `FrameValue`, while keeping construction inputs `Unread`.
+**Known.** `siemens_nx.md` §7.1 defines the eight-reference `DATUM_CSYS` lane whose slots 0 and 1 resolve to a `UGS::CSYS` frame and whose slots 2, 3, and 4 resolve through the external-object link table to `model`-section `DatumAxis` objects stating the resolved `FrameValue`, while keeping construction inputs `Unread`.
 
 **Need.** We must identify how the remaining slots, descriptor blocks, and scalar pairs specify the parametric inputs and constraints that construct the frame.
 
@@ -510,7 +510,7 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Question.** Which logical fields assign authored construction roles and policy controls to the four scalars, counted column sequence, and independent state lane?
 
-**Known.** `siemens_nx.md` §7.1 "A bounded `SWP104` payload begins with one construction branch" defines one-based parameter and profile class indices. §7.1 "Member and successor references are non-null canonical payload object indices." defines the consecutive physical column sequence. Its block boundaries do not delimit logical fields. The witness count is independent of the member count. The parameter classes distinguish revolved, swept, and cable constructions; the shared operation label does not select a sweep by itself. The decoder states a branch whose parameter class is `UGS::SWEEP_revolved_parms_mbf` or `UGS::SWEEP_swept_parms`, and whose profile class is `UGS::CM_profile`, as an unresolved revolve or sweep operation; a cable branch stays native.
+**Known.** `siemens_nx.md` §7.1 "A bounded `SWP104` payload begins with one construction branch" defines one-based parameter and profile class indices. §7.1 "Member and successor references are non-null canonical payload object indices." defines the consecutive physical column sequence. Its block boundaries do not delimit logical fields. The witness count is independent of the member count. The parameter classes distinguish revolved, swept, and cable constructions; the shared operation label does not select a sweep by itself. Cross-section OM joins in §7.1 project revolved `SWP104` operations (axis, start and end angle expressions, Boolean mode, and owning sketch profile) and `UGS::SWEEP_cable_parms` tube operations (outer and optional inner diameter expressions and Boolean mode) while leaving unprojected paths, profiles, and policies unread; swept `UGS::SWEEP_swept_parms` branches remain unresolved.
 
 **Need.** Decode the logical rows across column boundaries and join their native endpoints to the profile, path, result mode, orientation, transition, transformation, tangent propagation, simplification, twist, and scale fields required for a neutral feature.
 
@@ -834,7 +834,7 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 
 **Question.** Which serialized OM fields bind the unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLOCK`, and `RIB` operations (such as section profiles, hole standards and depths, chamfer edge selections and distances, block origin and corner dimensions, and rib wall thickness)?
 
-**Known.** The decoder projects these operations to typed neutral feature definitions and charges `nx/feature.construction-incomplete` for operands not read from the OM payload.
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits, direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius, `CHAMFER` size expressions, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane, and `CYLINDER` origin, axis, diameter, and height, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as edge or face picks, hole standards and depths, block and rib operands, and profile curves without a unique owning sketch).
 
 **Need.** For each family, save a minimal single-feature part twice, changing one authored control (dimension, edge selection, start/end limit, or direction) per save, and compare the operation payload frames and referenced expression nodes.
 

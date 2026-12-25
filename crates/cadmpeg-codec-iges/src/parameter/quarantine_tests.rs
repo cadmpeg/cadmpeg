@@ -237,7 +237,7 @@ fn every_token_defect_names_its_own_failure() {
             "116,1,2,64Hshort;",
             ParameterDefect::HollerithPayloadTruncated,
         ),
-        ("116,1,2,0H;", ParameterDefect::HollerithCountZero),
+        ("116,1,2,0Hx;", ParameterDefect::HollerithCountZero),
         ("116,1,2,3,0", ParameterDefect::DelimiterMissing),
     ] {
         let result = decode(point_file(parameters));
