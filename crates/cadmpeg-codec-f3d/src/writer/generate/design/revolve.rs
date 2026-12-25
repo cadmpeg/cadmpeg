@@ -432,7 +432,7 @@ fn turn<'a>(
     }
     match end.as_ref() {
         Limit::ThroughAll => Ok(Turn::Literal),
-        Limit::Amount(Dimension::Literal(angle)) if (angle.get() - TAU).abs() <= angular => {
+        Limit::Amount(Dimension::Literal(angle)) if (angle.get().abs() - TAU).abs() <= angular => {
             Ok(Turn::Literal)
         }
         Limit::Amount(Dimension::Parameter(parameter)) => {
