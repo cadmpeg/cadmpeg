@@ -3,7 +3,6 @@
 //! 2 mm plate with walls on its edges at x = 100 and y = 60.
 
 use std::io::Cursor;
-use std::path::Path;
 
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -17,6 +16,7 @@ use cadmpeg_ir::design::selection::{Anchor, Picks, SetSelection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::recipe;
 use crate::test_support::test_archive::rewrite_entry;
 use crate::FcstdCodec;
 
@@ -60,13 +60,6 @@ impl Decoded {
         };
         (id, fixed)
     }
-}
-
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
 }
 
 fn with_value(file: &str, name: &str, from: &str, to: &str) -> Vec<u8> {

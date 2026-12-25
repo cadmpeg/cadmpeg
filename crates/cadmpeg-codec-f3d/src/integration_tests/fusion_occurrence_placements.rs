@@ -244,13 +244,7 @@ fn the_component_path_of_a_nested_copy_decides_against_its_operation_table() {
 }
 
 fn messages(result: &cadmpeg_ir::DecodeResult, code: F3dLossCode) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
 }
 
 fn renumbered(archive: &[u8], target: u64, (from, to): (u32, u32)) -> Vec<u8> {
