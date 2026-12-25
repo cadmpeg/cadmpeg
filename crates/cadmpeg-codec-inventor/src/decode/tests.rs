@@ -1145,6 +1145,42 @@ fn kernel_stats_report_curves_that_the_document_lacks() {
 }
 
 #[test]
+fn kernel_stats_report_reduced_surfaces_and_unread_records() {
+    let mut stats = cadmpeg_asm::brep::stats::Stats {
+        partial_procedural_supports: 2,
+        ..Default::default()
+    };
+    for (kind, count) in [
+        ("cached-procedural-surface-untyped", 3),
+        ("procedural-surface-fields-unprojected", 4),
+        ("mesh_data", 5),
+    ] {
+        stats.other_record_kinds.insert(kind.into(), count);
+    }
+    let losses = codes(&stats);
+    let starts = [
+        (
+            InventorLossCode::GeometryProceduralSurfaceUntyped,
+            "3 surface construction(s) ",
+        ),
+        (
+            InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected,
+            "4 blend construction(s) ",
+        ),
+        (
+            InventorLossCode::GeometryBlendSupportPartial,
+            "2 rolling-ball blend definition(s) ",
+        ),
+        (InventorLossCode::KernelRecordsUnread, "5 record(s) "),
+    ];
+    assert_eq!(losses.len(), starts.len());
+    for ((code, message), (expected, start)) in losses.iter().zip(starts) {
+        assert_eq!(*code, expected.kind());
+        assert!(message.starts_with(start), "{message}");
+    }
+}
+
+#[test]
 fn an_edge_with_a_fitted_curve_is_charged() {
     let brep = cadmpeg_asm::brep::AsmBrep {
         approximated_procedural_curve_edges: vec![

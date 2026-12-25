@@ -4193,12 +4193,12 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         }
         // The coverage of the report counts the retained records.
         AsmLoss::RecordRetained(_) => return None,
-        // The solved surface of each construction is in the document. No code
-        // of this format counts unread record kinds.
-        AsmLoss::SurfaceCacheUntyped { .. }
-        | AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::BlendSupportPartial { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        AsmLoss::SurfaceCacheUntyped { .. } => InventorLossCode::GeometryProceduralSurfaceUntyped,
+        AsmLoss::SurfaceFieldsUnprojected { .. } => {
+            InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
+        }
+        AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
+        AsmLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
     };
     Some(code.note(format!("{loss}.")))
 }
