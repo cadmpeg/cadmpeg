@@ -279,6 +279,10 @@ scene object whose body the copy places and of its ancestors, from the root
 down, each greater than `1`, then a `u32` `0` or `1`. The copy lies in the
 assembly that holds that scene object.
 
+Without a readable scene object, the decoder binds by rank: the part records,
+without the copy records, bind to the part result records in stored order. A
+part result record whose body does not decode keeps its rank.
+
 The property set holds named properties. A property is the bytes `f4 ff`, a
 `u32` name length in bytes, the NUL-terminated little-endian UTF-16 name, a
 `u16` value type, and the value. Type `8` is a string: a `u32` byte length and
