@@ -220,6 +220,67 @@ impl Folder {
             Some(_) => Remapped::Split,
         }
     }
+
+    /// Moves the run for a member inserted at index `at` of the container: a
+    /// run that holds the index grows, and a later run moves.
+    pub fn insert_member(&mut self, at: usize) {
+        let moved = |index: u32| match u32::try_from(at) {
+            Ok(at) if at <= index => index.checked_add(1).unwrap_or(index),
+            _ => index,
+        };
+        self.first = moved(self.first);
+        self.last = moved(self.last);
+    }
+
+    /// Moves the run for the member removed at index `at` of the container,
+    /// and reports whether it still holds a member.
+    pub(crate) fn remove_member(&mut self, at: u32) -> bool {
+        if self.first > at {
+            self.first -= 1;
+            self.last -= 1;
+            true
+        } else if self.last >= at {
+            if self.first == self.last {
+                return false;
+            }
+            self.last -= 1;
+            true
+        } else {
+            true
+        }
+    }
+
+    /// `folders` after the members that do not stay leave their container,
+    /// and the names of the folders that lose every member. `stays` states for
+    /// each member in order whether it stays.
+    #[must_use]
+    pub fn keep_members<'a>(
+        folders: impl IntoIterator<Item = &'a Self>,
+        stays: impl IntoIterator<Item = bool>,
+    ) -> (Vec<Self>, Vec<String>) {
+        let mut next = 0_u32;
+        let positions = stays
+            .into_iter()
+            .map(|stays| {
+                stays.then(|| {
+                    let position = next;
+                    next += 1;
+                    position
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut kept = Vec::new();
+        let mut emptied = Vec::new();
+        for folder in folders {
+            match folder.remap(|index| *positions.get(usize::try_from(index).ok()?)?) {
+                Remapped::Run(folder) => kept.push(folder),
+                Remapped::Split | Remapped::Empty => {
+                    emptied.push(folder.name.clone().unwrap_or_default());
+                }
+            }
+        }
+        (kept, emptied)
+    }
 }
 
 /// What a folder holds after its container's members move or leave.

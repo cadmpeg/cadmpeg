@@ -21,7 +21,6 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::order::keep_folders;
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
@@ -582,7 +581,7 @@ pub(super) fn folded_count(timeline: &Timeline, built: usize) -> usize {
 /// The folders over the folded members. A folder that holds a flat-pattern
 /// member spans both timelines and is absent.
 pub(super) fn folded_folders(timeline: &Timeline) -> Vec<Folder> {
-    let (folders, _) = keep_folders(
+    let (folders, _) = Folder::keep_members(
         timeline
             .folders
             .iter()

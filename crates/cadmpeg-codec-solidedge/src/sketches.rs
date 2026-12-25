@@ -1736,7 +1736,10 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
         }
         for container in &mut ir.design.containers {
             if let Container::Ordered {
-                members, rollback, ..
+                members,
+                folders,
+                rollback,
+                ..
             } = container
             {
                 if let Some(at) = members
@@ -1752,6 +1755,9 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
                         *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
                             Member::Feature(set_fid.clone()),
                         ));
+                    }
+                    for folder in folders {
+                        folder.insert_member(at);
                     }
                     members.insert(at, Member::Feature(set_fid));
                     break;

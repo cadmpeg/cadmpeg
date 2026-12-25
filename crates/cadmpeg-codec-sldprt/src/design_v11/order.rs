@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::graph::dependency_order;
-use cadmpeg_ir::design::container::{Folder, Remapped};
+use cadmpeg_ir::design::container::Remapped;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -129,57 +129,9 @@ fn sorted<'a>(
     (order.len() == priority.len()).then_some(order)
 }
 
-/// `folders` after the members that do not stay leave their timeline, and the
-/// names of the folders that lose every member. `stays` states for each member
-/// in timeline order whether it stays.
-pub(super) fn keep_folders<'a>(
-    folders: impl IntoIterator<Item = &'a Folder>,
-    stays: impl IntoIterator<Item = bool>,
-) -> (Vec<Folder>, Vec<String>) {
-    let mut next = 0_u32;
-    let positions = stays
-        .into_iter()
-        .map(|stays| {
-            stays.then(|| {
-                let position = next;
-                next += 1;
-                position
-            })
-        })
-        .collect::<Vec<_>>();
-    let mut kept = Vec::new();
-    let mut emptied = Vec::new();
-    for folder in folders {
-        match folder.remap(|index| *positions.get(usize::try_from(index).ok()?)?) {
-            Remapped::Run(folder) => kept.push(folder),
-            Remapped::Split | Remapped::Empty => {
-                emptied.push(folder.name.clone().unwrap_or_default());
-            }
-        }
-    }
-    (kept, emptied)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_folder_keeps_the_members_that_stay_and_is_named_when_none_does() {
-        let folder = |name: &str, first, last| Folder {
-            name: Some(name.to_owned()),
-            first,
-            last,
-        };
-        let folders = [
-            folder("part", 1, 3),
-            folder("gone", 2, 2),
-            folder("later", 4, 4),
-        ];
-        let (kept, emptied) = keep_folders(&folders, [true, true, false, true, true]);
-        assert_eq!(kept, [folder("part", 1, 2), folder("later", 3, 3)]);
-        assert_eq!(emptied, ["gone"]);
-    }
 
     #[test]
     fn a_dependency_on_a_later_feature_moves_that_feature_before_its_consumer() {
