@@ -7,7 +7,6 @@ use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 
-/// History access for a pass that visits states oldest first.
 pub(crate) enum BindingHistories<'a> {
     /// Keep only the visited state materialized between visits, advancing the
     /// previous visit's materialization to it. A visit reads the visited
@@ -475,10 +474,6 @@ pub(crate) struct RelatedHistoryOutputs {
         Result<super::face_operand_history::FaceOperandLosses, cadmpeg_core::CodecError>,
 }
 
-/// Run edge-identity, edge-operand, treatment-vertex, and face-operand
-/// history binding over a single shared [`visit_histories_with_topology`]
-/// sweep, sharing materialized previous topologies and stepped direct
-/// transitions across all four job kinds.
 pub(crate) fn bind_related_history_sweep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     inputs: RelatedHistoryInputs<'_>,

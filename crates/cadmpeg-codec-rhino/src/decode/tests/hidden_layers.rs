@@ -7,7 +7,6 @@ use super::{
 use crate::test_support::test_dump::set_identity;
 use cadmpeg_ir::codec::Codec;
 
-/// A hidden layer is a gate of its own, so it leaves the flag of its object.
 #[test]
 fn the_flag_of_an_object_is_stated_without_its_layer() {
     let record = object_record_with_payload(ArchiveVersion::V5, 1, POINT_CLASS, &[]);
@@ -27,8 +26,6 @@ fn the_flag_of_an_object_is_stated_without_its_layer() {
     );
 }
 
-/// The layers of two objects with one UUID cannot be told apart, so the flag
-/// of each body keeps what its own layer hides.
 #[test]
 fn an_object_that_shares_its_uuid_stays_hidden_with_its_layer() {
     let record =

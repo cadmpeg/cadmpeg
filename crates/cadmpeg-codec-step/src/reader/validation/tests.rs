@@ -26,7 +26,6 @@ fn tessellation_fixture() -> String {
     include_str!("../../../tests/fixtures/ap242_tessellation.p21").to_owned()
 }
 
-/// The declared measures of the property `#property`.
 fn of_property(ir: &CadIr, property: u64) -> Vec<&DeclaredMeasure> {
     let prefix = format!("step:data:declared_measure#{property}-");
     ir.model
@@ -51,7 +50,6 @@ fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
 }
 
-/// The error text of each `record.undecoded` loss, sorted.
 fn given_up_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut errors = result
         .report()
@@ -66,9 +64,6 @@ fn given_up_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     errors
 }
 
-/// The sorted statements of the unsupported validation items: the message of
-/// each `validation.item-unsupported` loss for an item that stays, and the
-/// stated reason of each give-up for an item that is removed.
 fn unsupported_items(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     const REASON: &str = "step/validation.item-unsupported: ";
     let mut items = result
@@ -271,8 +266,6 @@ fn a_product_definition_shape_property_targets_the_definition() {
         .all(|point| { !point.id.as_str().ends_with(&format!("#{}", 1009)) }));
 }
 
-/// A part of two solid boxes whose first box carries a shape aspect, with
-/// `association` relating the aspect `#900` to its geometry.
 fn aspect_part(
     association: impl Fn(&crate::test_support::validated_part::Part) -> String,
 ) -> (CadIr, Vec<cadmpeg_ir::ids::BodyId>) {
@@ -396,8 +389,6 @@ fn item_names_select_the_class_of_each_quantity() {
             .map(|item| format!("geometric validation property #1000 has unsupported item #{item}"))
             .collect::<Vec<_>>()
     );
-    // Each unsupported item is dropped: the measures are not stated and the
-    // points are not model points.
     assert_eq!(
         given_up_errors(&result),
         (first + 3..first + 7)
@@ -420,9 +411,6 @@ fn item_names_select_the_class_of_each_quantity() {
     }
 }
 
-/// An unsupported validation item is a valid record the reader has no
-/// reading for: one `record.undecoded` give-up states it, and a pinned
-/// decode admits the document.
 #[test]
 fn a_pinned_decode_admits_an_unsupported_validation_item() {
     let part = part(&[CUBE]);

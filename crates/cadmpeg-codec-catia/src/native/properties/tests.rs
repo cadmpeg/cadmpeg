@@ -24,7 +24,6 @@ fn catalog() -> CatiaCatalog {
     CatiaCatalog::from_source(parsed.into_iter().next().expect("one catalog"))
 }
 
-/// The property `first` with a kind, a value, and a null slot.
 fn property(kind: [u8; 2], value: &[u8]) -> Vec<u8> {
     let mut bytes = vec![FIRST, 0x81, 0xe8, kind[0], kind[1], CLASS];
     bytes.extend_from_slice(value);
@@ -32,14 +31,12 @@ fn property(kind: [u8; 2], value: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The property `second` with the integer 5.
 const NEXT: [u8; 8] = [SECOND, 0x81, 0xe8, 0xc0, 0x1c, CLASS, 0x86, 0xfe];
 
 fn real(value: f64) -> Vec<u8> {
     [&[0xe6][..], &value.to_le_bytes()].concat()
 }
 
-/// Whether the property after `payload` is read.
 fn reads_the_next(payload: &[u8]) -> bool {
     let payload = [payload, &NEXT, &[0xfe]].concat();
     Properties::of(&payload, &catalog()).integer("second") == Some(5)
@@ -146,7 +143,6 @@ fn a_null_text_of_a_list_is_empty() {
     }
 }
 
-/// The slot after a value selects an entry or is null.
 #[test]
 fn a_selected_slot_does_not_open_a_property() {
     let mut payload = property([0x00, 0x1c], &[0xc0]);
@@ -157,7 +153,6 @@ fn a_selected_slot_does_not_open_a_property() {
     assert!(reads_the_next(&payload));
 }
 
-/// Layout bit `01` stores a state between the value and the slot.
 #[test]
 fn a_layout_with_state_keeps_the_value() {
     let state = [

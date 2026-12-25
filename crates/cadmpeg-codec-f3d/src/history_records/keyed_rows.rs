@@ -4,17 +4,14 @@
 use super::fast_map::FastMap;
 use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec, SharedVecIter};
 
-/// The first row rank and the occupied keys in a block of 64 consecutive slots.
 struct RankBlock {
     first: usize,
     keys: u64,
 }
 
-/// Several rows where at most one may occur.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Several;
 
-/// Zero-copy view over either a contiguous slice or a block-chunked [`SharedVec`].
 pub(crate) enum RowSource<'a, T> {
     Flat(&'a [T]),
     Paged(&'a SharedVec<T>),
@@ -120,7 +117,6 @@ impl<'a, T> Iterator for RowSourceIter<'a, '_, T> {
     }
 }
 
-/// The rows of one family by key.
 pub(crate) struct KeyedRows<'a, T> {
     rows: RowSource<'a, T>,
     /// Row positions in key order, when the rows are not already in key order.
@@ -145,8 +141,6 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
         }
     }
 
-    /// Index dense families for closure walks. Allocate at most one
-    /// block per two rows, including gaps between occupied blocks.
     pub(crate) fn indexed(rows: &'a SharedVec<T>) -> Self {
         let mut keyed = Self::new(rows);
         if keyed.rows.len() < 64 || keyed.order.is_some() {
@@ -187,15 +181,12 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
         self.rows.len()
     }
 
-    /// The row at `rank` in key order.
     #[inline]
     pub(crate) fn at(&self, rank: usize) -> &'a T {
         self.rows
             .get(self.order.as_ref().map_or(rank, |order| order[rank]))
     }
 
-    /// The key-order rank of the row with `key`; distinct keys have distinct
-    /// ranks below `len`.
     #[inline]
     pub(crate) fn rank(&self, key: i64) -> Option<usize> {
         if !self.blocks.is_empty() {
@@ -220,7 +211,6 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
         (self.at(rank).key() == key).then_some(rank)
     }
 
-    /// Reuse a related family's rank only when it selects the last matching row.
     #[inline]
     pub(crate) fn get_at_rank(&self, key: i64, rank: usize) -> Option<&'a T> {
         if rank < self.len() {
@@ -232,13 +222,11 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
         self.get(key)
     }
 
-    /// The last row with `key`.
     #[inline]
     pub(crate) fn get(&self, key: i64) -> Option<&'a T> {
         self.rank(key).map(|rank| self.at(rank))
     }
 
-    /// The rows with `key`, in the order of the table.
     pub(crate) fn each(&self, key: i64) -> impl Iterator<Item = &'a T> + '_ {
         let start = match &self.order {
             Some(order) => order.partition_point(|&row| self.rows.get(row).key() < key),
@@ -249,13 +237,11 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
             .take_while(move |row| row.key() == key)
     }
 
-    /// The first row with `key`.
     #[inline]
     pub(crate) fn first(&self, key: i64) -> Option<&'a T> {
         self.each(key).next()
     }
 
-    /// The row with `key`, where at most one row has it.
     #[inline]
     pub(crate) fn at_most_one(&self, key: i64) -> Result<Option<&'a T>, Several> {
         let Some(rank) = self.rank(key) else {
@@ -270,7 +256,6 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
         Ok(Some(self.at(rank)))
     }
 
-    /// The row with `key`, where only one row has it.
     #[inline]
     pub(crate) fn sole(&self, key: i64) -> Option<&'a T> {
         self.at_most_one(key).ok().flatten()

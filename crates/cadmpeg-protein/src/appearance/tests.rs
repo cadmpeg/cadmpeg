@@ -41,8 +41,6 @@ fn distance_tags_convert_to_millimetres() {
     }
 }
 
-/// A Distance whose tag names a quantity other than length has no
-/// millimetre reading and must not be silently taken as one.
 #[test]
 fn a_non_length_distance_tag_yields_no_value() {
     let record = distance_record(0x0002_1008, 1.0);
@@ -113,7 +111,6 @@ fn numerical_audit_distance_conversion_rejects_nonfinite_results() {
     }
 }
 
-/// A texture record of `schema` that states the float `value` under `suffix`.
 fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord {
     let mut record = distance_record(0x200e, 1.0);
     record.schema = schema.into();
@@ -132,7 +129,6 @@ fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord 
     record
 }
 
-/// Mapping and bump floats refuse non-finite source values before construction.
 #[test]
 fn a_non_finite_texture_float_property_is_refused() {
     for suffix in [

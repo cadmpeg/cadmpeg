@@ -17,12 +17,10 @@ use crate::records::topology::edge_identity::{
 const RADIUS: f64 = 0.5;
 const TRANSITION: [i64; 5] = [101, 102, 103, 104, 105];
 
-/// The complete edges `slots` of state 7.
 fn historical(slots: &[i64]) -> GroupEdges {
     GroupEdges::state(7, slots.iter().copied())
 }
 
-/// The edges without the mark of an assumption, which the losses state.
 fn plain(mut edges: GroupEdges) -> GroupEdges {
     if let GroupEdges::State { inferred, .. } = &mut edges {
         *inferred = false;
@@ -64,8 +62,6 @@ fn transition_identity_at(
     DesignEdgeIdentityOperand::try_new(draft).unwrap()
 }
 
-/// A one-member recipe group 2 and a two-member identity group 3 whose
-/// identities carry the five-edge transition set.
 struct Scope {
     groups: [DesignConstructionOperandGroup; 2],
     operands: Vec<DesignEdgeOperand>,
@@ -126,8 +122,6 @@ fn partition(
     losses
 }
 
-/// The selections and losses of a scope read through the Fillet scope
-/// resolution.
 fn resolve_scope(scope: &Scope) -> ([GroupEdges; 2], Vec<cadmpeg_ir::report::loss::LossNote>) {
     let resolved = fillet_scope_groups(
         &scope_groups(scope, [Some(RADIUS), Some(RADIUS)]),
@@ -322,8 +316,6 @@ fn lost_sibling_group_contributes_its_partial_selection() {
     assert_eq!(losses, vec![leftover_loss(&scope.groups[1].id)]);
 }
 
-/// Two one-member groups whose identities carry the five-edge transition
-/// set; the first identity names edge 101 exactly when `exact` holds.
 fn one_member_scope(exact: bool) -> Scope {
     let mut first = transition_identity(10, 2);
     first.resolved_edge_slot = exact.then_some(101);

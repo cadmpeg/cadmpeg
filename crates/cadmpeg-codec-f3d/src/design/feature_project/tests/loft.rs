@@ -23,8 +23,6 @@ fn loft_groups_with_roles(
         .collect()
 }
 
-/// The counts of the sections and the rails that `groups` give a Loft with the
-/// lists.
 fn assign(
     groups: &[&DesignConstructionOperandGroup],
     unclosed: &[u32],
@@ -48,8 +46,6 @@ fn assign(
         .map(|assigned| (assigned.sections.len(), assigned.rails.len()))
 }
 
-/// A group whose frame does not close stands for a section, a rail or the
-/// existing-body group, and the lists name it at most once.
 #[test]
 fn an_unclosed_group_stands_for_any_group_of_a_loft() {
     let groups = loft_groups_with_roles(&[
@@ -104,7 +100,6 @@ fn loft_groups_reject_lists_that_do_not_partition_the_groups() {
         assign(DesignExtrudeOperation::Cut, vec![701, 703], vec![705]),
         Ok((2, 1))
     );
-    // A join with a state that has no body names no existing-body group.
     assert_eq!(
         assign_of(
             &groups[1..],

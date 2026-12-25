@@ -12,7 +12,6 @@ fn definition<'a>(pmi: &'a [PmiAnnotation], id: &PmiId) -> &'a PmiDefinition {
     &annotation.expect("referenced annotation").definition
 }
 
-/// The datum letters, precedences and modifier counts of the tolerance `name`.
 fn frame<'a>(pmi: &'a [PmiAnnotation], name: &str) -> Vec<(&'a str, u32, usize)> {
     let tolerance = pmi
         .iter()

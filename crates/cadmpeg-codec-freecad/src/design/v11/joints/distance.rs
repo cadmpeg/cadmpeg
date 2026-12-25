@@ -27,10 +27,8 @@ use crate::loss::FreecadLossCode;
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 use crate::topology_transfer::TopologyOccurrence;
 
-/// The links, body levels, and trimmed surfaces followed to reach a shape.
 const DEPTH: usize = 16;
 
-/// A surface type that `getDistanceType` reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum SurfaceType {
     Plane,
@@ -41,7 +39,6 @@ pub(super) enum SurfaceType {
     Other,
 }
 
-/// A curve type that `getDistanceType` reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum CurveType {
     Line,
@@ -49,15 +46,12 @@ pub(super) enum CurveType {
     Other,
 }
 
-/// A face or edge, with the radius `FreeCAD` adds to a distance: a cylinder,
-/// sphere, or circle radius, else zero.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Element {
     Face { surface: SurfaceType, radius: f64 },
     Edge { curve: CurveType, radius: f64 },
 }
 
-/// The shape of an element is in another document or is not decoded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Unresolved;
 
@@ -74,19 +68,13 @@ pub(super) enum Extruded {
 /// One element of a `Distance` joint.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Side {
-    /// The letters of the element name: `Face`, `Edge`, `Vertex`, or other
-    /// text.
     pub(super) kind: String,
-    /// The face or edge. `None` where the reference names no shape feature,
-    /// so that `FreeCAD` reads no surface or curve type.
     pub(super) element: Result<Option<Element>, Unresolved>,
     /// The face of an extrusion that a mapped name the joint stores of the
     /// element names.
     pub(super) extruded: Option<Extruded>,
 }
 
-/// The joint `FreeCAD` solves, by `getDistanceType` case. `extra` is the sum
-/// of the radii the case adds to the distance.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Form {
     /// `ASMTPlanarJoint`: the second frame's origin at the distance along the
@@ -110,8 +98,6 @@ pub(super) enum Form {
     PointPoint,
 }
 
-/// The form of a joint between `sides`, and whether `FreeCAD` swaps the two
-/// connectors first (`swapJCS`) so that the plane, line, or face is first.
 pub(super) fn classify(sides: [&Side; 2]) -> Result<(bool, Form), Unresolved> {
     let mut sides = sides;
     let mut swap = false;
@@ -158,8 +144,6 @@ pub(super) fn classify(sides: [&Side; 2]) -> Result<(bool, Form), Unresolved> {
     Ok((swap, form))
 }
 
-/// Swaps `sides` where the first does not hold the element the case puts
-/// first.
 fn order(first_holds: bool, sides: &mut [&Side; 2], swap: &mut bool) {
     if !first_holds {
         sides.swap(0, 1);
@@ -167,7 +151,6 @@ fn order(first_holds: bool, sides: &mut [&Side; 2], swap: &mut bool) {
     }
 }
 
-/// The form of two edges: a line first, else a circle first.
 fn edges(sides: &mut [&Side; 2], swap: &mut bool) -> Result<Form, Unresolved> {
     for kind in [CurveType::Line, CurveType::Circle] {
         if !(edge(sides[0], kind)? || edge(sides[1], kind)?) {
@@ -189,8 +172,6 @@ fn edges(sides: &mut [&Side; 2], swap: &mut bool) -> Result<Form, Unresolved> {
     Ok(Form::Planar)
 }
 
-/// The form of two faces: the first type of plane, cylinder, cone, torus,
-/// and sphere that either face has goes first.
 fn faces(sides: &mut [&Side; 2], swap: &mut bool) -> Result<Form, Unresolved> {
     use SurfaceType::{Cone, Cylinder, Plane, Sphere, Torus};
     let blocks: [(SurfaceType, &[SurfaceType]); 5] = [
@@ -230,17 +211,14 @@ fn faces(sides: &mut [&Side; 2], swap: &mut bool) -> Result<Form, Unresolved> {
     Ok(Form::Planar)
 }
 
-/// Whether `side` is a face of type `kind` (`isFaceType`).
 fn face(side: &Side, kind: SurfaceType) -> Result<bool, Unresolved> {
     Ok(matches!(side.element?, Some(Element::Face { surface, .. }) if surface == kind))
 }
 
-/// Whether `side` is an edge of type `kind` (`isEdgeType`).
 fn edge(side: &Side, kind: CurveType) -> Result<bool, Unresolved> {
     Ok(matches!(side.element?, Some(Element::Edge { curve, .. }) if curve == kind))
 }
 
-/// The radius of an element a type test has resolved.
 fn radius(side: &Side) -> f64 {
     match side.element {
         Ok(Some(Element::Face { radius, .. } | Element::Edge { radius, .. })) => radius,
@@ -248,7 +226,6 @@ fn radius(side: &Side) -> f64 {
     }
 }
 
-/// The connector variant a restated joint relates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Shape {
     Frame,
@@ -257,33 +234,22 @@ pub(super) enum Shape {
     Point,
 }
 
-/// A `Distance` joint restated in the form `FreeCAD` solves it.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Restatement {
     pub(super) kind: JointKind,
     pub(super) shapes: [Shape; 2],
-    /// The axes also stay parallel, a fact the kind does not state.
     pub(super) parallel: bool,
-    /// `Nearest` where the solver holds the z axes parallel in either sense.
     pub(super) alignment: Option<Alignment>,
-    /// The kind relates the second connector first.
     pub(super) reversed: bool,
-    /// The kind states the stored distance itself.
     pub(super) exact: bool,
 }
 
-/// The joint of form `form` with stored distance `distance`, which binds
-/// `parameter` where the joint states it unchanged. The solver squares a
-/// separation from an axis, so a negative one is its magnitude. The code is
-/// the loss of a form with no joint: a negative separation of two points,
-/// which no placement satisfies, or a distance and radii with no finite sum.
 pub(super) fn restatement(
     form: Form,
     distance: f64,
     parameter: Option<&ParameterId>,
 ) -> Result<Restatement, FreecadLossCode> {
     let exact = Cell::new(false);
-    // `stored` states that `value` is the distance with no radius added.
     let length = |value: f64, stored: bool| {
         let length = Length::new(value).ok_or(FreecadLossCode::FeatureJointDistanceUnresolved)?;
         if !stored || value != distance {
@@ -394,8 +360,6 @@ pub(super) fn restatement(
     })
 }
 
-/// Frame connector `connector` as the element `shape` of its frame: the xy
-/// plane, the z axis, or the origin. The picks and steps stay.
 pub(super) fn connector(connector: JointConnector, shape: Shape) -> JointConnector {
     let JointConnector::Frame(frame) = connector else {
         return connector;
@@ -433,7 +397,6 @@ fn convert<K: ConstructionKind>(
     }
 }
 
-/// The objects, shapes, and decoded topology a joint's references name.
 pub(super) struct Shapes<'a> {
     /// The id and runtime type of each object, by name.
     objects: HashMap<&'a str, (&'a str, &'a str)>,
@@ -526,9 +489,6 @@ impl<'a> Shapes<'a> {
         }
     }
 
-    /// The element reference `reference`, stored in `property`, names: the
-    /// last segment of its first sub-name, on the shape `getLinkedObjFromRef`
-    /// reaches.
     pub(super) fn side(&self, reference: &LinkTarget, property: Option<&PropertyRecord>) -> Side {
         let sub = reference.subelements().first().map(String::as_str);
         let element = sub
@@ -554,9 +514,6 @@ impl<'a> Shapes<'a> {
         }
     }
 
-    /// The `Shape` property of the object reference `reference` and its first
-    /// sub-name `sub` reach (`getObjFromRef`, then `getLinkedObject`).
-    /// `None` where that is no shape feature.
     fn shape(
         &self,
         reference: &LinkTarget,
@@ -588,7 +545,6 @@ impl<'a> Shapes<'a> {
         Ok(self.shape_properties.get(target).copied())
     }
 
-    /// The object `getObjFromRef` selects along `names`.
     fn walk(&self, names: &[&str]) -> Result<Option<&'a str>, Unresolved> {
         for (position, name) in names.iter().enumerate() {
             let Some(&(id, kind)) = self.objects.get(name) else {
@@ -626,8 +582,6 @@ impl<'a> Shapes<'a> {
         Ok(None)
     }
 
-    /// The sketch, datum, or coordinate system of body `body` that the next of
-    /// `rest` names, else the body (`handlePartDesignBody`).
     fn body_child(&self, body: &'a str, rest: &[&str]) -> &'a str {
         let Some(&(child, kind)) = rest.first().and_then(|name| self.objects.get(name)) else {
             return body;
@@ -645,8 +599,6 @@ impl<'a> Shapes<'a> {
         child
     }
 
-    /// The object link `object` reaches through its link chain
-    /// (`getLinkedObject(true)`); the object itself where it is no link.
     fn follow(&self, object: &'a str) -> Result<Option<&'a str>, Unresolved> {
         let mut current = object;
         for _ in 0..DEPTH {
@@ -668,7 +620,6 @@ impl<'a> Shapes<'a> {
         Err(Unresolved)
     }
 
-    /// Element `element` (`FaceN` or `EdgeN`) of shape property `shape`.
     fn element(&self, shape: &str, element: &str) -> Result<Element, Unresolved> {
         let split = element
             .find(|character: char| !character.is_ascii_alphabetic())
@@ -709,8 +660,6 @@ impl<'a> Shapes<'a> {
         }
     }
 
-    /// The type and radius `BRepAdaptor_Surface` reads of surface `id`. A
-    /// trimmed surface reads as its support.
     fn surface(&self, id: &str, depth: usize) -> Result<(SurfaceType, f64), Unresolved> {
         if depth >= DEPTH {
             return Err(Unresolved);
@@ -737,8 +686,6 @@ impl<'a> Shapes<'a> {
     }
 }
 
-/// The spellings that reference property `property` stores of its first
-/// sub-name.
 fn mapped_names(property: &PropertyRecord) -> impl Iterator<Item = &str> {
     property
         .values()
@@ -778,9 +725,6 @@ fn extruded(name: &str, element: &str) -> Option<Extruded> {
     (fields.next().is_some_and(is_face_tag) && fields.all(is_face_tag)).then_some(made)
 }
 
-/// Whether mapped-name field `field` is the tag of an object that holds a
-/// face: `:H`, a hexadecimal id, an optional `:` and hexadecimal length, and
-/// `,F`.
 fn is_face_tag(field: &str) -> bool {
     let hexadecimal =
         |digits: &str| !digits.is_empty() && digits.chars().all(|digit| digit.is_ascii_hexdigit());
@@ -797,7 +741,6 @@ fn is_face_tag(field: &str) -> bool {
     hexadecimal(id.strip_prefix('-').unwrap_or(id)) && length.is_none_or(hexadecimal)
 }
 
-/// The type and radius of solved surface `geometry`.
 fn surface_type(
     geometry: &SolvedSurfaceGeometry,
     depth: usize,
@@ -820,7 +763,6 @@ fn surface_type(
     })
 }
 
-/// The type and radius `BRepAdaptor_Curve` reads of solved curve `geometry`.
 fn curve_type(
     geometry: &SolvedCurveGeometry,
     depth: usize,
@@ -841,7 +783,6 @@ fn curve_type(
     })
 }
 
-/// `App::DocumentObjectGroup` and its derived types.
 fn is_group(kind: &str) -> bool {
     matches!(
         kind,
@@ -855,7 +796,6 @@ fn is_group(kind: &str) -> bool {
     )
 }
 
-/// `App::Part` and its derived types, and a link group.
 fn is_part(kind: &str) -> bool {
     matches!(
         kind,
@@ -874,7 +814,6 @@ fn is_coordinate_system(kind: &str) -> bool {
     )
 }
 
-/// A sketch, datum, datum element, or coordinate system of a body.
 fn is_body_child(kind: &str) -> bool {
     is_coordinate_system(kind)
         || matches!(

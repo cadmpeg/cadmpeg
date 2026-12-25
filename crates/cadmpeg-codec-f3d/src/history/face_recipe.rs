@@ -79,7 +79,6 @@ struct Corner {
     ordered: bool,
 }
 
-/// The faces around one end of an edge.
 struct Fan {
     faces: Vec<i64>,
     /// Whether `faces` runs against the coedges of the loops, or `None` when
@@ -87,7 +86,6 @@ struct Fan {
     against_loops: Option<bool>,
 }
 
-/// The direction in which an endpoint clause lists the faces around a vertex.
 #[derive(Clone, Copy)]
 enum ClauseDirection {
     /// Not known.
@@ -98,7 +96,6 @@ enum ClauseDirection {
 
 const BOTH_DIRECTIONS: &[bool] = &[false, true];
 
-/// Which faces of the topology one prefix operand of a recipe supplies.
 #[derive(Clone, Copy, PartialEq)]
 enum Lanes {
     /// The faces that any nonnegative Design reference of the operand names.
@@ -143,8 +140,6 @@ fn members_by_owner<'a>(
     }
 }
 
-/// A compact corner vertex record: either one vertex, or two vertices for a
-/// two-edge loop sharing both endpoints.
 #[derive(Clone, Copy)]
 struct CornerVertices {
     slots: [i64; 2],
@@ -158,13 +153,6 @@ impl CornerVertices {
     }
 }
 
-/// The vertices at which each edge of a loop meets the next edge. That is one
-/// vertex, except in a loop of two edges between two vertices: its first edge
-/// gives both and its second edge gives none.
-///
-/// Two consecutive edges that share both vertices, such as the two uses of an
-/// edge that ends inside the face, meet at the end that the loop reaches by
-/// the first of them.
 fn loop_corner_vertices_into(
     edges: &[i64],
     endpoints: &FastMap<i64, Option<[i64; 2]>>,
@@ -369,8 +357,6 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// Whether every edge of the topology that meets `vertex`, including
-    /// the edges of faces without a complete boundary, bounds a corner there.
     fn corners_cover_vertex_edges(&self, vertex: i64, corners: &[Corner]) -> bool {
         self.vertex_edges.get(&vertex).is_some_and(|edges| {
             edges
@@ -418,10 +404,6 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// The faces around the one vertex of the closed `edge`: the corners of
-    /// one side of the edge, then those of the other side, each against the
-    /// coedges of the loops. A seam edge of a face that meets the vertex gives
-    /// that face two corners.
     fn closed_edge_fan(&self, edge: i64, vertex: i64) -> Option<Vec<i64>> {
         let corners = self.corners.get(&vertex)?;
         if !self.corners_cover_vertex_edges(vertex, corners)
@@ -540,10 +522,6 @@ impl FaceRecipeIndex {
         root.contains(left) && other.contains(right) || root.contains(right) && other.contains(left)
     }
 
-    /// The edges of `edges` that `node` binds: the faces of `lanes` that its
-    /// incident pair names bound the edge, and the faces around the ends of
-    /// the edge match its endpoint clauses in the stored direction. A node
-    /// without endpoint clauses binds every closed edge between its faces.
     pub(super) fn node_edges(
         &self,
         node: &DesignFaceRecipeStructure,
@@ -618,12 +596,6 @@ impl FaceRecipeIndex {
         self.resolve_prepared_boundary(&self.prepare(operand, Lanes::PriorFeature)?, false)
     }
 
-    /// Resolves a counted bounded-face recipe some of whose prefix operands
-    /// bind no tagged face under their token: each such lane holds every
-    /// preceding face that `feature_faces` gives for the operand's first
-    /// Design reference. Several lanes can then hold the same faces, so a node
-    /// can match several boundary edges; the nodes need one node-to-edge
-    /// bijection over a complete boundary, and exactly one face may admit it.
     pub(super) fn resolve_feature_side_lanes(
         &self,
         operand: &DesignFaceOperand,
@@ -635,15 +607,10 @@ impl FaceRecipeIndex {
         self.resolve_program(&recipe, false, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
     }
 
-    /// The faces whose complete boundaries the counted recipe of `operand`
-    /// binds, or `None` where the index cannot read the recipe.
     pub(super) fn complete_boundaries(&self, operand: &DesignFaceOperand) -> Option<Vec<i64>> {
         Some(self.bindings(&self.prepare(operand, Lanes::Any)?, false))
     }
 
-    /// The one face of several complete bindings of `operand` that also binds
-    /// when each prefix operand supplies only the faces that carry all of its
-    /// nonnegative Design references.
     pub(super) fn resolve_every_name(&self, operand: &DesignFaceOperand) -> Option<i64> {
         let any = self.bindings(&self.prepare(operand, Lanes::Any)?, false);
         if any.len() < 2 {
@@ -655,8 +622,6 @@ impl FaceRecipeIndex {
         kept.next().is_none().then_some(face)
     }
 
-    /// Whether the nodes of the recipe of `operand` bind the complete boundary,
-    /// or one complete loop, of `face` and of no other face.
     pub(super) fn binds_face(&self, operand: &DesignFaceOperand, face: i64) -> bool {
         self.resolve(operand) == Some(face)
             || self.resolve_every_name(operand) == Some(face)
@@ -677,16 +642,10 @@ impl FaceRecipeIndex {
         self.resolve_boundary(operand, true)
     }
 
-    /// Whether an index can resolve `operand`: a bounded-face recipe whose
-    /// counted program states one structure per node, each over reference
-    /// ordinals the recipe holds. The index answers no other operand, so a
-    /// caller builds it only for one that passes.
     pub(super) fn reads(operand: &DesignFaceOperand) -> bool {
         Self::counted(operand).is_some() || mixed_nodes::has_mixed_counted_recipe(operand)
     }
 
-    /// The reference ordinals and node structures of a counted bounded-face
-    /// recipe.
     fn counted(
         operand: &DesignFaceOperand,
     ) -> Option<(Vec<usize>, Vec<&DesignFaceRecipeStructure>)> {
@@ -726,10 +685,6 @@ impl FaceRecipeIndex {
         self.prepare_lanes(operand, reading, None)
     }
 
-    /// Prepares the recipe of `operand`; with `feature_faces`, each prefix
-    /// operand whose references all name positive Design references and bind
-    /// no tagged face or edge takes the faces that `feature_faces` gives for
-    /// its first Design reference.
     fn prepare_lanes<'a>(
         &self,
         operand: &'a DesignFaceOperand,
@@ -1089,13 +1044,10 @@ fn corner_walk_matches(
     false
 }
 
-/// Whether `ordinals` names the faces of `fan` from any start, in either
-/// direction.
 fn fan_matches(ordinals: &[i32], fan: &[i64], lanes: &[BTreeSet<i64>]) -> bool {
     fan_matches_in(ordinals, fan, lanes, BOTH_DIRECTIONS)
 }
 
-/// [`fan_matches`] in the directions of `reversed` alone.
 fn fan_matches_in(
     ordinals: &[i32],
     fan: &[i64],

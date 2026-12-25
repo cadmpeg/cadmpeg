@@ -104,8 +104,6 @@ fn conical_surface_emits_a_positive_half_angle_and_reversed_axis() {
         .any(|line| line.contains("DIRECTION('',(-0.,-0.,-1.))")));
 }
 
-/// The deepest chain of affine placements the writer accepts over one basis
-/// carrier.
 const ACCEPTED_PLACEMENTS: usize = cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING;
 
 fn placed_plane(
@@ -142,7 +140,6 @@ fn a_surface_placement_chain_past_the_bound_is_unwritable() {
     let mut emitter = crate::writer::Emitter::new();
     assert!(surface(&mut emitter, &accepted).is_some());
 
-    // One placement deeper is unwritable because it is unbuildable.
     assert_eq!(
         placed_plane(ACCEPTED_PLACEMENTS + 1),
         Err("PlacedSurface.basis nests past the admitted inline basis depth")
@@ -173,7 +170,6 @@ fn a_curve_placement_chain_past_the_bound_is_unwritable() {
     let mut emitter = crate::writer::Emitter::new();
     assert!(curve(&mut emitter, accepted.solved().expect("solved carrier")).is_some());
 
-    // One placement deeper is unwritable because it is unbuildable.
     assert_eq!(
         placed_line(ACCEPTED_PLACEMENTS + 1),
         Err("PlacedCurve.basis nests past the admitted inline basis depth")
@@ -207,7 +203,6 @@ fn a_pcurve_placement_chain_past_the_bound_is_unwritable() {
     let mut emitter = crate::writer::Emitter::new();
     assert!(pcurve(&mut emitter, &accepted).is_some());
 
-    // One carrier deeper is unwritable because it is unbuildable.
     assert_eq!(
         placed_pcurve(ACCEPTED_PLACEMENTS + 1),
         Err("PlacedPcurve.basis nests past the admitted inline basis depth")
@@ -263,8 +258,6 @@ fn a_direction_whose_length_overflows_keeps_its_orientation() {
     assert_eq!(components[2], 0.0);
 }
 
-/// A transform with no `CARTESIAN_TRANSFORMATION_OPERATOR_3D` statement has
-/// no operator, and nothing is written for it.
 fn assert_no_operator(rows: [[f64; 4]; 3]) {
     let transform = Transform::affine(rows).expect("affine transform");
     assert!(!super::states_similarity(&transform));
@@ -273,8 +266,6 @@ fn assert_no_operator(rows: [[f64; 4]; 3]) {
     assert!(emitter.into_lines().is_empty());
 }
 
-/// A shear has no operator, where it was written as the rotation of its
-/// normalized columns.
 #[test]
 fn a_shear_has_no_transformation_operator() {
     assert_no_operator([
@@ -284,8 +275,6 @@ fn a_shear_has_no_transformation_operator() {
     ]);
 }
 
-/// A non-uniform scale has no operator, where it was written with the scale
-/// of its first column.
 #[test]
 fn a_non_uniform_scale_has_no_transformation_operator() {
     assert_no_operator([
@@ -295,8 +284,6 @@ fn a_non_uniform_scale_has_no_transformation_operator() {
     ]);
 }
 
-/// A zero column has no operator, where it was written as the direction
-/// `(0,0,1)`.
 #[test]
 fn a_zero_column_has_no_transformation_operator() {
     assert_no_operator([
@@ -317,7 +304,6 @@ fn rigid_placements_are_written_into_their_carriers() {
         write(&mut e).expect("carrier is writable");
         e.into_lines().join("\n")
     };
-    // A quarter turn about z, then a move to (10, 20, 30).
     let turn = Transform::affine([
         [0.0, -1.0, 0.0, 10.0],
         [1.0, 0.0, 0.0, 20.0],
@@ -365,8 +351,6 @@ fn rigid_placements_are_written_into_their_carriers() {
     assert!(text.contains("CARTESIAN_POINT('',(10.,21.,30.))"));
     assert!(text.contains("CYLINDRICAL_SURFACE("));
 
-    // A reflection of the chart places a line, which keeps its parameter,
-    // but not a circle, which would run the other way.
     let flip = Transform2::affine([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]).expect("reflection");
     let placed =
         |basis| PcurveGeometry::Transformed(PlacedPcurve::try_new(Box::new(basis), flip).unwrap());

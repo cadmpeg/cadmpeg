@@ -13,7 +13,6 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 
-/// The parameter of the diameter `5` that the native record `driver` drives.
 fn driver_diameter_parameter() -> Parameter {
     Parameter {
         native_ref: Some("driver".into()),
@@ -31,7 +30,6 @@ fn diameter_parameter(expression: &str, diameter: f64) -> Parameter {
     }
 }
 
-/// A diameter relation whose one operand has the tag `tag`.
 fn circle_diameter_relation(
     scalar_refs: Vec<String>,
     driver: Option<String>,

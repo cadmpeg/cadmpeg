@@ -21,17 +21,13 @@ use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::tessellation::{MeshProperty, Meshed, TessellationId};
 use cadmpeg_ir::topology::{BodyKind, Face, FaceLoops, Region, Sense, Shell};
 
-/// The chordal deflection of a stated mesh surface: a MESH record states its
-/// facets without a deviation.
 const MESH_CHORDAL_DEFLECTION: f64 = 0.0;
 
-/// The identity namespace of the records a mesh body adds.
 const IDENTITY_PREFIX: &str = "xt:mesh-body";
 
 /// A mesh body whose stated kind differs from its source kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestatedBodyKind {
-    /// The body.
     pub(crate) body: BodyId,
     /// The kind of the source body.
     pub source: BodyKind,
@@ -206,7 +202,6 @@ pub fn mesh_bodies(ir: &CadIr) -> Result<MeshBodies<'_>, CodecError> {
     })
 }
 
-/// One identity of the records a mesh body adds.
 fn identity<T: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>>(
     kind: &str,
     ordinal: usize,

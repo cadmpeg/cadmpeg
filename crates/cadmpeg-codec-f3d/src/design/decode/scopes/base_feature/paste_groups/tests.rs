@@ -14,17 +14,11 @@ use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 const SELECTION: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const SELECTION_BASE: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 const NODE_GUID: &str = "11111111-2222-3333-4444-555555555555";
-/// Bytes of an indexed header and the ten zero bytes after it.
 const PREFIX: usize = 21;
 
-/// The whole-body selection 17 of the browser nodes `selected`, the browser
-/// node 30 of body 50, and the operand group 40 of `members`; and the offset
-/// of the node's GUID.
 fn stream(selected: &[u32], members: &[u32]) -> (Vec<u8>, MetaStream, usize) {
     let (mut bytes, selection) =
         crate::test_support::body_reference_tail_fixture::frame(false, 9, 0);
-    // The fixture ends with the count of its second run, one reference, and
-    // the trailing word.
     bytes.truncate(selection.member_end - 4 - 11 - 4);
     bytes.extend_from_slice(&u32::try_from(selected.len()).unwrap().to_le_bytes());
     for node in selected {
@@ -82,8 +76,6 @@ fn a_group_of_one_selection_names_the_body_of_the_selected_node() {
 
 #[test]
 fn a_group_without_one_selected_node_names_no_body() {
-    // No member, two members, a member that is no selection, a selection of no
-    // node, of two nodes, and of a record that is no browser node.
     for (selected, members) in [
         (&[30][..], &[][..]),
         (&[30][..], &[17, 17][..]),

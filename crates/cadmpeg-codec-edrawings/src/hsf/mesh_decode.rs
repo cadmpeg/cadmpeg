@@ -8,22 +8,16 @@ use cadmpeg_core::decode::View;
 use super::shape::{strip_triangles, ShellError};
 use super::walk::{Faces, Normals, Points};
 
-/// Size of one raw `f32` XYZ triple in bytes.
 const TRIPLE_BYTES: usize = 12;
-/// Index width marker of an 8-bit face list.
 const WIDTH_8: u8 = 8;
-/// Index width marker of a 16-bit face list.
 const WIDTH_16: u8 = 16;
-/// Index width marker of a 32-bit face list.
 const WIDTH_32: u8 = 32;
 /// Normal encoding scheme: raw little-endian `f32` triples.
 const NORMALS_RAW: u8 = 0;
 /// Normal encoding scheme: quantized polar `(theta, phi)` pairs packed
 /// MSB-first in little-endian `u32` words.
 const NORMALS_POLAR: u8 = 7;
-/// Narrowest accepted bit width for quantized polar normals.
 const NARROWEST_QUANTIZED_BITS: u8 = 2;
-/// Widest accepted bit width for quantized polar normals.
 const WIDEST_QUANTIZED_BITS: u8 = 31;
 
 /// Reads `vertex_count` raw `f32` triples, which fill `bytes`; `fault` where
@@ -62,7 +56,6 @@ pub(super) fn decode_points(
     }
 }
 
-/// Reads one unsigned face-list entry of `width` bits from `view`.
 fn next_face_value(view: &mut View<'_>, width: u8) -> Option<u32> {
     match width {
         WIDTH_8 => view.u8().map(u32::from),
@@ -129,7 +122,6 @@ pub(super) fn decode_faces(
     Ok(triangles)
 }
 
-/// Decodes per-vertex unit normals aligned with the shell vertices.
 pub(super) fn decode_normals(
     vertex_count: u32,
     normals: Normals<'_>,
@@ -182,8 +174,6 @@ pub(super) fn read_quantized_code(bytes: &[u8], sample: u64, bits: u8, width: u8
     }
 }
 
-/// Linearly maps a quantized code in `0..=(2^bits - 1)` onto `[lo, hi]`,
-/// preserving exact endpoints.
 pub(super) fn dequantize_code(code: u32, bits: u8, lo: f64, hi: f64) -> f64 {
     let max_code = (1_u32 << u32::from(bits)) - 1;
     if code == 0 {
@@ -232,8 +222,6 @@ fn decode_polar_normals(
     Ok(out)
 }
 
-/// Transforms a vertex normal through the cofactor matrix of `matrix`
-/// (row-vector convention), negating it when triangle winding flips.
 pub(super) fn transform_normal(matrix: &[f32; 12], normal: [f64; 3], flip: bool) -> [f64; 3] {
     let [r0, r1, r2, r3, r4, r5, r6, r7, r8, _, _, _] = matrix.map(f64::from);
     // Cofactor matrix of R in row-major order: transforms row-vector normals

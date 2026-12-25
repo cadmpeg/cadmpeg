@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use super::locate::{bytes_at, candidates, footer, ZipBytes};
 use super::records::LocalHeader;
 
-/// Bytes in memory, which cost the caller nothing.
 struct Uncharged<'bytes>(&'bytes [u8]);
 
 impl ZipBytes for Uncharged<'_> {

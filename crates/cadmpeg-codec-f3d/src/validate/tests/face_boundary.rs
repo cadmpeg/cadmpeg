@@ -49,8 +49,6 @@ fn face(slot: i64) -> FaceId {
     FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap()
 }
 
-/// A Loft scope evaluated from state 6 to state 7, one edge operand with one
-/// reference context naming face 100 in both states, and both boundaries.
 fn native() -> crate::native::F3dNative {
     let mut result = state(7, 20);
     let preceding = state(6, 10);
@@ -130,7 +128,6 @@ fn native() -> crate::native::F3dNative {
     }
 }
 
-/// Messages of the face-boundary findings for `native`.
 fn findings(
     native: &crate::native::F3dNative,
     expected: Option<&[AsmFaceBoundary]>,
@@ -158,7 +155,6 @@ fn face_boundary_references_resolve_to_their_states() {
         .preceding_face_boundary_ids[0]
         .clone();
 
-    // A result face named through the preceding-state boundary.
     let mut wrong_state = native();
     wrong_state.design_edge_operands[0].recipe_reference_contexts[0].result_face_boundary_ids =
         vec![preceding_id.clone()];
@@ -170,7 +166,6 @@ fn face_boundary_references_resolve_to_their_states() {
         ]
     );
 
-    // A boundary of a face absent from the context's face list.
     let mut wrong_face = native();
     wrong_face.design_edge_operands[0].recipe_reference_contexts[0].preceding_support_face_slots =
         vec![101];
@@ -179,7 +174,6 @@ fn face_boundary_references_resolve_to_their_states() {
         [(OPERAND_MESSAGE.to_owned(), operand.clone())]
     );
 
-    // A reference to no record, and the record it leaves unreferenced.
     let mut dangling = native();
     dangling.design_edge_operands[0].recipe_reference_contexts[0].result_face_boundary_ids =
         vec!["f3d:test:asm-face-boundary#0000000020:0000000999".into()];
@@ -191,12 +185,10 @@ fn face_boundary_references_resolve_to_their_states() {
         ]
     );
 
-    // An identity that disagrees with the owning state and face slot.
     let mut wrong_identity = native();
     wrong_identity.asm_face_boundaries[1].face_slot = 101;
     assert!(findings(&wrong_identity, None).contains(&(BOUNDARY_MESSAGE.to_owned(), result_id)));
 
-    // A boundary that differs from the one re-derived from retained topology.
     let mut expected = valid.asm_face_boundaries.clone();
     expected[0].loops.clear();
     assert_eq!(

@@ -35,8 +35,6 @@ pub(super) fn native(id: u32) -> NativeName {
     }
 }
 
-/// The producing feature of each geometry id that exactly one source row
-/// owns, and the timeline index of each feature the design holds.
 pub(in crate::decode) struct Names {
     surfaces: BTreeMap<u32, u32>,
     edges: BTreeMap<u32, u32>,
@@ -57,7 +55,6 @@ fn unique(rows: impl Iterator<Item = (u32, u32)>) -> BTreeMap<u32, u32> {
 }
 
 impl Names {
-    /// `order` lists the design's features in timeline order.
     pub(super) fn new<'a>(
         scan: &ContainerScan,
         order: impl IntoIterator<Item = &'a FeatureId>,
@@ -84,7 +81,6 @@ impl Names {
         }
     }
 
-    /// Retains carrier geometry for picks without asserting input-state trims.
     pub(super) fn retain_witnesses(&mut self, ir: &CadIr) {
         for curve in &ir.geometry.curves {
             let Some(id) =
@@ -125,12 +121,10 @@ impl Names {
         }
     }
 
-    /// Whether the timeline lists `feature`.
     pub(super) fn lists(&self, feature: &FeatureId) -> bool {
         self.order.contains_key(feature)
     }
 
-    /// Whether the timeline lists `feature` before `holder`.
     pub(super) fn precedes(&self, feature: &FeatureId, holder: &FeatureId) -> bool {
         self.order
             .get(feature)
@@ -168,9 +162,6 @@ impl Names {
         }
     }
 
-    /// A pick, by the selecting feature's input state, of the entity with
-    /// geometry id `id`: by its name where its producer comes before the
-    /// selecting feature, and by its native name otherwise.
     pub(super) fn pick(&self, kind: NameKind, id: u32, holder: &FeatureId) -> Picked {
         let producer = self
             .producer(kind, id)
@@ -186,8 +177,6 @@ impl Names {
         }
     }
 
-    /// The name table of the current geometry: every face, surface, and edge
-    /// whose record id carries a geometry id.
     pub(super) fn table(
         &self,
         ctx: &DecodeContext<'_>,

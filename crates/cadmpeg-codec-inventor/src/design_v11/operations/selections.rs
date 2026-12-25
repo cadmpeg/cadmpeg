@@ -22,8 +22,6 @@ use crate::feature::operation::operands::{EdgeRead, FaceRead};
 use crate::feature::PmDcFeatureProperty;
 use crate::sketch::read::{ReadEntity, ReadSketch};
 
-/// The sketches read from the part and their entities, and the arrangements
-/// built from them so far. Without a cache, each use builds its own.
 #[derive(Clone, Copy, Default)]
 pub(in crate::design_v11) struct SketchData<'a> {
     pub(in crate::design_v11) sketches: &'a [ReadSketch],
@@ -43,8 +41,6 @@ impl SketchData<'_> {
     }
 }
 
-/// The input of a datum construction that picks another datum feature, with
-/// no determined role.
 pub(in crate::design_v11) fn datum_feature(
     id: &cadmpeg_ir::design::ids::FeatureId,
 ) -> Projected<cadmpeg_ir::design::construction::ConstructionInput> {
@@ -78,8 +74,6 @@ pub(in crate::design_v11) fn selection<O: MemberOrder>(
     Selection::named(Anchor::Input, items)
 }
 
-/// A selection whose members the decoder does not read, kept by the name of
-/// the feature property that states it.
 pub(in crate::design_v11) fn unread_feature(
     record: &PmDcFeatureProperty,
 ) -> Option<OrderedSelection> {
@@ -114,8 +108,6 @@ pub(super) fn set(selection: OrderedSelection) -> Projected<SetSelection> {
     })
 }
 
-/// The pick of a face or edge of the input state. The state keys it by the
-/// source index of its stored selector, within the owning feature's segment.
 pub(super) fn source_pick(selector: u32) -> Picked {
     let mut pick = Picked::new(PickTarget::Native { within: None });
     pick.native = Some(NativeName {
@@ -125,9 +117,6 @@ pub(super) fn source_pick(selector: u32) -> Picked {
     pick
 }
 
-/// The source selection of a sketch curve that a projection link names: the
-/// source index of the edge naming selector that names the model edge, keyed
-/// as the edge picks of feature operations key their selectors.
 pub(in crate::design_v11) fn projected_source(edge: u32) -> Projected<OrderedSelection> {
     Ok(Selection {
         at: Anchor::Input,
@@ -136,8 +125,6 @@ pub(in crate::design_v11) fn projected_source(edge: u32) -> Projected<OrderedSel
     })
 }
 
-/// The witness of an edge of the input state: its interior point, the carrier
-/// tangent there, and its two end points.
 pub(in crate::design_v11) fn edge_witness(sample: &EdgeGeometry) -> Witness {
     Witness {
         point: Some(sample.interior),
@@ -147,7 +134,6 @@ pub(in crate::design_v11) fn edge_witness(sample: &EdgeGeometry) -> Witness {
     }
 }
 
-/// `picks` under the native record that groups them.
 pub(super) fn grouped<O: MemberOrder>(picks: Vec<Picked>, group: &str) -> Projected<Selection<O>> {
     let mut value = selection(picks)?;
     value.native = Some(
@@ -293,9 +279,6 @@ pub(in crate::design_v11) fn path_read(
     }
 }
 
-/// The section selection of a partial loft or sweep: the resolved sketch
-/// profile where the profile joins hold, otherwise the unread selection that
-/// names the record. The flag states whether the read resolved.
 pub(in crate::design_v11) fn profile_selection(
     record: &PmDcFeatureProperty,
     selection_reads: &BTreeMap<String, ResolvedSelection>,
@@ -309,10 +292,6 @@ pub(in crate::design_v11) fn profile_selection(
     unread_feature(record).map(|selection| (selection, false))
 }
 
-/// The path, guide, or centre-line selection of a partial loft or sweep: the
-/// resolved sketch curves or stored wire edges where the path join holds,
-/// otherwise the unread selection that names the record. The flag states
-/// whether the read resolved.
 pub(in crate::design_v11) fn path_selection(
     record: &PmDcFeatureProperty,
     selection_reads: &BTreeMap<String, ResolvedSelection>,

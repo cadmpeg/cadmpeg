@@ -163,8 +163,6 @@ fn instance_reference_requires_finite_invertible_affine_payload_and_skips_future
     assert_eq!(parsed.transform, Transform::identity());
 }
 
-/// The refused transform names the first byte of the matrix it read, which
-/// follows the version byte and the definition UUID.
 #[test]
 fn nonfinite_instance_transform_is_refused_at_the_matrix_first_byte() {
     let mut rows = Transform::identity().rows();
@@ -178,8 +176,6 @@ fn nonfinite_instance_transform_is_refused_at_the_matrix_first_byte() {
     );
 }
 
-/// A transform that is not finite, not affine, or not invertible has no typed
-/// reading and breaks no stated rule; a nil definition names no record.
 #[test]
 fn a_transform_without_a_typed_reading_is_undecoded() {
     use cadmpeg_ir::unknown::part::Cause;
@@ -1401,9 +1397,6 @@ fn failed_instance_expansion_retains_inflated_member_mesh_budget() {
     });
 }
 
-/// Decodes a scan of the object `member`, named `name`, and one reference that
-/// places its definition by `rows`. The identities are those of the member, the
-/// definition and the reference.
 fn decode_single_instance(
     member: Vec<u8>,
     name: &str,
@@ -1761,8 +1754,6 @@ fn file_reference_fixtures_have_valid_nested_checksums() {
     }
 }
 
-/// Decodes and commits the scan under the expansion limits `limits`, with no
-/// resource refusal.
 #[track_caller]
 fn decode_under_limits(
     scan: &crate::container::Scan<'_>,
@@ -1860,8 +1851,6 @@ fn instance_copy_element_limit_retains_references_and_stays_exhausted() {
             expand,
         )
         .expect("transaction");
-        // Two small copies fit; the large definition does not. A restored
-        // count would let the second small reference expand.
         context.set_copy_element_limit(100);
         context
             .decode_geometry()
@@ -1881,8 +1870,6 @@ fn instance_copy_element_limit_retains_references_and_stays_exhausted() {
 
 #[test]
 fn nested_instance_copy_limit_stops_exponential_expansion() {
-    // Definition `level` holds two references to definition `level + 1`; the
-    // last holds one point, so the top reference would make 2^16 copies.
     const LEVELS: u8 = 16;
     let archive = ArchiveVersion::V5;
     let point_id = [0xf0; 16];

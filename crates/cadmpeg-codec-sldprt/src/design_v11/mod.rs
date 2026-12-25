@@ -85,93 +85,53 @@ pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
 
-/// What the decoder reads of a part's operations from more than their
-/// history records and lanes.
 #[derive(Clone, Copy)]
 pub(crate) struct Witnessed<'a> {
-    /// The seed lists of the patterns of each lane.
     pub(crate) patterns: &'a WalkedPatterns,
-    /// Walked sketch plane pointers and `moFaceRef_c` face references per lane.
     pub(crate) exact_profiles: &'a crate::resolved_features::profiles::ExactProfiles,
 }
 
-/// What a part's design is projected from.
 pub(crate) struct Part<'a> {
     pub(crate) read: &'a DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
-    /// The histories whose features also hold the parameters the decoder
-    /// reads from `ResolvedFeatures` scalars, PMI dimensions, and Move Face
-    /// translations; their ordinals give the parameters their ids.
     pub(crate) parameter_histories: &'a [FeatureHistory],
     pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
-    /// The `ResolvedFeatures` lanes whose scalars type the parameters.
     pub(crate) lanes: &'a [FeatureInputLane],
-    /// The padding of the class records that the part's streams hold.
     pub(crate) form_padding: Option<usize>,
     pub(crate) witnessed: Witnessed<'a>,
     pub(crate) datums: &'a Datums,
-    /// The datums of each configuration that its own lane holds.
     pub(crate) configuration_datums: &'a [(ConfigurationId, Datums)],
-    /// The `Config-N` class map each lane continues, by lane id.
     pub(crate) configuration_maps: &'a ConfigurationMaps,
     pub(crate) sheet_allowances: &'a [(String, [u8; 5])],
-    /// The bodies of the current geometry: those of the active
-    /// configuration.
     pub(crate) bodies: Vec<BodyId>,
-    /// The persistent ids of every decoded face and body.
     pub(crate) persistent: Persistent<'a>,
-    /// The source id of the last feature that modified each body.
     pub(crate) body_modifiers: &'a [(String, u32)],
-    /// The part's length unit.
     pub(crate) length: Option<UnitSymbol>,
-    /// The equation managers of the configuration streams.
     pub(crate) equations: EquationManagers,
-    /// The number of decimal places at which the part shows lengths: the
-    /// largest its configurations state.
     pub(crate) length_places: Option<u32>,
-    /// What the stored marks state of the rollback position.
     pub(crate) rollback: Reading,
-    /// The sketch entities read from a curve record of state `0`: curves
-    /// outside their sketch's profile.
     pub(crate) outside_profile: &'a HashSet<SketchEntityId>,
-    /// The native ids of the configurations whose partition was given up.
     pub(crate) given_up_configurations: &'a BTreeSet<String>,
-    /// The container whose partitions store the states between features,
-    /// where the decode reads the partitions.
     pub(crate) scan: Option<&'a ContainerScan<'a>>,
-    /// The mark records of each partition site.
     pub(crate) marks: &'a StoredMarks<'a>,
-    /// The solves that the decode of the current state left, which the
-    /// replay of the saved states continues.
     pub(crate) solves: &'a ReplaySolves,
 }
 
-/// What [`project`] stated.
 #[derive(Default)]
 pub(crate) struct Projection {
-    /// The number of records added.
     pub(crate) added: usize,
     pub(crate) design: Design,
     pub(crate) root: Option<ProductDefinition>,
-    /// The assemblies that picks of other documents run through.
     pub(crate) external: Vec<ProductDefinition>,
     /// The geometry records that the evaluations of the configurations that
     /// are not active hold and no current body reaches, by id, with the
     /// configuration whose state holds each. They are no part of the current
     /// geometry (§5.5).
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
-    /// The annotations of the records of the deltas of the states between
-    /// features.
     pub(crate) annotations: Annotations,
-    /// Decoded relations represented by a shared point, not a relation record.
     pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
 }
 
-/// The loss for helper records that [`sketch::leave_out`] removes with the
-/// value they state. A helper point record of [`sketch::LeftOut::folded`] or
-/// [`sketch::LeftOut::restated`] is no such loss: a curve or a point of the
-/// sketch states its place. So is a point of [`sketch::LeftOut::built`]: the
-/// source states no record for it.
 fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
     let lost = left
         .records
@@ -208,7 +168,6 @@ fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
     )))
 }
 
-/// The one feature of `features` that the record `native_ref` names.
 fn sole_feature_of_record<'a>(
     features: &'a mut [Feature],
     native_ref: &str,
@@ -222,8 +181,6 @@ fn sole_feature_of_record<'a>(
     }))
 }
 
-/// Restate a native `operation` as a stored one of `origin` that keeps its
-/// native values. `false` for another operation.
 fn keep_stored(operation: &mut FeatureOperation, origin: impl FnOnce() -> StoredOrigin) -> bool {
     let FeatureOperation::Native {
         native_options,
@@ -243,8 +200,6 @@ fn keep_stored(operation: &mut FeatureOperation, origin: impl FnOnce() -> Stored
     true
 }
 
-/// The loss for helper point records that stay points of the sketch
-/// ([`sketch::LeftOut::stated`]): the stored list holds no point for them.
 fn sketch_helper_point_stated_note(stated: &[SketchEntityId]) -> Option<LossNote> {
     typed::counted_note(
         SldprtLossCode::DesignSketchHelperPointStated,
@@ -259,8 +214,6 @@ fn sketch_helper_point_stated_note(stated: &[SketchEntityId]) -> Option<LossNote
     )
 }
 
-/// The loss for helper curves that stay curves of the sketch: the entity list
-/// holds no curve for them. `held` says which of them the design still states.
 fn sketch_helper_curve_stated_note(
     entities: &[crate::design_read::sketches::SketchEntity],
     held: impl Fn(&SketchEntityId) -> bool,
@@ -1245,10 +1198,6 @@ pub(crate) fn project(
     })
 }
 
-/// Drop the features that `gone` names from the timeline's `features` and from each list built
-/// from them before they left it: the features each configuration's lane states, those the active
-/// configuration's lane states, and the fields read as inferred. Each lane list stays aligned with
-/// `features` by position, which `configurations::definitions::project` indexes by.
 fn leave_timeline(
     gone: impl Fn(&FeatureId) -> bool,
     features: &mut Vec<Feature>,
@@ -1265,9 +1214,6 @@ fn leave_timeline(
     inferred.retain(|(feature, _)| !gone(feature));
 }
 
-/// The unordered `Group` whose members are `features`, the owners of the
-/// sketches outside the timeline, with those features; none where there are
-/// none.
 fn group(features: Vec<Feature>) -> Option<(Container, Vec<Feature>)> {
     if features.is_empty() {
         return None;
@@ -1284,16 +1230,12 @@ fn group(features: Vec<Feature>) -> Option<(Container, Vec<Feature>)> {
     Some((container, features))
 }
 
-/// The current root projection and its unresolved body ownership losses.
 #[derive(Default)]
 pub(crate) struct CurrentModel {
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// States the part root and identifies its inactive geometry without replay.
-/// A part states its root where its history holds a feature or it holds a
-/// sketch, as [`project`] does.
 pub(crate) fn state_current_model(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1379,7 +1321,6 @@ pub(crate) fn state_current_model(
                 &ir.tolerances,
             ));
         }
-        // A manager can be the only source of a named global.
         // discarded-value: link also diagnoses missing feature dimensions, which this demand leaves out.
         let _ = equations::link(
             &mut parameters,
@@ -1415,8 +1356,6 @@ pub(crate) fn state_current_model(
     Ok(CurrentModel { retired, losses })
 }
 
-/// The root definition `definition`: a part in `length` units that holds
-/// `bodies`.
 fn root(
     definition: ProductDefinitionId,
     length: Option<UnitSymbol>,
@@ -1434,12 +1373,6 @@ fn root(
     root
 }
 
-/// The number of leading timeline features the stored marks state built:
-/// through the feature at the current mark where a later feature is unbuilt
-/// and unsuppressed, else all of them. A feature between the feature at the
-/// current mark and the first such feature that holds no mark record leaves
-/// the position unread: the count is then a lower bound, returned with that
-/// reason, and the timeline states no rollback.
 fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unread>), Unread> {
     let (holder, later, recorded) = match reading {
         Reading::End { last, recorded } => (last, Vec::new(), recorded),
@@ -1499,7 +1432,6 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     Ok((built, unrecorded))
 }
 
-/// The root definition: the part file itself, which no occurrence places.
 fn root_definition() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
@@ -1528,8 +1460,6 @@ fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState
     }
 }
 
-/// Whether `note` is one an earlier stage charges for one sketch entity by
-/// name, which goes with the entity when the entity leaves the design.
 fn note_names_entity(note: &LossNote) -> bool {
     [
         SldprtLossCode::SketchHandleUnresolved,

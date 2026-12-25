@@ -814,7 +814,6 @@ mod tests {
         }
     }
 
-    /// A non-line carrier without a knot vector.
     fn value_domain(range: [f64; 2]) -> Domain<'static> {
         Domain {
             range,
@@ -978,7 +977,6 @@ mod tests {
     #[test]
     fn three_lane_incidence_bitfield_maps_lanes_msb_to_lsb() {
         let line_domain = line_domain([1.0, 5.0]);
-        // 0x86 (lane 0 elided, lane 1 = hi, lane 2 = lo) and 0x89 (lane 1 = lo, lane 2 = hi).
         assert_eq!(
             station_value(&[0x83, 3, 7, 11, 0x86], 1, line_domain),
             Some(5.0)
@@ -995,13 +993,11 @@ mod tests {
             station_value(&[0x83, 3, 7, 11, 0x89], 2, line_domain),
             Some(5.0)
         );
-        // 0x82: lane 1 explicit (2.25), lane 2 = lo (1.0).
         let mut mixed = vec![0x83, 3, 7, 11, 0x82];
         mixed.extend(2.25_f64.to_le_bytes());
         mixed.push(0x05);
         assert_eq!(station_value(&mixed, 1, line_domain), Some(2.25));
         assert_eq!(station_value(&mixed, 2, line_domain), Some(1.0));
-        // 0x26: all three lanes encoded as endpoints (lane 0 = lo, lane 1 = hi, lane 2 = lo).
         assert_eq!(
             station_value(&[0x83, 3, 7, 11, 0x26], 1, line_domain),
             Some(5.0)
@@ -1010,7 +1006,6 @@ mod tests {
             station_value(&[0x83, 3, 7, 11, 0x26], 2, line_domain),
             Some(1.0)
         );
-        // 0x01: lanes 0 and 1 explicit (3.0, 4.25), lane 2 = hi (5.0).
         let mut two_explicit = vec![0x83, 3, 7, 11, 0x01];
         two_explicit.extend(3.0_f64.to_le_bytes());
         two_explicit.push(0x05);

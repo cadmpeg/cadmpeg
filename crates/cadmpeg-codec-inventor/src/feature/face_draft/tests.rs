@@ -15,8 +15,6 @@ use crate::test_support::test_fixtures::parse;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal};
 
-/// Ordinals of the operand records. Each control record of slot `n` has
-/// ordinal `100 + n`.
 const DIRECTION: u32 = 1;
 const FACES: u32 = 2;
 const EDGES: u32 = 3;
@@ -27,7 +25,6 @@ const FACE: u32 = 7;
 const PLANE: u32 = 8;
 const BODY: u32 = 9;
 
-/// The ordinal of the control or selector record in `slot`.
 fn property_ordinal(slot: usize) -> u32 {
     100 + u32::try_from(slot).expect("slot")
 }
@@ -132,8 +129,6 @@ impl Fixture {
             .collect()
     }
 
-    /// The operation and the bodies it changes, for a draft by `angle` along
-    /// a stored direction of length two.
     fn read_at(&self, angle: f64) -> Option<(Operation, Vec<String>)> {
         let (source, properties) = (self.source(), self.properties());
         let (direction, plane) = (direction(), plane());
@@ -299,7 +294,6 @@ fn a_draft_refuses_selectors_that_disagree_with_each_other_or_the_filled_slot() 
     ] {
         assert!(Fixture::new(selectors, held).read().is_none());
     }
-    // Another enumeration type, a second held operand, and none.
     for position in 0..3 {
         let mut fixture = Fixture::edges();
         fixture.selectors[position].0 += 1;

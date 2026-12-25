@@ -19,11 +19,9 @@ use crate::F3dCodec;
 fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
     let mut r = Vec::new();
 
-    // 0: asmheader
     t_ident(&mut r, "asmheader");
     push_u8_string(&mut r, "231.6.3.65535");
     t_end(&mut r);
-    // 1: body
     t_ident(&mut r, "body");
     t_ref(&mut r, -1);
     t_long(&mut r, 42);
@@ -32,7 +30,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
     t_ref(&mut r, -1);
     t_ref(&mut r, -1);
     t_end(&mut r);
-    // 2: region
     t_ident(&mut r, "region");
     t_ref(&mut r, -1);
     t_long(&mut r, -1);
@@ -41,7 +38,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
     t_ref(&mut r, 3);
     t_ref(&mut r, 1);
     t_end(&mut r);
-    // 3: shell
     t_ident(&mut r, "shell");
     t_ref(&mut r, -1);
     t_long(&mut r, -1);
@@ -53,7 +49,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
     t_ref(&mut r, 2);
     t_end(&mut r);
 
-    // 4..=7: faces (bottom, top, flat, cyl)
     for (lp_idx, surf_idx, next_face) in [(8, 12, 5), (9, 13, 6), (10, 14, 7), (11, 15, -1)] {
         t_ident(&mut r, "face");
         t_ref(&mut r, -1);
@@ -69,7 +64,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
         t_end(&mut r);
     }
 
-    // 8..=11: loops
     for (first_ce, face_idx) in [(36, 4), (38, 5), (40, 6), (44, 7)] {
         t_ident(&mut r, "loop");
         t_ref(&mut r, -1);
@@ -81,7 +75,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
         t_end(&mut r);
     }
 
-    // 12..=14: planes, 15: cone-cylinder
     for (pos, norm, u_dir) in [
         ([0.0, 0.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
         ([0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
@@ -114,7 +107,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
     r.extend_from_slice(&[0x0b; 5]);
     t_end(&mut r);
 
-    // 16..=21: edges (vertices 22..=25, curves 30..=35)
     let edges = [
         (22i64, 0.0, 23i64, std::f64::consts::PI, 30i64),
         (23, 0.0, 22, 2.0, 31),
@@ -139,7 +131,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
         t_end(&mut r);
     }
 
-    // 22..=25: vertices -> points 26..=29
     for (owning_edge, pt) in [(16, 26), (17, 27), (19, 28), (18, 29)] {
         t_ident(&mut r, "vertex");
         t_ref(&mut r, -1);
@@ -151,7 +142,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
         t_end(&mut r);
     }
 
-    // 26..=29: points
     for pos in [
         [1.0, 0.0, 0.0],
         [-1.0, 0.0, 0.0],
@@ -166,7 +156,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
         t_end(&mut r);
     }
 
-    // 30..=35: curves
     let push_cacheless_intcurve = |buf: &mut Vec<u8>, t1: f64| {
         t_subident(buf, "intcurve");
         t_ident(buf, "curve");
@@ -214,7 +203,6 @@ fn synthetic_closed_d_cylinder_with_cacheless_intcurve_smbh() -> Vec<u8> {
     push_straight(&mut r, [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     push_straight(&mut r, [1.0, 0.0, 2.0], [0.0, 0.0, -1.0]);
 
-    // 36..=47: coedges
     let coedges = [
         (37i64, 37, 40, 17, true, 8),
         (36, 36, 44, 16, true, 8),

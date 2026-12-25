@@ -43,8 +43,6 @@ fn ids<'a>(ids: impl IntoIterator<Item = &'a cadmpeg_ir::ids::ShellId>) -> Vec<&
         .collect()
 }
 
-/// A second shell 6 of region 3 that holds FACE 7, which names no loop, on
-/// a surface 21 of node `kind`.
 fn second_shell(nodes: &mut Nodes, kind: u16) {
     use F::{C, I, P, R, V};
     nodes[2].2[3] = P(6);
@@ -70,17 +68,11 @@ fn second_shell(nodes: &mut Nodes, kind: u16) {
     nodes.push((kind, 21, surface));
 }
 
-/// A LOOP record that names FACE `face`, which names no loop: the face does
-/// not cover its whole closed surface, so it is given up.
 fn loop_naming(nodes: &mut Nodes, attr: u16, face: u16) {
     use F::{I, P};
     nodes.push((15, attr, vec![I(30), P(1), P(1), P(face), P(1)]));
 }
 
-/// The nodes of a sheet SHELL 4 that lists a plane FACE 5 and a plane FACE
-/// 12, each bounded by an ellipse ring at its own centre, so they share no
-/// edge, and between them in the face chain a loopless sphere FACE 9 that a
-/// LOOP names, so it is bridged and given up.
 fn split_shell_nodes() -> Nodes {
     use F::{C, I, P, R, V};
     let mut nodes = loopless_nodes(50);
@@ -358,8 +350,6 @@ fn native_region_leaves_disjoint_shells_unclassified_with_all_faces_stated() {
     assert_eq!(ids(shells), ["sldprt:brep:shell#4", "sldprt:brep:shell#7"]);
 }
 
-/// A site whose only face is given up keeps its body, region, and shell, the
-/// shell marked as not stating its faces.
 #[test]
 fn a_site_whose_every_face_is_lost_keeps_its_body_region_and_shell() {
     let (ir, messages) = decode(&loopless_nodes(50));
@@ -384,8 +374,6 @@ fn a_site_whose_every_face_is_lost_keeps_its_body_region_and_shell() {
     );
 }
 
-/// A site whose only face is bridged and then given up keeps its body,
-/// region, and shell.
 #[test]
 fn a_site_whose_bridged_face_is_given_up_keeps_its_body_region_and_shell() {
     let mut nodes = loopless_nodes(53);
@@ -401,8 +389,6 @@ fn a_site_whose_bridged_face_is_given_up_keeps_its_body_region_and_shell() {
     assert_eq!(shell.unstated, Some(Unstated::Members));
 }
 
-/// A region that gains two shells none of whose faces is stated does not
-/// state which of them is the exterior.
 #[test]
 fn a_region_of_two_faceless_shells_leaves_them_unclassified() {
     let mut nodes = loopless_nodes(50);
@@ -424,8 +410,6 @@ fn a_region_of_two_faceless_shells_leaves_them_unclassified() {
         .all(|shell| shell.unstated == Some(Unstated::Members)));
 }
 
-/// A region whose second shell holds no stated face, beside a shell that
-/// does, does not state which of them is the exterior.
 #[test]
 fn a_region_with_a_faceless_shell_beside_a_stated_one_leaves_them_unclassified() {
     let mut nodes = loopless_nodes(53);
@@ -486,8 +470,6 @@ fn unproved_shell_roles_emit_a_named_loss_and_preserve_both_shells() {
         .contains("Stored face chains prove no shell role."));
 }
 
-/// A derived hierarchy whose BODY record no region names states the kind of
-/// its faces and says that no body record names a region.
 #[test]
 fn a_derived_hierarchy_whose_body_no_region_names_says_so() {
     let mut nodes = loopless_nodes(53);
@@ -513,8 +495,6 @@ fn faces_not_emitted(losses: &[LossNote]) -> Vec<&LossNote> {
         .collect()
 }
 
-/// A SHELL that names an attribute list emits the hierarchy that the same
-/// SHELL with a null `attributes` field emits.
 #[test]
 fn a_shell_that_names_an_attribute_list_emits_its_faces() {
     let plain = loopless_nodes(53);
@@ -531,8 +511,6 @@ fn a_shell_that_names_an_attribute_list_emits_its_faces() {
     assert!(faces_not_emitted(&losses).is_empty(), "{losses:#?}");
 }
 
-/// A SHELL with attributes that names one BODY while its REGION names another
-/// binds its faces to neither, and the decode says so.
 #[test]
 fn a_shell_with_attributes_and_a_contradicting_owner_binds_to_neither_body() {
     let mut nodes = loopless_nodes(53);

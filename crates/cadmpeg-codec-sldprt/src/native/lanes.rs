@@ -146,8 +146,6 @@ pub(super) fn admit(
     Ok(())
 }
 
-/// Each lane of `native` with the lane its payload derives under the linear
-/// tolerance `linear`.
 pub(crate) fn expected_lanes<'a>(
     ctx: &DecodeContext<'_>,
     native: &'a SldprtNative,
@@ -209,10 +207,6 @@ fn expected_lane_pairs_impl<'a>(
             .iter()
             .filter(|lane| is_supplemental_config_lane(lane)),
     ) {
-        // Detached supplemental objects acquire owners before later projection
-        // can replace an unresolved sketch definition. The final model does not
-        // retain that intermediate state. Treat the stored owner partition as
-        // derived provenance, then re-derive every byte-backed local link from it.
         for (expected, actual) in expected_lane
             .sketch_entities
             .iter_mut()

@@ -10,11 +10,8 @@ use cadmpeg_core::decode::View;
 /// with a zero.
 pub(crate) const LONGEST_NAME: usize = 63;
 
-/// The marker of a declaration with the schema that feature, sketch and display
-/// classes write.
 const SCHEMA_ONE: [u8; 4] = [0xff, 0xff, 0x01, 0x00];
 
-/// One class declaration of a byte stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Declaration<'a> {
     pub(crate) offset: usize,
@@ -23,20 +20,15 @@ pub(crate) struct Declaration<'a> {
 }
 
 impl Declaration<'_> {
-    /// The offset after the declaration, where the body of its object starts.
     pub(crate) fn body(&self) -> usize {
         self.offset + header::LEN + self.name.len()
     }
 
-    /// Whether the name is long enough to set the declaration apart from other
-    /// bytes, for a reader that looks for objects in bytes it does not read.
     pub(crate) fn is_distinct(&self) -> bool {
         self.name.len() >= 3
     }
 }
 
-/// The class declaration at `at`. The schema `ffff` belongs to a run of `ff`
-/// bytes and not to a declaration, and a class name is an identifier.
 pub(crate) fn declaration_at(bytes: &[u8], at: usize) -> Option<Declaration<'_>> {
     let start = at.checked_add(header::LEN)?;
     let head = bytes.get(at..start)?;
@@ -60,12 +52,10 @@ pub(crate) fn declaration_at(bytes: &[u8], at: usize) -> Option<Declaration<'_>>
     })
 }
 
-/// The class declarations of `bytes`, in stream order.
 pub(crate) fn declarations(bytes: &[u8]) -> impl Iterator<Item = Declaration<'_>> {
     marked(bytes, &SCHEMA_ONE[..2])
 }
 
-/// The class declarations of `bytes` with the schema `1`, in stream order.
 pub(crate) fn schema_one_declarations(bytes: &[u8]) -> impl Iterator<Item = Declaration<'_>> {
     marked(bytes, &SCHEMA_ONE)
 }

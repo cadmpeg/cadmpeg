@@ -229,9 +229,6 @@ fn parser_exposes_the_detached_signature_contract() {
     );
 }
 
-/// Overwrites the first byte of `marker` in `source` with `byte`. Fails unless
-/// both texts parse without a diagnostic, keep one CMS payload and sign
-/// different content. Returns that payload.
 #[track_caller]
 fn assert_tampering_keeps_cms(source: &[u8], marker: &[u8], byte: u8) -> Vec<u8> {
     let (original, original_diagnostics) =

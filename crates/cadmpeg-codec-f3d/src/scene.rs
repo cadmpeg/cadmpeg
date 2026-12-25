@@ -292,9 +292,6 @@ pub(crate) fn bind(
     if rows.is_empty() {
         return Ok(());
     }
-    // Expand shared definitions so that each insertion has its own path,
-    // and bind each path to the occurrence the definition owns.
-    // A refused expansion binds on the unexpanded tree, as before expansion.
     let expanded = match crate::tree::expand(
         &ctx.policy().limits,
         &ir.model.product_definitions,
@@ -327,14 +324,12 @@ pub(crate) fn bind(
         .filter(|definition| matches!(definition.storage, Storage::External(_)))
         .map(|definition| definition.id.as_str())
         .collect::<BTreeSet<_>>();
-    // Paths of the occurrences that place a document this decode did not read.
     let mut unread_paths = BTreeSet::<Vec<u64>>::new();
     let mut paths = BTreeMap::<Vec<u64>, Option<OccurrenceId>>::new();
     for occurrence in &expanded.occurrences {
         let Some(target) = expanded.occurrence_of.get(&occurrence.id) else {
             continue;
         };
-        // The final path pair is the occurrence's own carrier.
         if !occurrence
             .native_ref
             .as_ref()
@@ -425,9 +420,6 @@ pub(crate) fn bind(
     Ok(())
 }
 
-/// Whether `path` continues inside a document that was not read: its longest
-/// leading run of pairs that is an occurrence path names exactly one occurrence,
-/// and that occurrence places the unread document.
 fn continues_unread(
     path: &[u64],
     paths: &BTreeMap<Vec<u64>, Option<OccurrenceId>>,
