@@ -641,6 +641,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             sense: Sense::Forward,
             tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
             parameter_curves_authoritative: true,
+            allow_reversed_pcurve: false,
         },
         &ctx,
     )
@@ -673,6 +674,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
                 sense: Sense::Forward,
                 tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
                 parameter_curves_authoritative: false,
+                allow_reversed_pcurve: false,
             },
             &ctx,
         )
@@ -800,6 +802,7 @@ fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
                 sense: Sense::Reversed,
                 tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
                 parameter_curves_authoritative: true,
+                allow_reversed_pcurve: false,
             },
             &ctx,
         )

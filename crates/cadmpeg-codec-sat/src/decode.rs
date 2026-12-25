@@ -151,36 +151,45 @@ fn decode_text(
     token: NativeToken,
     bytes: &[u8],
 ) -> Result<Decoded, CodecError> {
-    let (text_header, branch, records, framing, unread, concatenated_streams, unread_stream_layout) =
-        if ctx.container_only() {
-            let (header, branch) = sat::parse_container(bytes).map_err(|failure| {
-                failure.into_codec_error(ctx, |error| {
-                    unsupported_unframed(
-                        &StreamEvidence::Text(None),
-                        format!("text container does not frame: {error}"),
-                    )
-                })
-            })?;
-            (header, branch, None, Vec::new(), None, false, false)
-        } else {
-            let stream = sat::parse(ctx, bytes).map_err(|failure| {
-                failure.into_codec_error(ctx, |error| {
-                    unsupported_unframed(
-                        &StreamEvidence::Text(None),
-                        format!("text stream does not frame: {error}"),
-                    )
-                })
-            })?;
-            (
-                stream.header,
-                stream.terminator,
-                Some(stream.records),
-                stream.framing,
-                stream.unread,
-                stream.concatenated_streams,
-                stream.unread_stream_layout,
-            )
-        };
+    let (
+        text_header,
+        branch,
+        records,
+        framing,
+        unread,
+        concatenated_streams,
+        unread_stream_layout,
+        legacy_context,
+    ) = if ctx.container_only() {
+        let (header, branch) = sat::parse_container(bytes).map_err(|failure| {
+            failure.into_codec_error(ctx, |error| {
+                unsupported_unframed(
+                    &StreamEvidence::Text(None),
+                    format!("text container does not frame: {error}"),
+                )
+            })
+        })?;
+        (header, branch, None, Vec::new(), None, false, false, false)
+    } else {
+        let stream = sat::parse(ctx, bytes).map_err(|failure| {
+            failure.into_codec_error(ctx, |error| {
+                unsupported_unframed(
+                    &StreamEvidence::Text(None),
+                    format!("text stream does not frame: {error}"),
+                )
+            })
+        })?;
+        (
+            stream.header,
+            stream.terminator,
+            Some(stream.records),
+            stream.framing,
+            stream.unread,
+            stream.concatenated_streams,
+            stream.unread_stream_layout,
+            stream.legacy_cache_tail_records > 0,
+        )
+    };
     let header = text_header.as_kernel_header();
     let mut attributes = BTreeMap::new();
     source_header_attributes(&header, branch, &mut attributes);
@@ -205,27 +214,6 @@ fn decode_text(
                 .is_some_and(|owner| owner.head() == "body")
         {
             body_wire = true;
-        }
-    }
-    let mut legacy_context = false;
-    if text_header.save_format_version < 700 {
-        for record in records.as_deref().unwrap_or_default() {
-            if !matches!(record.head(), "spline" | "intcurve") {
-                continue;
-            }
-            legacy_context |= record.tokens.windows(2).enumerate().any(|(index, tokens)| {
-                let [sab::Token::SubtypeOpen, sab::Token::Ident(name)] = tokens else {
-                    return false;
-                };
-                if !matches!(name.as_str(), "exactcur" | "surfintcur" | "exactsur") {
-                    return false;
-                }
-                let block = match record.tokens.get(index + 2) {
-                    Some(sab::Token::Enum(0)) => record.tokens.get(index + 3),
-                    block => block,
-                };
-                matches!(block, Some(sab::Token::Ident(name)) if matches!(name.as_str(), "nubs" | "nurbs"))
-            });
         }
     }
     let payload = match records {
