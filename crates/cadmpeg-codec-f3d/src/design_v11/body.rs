@@ -1037,6 +1037,10 @@ fn operation(
         DesignScopePayload::ConvertToSheetMetal(stored) => {
             Some(sheet_metal::convert(stored.as_ref(), source))
         }
+        DesignScopePayload::Rip(Some(stored)) => Some(sheet_metal::seams::rip(stored, source)),
+        DesignScopePayload::CornerClosure(Some(stored)) => {
+            Some(sheet_metal::seams::corner_closure(stored, source))
+        }
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),

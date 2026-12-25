@@ -21,15 +21,21 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 const BEND_LINE_GUID: &str = "88277BC9-C80C-4758-9AD4-DE6CCBEA220A";
 const REFOLD_GUID: &str = "483D584F-29AA-46DA-ABA2-F139B0ED8100";
 const GROUP_GUID: &str = "99F375B3-8331-47DE-9E99-9A0882F2ED29";
-const SELECTION_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
+pub(super) const SELECTION_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 /// Bytes of the count before the first bend-line reference.
 const COUNT_LEN: usize = 4;
 const WRAPPER_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
-fn scope_prefix<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<View<'a>> {
+/// The bytes of `scope` up to `end` after its header, nine zero bytes and its
+/// nullable extension.
+pub(super) fn scope_prefix<'a>(
+    bytes: &'a [u8],
+    scope: &DesignParameterScope,
+    end: u64,
+) -> Option<View<'a>> {
     let mut view = View::over_retained(bytes).child(
         usize::try_from(scope.byte_offset()).ok()?,
-        usize::try_from(scope.paired_byte_offset()).ok()?,
+        usize::try_from(end).ok()?,
     )?;
     view.skip(prefix::ZERO_RUN)?;
     if view
@@ -163,7 +169,7 @@ fn unfold(
     if !typed(types, scope.record_index, UNFOLD_GUID, 0) {
         return None;
     }
-    let mut view = scope_prefix(bytes, scope)?;
+    let mut view = scope_prefix(bytes, scope, scope.paired_byte_offset())?;
     let control = Located {
         offset: u64_from_index(view.position()),
         value: view.u8()?,
