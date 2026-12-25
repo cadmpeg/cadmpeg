@@ -206,9 +206,9 @@ that identify the side of the travel.
 
 ## EX-4065. References of a formula with no parameter
 
-**Question.** Which record holds the value of a formula reference to an indexed constraint, a computed geometry property, a link-target label, or a property of another document?
+**Question.** Which record holds the value of a formula reference to an indexed constraint, a computed geometry property, or a property of another document?
 
-**Known.** Dynamic scalar properties (`Length`, `Distance`, `Angle`, `Area`, `Volume`, `Float`, `Integer`, `Percent`, `Bool`, `String`) of an `App::VarSet` and of design features, as well as `.x`/`.y`/`.z` components of `PropertyVectorDistance`, `PropertyPosition`, and `PropertyVector` on design features, project as design parameters (`freecad_fcstd.md` §8). For an indexed constraint (`Constraints[i]`), a computed shape property (such as `.Shape.Face1.Area`), a link-target label, or a property of another document, the decoder keeps the formula text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. A Boolean property and a `Base` component of an `AttachmentOffset` that a formula names have a parameter; no file stores the result of a formula that names one.
+**Known.** Dynamic scalar properties (`Length`, `Distance`, `Angle`, `Area`, `Volume`, `Float`, `Integer`, `Percent`, `Bool`, `String`) of an `App::VarSet` and of design features, `.x`/`.y`/`.z` components of `PropertyVectorDistance`, `PropertyPosition`, and `PropertyVector` on design features, and a referenced `Label` or `Label2` (`App::PropertyString`) of an object reached through a local single-object link project as design parameters (`freecad_fcstd.md` §8). For an indexed constraint (`Constraints[i]`), a computed shape property (such as `.Shape.Face1.Area`), or a property of another document, the decoder keeps the formula text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. A Boolean property and a `Base` component of an `AttachmentOffset` that a formula names have a parameter; no file stores the result of a formula that names one.
 
 **Need.** Saved documents with formulas that read `Sketch.Constraints[0]` and `Document#Object.Property`, with the second document. Each file must hold the stored result.
 
