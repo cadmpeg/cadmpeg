@@ -450,6 +450,7 @@ fn build_with_budget(
     let closed = crate::feature::history_states::Closed::new(
         *chain,
         crate::feature::history_states::StateIndex::default(),
+        header.metadata.save_format_version,
     );
     let built = build(&ctx, &carrier, &closed, records, features).expect("build");
     assert!(ctx.resource_refusal().is_none());

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::transform::Transform;
 
-use super::{settle, Form, Frames, Refusal, Side, Unresolved};
+use super::{settle, Element, Extruded, Form, Frames, Refusal, Side, SurfaceType, Unresolved};
 
 /// The rows of a rotation whose z axis is z, reversed z, or x.
 const UP: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -34,13 +34,20 @@ fn unread(kind: &str) -> Side {
     Side {
         kind: kind.to_owned(),
         element: Err(Unresolved),
-        extrusion_end: false,
+        extruded: None,
     }
 }
 
 fn extrusion_end() -> Side {
     Side {
-        extrusion_end: true,
+        extruded: Some(Extruded::End),
+        ..unread("Face")
+    }
+}
+
+fn extrusion_side() -> Side {
+    Side {
+        extruded: Some(Extruded::Side),
         ..unread("Face")
     }
 }
@@ -228,4 +235,85 @@ fn an_order_that_only_an_unread_type_implies_is_not_stated() {
         ..coincident
     };
     assert_eq!(settle(sides, &uneven, 0.0), Err(Refusal::Open));
+}
+
+#[test]
+fn a_side_face_across_a_plane_is_a_cylinder_with_the_radius_of_the_gap() {
+    let read = Side {
+        element: Ok(Some(Element::Face {
+            surface: SurfaceType::Plane,
+            radius: 0.0,
+        })),
+        ..unread("Face")
+    };
+    for plane in [extrusion_end(), read] {
+        let sides = [&plane, &extrusion_side()];
+        for (height, distance, radius) in [(2.5, 0.0, 2.5), (4.0, 1.5, 2.5), (1.0, -2.0, 3.0)] {
+            assert_eq!(
+                settle(sides, &from_origin([7.0, 0.0, height], ACROSS), distance),
+                Ok((false, Form::LineInPlane { extra: radius }))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_side_face_with_no_room_for_a_radius_has_no_form() {
+    let sides = [&extrusion_end(), &extrusion_side()];
+    for height in [1.0, 2.0] {
+        assert_eq!(
+            settle(sides, &from_origin([7.0, 0.0, height], ACROSS), 2.0),
+            Err(Refusal::Contradicted)
+        );
+    }
+    // The axis is 1e-6 out of the plane's direction.
+    let tilted = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 1.0e-6]];
+    assert_eq!(
+        settle(sides, &from_origin([7.0, 0.0, 4.5], tilted), 2.0),
+        Err(Refusal::Contradicted)
+    );
+}
+
+#[test]
+fn a_side_face_along_the_normal_of_a_plane_is_planar() {
+    let sides = [&extrusion_end(), &extrusion_side()];
+    assert_eq!(
+        settle(sides, &from_origin([70.0, 0.0, 5.0], UP), 5.0),
+        Ok((false, Form::Planar))
+    );
+    assert_eq!(
+        settle(sides, &from_origin([70.0, 0.0, 5.0], UP), 4.0),
+        Err(Refusal::Contradicted)
+    );
+}
+
+#[test]
+fn a_radius_is_not_stated_where_another_type_has_the_same_axes() {
+    // Either side face can be the cylinder, and two parallel ones can be
+    // planes that are not at the distance.
+    let sides = [&extrusion_side(), &extrusion_side()];
+    for axes in [ACROSS, UP] {
+        assert_eq!(
+            settle(sides, &from_origin([7.0, 0.0, 4.5], axes), 2.0),
+            Err(Refusal::Open)
+        );
+    }
+    // The cylinder is stored first, an order that no solve writes.
+    assert_eq!(
+        settle(
+            [&extrusion_side(), &extrusion_end()],
+            &frames(at([7.0, 0.0, 4.5], ACROSS), at([0.0; 3], UP)),
+            2.0
+        ),
+        Err(Refusal::Open)
+    );
+    // A vertex can be off a plane that is not at the distance.
+    assert_eq!(
+        settle(
+            [&extrusion_side(), &vertex()],
+            &from_origin([7.0, 0.0, 4.5], UP),
+            2.0
+        ),
+        Err(Refusal::Open)
+    );
 }

@@ -96,14 +96,19 @@ impl<'a> Read<'a> {
         self.records.get(id)
     }
 
-    /// The sketches that the record `owner` lists as its children, in order.
+    /// The sketches that the record `owner` lists as its children, in order,
+    /// or those that its object names where the record has no list.
     pub(super) fn children(&self, owner: &records::Feature) -> Vec<&'a records::Feature> {
-        let Some(children) = owner.properties.get("DissectableChildren") else {
-            return Vec::new();
+        let children = match owner.properties.get("DissectableChildren") {
+            Some(children) => children
+                .split(',')
+                .filter_map(|source| source.trim().parse().ok())
+                .collect(),
+            None => self.walked_children(owner),
         };
         children
-            .split(',')
-            .filter_map(|source| self.record_of_source(source.trim().parse().ok()?))
+            .into_iter()
+            .filter_map(|source| self.record_of_source(source))
             .filter(|child| classify(child) == Some(FeatureClass::Sketch))
             .collect()
     }

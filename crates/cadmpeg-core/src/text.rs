@@ -68,6 +68,12 @@ pub fn number_length(text: &[u8]) -> Option<usize> {
     Some(end)
 }
 
+/// The number that `text` writes in ASCII decimal digits and nothing else, or
+/// `None` where it does not fit `T`.
+pub fn decimal_number<T: std::str::FromStr>(text: &str) -> Option<T> {
+    is_decimal_digits(text).then(|| text.parse().ok()).flatten()
+}
+
 /// `text` with each `%XX` escape replaced by its byte, or `None` when an
 /// escape is malformed or the result is not UTF-8.
 pub fn percent_decoded(text: &str) -> Option<String> {

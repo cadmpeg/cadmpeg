@@ -1359,7 +1359,7 @@ mod tests {
             rollback: None,
             placement: None,
         });
-        ir.design.scope_entry(&def).roots.push(container_id);
+        ir.scope_entry(&def).roots.push(container_id);
 
         let mut editor = ir.edit(&Strictness::default()).unwrap();
         for &(oid, _, _, unit, _, updated) in specs {

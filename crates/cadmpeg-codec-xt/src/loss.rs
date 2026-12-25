@@ -121,8 +121,8 @@ pub(crate) enum XtLossCode {
     /// The writer states a blend radius with the sign of its first support's
     /// offset side.
     WriterBlendRadiusSignRestated,
-    /// The writer omits a body with no B-Rep region, or a body whose every
-    /// face it omits.
+    /// The writer omits a body with no B-Rep region, a body whose every face
+    /// it omits, or a body that only components out of the product show.
     WriterBodyOmitted,
     /// The writer states an edge on a degenerate curve with no curve.
     WriterDegenerateCurveOmitted,

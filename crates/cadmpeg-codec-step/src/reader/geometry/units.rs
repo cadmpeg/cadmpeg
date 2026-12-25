@@ -25,6 +25,74 @@ const ASSUMED_MESSAGE: &str =
     "no length unit was declared; coordinates are unscaled and millimetre default (factor 1.0 to millimetres) was assumed";
 const ASSUMED_DEFAULT_NAME: &str = "millimeter";
 
+/// The kinds of a `NAMED_UNIT` and the exponents of length, mass, time,
+/// electric current, thermodynamic temperature, amount of substance and
+/// luminous intensity that ISO 10303-41 gives to each.
+const UNIT_DIMENSIONS: [(&str, [f64; 7]); 12] = [
+    ("LENGTH_UNIT", [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("MASS_UNIT", [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("TIME_UNIT", [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+    ("ELECTRIC_CURRENT_UNIT", [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
+    (
+        "THERMODYNAMIC_TEMPERATURE_UNIT",
+        [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    ),
+    (
+        "AMOUNT_OF_SUBSTANCE_UNIT",
+        [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    ),
+    (
+        "LUMINOUS_INTENSITY_UNIT",
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    ),
+    ("PLANE_ANGLE_UNIT", [0.0; 7]),
+    ("SOLID_ANGLE_UNIT", [0.0; 7]),
+    ("RATIO_UNIT", [0.0; 7]),
+    ("AREA_UNIT", [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("VOLUME_UNIT", [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+];
+
+/// The `DIMENSIONAL_EXPONENTS` records that state no more than the kind of
+/// every `NAMED_UNIT` that references them.
+pub(super) fn redundant_exponents(exchange: &Exchange) -> BTreeSet<u64> {
+    let mut redundant = BTreeSet::new();
+    let mut differing = BTreeSet::new();
+    for (_, record) in exchange.entities("NAMED_UNIT") {
+        let Some(id) = record
+            .partial("NAMED_UNIT")
+            .and_then(|unit| unit.parameters.first())
+            .and_then(ValueExt::reference)
+        else {
+            continue;
+        };
+        let stated = exchange
+            .records()
+            .get(id)
+            .filter(|exponents| exponents.simple_name() == Some("DIMENSIONAL_EXPONENTS"))
+            .and_then(|exponents| {
+                exponents
+                    .parameters()
+                    .iter()
+                    .map(ValueExt::number)
+                    .collect::<Option<Vec<_>>>()
+            });
+        let Some(stated) = stated else {
+            continue;
+        };
+        let mut kinds = UNIT_DIMENSIONS
+            .iter()
+            .filter(|(kind, _)| record.partial(kind).is_some())
+            .peekable();
+        if kinds.peek().is_some() && kinds.all(|(_, exponents)| stated == exponents) {
+            redundant.insert(id);
+        } else {
+            differing.insert(id);
+        }
+    }
+    redundant.retain(|id| !differing.contains(id));
+    redundant
+}
+
 /// Document length-unit scale for unscoped geometry, native record, and optional loss.
 pub(super) struct DocumentLengthUnitOutcome {
     pub(super) scale: PositiveReal,
@@ -234,7 +302,9 @@ pub(super) fn resolve_document_length_unit(
                 contexts,
                 unscoped_units,
             },
-            loss: Some(StepLossCode::DocumentLengthUnitAssumed.note(ASSUMED_MESSAGE)),
+            // An exchange with no instance states no length to scale.
+            loss: (!exchange.records().is_empty())
+                .then(|| StepLossCode::DocumentLengthUnitAssumed.note(ASSUMED_MESSAGE)),
         });
     }
 

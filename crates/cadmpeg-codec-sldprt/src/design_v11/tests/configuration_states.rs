@@ -198,6 +198,46 @@ fn a_configuration_without_a_partition_or_a_flag_charges_a_loss_naming_it() {
 }
 
 #[test]
+fn a_configuration_that_shares_a_current_body_keeps_its_geometry_and_charges_a_loss() {
+    let (ir, _) = without_partition("NO");
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let histories = &native.feature_histories;
+    let current = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    assert!(!current.is_empty());
+    let mut stored = crate::design_read::configurations::read(histories).unwrap();
+    let long = stored
+        .iter_mut()
+        .find(|configuration| configuration.name.as_deref() == Some("Long"))
+        .unwrap();
+    long.bodies = Some(current.clone().try_into().unwrap());
+    let mut losses = Vec::new();
+    let retired = super::super::states::retired_records(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &ir,
+        &stored,
+        histories,
+        &current,
+        &mut losses,
+    )
+    .unwrap();
+    assert!(retired.is_empty(), "{retired:?}");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(loss.code, SldprtLossCode::ConfigStateUnstated.kind());
+    assert!(
+        loss.message.contains(current[0].as_str()),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
 fn a_configuration_whose_partition_is_given_up_is_not_reported_unstored() {
     let partition = make_block(
         0x20,
