@@ -337,7 +337,7 @@ fn rotation([x, y, z]: [f64; 3], angle: f64) -> Transform {
         .transform()
 }
 
-/// FreeCAD stores the bound angle as it is, about the axis the offset had
+/// `FreeCAD` stores the bound angle as it is, about the axis the offset had
 /// before. The steps of each plane, with the value of the parameter that they
 /// name, give the rotation about that axis.
 #[test]
@@ -404,25 +404,25 @@ fn a_bound_offset_angle_turns_about_each_stored_axis() {
     assert_offsets_held(&result);
 }
 
-/// Each offset of 30 degrees here stores an angle of 45 degrees beside the
-/// quaternion of 30.
+/// Each offset of 30 degrees here stores its rotation as a quaternion alone,
+/// which does not give the axis that a bound angle turns about.
 #[test]
-fn a_bound_offset_angle_that_is_not_the_stored_rotation_is_charged() {
+fn a_bound_offset_angle_without_a_stored_axis_is_charged() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/freecad_fcstd/fixtures/turned_offsets.FCStd");
     let file = std::fs::read(path).expect("CC0 fixture");
     let result = decode(rewrite_entry(&file, "Document.xml", |document| {
         let document = std::str::from_utf8(document).expect("UTF-8 document");
-        assert!(document.contains(r#"A="0.5235987755982988""#));
+        assert!(document.contains(r#" A="0.5235987755982988""#));
         document
-            .replace(r#"A="0.5235987755982988""#, r#"A="0.7853981633974483""#)
+            .replace(r#" A="0.5235987755982988""#, "")
             .into_bytes()
     }));
     let charged = messages(&result, FreecadLossCode::FeatureOperandNotTransferred);
     let of = |object: &str| {
-        charged.iter().any(|message| {
-            message.contains(object) && message.contains("AttachmentOffset.Rotation.Angle")
-        })
+        charged
+            .iter()
+            .any(|message| message.contains(object) && message.contains("Rotation.Angle"))
     };
     for axis in ["AlongZ", "AgainstZ", "AgainstX", "Tilted"] {
         assert!(of(&format!("{axis}30")), "{axis}: {charged:?}");

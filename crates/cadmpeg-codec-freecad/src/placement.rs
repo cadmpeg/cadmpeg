@@ -3,7 +3,6 @@
 use crate::native::frame::FiniteFrame;
 use crate::native::PropertyRecord;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
@@ -175,11 +174,6 @@ pub(crate) fn yaw_pitch_roll(rows: [[f64; 4]; 4]) -> (f64, f64, f64) {
     }
 }
 
-/// The greatest difference between an element of the rotation that a placement
-/// property stores as a quaternion and that element of the one it stores as an
-/// axis and an angle.
-const EPS_STORED_TURN: f64 = 1.0e-9;
-
 /// The axis of the turn that a placement property stores.
 #[derive(Debug, Clone)]
 pub(crate) enum TurnAxis {
@@ -194,20 +188,11 @@ pub(crate) enum TurnAxis {
 }
 
 /// The axis of the turn that `property` stores. `None` where it stores no axis
-/// and angle, or where these do not give the rotation of its quaternion.
+/// and angle, or an axis without a direction.
 pub(crate) fn turn_axis(property: &PropertyRecord) -> Option<TurnAxis> {
-    let (axis, angle) = placement_axis_angle(property)?;
+    let (axis, _) = placement_axis_angle(property)?;
     let axis = UnitVector3::normalized(Vector3::new(axis[0], axis[1], axis[2]))?;
     let [x, y, z] = [axis.as_raw().x, axis.as_raw().y, axis.as_raw().z];
-    let (sine, cosine) = (angle / 2.0).portable_sin_cos();
-    let turned = rotation([x * sine, y * sine, z * sine, cosine])?.rows();
-    let stored = placement_matrix_unreported(property)?.rows();
-    let agrees = (0..3).all(|row| {
-        (0..3).all(|column| (turned[row][column] - stored[row][column]).abs() <= EPS_STORED_TURN)
-    });
-    if !agrees {
-        return None;
-    }
     let frame = |axis, component: f64| TurnAxis::Frame {
         axis,
         reversed: component < 0.0,

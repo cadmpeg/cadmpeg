@@ -697,8 +697,8 @@ dimensional sketch constraint, or a length or angle property of a joint. The `At
 components of any attached design object, such as
 a datum plane or a sketch, have parameters: `Base.x`, `.y`, and `.z`, and `Rotation.Yaw`, `.Pitch`,
 `.Roll`, and `.Angle`. The offset step of a component names its parameter. An `.Angle` has a step
-only where no expression binds another rotation component and the stored axis and angle give the
-rotation of the stored quaternion. About X, Y, or Z the step is one rotation, with the negated
+only where no expression binds another rotation component and the property stores an axis and an
+angle. About X, Y, or Z the step is one rotation, with the negated
 parameter where the stored axis is the opposite direction. CADIR decision: about another axis the
 steps are a fixed rotation of Z onto the axis, the rotation about Z that names the parameter, and
 the inverse of the fixed rotation ([CADIR §5.9](../cadir-v11.md)). In `turned_offsets.FCStd`
