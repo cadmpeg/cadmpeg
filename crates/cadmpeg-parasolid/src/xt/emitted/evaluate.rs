@@ -543,29 +543,6 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
     foot_at(uv.get())
 }
 
-/// The point and first partials of a surface carrier at `(u, v)`, or `None`
-/// where they have no finite value.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
-pub(crate) fn surface_partials(
-    ctx: &DecodeContext<'_>,
-    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-    u: f64,
-    v: f64,
-) -> Result<
-    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
-    cadmpeg_core::decode::ResourceLimit,
-> {
-    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::surface_partials(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
-        surface,
-        u,
-        v,
-    ))
-}
-
 fn wrap_periodic_surface_uv(
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     mut u: f64,
