@@ -8388,8 +8388,6 @@ pub(crate) mod assembly_typed_rigid_group_matrix_locator {
 pub(crate) mod circular_pattern_axis_record {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 220;
-    /// Offset of `control` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const CONTROL: usize = 89;
     /// Stated value of `control` (`u32`). Spec §Assembly operands.
     pub(crate) const CONTROL_VALUE: u32 = 0x0000_0007;
 }
@@ -8736,46 +8734,6 @@ pub(crate) mod circular_pattern_payload_prefix {
     pub(crate) const AXIS: usize = 33;
 }
 
-/// Byte offsets for the `circular_pattern_payload_distribution` record.
-///
-/// Spec §Assembly operands. Record length 25 B.
-///
-/// ```text
-/// Offsets are relative to the byte after the counted reference run.
-/// ```
-pub(crate) mod circular_pattern_payload_distribution {
-    /// Record length in bytes. Spec §Assembly operands.
-    pub(crate) const LEN: usize = 25;
-    /// Offset of `zero_run` (`bytes[8]`). Spec §Assembly operands.
-    pub(crate) const ZERO_RUN: usize = 0;
-    /// Offset of `compute_option` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const COMPUTE_OPTION: usize = 8;
-    /// Offset of `sentinel` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const SENTINEL: usize = 16;
-    /// Offset of `fixed_one` (`u8`). Spec §Assembly operands.
-    pub(crate) const FIXED_ONE: usize = 20;
-    /// Offset of `entry_count` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const ENTRY_COUNT: usize = 21;
-}
-
-/// Byte offsets for the `circular_pattern_older_payload_distribution` record.
-///
-/// Spec §Assembly operands. Record length 13 B.
-///
-/// ```text
-/// Offsets are relative to the byte after the counted reference run.
-/// ```
-pub(crate) mod circular_pattern_older_payload_distribution {
-    /// Record length in bytes. Spec §Assembly operands.
-    pub(crate) const LEN: usize = 13;
-    /// Offset of `compute_option` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const COMPUTE_OPTION: usize = 0;
-    /// Offset of `fixed_one` (`u8`). Spec §Assembly operands.
-    pub(crate) const FIXED_ONE: usize = 8;
-    /// Offset of `entry_count` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const ENTRY_COUNT: usize = 9;
-}
-
 /// Byte offsets for the `rectangular_pattern_payload_prefix` record.
 ///
 /// Spec §Assembly operands. Record length 133 B.
@@ -8819,7 +8777,7 @@ pub(crate) mod rectangular_pattern_payload_prefix {
 /// Spec §Assembly operands. Record length 29 B.
 ///
 /// ```text
-/// Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later.
+/// Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later. The block of a circular pattern payload starts directly after the prefix.
 /// ```
 pub(crate) mod rectangular_pattern_payload_distribution {
     /// Record length in bytes. Spec §Assembly operands.
@@ -14596,10 +14554,22 @@ pub(crate) mod rectangular_pattern_linked_spacing_direction_record {
 pub(crate) mod rectangular_pattern_linked_extent_direction_record {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 215;
+    /// Offset of `selection_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_REFERENCE: usize = 97;
+    /// Offset of `selection_link_one` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_ONE: usize = 108;
+    /// Offset of `selection_link_two` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_TWO: usize = 119;
+    /// Offset of `auxiliary_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const AUXILIARY_REFERENCE: usize = 134;
+    /// Offset of `index_plus_two_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const INDEX_PLUS_TWO_REFERENCE: usize = 179;
     /// Offset of `separator_zero_run` (`bytes[2]`). Spec §Assembly operands.
     pub(crate) const SEPARATOR_ZERO_RUN: usize = 190;
     /// Offset of `index_plus_one_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const INDEX_PLUS_ONE_REFERENCE: usize = 192;
+    /// Offset of `scope_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SCOPE_REFERENCE: usize = 204;
 }
 
 /// Byte offsets for the `local_component_occurrence_attributed_source_matrix` record.

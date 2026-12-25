@@ -891,6 +891,58 @@ fn blend_contact_matches_separate_analytic_offset_carriers() {
 }
 
 #[test]
+fn torus_offset_distance_follows_the_oriented_normal() {
+    use cadmpeg_ir::geometry::{analytic::TorusSurface, Surface};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
+    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
+
+    let support = SurfaceId::mint("test:model:entity#synthetic:support-torus").unwrap();
+    let offset = SurfaceId::mint("test:model:entity#synthetic:offset-torus").unwrap();
+    let torus = |id: &SurfaceId, radius, reversed| Surface {
+        id: id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::with_parameter_frame_reversed(
+                FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
+                OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+                PositiveLength::new(20.0).unwrap(),
+                NonZeroLength::new(radius).unwrap(),
+                reversed,
+            ),
+        )),
+        source_object: None,
+    };
+    for (radius, reversed) in [(5.0, false), (5.0, true), (-5.0, false), (-5.0, true)] {
+        let source = torus(&support, radius, reversed);
+        let moved = source
+            .geometry
+            .solved()
+            .and_then(|solved| solved.analytic_offset(1.5))
+            .unwrap();
+        let mut ir = cadmpeg_ir::document::CadIr::empty();
+        ir.geometry.surfaces.extend([
+            source,
+            Surface {
+                id: offset.clone(),
+                geometry: SurfaceGeometry::Solved(moved),
+                source_object: None,
+            },
+        ]);
+        assert_eq!(
+            constant_surface_offset_between(&ir, &support, &offset, 0),
+            Some(1.5),
+            "{radius} {reversed}"
+        );
+        ir.geometry.surfaces[1] = torus(&offset, radius, !reversed);
+        assert_eq!(
+            constant_surface_offset_between(&ir, &support, &offset, 0),
+            None
+        );
+    }
+}
+
+#[test]
 fn blend_contact_matches_concentric_blend_carriers() {
     use cadmpeg_ir::geometry::{blends::BlendSupport, ProceduralSurface, Surface};
     use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
