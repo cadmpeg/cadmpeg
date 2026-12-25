@@ -354,7 +354,7 @@ pub(crate) fn joins(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::test_fixtures::{content_at, push_u16, push_u32};
+    use crate::test_support::test_fixtures::{content_at, push_u32};
     use cadmpeg_test_support::bytes::push_fields;
 
     /// The reference that selects the record at `position` of the segment.

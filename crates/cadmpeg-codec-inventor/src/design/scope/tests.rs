@@ -16,10 +16,6 @@ use crate::record_identity::RecordTypeId;
 const DOCUMENT_SEGMENT: &str = "PmBRepSegment";
 const FLAT_SEGMENT: &str = "MbBrepSegment";
 
-fn push_u16(bytes: &mut Vec<u8>, value: u16) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
 fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }

@@ -22,10 +22,6 @@ const GROUP: [u8; 16] = [
 /// The ordinal a closure test lists. The square uses ordinals below it.
 const GROUP_ORDINAL: u32 = 30;
 
-fn push_u16(bytes: &mut Vec<u8>, value: u16) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
 fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
