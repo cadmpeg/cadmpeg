@@ -142,6 +142,7 @@ impl Serialize for DesignParameterScope {
                 "join_consumed_bodies",
                 extrude.join_consumed_bodies.as_ref()
             );
+            emit_some!("extrude_limit_faces", extrude.extrude_limit_faces);
         }
         if let Some(coil) = self.coil() {
             if let Some(value) = coil.operation.as_ref() {

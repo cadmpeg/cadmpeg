@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::{PmDcUnitDimension, ReadParameter};
-use crate::test_support::root_part_ir;
+use crate::test_support::{formula, root_part_ir};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::expr::ExpressionToken;
+use cadmpeg_ir::design::expr::{print, ExpressionToken, NeutralWire};
 use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
-fn parameter(name: &str, text: &str, number: Option<f64>) -> ReadParameter {
+fn parameter(name: &str, neutral: &str, number: Option<f64>) -> ReadParameter {
     ReadParameter {
         id: ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("id"),
         owner: None,
         name: name.into(),
-        expression: text.into(),
-        dependencies: Vec::new(),
+        formula: formula(neutral, &[]),
         dimension: PmDcUnitDimension::Length,
         number: number.and_then(FiniteReal::new),
         symbol: None,
@@ -43,17 +43,17 @@ fn project_counts(parameters: &[ReadParameter], counts: &BTreeSet<&ParameterId>)
     ir
 }
 
-fn text(parameter: &DesignParameter) -> expr::NeutralWire<ParameterRef> {
+fn text(parameter: &DesignParameter) -> NeutralWire<ParameterRef> {
     let ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))) = &parameter.definition
     else {
         panic!("neutral expression");
     };
-    expr::print(tree).expect("canonical expression")
+    print(tree).expect("canonical expression")
 }
 
 #[test]
 fn numeric_expression_keeps_authored_unit_and_canonical_cache() {
-    let ir = project_parameters(&[parameter("width", "(0.5 in) + (2 mm)", Some(14.7))]);
+    let ir = project_parameters(&[parameter("width", "0.5[in] + 2[mm]", Some(14.7))]);
     let p = &ir.design.parameters[0];
     assert_eq!(text(p).text, "0.5[in] + 2[mm]");
     assert_eq!(p.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
@@ -71,9 +71,9 @@ fn numeric_expression_keeps_authored_unit_and_canonical_cache() {
 
 #[test]
 fn parameter_reference_and_feature_owner_keep_identity() {
-    let width = parameter("width", "10 mm", Some(10.0));
-    let mut half = parameter("half", "width / (2 ul)", Some(5.0));
-    half.dependencies.extend([width.id.clone()]);
+    let width = parameter("width", "10[mm]", Some(10.0));
+    let mut half = parameter("half", "", Some(5.0));
+    half.formula = formula("$0 / 2", &[&width.id]);
     half.owner = Some(
         cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch")
             .expect("feature"),
@@ -94,9 +94,10 @@ fn parameter_reference_and_feature_owner_keep_identity() {
 
 #[test]
 fn source_expression_retains_text_references_and_cache() {
-    let width = parameter("width", "10 mm", Some(10.0));
-    let mut p = parameter("custom", "isolate(width; mm; ul)", Some(4.0));
-    p.dependencies.extend([width.id.clone()]);
+    let width = parameter("width", "10[mm]", Some(10.0));
+    let mut p = parameter("custom", "", Some(4.0));
+    p.formula.text = "isolate(width; mm; ul)".into();
+    p.formula.references = vec![(8..13, width.id.clone())];
     let ir = project_parameters(&[width.clone(), p]);
     assert_eq!(
         ir.design.parameters[0].definition,
@@ -120,18 +121,61 @@ fn source_expression_retains_text_references_and_cache() {
 }
 
 #[test]
+fn a_formula_past_the_depth_of_an_expression_keeps_its_source_text() {
+    use cadmpeg_ir::design::expr::{Node, UnaryOp};
+
+    let width = parameter("width", "10[mm]", Some(10.0));
+    let mut deep = parameter("deep", "", Some(-10.0));
+    deep.formula = formula(
+        &format!("{}$0", "-".repeat(MAX_EXPRESSION_DEPTH - 1)),
+        &[&width.id],
+    );
+    let definition = |deep: &ReadParameter| {
+        let ir = project_parameters(&[width.clone(), deep.clone()]);
+        ir.design.parameters[0].definition.clone()
+    };
+    assert!(matches!(
+        definition(&deep),
+        ParameterDefinition::Expression(Expression::Neutral(_))
+    ));
+    let dashes = format!("-{}", "-".repeat(MAX_EXPRESSION_DEPTH - 1));
+    deep.formula.tree = deep.formula.tree.map(|tree| Node::Unary {
+        op: UnaryOp::Negate,
+        operand: Box::new(tree),
+    });
+    deep.formula.text.insert(0, '-');
+    for (range, _) in &mut deep.formula.references {
+        *range = range.start + 1..range.end + 1;
+    }
+    assert_eq!(
+        definition(&deep),
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Inventor,
+            tokens: vec![
+                ExpressionToken::Text(dashes),
+                ExpressionToken::Reference(ParameterRef {
+                    target: RefTarget::Parameter(width.id.clone()),
+                    through: None
+                }),
+            ],
+            unplaced: Vec::new(),
+        })
+    );
+}
+
+#[test]
 fn parameters_of_a_cycle_and_their_readers_keep_their_expressions() {
     let id =
         |name: &str| ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("id");
-    let read = |name: &str, text: &str, dependency: &str| {
-        let mut read = parameter(name, text, Some(2.0));
-        read.dependencies.push(id(dependency));
+    let read = |name: &str, neutral: &str, dependency: &str| {
+        let mut read = parameter(name, "", Some(2.0));
+        read.formula = formula(neutral, &[&id(dependency)]);
         read
     };
     let ir = project_parameters(&[
-        read("a", "b", "b"),
-        read("b", "a", "a"),
-        read("c", "(a) + (1 mm)", "a"),
+        read("a", "$0", "b"),
+        read("b", "$0", "a"),
+        read("c", "$0 + 1[mm]", "a"),
     ]);
     let [a, b, c] = ir.design.parameters.as_slice() else {
         panic!("three parameters");
@@ -145,8 +189,8 @@ fn parameters_of_a_cycle_and_their_readers_keep_their_expressions() {
 
 #[test]
 fn ordering_and_ids_are_deterministic() {
-    let a = parameter("a", "1 mm", Some(1.0));
-    let z = parameter("z", "2 mm", Some(2.0));
+    let a = parameter("a", "1[mm]", Some(1.0));
+    let z = parameter("z", "2[mm]", Some(2.0));
     let forward = project_parameters(&[a.clone(), z.clone()]);
     let reverse = project_parameters(&[z, a]);
     assert_eq!(forward.design.parameters, reverse.design.parameters);
@@ -156,10 +200,10 @@ fn ordering_and_ids_are_deterministic() {
 #[test]
 fn unit_symbols_and_absent_cache_remain_explicit() {
     for symbol in ["mm", "cm", "in", "rad", "deg"] {
-        assert!(unit(symbol).is_some());
+        assert!(neutral_unit(symbol).is_some());
     }
-    assert_eq!(unit("ul"), Some(Unit::default()));
-    assert_eq!(unit("unknown"), None);
+    assert_eq!(neutral_unit("ul"), Some(Unit::default()));
+    assert_eq!(neutral_unit("unknown"), None);
     let ir = project_parameters(&[parameter("unset", "unknown()", None)]);
     assert_eq!(ir.design.parameters[0].value, None);
     assert!(matches!(
@@ -170,7 +214,7 @@ fn unit_symbols_and_absent_cache_remain_explicit() {
 
 #[test]
 fn trig_with_dimensionless_argument_stays_source() {
-    let ir = project_parameters(&[parameter("ratio", "sin(30 ul)", Some(0.5))]);
+    let ir = project_parameters(&[parameter("ratio", "sin(30)", Some(0.5))]);
     assert!(matches!(
         ir.design.parameters[0].definition,
         ParameterDefinition::Expression(Expression::Source { .. })
@@ -178,8 +222,8 @@ fn trig_with_dimensionless_argument_stays_source() {
 }
 
 #[test]
-fn ambiguous_sign_and_modulo_stay_source() {
-    for expression in ["sign(0)", "-3 % 2", "1 mm + 2 rad"] {
+fn a_tree_of_another_kind_stays_source() {
+    for expression in ["sign(0)", "1[mm] + 2[rad]"] {
         let ir = project_parameters(&[parameter("p", expression, Some(1.0))]);
         assert!(matches!(
             ir.design.parameters[0].definition,
@@ -193,7 +237,7 @@ fn ambiguous_sign_and_modulo_stay_source() {
 
 #[test]
 fn declared_unit_joins_native_parameter_and_unit_records() {
-    let mut read = parameter("length", "1 in", Some(25.4));
+    let mut read = parameter("length", "1[in]", Some(25.4));
     read.symbol = Some("in".into());
     let mut ir = root_part_ir();
     let arena = DecodeArena::new();
@@ -208,7 +252,7 @@ fn declared_unit_joins_native_parameter_and_unit_records() {
         &mut Vec::new(),
     )
     .expect("projection");
-    assert_eq!(ir.design.parameters[0].unit, unit("in"));
+    assert_eq!(ir.design.parameters[0].unit, neutral_unit("in"));
     assert_eq!(
         ir.design.parameters[0].kind,
         Some(ValueKind::Quantity(Quantity::LENGTH))
@@ -224,14 +268,11 @@ fn declared_unit_joins_native_parameter_and_unit_records() {
 
 #[test]
 fn quantity_powers_keep_integral_exponents() {
-    for (expression, expected, cached) in [
-        ("(3 mm)^2 / (1 mm)", "3[mm]^2 / 1[mm]", 9.0),
-        ("((3 mm)^2)^0.5", "(3[mm]^2)^0.5", 3.0),
-    ] {
+    for (expression, cached) in [("3[mm]^2 / 1[mm]", 9.0), ("(3[mm]^2)^0.5", 3.0)] {
         let ir = project_parameters(&[parameter("length", expression, Some(cached))]);
-        assert_eq!(text(&ir.design.parameters[0]).text, expected);
+        assert_eq!(text(&ir.design.parameters[0]).text, expression);
     }
-    let ir = project_parameters(&[parameter("length", "(3 mm)^0.5", Some(3.0))]);
+    let ir = project_parameters(&[parameter("length", "3[mm]^0.5", Some(3.0))]);
     assert!(matches!(
         ir.design.parameters[0].definition,
         ParameterDefinition::Expression(Expression::Source { .. })
@@ -326,11 +367,11 @@ fn non_part_read_parameters_without_design_records_are_reported() {
 /// reads it keeps its neutral expression.
 #[test]
 fn a_count_parameter_is_an_integer() {
-    let mut count = parameter("count", "4 ul", Some(4.0));
+    let mut count = parameter("count", "4", Some(4.0));
     count.dimension = PmDcUnitDimension::Dimensionless;
     count.symbol = Some("ul".into());
-    let mut span = parameter("span", "count * 5 mm", Some(20.0));
-    span.dependencies.push(count.id.clone());
+    let mut span = parameter("span", "", Some(20.0));
+    span.formula = formula("$0 * 5[mm]", &[&count.id]);
     let reads = [count.clone(), span];
     let ir = project_counts(&reads, &BTreeSet::from([&count.id]));
     let [stated, span] = ir.design.parameters.as_slice() else {

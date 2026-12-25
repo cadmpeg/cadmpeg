@@ -35,7 +35,7 @@ fn to_face(offset: f64) -> TravelSides {
 
 /// The fixture starts at 7.5 above the plane of the sketch and ends 1.5 below
 /// its face.
-fn fixture() -> (
+pub(super) fn fixture() -> (
     ExtrudeTravel,
     Sketch,
     DesignParameterScope,
@@ -111,7 +111,7 @@ fn fixture() -> (
     (travel, sketch, scope, group, operand)
 }
 
-fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
+pub(super) fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     topology.faces.push(face);
     topology.surfaces.push(face + 10000);
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
@@ -125,7 +125,10 @@ fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     });
 }
 
-fn state(id: i64, mut topology: AsmHistoricalTopology) -> crate::test_support::history::State {
+pub(super) fn state(
+    id: i64,
+    mut topology: AsmHistoricalTopology,
+) -> crate::test_support::history::State {
     topology.faces.sort_unstable();
     topology.surfaces.sort_unstable();
     topology.face_surfaces.sort_by_key(|binding| binding.entity);
@@ -244,6 +247,7 @@ fn run_steps(
         &[sketch],
         &normals,
         &mut Inputs {
+            places: &HashMap::new(),
             groups: &groups,
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut own_names,
@@ -854,6 +858,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
         &[sketch],
         &HashMap::new(),
         &mut Inputs {
+            places: &HashMap::new(),
             groups: &[group],
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut Vec::new(),

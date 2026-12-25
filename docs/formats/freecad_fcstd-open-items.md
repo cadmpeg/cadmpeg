@@ -445,3 +445,17 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 **Conflict.** None.
 
 **Note.** An unfolded wall outside the known form remains native and emits `fcstd/feature.sheet-metal-wall-not-transferred`. A refold outside it remains native and emits `fcstd/feature.sheet-metal-not-transferred`.
+
+---
+
+## DO-01. Draft curves with trimmed corners, subdivisions, or another parameterization
+
+**Question.** How do `FilletRadius`, `ChamferSize`, and `Subdivisions` change a Draft wire, polygon, or rectangle, how do `Rows` and `Columns` divide a rectangle, and which knots does a `Parameterization` other than 1 give a Draft B-spline?
+
+**Known.** `draft_objects.FCStd` stores a wire, a rectangle, a circle, an arc, a polygon of each `DrawMode`, a B-spline, and a point, with `FilletRadius`, `ChamferSize`, and `Subdivisions` 0, `Rows` and `Columns` 1, and `Parameterization` 1. The rules for these values are in the format document.
+
+**Need.** Saved Draft objects of each class with each of these values changed on its own, a closed B-spline, and a wire with `Base` and `Tool`.
+
+**Conflict.** None.
+
+**Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`.
