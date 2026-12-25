@@ -3217,7 +3217,7 @@ mod tests {
 
         let point = |source_object| {
             let id = cadmpeg_ir::ids::PointId::mint("f3d:brep:entity#8").expect("identity grammar");
-            vec![Point::new(
+            vec![cadmpeg_ir::topology::Point::new(
                 id,
                 cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("finite position"),

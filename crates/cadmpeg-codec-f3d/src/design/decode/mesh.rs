@@ -3282,7 +3282,6 @@ pub(crate) fn decode_mesh_bodies(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::zip_fixture::manifest_archive;
     use cadmpeg_core::decode::u64_from_index;
     use cadmpeg_core::serde_erase::json;
 

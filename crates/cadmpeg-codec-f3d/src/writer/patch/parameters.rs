@@ -30,7 +30,6 @@ use crate::writer::generate::design::parameters::{
     database_value, printed_expression, reference_ids,
 };
 use crate::writer::generate::design::position;
-use crate::writer::primitives::f3d_native;
 
 use super::design::Edit;
 
