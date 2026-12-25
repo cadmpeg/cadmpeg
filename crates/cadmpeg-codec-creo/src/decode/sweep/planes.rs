@@ -390,7 +390,7 @@ impl PlaneBox {
     }
 
     fn held_axis(&self) -> Option<usize> {
-        exactly_one((0..3).filter(|&axis| self.equal[axis] == Some(true)))
+        crate::surface::sole_held_axis(self.equal)
     }
 
     fn runs_along(&self, axis: usize) -> bool {

@@ -21,7 +21,9 @@ use cadmpeg_ir::design::dimension::Dimension as Value;
 use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::edit::{ConfiguredFeature, EditError};
 use cadmpeg_ir::design::expr::{Expression, Node};
-use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{
+    BesideOperation, Feature as DesignFeature, FeatureDefinition, FeatureOperation, FuzzyTolerance,
+};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -161,18 +163,28 @@ impl<'a> Plan<'a> {
         if let Some(barred) = barred {
             return Err((*barred).to_owned());
         }
-        if feature.unstated.is_some() {
-            return Err("it has unread operands".into());
+        for beside in feature.beside_operation(definition) {
+            match beside {
+                BesideOperation::Unstated => return Err("it has unread operands".into()),
+                BesideOperation::Placement
+                | BesideOperation::Assembly
+                | BesideOperation::Refine(true)
+                | BesideOperation::FuzzyTolerance(
+                    FuzzyTolerance::Automatic | FuzzyTolerance::Explicit(_),
+                ) => {
+                    return Err(
+                        "it states a placement, an assembly context or a result cleanup".into(),
+                    )
+                }
+                // The first is named for the document, and the others are what
+                // a feature of the target does.
+                BesideOperation::DrivenBy
+                | BesideOperation::Refine(false)
+                | BesideOperation::FuzzyTolerance(FuzzyTolerance::KernelDefault) => {}
+            }
         }
         if step.suppressed(ir).ok_or(NO_VALUE)? {
             return Err("it is suppressed".into());
-        }
-        if feature.placement.is_some()
-            || definition.assembly.is_some()
-            || definition.fuzzy_tolerance.is_some()
-            || definition.refine == Some(true)
-        {
-            return Err("it states a placement, an assembly context or a result cleanup".into());
         }
         let id = super::ids::FIRST_USER
             .checked_add(

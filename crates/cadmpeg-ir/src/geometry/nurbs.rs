@@ -22,7 +22,7 @@ pub mod swept;
 
 pub(super) mod admitted;
 
-use crate::math::Point3;
+use crate::math::{Point2, Point3};
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::units::FinitePoint3;
 use cadmpeg_derive::DeserializeName;
@@ -1352,6 +1352,32 @@ impl NurbsSurface {
             NurbsPoleGrid::Polynomial { rows } => rows.get(u)?.get(v).copied(),
             NurbsPoleGrid::Rational { rows } => rows.get(u)?.get(v).map(|pole| pole.point),
         }
+    }
+
+    /// The abscissae of the pole nearest `point`: along each direction, the mean of
+    /// the knots inside the support of the pole. The surface stays close to its
+    /// poles, so they are a start for a nearest-point search.
+    #[must_use]
+    pub fn nearest_pole_parameters(&self, point: Point3) -> Option<Point2> {
+        let mut nearest: Option<(f64, [usize; 2])> = None;
+        for u in 0..self.u_count() {
+            for v in 0..self.v_count() {
+                let distance = self.pole(u, v)?.get().distance(point);
+                if nearest.is_none_or(|(least, _)| distance < least) {
+                    nearest = Some((distance, [u, v]));
+                }
+            }
+        }
+        let [u, v] = nearest?.1;
+        let abscissa = |knots: &[f64], degree: u32, pole: usize| {
+            let inner = knots.get(pole + 1..=pole + usize::try_from(degree).ok()?)?;
+            let mean = inner.iter().sum::<f64>() / f64::from(degree);
+            mean.is_finite().then_some(mean)
+        };
+        Some(Point2::new(
+            abscissa(self.u_knots(), self.u_degree(), u)?,
+            abscissa(self.v_knots(), self.v_degree(), v)?,
+        ))
     }
 
     /// Rational weight at grid position `(u, v)`, absent when non-rational.

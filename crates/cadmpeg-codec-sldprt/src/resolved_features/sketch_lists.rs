@@ -26,6 +26,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::math::minimum;
 use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
@@ -1328,39 +1329,27 @@ fn span_distance(
     point: [f64; 2],
 ) -> Option<f64> {
     let distance = |u: f64| {
-        let at = spline_point(degree, knots, poles, u)?;
-        Some((at[0] - point[0]).hypot(at[1] - point[1]))
+        let at = spline_point(degree, knots, poles, u).ok_or(())?;
+        Ok::<_, ()>((at[0] - point[0]).hypot(at[1] - point[1]))
     };
     let low = *knots.get(span)?;
     let high = *knots.get(span.checked_add(1)?)?;
     if high <= low {
         return None;
     }
-    let step = (high - low) / f64::from(SPAN_SAMPLES);
-    let mut closest = (low, distance(low)?);
-    for sample in 1..=SPAN_SAMPLES {
-        let u = low + step * f64::from(sample);
-        let at = distance(u)?;
-        if at < closest.1 {
-            closest = (u, at);
-        }
-    }
-    let (mut from, mut to) = ((closest.0 - step).max(low), (closest.0 + step).min(high));
-    for _ in 0..GOLDEN_SECTION_STEPS {
-        let left = to - GOLDEN_RATIO_INVERSE * (to - from);
-        let right = from + GOLDEN_RATIO_INVERSE * (to - from);
-        if distance(left)? < distance(right)? {
-            to = right;
-        } else {
-            from = left;
-        }
-    }
-    Some(closest.1.min(distance(0.5 * (from + to))?))
+    minimum::sampled(
+        [low, high],
+        SPAN_SAMPLES,
+        GOLDEN_SECTION_STEPS,
+        f64::NEG_INFINITY,
+        distance,
+    )
+    .ok()?
+    .map(|closest| closest.value)
 }
 
 const SPAN_SAMPLES: u32 = 16;
-const GOLDEN_SECTION_STEPS: usize = 64;
-const GOLDEN_RATIO_INVERSE: f64 = 0.618_033_988_749_894_9;
+const GOLDEN_SECTION_STEPS: u32 = 64;
 
 pub(crate) fn report_unread_splines<'map>(
     lanes: &[FeatureInputLane],

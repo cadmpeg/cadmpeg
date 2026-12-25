@@ -52,16 +52,17 @@ fn an_override_index_lies_in_its_runs_and_a_seed_only_stage() {
     assert!(found(&staged(vec![1, 1, 0])));
 }
 
-/// Part 10: a sketch pattern's instance indices lie in its runs' coordinate
-/// ranges (§6.5). A run of two instances, the seed first, on one side holds
-/// coordinates 0 and 1.
+/// Part 10: a sketch pattern's instance indices are not the seed's and lie in
+/// its runs' coordinate ranges (§6.5). A run of two instances, the seed first,
+/// on one side holds coordinates 0 and 1. The spacing of a second side follows
+/// the rules of the first, and no sketch run goes against a path.
 #[test]
 fn a_sketch_pattern_instance_lies_in_its_runs() {
     use crate::design::ops::sketch::{
         SketchPattern, SketchPatternAxis, SketchPatternInstance, SketchPatternLayout,
     };
-    const OUTSIDE: &str = "lies outside its layout's runs";
-    let patterned = |coordinate: i32| {
+    const OUTSIDE: &str = "lies outside a run's coordinate range";
+    let patterned = |sides: RunSides<_>, coordinate: i32| {
         let mut ir = sketched();
         ir.design.sketch_entities.push(sketch_entity(
             "copy",
@@ -82,7 +83,7 @@ fn a_sketch_pattern_instance_lies_in_its_runs() {
                             count: Some(Dimension::Literal(2)),
                             pitch: Some(Dimension::Literal(length(1.0))),
                         },
-                        sides: Some(RunSides::One),
+                        sides: Some(sides.clone()),
                     }],
                 },
                 instances: vec![SketchPatternInstance {
@@ -94,12 +95,22 @@ fn a_sketch_pattern_instance_lies_in_its_runs() {
         ));
         ir
     };
-    let outside = |ir: &CadIr| {
+    let finds = |ir: &CadIr, text: &str| {
         sketch_findings(ir)
             .iter()
-            .any(|message| message.contains(OUTSIDE))
+            .any(|message| message.contains(text))
     };
-    assert!(!outside(&patterned(1)));
-    assert!(outside(&patterned(2)));
-    assert!(outside(&patterned(-1)));
+    assert!(sketch_findings(&patterned(RunSides::One, 1)).is_empty());
+    assert!(finds(&patterned(RunSides::One, 2), OUTSIDE));
+    assert!(finds(&patterned(RunSides::One, -1), OUTSIDE));
+    assert!(finds(&patterned(RunSides::One, 0), "is all zeros"));
+    assert!(finds(
+        &patterned(RunSides::Against, -1),
+        "RunSides::Against occurs in a sketch pattern direction"
+    ));
+    let empty = RunSides::Reverse(Box::new(Spacing::Pitch {
+        count: Some(Dimension::Literal(0)),
+        pitch: None,
+    }));
+    assert!(finds(&patterned(empty, 1), "count of 0"));
 }

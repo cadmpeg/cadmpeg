@@ -19,11 +19,15 @@ const ACCEPTS: &str = "a convert or edit command report";
 const PRODUCE: &str =
     "cadmpeg convert FILE --to FORMAT --dry-run --report - | cadmpeg query lowering -";
 
+/// Input selection and output format for `query lowering`.
 #[derive(Debug, Args)]
 pub(crate) struct LoweringArgs {
+    /// JSON file, or `-` for standard input.
     file: PathBuf,
+    /// Print one row per freeze boundary instead of one row per source feature.
     #[arg(long, conflicts_with = "json")]
     freeze_boundaries: bool,
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }
