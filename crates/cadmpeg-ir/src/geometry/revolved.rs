@@ -195,7 +195,7 @@ impl RevolvedForm {
 
 /// Largest signed radius, per unit of the radius at the origin and at least per
 /// millimetre, at which the end of a ruled profile is the apex of its cone.
-const EPS_APEX: f64 = std::f64::consts::TAU * 1.0e-12;
+const EPS_APEX: f64 = 6.3e-12;
 
 /// Largest signed radius, per unit of the lengths that make it up and at least
 /// per millimetre, at which a section of a [`RevolvedForm`] counts as a point.
