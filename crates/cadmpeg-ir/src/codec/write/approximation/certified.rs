@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{keep_refusal, FitBudget, FitEvaluation, MAX_PATCHES};
 use crate::eval::model_curve_point_by_id;
-use crate::geometry::analytic::{EllipseCurve, LineCurve};
+use crate::geometry::analytic::{EllipseCurve, LineCurve, PrincipalAxes};
 use crate::geometry::curve_payloads::ProjectionCurvePayload;
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -201,10 +201,11 @@ pub(super) fn conic(
             .scale(minor),
     );
     let center = surface.nearest_point(center)?.get();
-    let angle = 0.5 * (2.0 * u.dot(v)).portable_atan2(u.dot(u) - v.dot(v));
-    let (sin, cos) = angle.portable_sin_cos();
-    let direction = u.scale(cos) + v.scale(sin);
-    let other = v.scale(cos) - u.scale(sin);
+    let PrincipalAxes {
+        major: direction,
+        minor: other,
+        ..
+    } = PrincipalAxes::of_conjugate(u, v);
     let major = direction.norm();
     let minor = other.norm().min(major);
     let major_direction = *UnitVector3::normalized(direction)?.as_raw();

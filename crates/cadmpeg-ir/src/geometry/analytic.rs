@@ -21,6 +21,7 @@
 //! restrictions. This replaces the separate zero check used before checked
 //! constructor composition; callers must not depend on the old error precedence.
 
+use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use crate::units::FinitePoint3;
@@ -1314,6 +1315,34 @@ impl EllipseCurve {
     #[must_use]
     pub const fn minor_radius(&self) -> PositiveLength {
         self.radii.minor()
+    }
+}
+
+/// The perpendicular half axes of a conic that two conjugate ones state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrincipalAxes {
+    /// The longer half axis.
+    pub major: Vector3,
+    /// The shorter half axis, which is zero where the conic is flat.
+    pub minor: Vector3,
+    /// `first·cos(t) + second·sin(t)` is
+    /// `major·cos(t − phase) + minor·sin(t − phase)`.
+    pub phase: f64,
+}
+
+impl PrincipalAxes {
+    /// The half axes of the conic `first·cos(t) + second·sin(t)`. Those of a
+    /// circle are not unique, and rounding then selects them.
+    #[must_use]
+    pub fn of_conjugate(first: Vector3, second: Vector3) -> Self {
+        let phase =
+            0.5 * (2.0 * first.dot(second)).portable_atan2(first.dot(first) - second.dot(second));
+        let (sin, cos) = phase.portable_sin_cos();
+        Self {
+            major: first.scale(cos) + second.scale(sin),
+            minor: second.scale(cos) - first.scale(sin),
+            phase,
+        }
     }
 }
 
