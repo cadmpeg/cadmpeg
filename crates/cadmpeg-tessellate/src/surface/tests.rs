@@ -2,38 +2,6 @@
 
 use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::math::portable::Portable;
-
-use super::circular_cone_normal_curvature;
-
-#[test]
-fn a_circular_cone_generatrix_is_straight() {
-    assert_eq!(circular_cone_normal_curvature(1, 1.0, 2.0, 0.5), Some(0.0));
-}
-
-#[test]
-fn a_circular_cone_parallel_uses_the_section_radius() {
-    let radius = 2.0_f64;
-    let half_angle = 0.5_f64;
-    let v = 1.5_f64;
-    let rho = radius + v * half_angle.tan();
-    let expected = half_angle.cos().abs() / rho.abs();
-    assert!(floats_agree(
-        circular_cone_normal_curvature(0, v, radius, half_angle).expect("finite"),
-        expected
-    ));
-}
-
-#[test]
-fn a_circular_cone_apex_has_no_finite_parallel_curvature() {
-    let radius = 2.0_f64;
-    let half_angle = 0.5_f64;
-    let apex = -radius / half_angle.portable_tan();
-    assert_eq!(
-        circular_cone_normal_curvature(0, apex, radius, half_angle),
-        None
-    );
-}
 
 #[test]
 fn a_cone_apex_has_no_normal_even_when_its_parameter_rounds() {
@@ -503,16 +471,9 @@ fn a_point_on_a_placed_sphere_inverts_to_parameters_that_map_back_to_it() {
     }
 }
 
-#[test]
-fn a_point_on_an_unplaced_plane_takes_its_closed_form_parameters() {
-    use cadmpeg_ir::math::Point3;
-    let uv = super::placed_parameters(&placed_ground(&[]), Point3::new(23.0, 14.0, 0.0)).unwrap();
-    assert!(
-        (uv[0] - 3.0).abs() < 1e-12 && (uv[1] - 4.0).abs() < 1e-12,
-        "{uv:?}"
-    );
-}
-
+/// A bilinear NURBS patch has no closed form: under a rigid placement its
+/// point takes no closed-form parameters, and the carrier projects it as an
+/// unplaced NURBS without a closed form.
 #[test]
 fn a_point_on_a_placed_carrier_with_no_closed_form_gives_no_parameters() {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};

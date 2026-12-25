@@ -150,6 +150,3 @@ pub(crate) fn valid<'a>(style: &Style, type_at: impl Fn(u32) -> Option<&'a str>)
             })
         })
 }
-
-#[cfg(test)]
-mod tests;

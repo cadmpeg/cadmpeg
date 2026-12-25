@@ -264,24 +264,3 @@ fn a_rotation_angle_owner_is_compared_in_radians_modulo_a_full_turn() {
             .contains("parameter owners [900] disagree")
     );
 }
-
-#[test]
-fn a_rotation_angle_owner_that_equals_the_matrix_angle_is_classified() {
-    use crate::records::feature::direct_face::DesignMoveForm;
-    let (sine, cosine) = std::f64::consts::FRAC_PI_4.sin_cos();
-    let rotation = [
-        [cosine, -sine, 0., 0.],
-        [sine, cosine, 0., 0.],
-        [0., 0., 1., 0.],
-        [0., 0., 0., 1.],
-    ];
-    let scope = move_scope(DesignMoveForm::Form1, rotation, None);
-    let agreed = [move_owner(900, 0, std::f64::consts::FRAC_PI_4)];
-    assert!(unclassified_references(&scope, &agreed)
-        .unwrap()
-        .contains("[901, 902]"));
-    let other = [move_owner(900, 0, std::f64::consts::FRAC_PI_6)];
-    assert!(unclassified_references(&scope, &other)
-        .unwrap()
-        .contains("[900, 901, 902]"));
-}

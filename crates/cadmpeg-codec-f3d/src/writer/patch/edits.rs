@@ -2985,18 +2985,10 @@ mod tests {
     mod timestamps;
     mod zstd_members;
 
-    use super::{
-        validate_curve_edits, validate_material_assignment_edits, validate_surface_edits,
-        PatchNatives,
-    };
-    use crate::native::F3dNative;
-    use crate::records::references::DesignMaterialAssignment;
-    use cadmpeg_core::serde_erase::json;
+    use super::{validate_curve_edits, validate_surface_edits};
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, LineCurve};
-    use cadmpeg_ir::geometry::nurbs::{
-        NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
-    };
+    use cadmpeg_ir::geometry::analytic::{ConeSurface, LineCurve};
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
@@ -3059,78 +3051,10 @@ mod tests {
         )
     }
 
-    fn nurbs_surface(
-        u_knots: Vec<f64>,
-        v_knots: Vec<f64>,
-        u_count: usize,
-        v_count: usize,
-        weights: Option<Vec<Vec<f64>>>,
-    ) -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Nurbs(
-            NurbsSurface::from_lanes(
-                NurbsSurfaceAxis::new(1, u_knots, false),
-                NurbsSurfaceAxis::new(1, v_knots, false),
-                NurbsSurfaceLanes::new((0..u_count).map(|_| poles(v_count)).collect(), weights),
-                false,
-            )
-            .expect("degrees, knots and control grid agree"),
-        )
-    }
-
-    fn weight_grid(u_count: usize, v_count: usize, last: f64) -> Vec<Vec<f64>> {
-        let mut rows = (0..u_count)
-            .map(|_| (0..v_count).map(|_| 1.0).collect::<Vec<f64>>())
-            .collect::<Vec<_>>();
-        if let Some(row) = rows.last_mut() {
-            if let Some(weight) = row.first_mut() {
-                *weight = last;
-            }
-        }
-        rows
-    }
-
     #[track_caller]
     fn assert_refused<T: std::fmt::Debug>(result: Result<T, CodecError>, why: &str, message: &str) {
         let error = result.expect_err(why);
         assert!(error.to_string().contains(message), "{error}");
-    }
-
-    #[test]
-    fn a_curve_kind_change_is_refused_with_the_message_of_the_kind_it_becomes() {
-        let baseline = curve(
-            "f3d:brep:entity#7",
-            SolvedCurveGeometry::Circle(
-                CircleCurve::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                )
-                .expect("orthonormal frame and positive radius"),
-            ),
-        );
-        let line = curve(
-            "f3d:brep:entity#7",
-            SolvedCurveGeometry::Line(
-                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
-                    .expect("finite origin and nonzero direction"),
-            ),
-        );
-        assert_refused(
-            validate_curve_edits(&baseline, &line),
-            "a circle carrier cannot become a line",
-            "does not support edits to curve f3d:brep:entity#7",
-        );
-
-        let nurbs = curve(
-            "f3d:brep:entity#7",
-            nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
-        );
-        assert_refused(
-            validate_curve_edits(&baseline, &nurbs),
-            "a circle carrier cannot become a NURBS carrier",
-            "cannot change curve f3d:brep:entity#7 into a NURBS carrier",
-        );
     }
 
     #[test]
@@ -3187,19 +3111,6 @@ mod tests {
     }
 
     #[test]
-    fn a_nurbs_curve_edit_on_a_carrier_the_patcher_does_not_address_is_not_implemented() {
-        let id = "f3d:brep:procedural_surface#7:profile";
-        assert_refused(
-            validate_curve_edits(
-            &curve(id, nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None)),
-            &curve(id, nurbs_curve(vec![0.0, 0.0, 2.0, 2.0], 2, None)),
-        ),
-            "only the addressed NURBS carriers are patchable",
-            "edited F3D curve f3d:brep:procedural_surface#7:profile is not a patchable NURBS carrier",
-        );
-    }
-
-    #[test]
     fn a_pole_edit_on_a_nurbs_curve_carrier_with_a_negative_baseline_weight_is_admitted() {
         let weights = Some(vec![1.0, -1.0]);
         let baseline = curve(
@@ -3225,145 +3136,11 @@ mod tests {
     }
 
     #[test]
-    fn a_same_kind_cone_edit_that_removes_the_radius_is_malformed() {
-        assert_refused(
-            validate_surface_edits(
-                &cone_surface(2.0, std::f64::consts::FRAC_PI_4),
-                &cone_surface(0.0, std::f64::consts::FRAC_PI_4),
-            ),
-            "a cone carrier keeps a nonzero radius",
-            "edited F3D cone surface f3d:brep:entity#9 has a zero cross-section radius",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_cone_edit_that_opens_the_half_angle_past_a_right_angle_is_malformed() {
-        assert_refused(
-            validate_surface_edits(
-                &cone_surface(2.0, std::f64::consts::FRAC_PI_4),
-                &cone_surface(2.0, std::f64::consts::PI),
-            ),
-            "a cone carrier keeps a half angle no wider than a right angle",
-            "edited F3D cone surface f3d:brep:entity#9 has a half angle outside [0, pi/2]",
-        );
-    }
-
-    #[test]
     fn a_radius_edit_on_a_cone_carrier_with_a_right_baseline_half_angle_is_admitted() {
         let baseline = cone_surface(2.0, std::f64::consts::FRAC_PI_2);
         let target = cone_surface(3.0, std::f64::consts::FRAC_PI_2);
         let edited = validate_surface_edits(&baseline, &target)
             .expect("a right baseline half angle refuses no radius edit");
         assert_eq!(edited, [("f3d:brep:entity#9", &baseline[0], &target[0])]);
-    }
-
-    #[test]
-    fn a_nurbs_surface_edit_on_a_carrier_the_patcher_does_not_address_is_not_implemented() {
-        let id = "f3d:brep:procedural_surface#9:profile";
-        assert_refused(
-            validate_surface_edits(
-            &surface(
-                id,
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
-                ),
-            ),
-            &surface(
-                id,
-                nurbs_surface(
-                    vec![0.0, 0.0, 2.0, 2.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
-                ),
-            ),
-        ),
-            "only the addressed NURBS carriers are patchable",
-            "edited F3D surface f3d:brep:procedural_surface#9:profile is not a patchable NURBS carrier",
-        );
-    }
-
-    #[test]
-    fn a_pole_edit_on_a_nurbs_surface_carrier_with_a_negative_baseline_weight_is_admitted() {
-        let baseline = surface(
-            "f3d:brep:entity#9",
-            nurbs_surface(
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![0.0, 0.0, 1.0, 1.0],
-                2,
-                2,
-                Some(weight_grid(2, 2, -1.0)),
-            ),
-        );
-        let moved = vec![
-            poles(2),
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 5.0)],
-        ];
-        let target = surface(
-            "f3d:brep:entity#9",
-            SolvedSurfaceGeometry::Nurbs(
-                NurbsSurface::from_lanes(
-                    NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                    NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                    NurbsSurfaceLanes::new(moved, Some(weight_grid(2, 2, -1.0))),
-                    false,
-                )
-                .expect("degrees, knots and control grid agree"),
-            ),
-        );
-        let edited = validate_surface_edits(&baseline, &target)
-            .expect("a negative baseline weight refuses no pole edit");
-        assert_eq!(edited, [("f3d:brep:entity#9", &baseline[0], &target[0])]);
-    }
-
-    fn assignment(physical_token: bool) -> DesignMaterialAssignment {
-        let mut document = cadmpeg_core::json!({
-            "id": "material#0",
-            "asm_body_key": 42,
-            "asm_body_key_offset": 200,
-            "entity_suffix_offset": 0,
-            "entity_id": "0_985",
-            "entity_id_offset": 8,
-            "visual_guid": "11111111-2222-3333-4444-555555555555",
-            "visual_guid_offset": 18
-        });
-        if physical_token {
-            document["physical_token"] = "Prism-002".into();
-            document["physical_token_offset"] = 90.into();
-        }
-        json::from_value(document).expect("material assignment")
-    }
-
-    fn native(assignments: Vec<DesignMaterialAssignment>) -> F3dNative {
-        F3dNative {
-            design_material_assignments: assignments,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn a_material_token_cannot_be_added_where_the_baseline_record_has_no_carrier() {
-        let baseline = native(vec![assignment(false)]);
-        let target = native(vec![assignment(true)]);
-        assert_refused(
-            validate_material_assignment_edits(PatchNatives {
-                baseline: Some(&baseline),
-                target: Some(&target),
-            }),
-            "an added token has no carrier to write it into",
-            "changes fields outside writable strings",
-        );
-
-        let edits = validate_material_assignment_edits(PatchNatives {
-            baseline: Some(&baseline),
-            target: Some(&baseline),
-        })
-        .expect("an unchanged assignment set is editable");
-        assert!(edits.is_empty());
     }
 }

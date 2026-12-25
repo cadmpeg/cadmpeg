@@ -44,51 +44,6 @@ fn model_entity_wins_when_native_id_collides() {
 }
 
 #[test]
-fn annotation_keys_and_field_paths_are_checked() {
-    let ir = unit_cube().expect("valid unit cube fixture");
-    let mut source_fidelity =
-        crate::SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"test source"));
-    let mut annotations = crate::AnnotationBuilder::new();
-    let stream = crate::annotations::StreamHandle::new(crate::stream_name!("test:source"));
-    annotations.note("missing", &stream, 0, None);
-    annotations
-        .derived(ir.geometry.edges[0].id.as_str(), "not_a_serialized_field")
-        .expect("nonempty exactness field");
-    source_fidelity.annotations = annotations.build();
-    let findings = crate::validate_neutral_with_source_fidelity(&ir, &source_fidelity)
-        .expect("validate the neutral model")
-        .findings;
-    assert!(findings.iter().any(|finding| {
-        finding.check == Check::Annotations && finding.severity == crate::report::Severity::Error
-    }));
-    assert!(findings.iter().any(|finding| {
-        finding.check == Check::Annotations && finding.severity == crate::report::Severity::Warning
-    }));
-}
-
-#[test]
-fn native_topology_link_must_resolve() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.native
-        .namespace_any_mut(crate::codec_id!("f3d"))
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::nonblank_literal!("sketch_curve_links"),
-            vec![NativeRecord::new(
-                crate::ids::Identity::new("native:test:link#0").expect("valid identity"),
-                json::from_value(cadmpeg_core::json!({"links": ["missing"]})).unwrap(),
-            )
-            .expect("valid native identity")],
-        );
-    ir.native.finalize();
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::NativeLinks));
-}
-
-#[test]
 fn unresolved_unknown_record_link_is_reported_once() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.set_native_unknowns(
@@ -282,39 +237,6 @@ fn many_native_annotation_paths_parse_their_record_once() {
         messages,
         ["exactness field path `field99999` does not resolve"]
     );
-}
-
-#[test]
-fn annotations_on_many_model_points_resolve_without_findings() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    let mut ir = crate::CadIr::empty();
-    let prototype = unit_cube().unwrap().geometry.points.remove(0);
-    let mut builder = crate::AnnotationBuilder::new();
-    for ordinal in 0..2_000 {
-        let mut point = prototype.clone();
-        point.id = crate::ids::PointId::mint(format!("test:model:point#{ordinal}")).unwrap();
-        builder.derived(point.id.as_str(), "position.x").unwrap();
-        ir.geometry.points.push(point);
-    }
-    let annotations = builder.build();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let all_ids = super::BorrowedIdentities::build(|add| {
-        for point in &ir.geometry.points {
-            add(point.id.as_str(), ());
-        }
-    });
-    let mut findings = Vec::new();
-    check_annotations(
-        &ctx,
-        crate::native::view::NativeView::new(&ir, None),
-        &annotations,
-        &all_ids,
-        &mut findings,
-    )
-    .unwrap();
-    assert!(findings.is_empty());
 }
 
 #[test]

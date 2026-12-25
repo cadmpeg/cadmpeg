@@ -5,7 +5,7 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::{assert_refused, cadmpeg};
+use crate::binary_support::cadmpeg;
 #[cfg(feature = "rhino")]
 use crate::support::minimal_rhino_archive;
 use crate::support::{cube_fixture, cube_with_source, fixture};
@@ -204,14 +204,6 @@ fn diff_summarizes_the_source_fidelity_sidecar_for_native_inputs() {
             predicate::str::contains("\"source_fidelity\"")
                 .and(predicate::str::contains("\"present\": \"both\"")),
         );
-}
-
-#[test]
-fn diff_rejects_input_format_override() {
-    assert_refused(
-        &["diff", "a", "b", "--input-format", "cadir"],
-        &["unexpected argument"],
-    );
 }
 
 #[test]

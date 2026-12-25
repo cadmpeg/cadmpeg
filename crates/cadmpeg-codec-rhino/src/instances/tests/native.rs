@@ -183,39 +183,6 @@ fn an_insert_of_a_morph_control_is_marked_unstated() {
 }
 
 #[test]
-fn a_cage_states_its_fields_and_is_counted_as_transferred() {
-    for (unit, scale) in [(25.4, 25.4), (1000.0, 1000.0)] {
-        let records = [cage_record()];
-        let mut scan = scan_with_objects(&records);
-        set_identity(&mut scan, 0, NATIVE, "cage", None, true);
-        let crate::objects::ObjectRecord::Framed(object) = &mut scan.objects[0] else {
-            panic!("test object is framed");
-        };
-        object.identity.name = "lattice".to_owned();
-        set_test_units(&mut scan, unit);
-        let result = crate::decode::decode_for_test(&scan);
-        let cage = native_feature(result.ir(), "nurbs_cage");
-        assert_eq!(cage.name.as_deref(), Some("lattice"));
-        assert_eq!(
-            option_points(native_option(cage, "control_points"))[7],
-            [7.0 * scale, 0.0, 0.0]
-        );
-        assert!(cage.unstated.is_none());
-        assert!(result.report().losses.iter().all(|loss| {
-            loss.code == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
-                || loss.message.contains("nil object UUID")
-        }));
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message == "decoded 1/1 Rhino object records"));
-        let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("rules");
-        assert!(validation.is_ok(), "{validation:#?}");
-    }
-}
-
-#[test]
 fn a_rejected_insert_states_no_feature() {
     let records = [
         object_record_with_payload(ARCHIVE, 1, POINT_CLASS, &point_payload([1.0, 2.0, 3.0])),

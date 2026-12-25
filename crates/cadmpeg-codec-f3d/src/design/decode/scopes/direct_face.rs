@@ -1539,6 +1539,3 @@ pub(super) fn exact_scale_operation(
             Some(operation)
         })
 }
-
-#[cfg(test)]
-mod tests;

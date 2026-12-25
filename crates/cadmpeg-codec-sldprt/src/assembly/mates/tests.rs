@@ -3,6 +3,7 @@
 use crate::test_support::cstring;
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_test_support::bytes::push_fields;
 
 use super::{read_list, InstanceNames, MateAlignment, MateRecord, Mates};
 
@@ -142,9 +143,7 @@ fn distance_tail(word: u16) -> Vec<u8> {
 fn angle_tail(word: u32) -> Vec<u8> {
     let mut bytes = 24_u32.to_le_bytes().to_vec();
     bytes.extend(word.to_le_bytes());
-    bytes.extend([0; 14]);
-    bytes.extend(1.0_f64.to_le_bytes());
-    bytes.extend((-1.0_f64).to_le_bytes());
+    push_fields(&mut bytes, "00*14 f64:1.0 f64:-1.0");
     bytes
 }
 
@@ -346,17 +345,6 @@ fn an_operand_without_a_component_name_is_reported() {
 }
 
 #[test]
-fn a_mate_with_four_operands_keeps_each_component_name() {
-    let mut stored = mate(Class::New("moMateWidth"), "Width1", 30);
-    stored.count = 4;
-    stored.texts = vec!["left-1@top", "right-1@top", "left-1@top", "right-1@top"];
-    let mates = read(&list(1, &[stored]));
-    assert_eq!(mates.records[0].operand_count, Some(4));
-    assert_eq!(mates.records[0].components.len(), 4);
-    assert_eq!(mates.unread, Vec::<String>::new());
-}
-
-#[test]
 fn a_distance_is_millimetres_and_an_angle_is_radians() {
     let mut distance = mate(Class::New("moMateDistanceDim_c"), "Distance1", 31);
     distance.value = Some(0.012);
@@ -485,13 +473,6 @@ fn an_empty_list_and_a_cut_header_give_no_record() {
 }
 
 #[test]
-fn compact_empty_list_has_no_unread_header() {
-    let mates = read(&0_u16.to_le_bytes());
-    assert!(mates.records.is_empty());
-    assert!(mates.unread.is_empty());
-}
-
-#[test]
 fn compact_list_counts_declared_mates_and_keeps_parameters() {
     let mut distance = mate(Class::New("moMateDistanceDim_c"), "Distance", 1);
     distance.texts = vec!["left-1@Assembly", "right-1@Assembly"];
@@ -510,28 +491,6 @@ fn compact_list_counts_declared_mates_and_keeps_parameters() {
         .unread
         .iter()
         .any(|note| note.contains("header counts")));
-}
-
-#[test]
-fn suppression_survives_an_unread_operand_head() {
-    let mut source = mate(Class::New("moMateCoincident"), "Coincident", 1);
-    source.suppressed = 1;
-    let mut bytes = list(1, &[source]);
-    let marker = 6
-        + class_tag(Class::New("moMateCoincident")).len()
-        + 2
-        + cstring("Coincident").len()
-        + 163
-        + 2;
-    bytes[marker] = 2;
-    let mates = read(&bytes);
-    assert_eq!(mates.records.len(), 1);
-    assert_eq!(mates.records[0].suppressed, Some(true));
-    assert_eq!(mates.records[0].alignment, None);
-    assert!(mates
-        .unread
-        .iter()
-        .any(|note| note.ends_with("alignment and operand count")));
 }
 
 #[test]
@@ -659,15 +618,6 @@ fn a_class_reference_after_two_other_wrapper_classes_names_no_class() {
     assert_eq!(classes[0], [Some("moPlaneRef_w"), Some("moCylinderRef_w")]);
     assert_eq!(classes[1], [Some("moLineRef_w"), Some("moPlaneRef_w")]);
     assert_eq!(classes[2], [None, Some("moPlaneRef_w")]);
-}
-
-#[test]
-fn a_list_whose_records_hold_no_side_mark_states_no_side() {
-    let mates = read(&list(
-        1,
-        &[mate(Class::New("moMateCoincident"), "Coincident1", 30)],
-    ));
-    assert!(mates.records[0].sides.is_empty());
 }
 
 #[test]

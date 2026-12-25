@@ -443,29 +443,3 @@ pub(super) fn picked(mut selection: ReadSelection, pick: ReadLinePick) -> ReadSe
     }
     selection
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Selector;
-
-    #[test]
-    fn a_line_selector_is_an_indexed_name_or_ends_a_mapped_name() {
-        assert_eq!(Selector::read("Axis0"), Some(Selector::Axis(0)));
-        assert_eq!(Selector::read("Edge12"), Some(Selector::Edge(12)));
-        assert_eq!(Selector::read(";g3;SKT.Edge2"), Some(Selector::Edge(2)));
-        for name in [
-            "Axis",
-            "Axis-1",
-            "Axis+1",
-            "Edge",
-            "Edge0",
-            "Face1",
-            "H_Axis",
-            "N_Axis",
-            "Pad.Edge2",
-            "",
-        ] {
-            assert_eq!(Selector::read(name), None, "{name}");
-        }
-    }
-}

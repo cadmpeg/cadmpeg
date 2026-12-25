@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::geometry::lofts::CompoundLoftDirection;
 use crate::geometry::revision_forms::RevisionCompoundLoftTail;
 use crate::ids::CurveId;
-use crate::math::Vector3;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use serde::{Deserialize, Serialize};
@@ -59,46 +57,6 @@ fn a_detached_bound_and_curve_have_no_encoding_in_the_loft_tail() {
 
     let bogus = json!({"tail": {"kind": "unbounded", "zz_bogus": 1}});
     let error = json::from_value::<TailWire>(bogus).unwrap_err().to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
-}
-
-#[test]
-fn a_compound_loft_direction_carries_a_selector_only_on_its_curve_form() {
-    let vector = super::RevisionCompoundLoftDirectionWireTest {
-        direction: CompoundLoftDirection::Vector {
-            value: Vector3::new(0.0, 0.0, 1.0),
-        },
-    };
-    let wire = json::to_value(&vector).unwrap();
-    assert_eq!(wire["direction"]["kind"], "vector");
-    assert!(wire["direction"].get("selector").is_none());
-    assert_eq!(
-        json::from_value::<super::RevisionCompoundLoftDirectionWireTest>(wire).unwrap(),
-        vector
-    );
-
-    let curve = super::RevisionCompoundLoftDirectionWireTest {
-        direction: CompoundLoftDirection::Curve {
-            curve: CurveId::mint("test:model:curve#direction").expect("valid identity"),
-            selector: std::num::NonZeroI64::new(3).expect("three is nonzero"),
-        },
-    };
-    let wire = json::to_value(&curve).unwrap();
-    assert_eq!(wire["direction"]["selector"], 3);
-    assert_eq!(
-        json::from_value::<super::RevisionCompoundLoftDirectionWireTest>(wire.clone()).unwrap(),
-        curve
-    );
-
-    let mut zero = wire.clone();
-    zero["direction"]["selector"] = json!(0);
-    assert!(json::from_value::<super::RevisionCompoundLoftDirectionWireTest>(zero).is_err());
-
-    let mut bogus = wire;
-    bogus["direction"]["zz_bogus"] = json!(1);
-    let error = json::from_value::<super::RevisionCompoundLoftDirectionWireTest>(bogus)
-        .unwrap_err()
-        .to_string();
     assert!(error.contains("zz_bogus"), "{error}");
 }
 

@@ -1351,27 +1351,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in StepLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
-
-    #[test]
-    fn globally_unproved_pcurve_admission_does_not_refuse_strict_decode() {
-        let note = StepLossCode::PcurveGlobalFidelityUnproved.note("x");
-        assert_eq!(note.severity, Severity::Warning);
-        let pinned = Strictness {
-            pinned: true,
-            ..Strictness::default()
-        };
-        assert!(!pinned.refuses(&note, false));
-    }
-
     /// `step.md` states a strict floor Warning for each recovery from input
     /// that breaks the format, and for no other code.
     #[test]

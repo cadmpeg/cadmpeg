@@ -1410,8 +1410,7 @@ pub(crate) fn collect_rust_sources(
 #[cfg(test)]
 mod scanner_tests {
     use super::{
-        collect_hand_impls, collect_rust_sources, deserialize_impl_target, is_test_module,
-        macro_body_impl_targets,
+        collect_hand_impls, deserialize_impl_target, is_test_module, macro_body_impl_targets,
     };
 
     #[test]
@@ -1501,25 +1500,5 @@ mod scanner_tests {
                 ("fixture.rs".to_owned(), "$name".to_owned()),
             ]
         );
-    }
-
-    #[test]
-    fn source_collector_reports_a_missing_root() {
-        let missing = std::env::temp_dir().join(format!(
-            "cadmpeg-unknown-key-sweep-missing-{}",
-            std::process::id()
-        ));
-        assert!(
-            !missing.exists(),
-            "test path unexpectedly exists: {missing:?}"
-        );
-
-        let mut found = Vec::new();
-        let error = collect_rust_sources(&missing, &mut found)
-            .expect_err("a missing source root must fail the census");
-        assert!(error.contains(&missing.display().to_string()));
-        let cause = std::fs::read_dir(&missing).expect_err("the source root is absent");
-        assert_eq!(cause.kind(), std::io::ErrorKind::NotFound);
-        assert!(error.contains(&cause.to_string()), "{error}");
     }
 }

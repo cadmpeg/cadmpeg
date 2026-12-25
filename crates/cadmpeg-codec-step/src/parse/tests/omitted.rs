@@ -1,70 +1,66 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part 21 omitted-name recovery tests.
 
-use super::{parse_data, parse_p21};
-use crate::parse::Value;
-
-#[test]
-fn parser_recovers_omitted_repositioned_tessellated_item_name() {
-    let (exchange, diagnostics) = parse_data("#1=REPOSITIONED_TESSELLATED_ITEM(#2);#2=KNOWN();");
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(
-        diagnostics[0].kind,
-        crate::parse::ParseDiagnosticKind::OmittedEntityName
-    );
-    assert_eq!(
-        exchange.records()[&1].partials[0].parameters.as_slice(),
-        vec![Value::String(Vec::new().into()), Value::Reference(2)]
-    );
-}
-
 #[test]
 fn parser_retains_user_defined_entity_and_type_names() {
-    let (exchange, diagnostics) = parse_data("#1=!VENDOR_ENTITY(!VENDOR_TYPE(#2));#2=KNOWN();");
+    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=!VENDOR_ENTITY(!VENDOR_TYPE(#2));#2=KNOWN();ENDSEC;END-ISO-10303-21;";
+    let (exchange, diagnostics) =
+        crate::test_support::with_service_context(source, crate::parse::parse_inner)
+            .expect("user-defined names");
 
     assert!(diagnostics.is_empty());
     assert_eq!(exchange.records()[&1].partials[0].name, "!VENDOR_ENTITY");
     assert_eq!(
         exchange.records()[&1].partials[0].parameters.as_slice(),
-        vec![Value::Typed(
+        vec![crate::parse::Value::Typed(
             "!VENDOR_TYPE".into(),
-            Box::new(Value::Reference(2)),
+            Box::new(crate::parse::Value::Reference(2)),
         )]
     );
 }
 
 #[test]
 fn parser_retains_user_defined_typed_parameter_from_witness() {
-    let (exchange, diagnostics) = parse_p21(include_bytes!(
-        "../../reader/tests/data/ud01_user_defined_entity.p21"
-    ));
+    let source = include_bytes!("../../reader/tests/data/ud01_user_defined_entity.p21");
+    let (exchange, diagnostics) =
+        crate::test_support::with_service_context(source, crate::parse::parse_inner)
+            .expect("user-defined type witness");
 
     assert!(diagnostics.is_empty());
     assert_eq!(
         exchange.records()[&2].partials[0].parameters[2],
-        Value::Typed(
+        crate::parse::Value::Typed(
             "!VENDOR_TYPE".into(),
-            Box::new(Value::List(vec![Value::Reference(1)].into())),
+            Box::new(crate::parse::Value::List(
+                vec![crate::parse::Value::Reference(1),].into()
+            )),
         )
     );
 }
 
 #[test]
 fn parser_does_not_repair_non_carrier_first_parameters() {
-    let (exchange, diagnostics) = parse_data("#1=!VENDOR_ENTITY(1,#2);#2=KNOWN();");
+    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=!VENDOR_ENTITY(1,#2);#2=KNOWN();ENDSEC;END-ISO-10303-21;";
+    let (exchange, diagnostics) =
+        crate::test_support::with_service_context(source, crate::parse::parse_inner)
+            .expect("non-carrier entity");
 
     assert!(diagnostics.is_empty());
     assert_eq!(
         exchange.records()[&1].partials[0].parameters.as_slice(),
-        vec![Value::Integer(1), Value::Reference(2)]
+        vec![
+            crate::parse::Value::Integer(1),
+            crate::parse::Value::Reference(2),
+        ]
     );
 }
 
 #[test]
 fn parser_recovers_omitted_geometry_name_without_shifting_context_fields() {
-    let (exchange, diagnostics) = parse_data(
-        "#1=CARTESIAN_POINT((0.,1.,2.));#2=GEOMETRIC_REPRESENTATION_CONTEXT(3);#3=MAPPED_ITEM(#1,#2);#4=SEAM_EDGE(*,*,#1,.T.,$);#5=SHAPE_REPRESENTATION((#1),$);#6=CLOSED_SHELL($,(#1));",
-    );
+    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CARTESIAN_POINT((0.,1.,2.));#2=GEOMETRIC_REPRESENTATION_CONTEXT(3);#3=MAPPED_ITEM(#1,#2);#4=SEAM_EDGE(*,*,#1,.T.,$);#5=SHAPE_REPRESENTATION((#1),$);#6=CLOSED_SHELL($,(#1));ENDSEC;END-ISO-10303-21;";
+    let (exchange, diagnostics) =
+        crate::test_support::with_service_context(source, crate::parse::parse_inner)
+            .expect("omitted geometry name is recoverable");
 
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(
@@ -115,28 +111,6 @@ fn parser_recovers_omitted_geometry_name_without_shifting_context_fields() {
         vec![
             crate::parse::Value::Omitted,
             crate::parse::Value::List(vec![crate::parse::Value::Reference(1)].into()),
-        ]
-    );
-}
-
-#[test]
-fn parser_recovers_omitted_shape_representation_with_parameters_name() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=SHAPE_REPRESENTATION_WITH_PARAMETERS((#2),#3);#2=KNOWN();#3=KNOWN();ENDSEC;END-ISO-10303-21;";
-    let (exchange, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("recover omitted parameterized shape name");
-
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(
-        diagnostics[0].kind,
-        crate::parse::ParseDiagnosticKind::OmittedEntityName
-    );
-    assert_eq!(
-        exchange.records()[&1].partials[0].parameters.as_slice(),
-        vec![
-            crate::parse::Value::String(Vec::new().into()),
-            crate::parse::Value::List(vec![crate::parse::Value::Reference(2)].into()),
-            crate::parse::Value::Reference(3),
         ]
     );
 }

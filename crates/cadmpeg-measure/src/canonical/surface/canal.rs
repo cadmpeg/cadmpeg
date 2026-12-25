@@ -554,44 +554,6 @@ impl<'ir> CanalChart<'ir> {
         nearest_on_grid(&grid, point)
     }
 
-    #[cfg(test)]
-    fn support_chart(&self, index: usize) -> Chart<'ir> {
-        let CanalSupport::Surface(chart) = &self.supports[index] else {
-            panic!("a surface support");
-        };
-        (**chart).chart()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn kept_grid_start(
-        &self,
-        eval: &Eval<'_, '_>,
-        index: usize,
-        point: Point3,
-    ) -> Measure<[f64; 2]> {
-        self.grid_start(eval, index, &self.support_chart(index), point)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn evaluated_grid_start(
-        &self,
-        eval: &Eval<'_, '_>,
-        index: usize,
-        point: Point3,
-    ) -> Measure<[f64; 2]> {
-        nearest_on_grid(&foot_grid(eval, &self.support_chart(index))?, point)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn spine_grid_frames(&self, eval: &Eval<'_, '_>) -> Measure<()> {
-        let [low, high] = self.spine()?.domain().expect("a bounded spine");
-        for index in 0..=CANAL_INVERSION_SPINE_GRID {
-            let t = grid_parameter(low, high, index, CANAL_INVERSION_SPINE_GRID);
-            self.frame(eval, t, [None, None])?;
-        }
-        Ok(())
-    }
-
     /// `foot`, the foot point of support `index` from `centre`, moved by one
     /// Newton step on the foot conditions `(S − C)·S_u = (S − C)·S_v = 0`
     /// where the step lowers their residual. A refinement that stops where
@@ -891,12 +853,9 @@ impl<'ir> CanalChart<'ir> {
         Ok(frame)
     }
 
-    #[cfg(test)]
-    pub(crate) fn computed_column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
-        let (centre, cache) = self.frame_with_cache(eval, t, [None, None])?;
-        self.column_of(eval, t, centre, &cache)
-    }
-
+    /// The column at `t` whose section is `centre`: its rates differentiated
+    /// exactly where both supports have second partials at their feet, else
+    /// differenced.
     fn column_of(
         &self,
         eval: &Eval<'_, '_>,

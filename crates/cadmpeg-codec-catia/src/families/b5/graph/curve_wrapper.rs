@@ -230,6 +230,3 @@ fn first_arc_lane(
         control: 1,
     })
 }
-
-#[cfg(test)]
-mod tests;

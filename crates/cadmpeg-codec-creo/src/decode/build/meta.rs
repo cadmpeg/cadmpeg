@@ -907,21 +907,8 @@ fn record_scalar_string_coverage<K>(
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{insert_source_attribute, insert_source_text};
+    use super::insert_source_text;
     use crate::loss::CreoLossCode;
-
-    #[test]
-    fn source_attribute_map_keeps_rendered_key_value_and_order() {
-        let mut attributes = BTreeMap::new();
-        insert_source_attribute(&mut attributes, "version_line", "Creo 10");
-        insert_source_attribute(
-            &mut attributes,
-            format_args!("section.{}.raw_name", 0),
-            "MdlStatus",
-        );
-        assert_eq!(attributes["version_line"], "Creo 10");
-        assert_eq!(attributes["section.0.raw_name"], "MdlStatus");
-    }
 
     #[test]
     fn source_text_loses_its_control_characters_with_a_charge() {

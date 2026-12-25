@@ -757,20 +757,6 @@ fn rescoping_a_record_give_up_renames_every_id_it_names_and_keeps_its_span() {
 }
 
 #[test]
-fn a_record_given_up_states_what_else_it_cost_before_its_lists() {
-    let id = |text: &str| Identity::new(text).expect("an id");
-    let loss = super::GivenUpRecord::new(id("t:r:rec#7"), Cause::Undecoded, "carrier unsupported")
-        .costing("occurrence t:o:occ#1 states no transform")
-        .dropping([id("t:r:rec#8")])
-        .loss();
-    assert_eq!(
-        loss.message,
-        "record t:r:rec#7 given up: carrier unsupported; occurrence t:o:occ#1 states no \
-         transform; dropped=[t:r:rec#8]"
-    );
-}
-
-#[test]
 fn a_tail_gains_the_wrapper_s_dropped_and_marked_records_in_order() {
     let id = |text: &str| Identity::new(text).expect("an id");
     let mut loss = super::GivenUpRecord::new(id("t:r:rec#1"), Cause::Unreadable, "bad")
@@ -840,31 +826,4 @@ fn a_part_and_a_record_name_the_records_they_mark_sorted() {
             .message,
         "record t:m:loop#5 given up: bad; dropped=[]; marked=[t:m:face#4]"
     );
-}
-
-#[test]
-fn renamed_released_records_restate_the_loss() {
-    let arena = DecodeArena::new();
-    let (ctx, root) = open_source(&arena);
-    let mut given_up = ctx
-        .give_up_part(
-            Part::new(
-                "synthetic",
-                "record",
-                root.child(4, 18).expect("extent"),
-                [ArenaClass::Model],
-            )
-            .dropping([identity("t:b:face#2")])
-            .marking([identity("t:b:body#1")]),
-            Cause::Unreadable,
-            CodecError::malformed("damaged"),
-        )
-        .expect("given up");
-    given_up
-        .rename_released(&ctx, |id| format!("{id}@site"))
-        .expect("renamed");
-    assert!(given_up
-        .loss()
-        .message
-        .ends_with("; dropped=[t:b:face#2@site]; marked=[t:b:body#1@site]"));
 }

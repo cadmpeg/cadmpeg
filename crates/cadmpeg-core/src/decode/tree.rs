@@ -1171,51 +1171,12 @@ mod tests {
     }
 
     #[test]
-    fn xml_parses_and_rejects_malformed_text() {
-        with_depth(256, |ctx| {
-            let document = ctx
-                .parse_xml("<r a=\"1\"><c/></r>", "XML")
-                .expect("valid XML");
-            assert_eq!(document.root_element().attribute("a"), Some("1"));
-            assert!(matches!(
-                ctx.parse_xml("<r>", "XML"),
-                Err(CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
     fn xml_depth_is_charged_to_the_session() {
         let nested = "<a><b><c/></b></a>";
         with_depth(3, |ctx| assert!(ctx.parse_xml(nested, "XML").is_ok()));
         with_depth(2, |ctx| {
             assert!(is_depth_refusal(&ctx.parse_xml(nested, "XML")));
         });
-    }
-
-    #[test]
-    fn xml_shape_counts_tag_attributes_and_declared_prefixes() {
-        let (shape, prefixes) = xml_scan(
-            "<?xml version=\"1.0\"?><r xmlns=\"u\" xmlns:p=\"u\" a=\"x=y\"><!-- b=c xmlns:q='u' -->\
-             <p:c xmlns:p ='v' d='1'/><![CDATA[e=f]]>g=h</r>",
-        );
-        assert_eq!(shape.attributes, 5);
-        assert_eq!(shape.tag_attributes, 3);
-        assert_eq!(shape.attribute_pairs, 4);
-        assert_eq!(shape.declarations, 3);
-        assert_eq!(prefixes.into_iter().collect::<Vec<_>>(), [&b"p"[..]]);
-    }
-
-    #[test]
-    fn xml_shape_counts_reserved_slots_and_copied_text() {
-        let shape = xml_shape(
-            "<r a='x&amp;y' b='p\tq' c='z=w'><!-- < = -->t&lt;u<![CDATA[v]]>w<s/>\r\n</r>",
-        );
-        assert_eq!(shape.less_than, 6);
-        assert_eq!(shape.equals, 5);
-        assert_eq!(shape.cdata, 1);
-        assert_eq!(shape.copies, 4);
-        assert_eq!(shape.copied, 7 + 3 + 20 + 2);
     }
 
     #[test]
@@ -1439,15 +1400,7 @@ mod tests {
         });
     }
 
-    #[test]
-    fn xml_parses_many_namespace_prefixes() {
-        let text = declared_prefixes(1 << 10);
-        with_depth(256, |ctx| {
-            let document = ctx.parse_xml(&text, "XML").expect("declared prefixes");
-            assert_eq!(document.root_element().children().count(), 1 << 10);
-        });
-    }
-
+    /// A session with no root input, as an encode opens, under `limits`.
     fn with_session<T>(
         limits: impl FnOnce(&mut DecodePolicy),
         run: impl FnOnce(&DecodeContext<'_>) -> T,

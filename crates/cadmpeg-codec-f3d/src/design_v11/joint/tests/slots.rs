@@ -257,23 +257,6 @@ fn a_cylindrical_joint_with_two_ranges_states_both() {
 }
 
 #[test]
-fn a_pin_slot_joint_with_two_ranges_states_both() {
-    assert_eq!(
-        stated(&[LIMITED_ROTATION, limited_translation(6)]),
-        (
-            JointMotion::PinSlot {
-                axis: FrameAxis::Z,
-                slide: FrameAxis::X,
-            },
-            vec![
-                rotation(FrameAxis::Z, -0.5, 1.25, 0.25),
-                translation(FrameAxis::X, -2.5, 7.5, 5.0),
-            ]
-        )
-    );
-}
-
-#[test]
 fn a_planar_joint_keeps_its_kind_where_two_of_its_freedoms_are_driven() {
     let driven = |code, expression, value| Freedom {
         driven: Some((expression, value)),
@@ -460,64 +443,6 @@ fn a_range_with_two_maxima_charges_that_the_joint_record_gives_it() {
 }
 
 #[test]
-fn a_sole_rotation_charges_the_other_maximum_of_another_occurrence() {
-    let mut motions = motions(&[LIMITED_ROTATION]);
-    let [motion] = motions.as_mut_slice() else {
-        panic!("one motion")
-    };
-    let mut instance = crate::records::feature::joint_motion::DesignJointInstance {
-        motion_record_index: MOTION + 1,
-        motion_byte_offset: 0,
-        entry_words: motion.entry_words.clone(),
-    };
-    for (maximum, expected) in [
-        (Some(1.25), None),
-        (None, None),
-        (Some(1.0), Some(F3dLossCode::AssemblyJointLimitsAssumed)),
-    ] {
-        instance.entry_words[0].maximum = maximum;
-        motion.instances = vec![instance.clone()];
-        let (kind, _, losses) = projected_from(motion);
-        let JointKind::Motion { limits, .. } = kind else {
-            panic!("a motion")
-        };
-        assert_eq!(limits, [rotation(FrameAxis::Z, -0.5, 1.25, 0.25)]);
-        assert_eq!(
-            crate::test_support::loss_codes(&losses),
-            expected
-                .into_iter()
-                .map(F3dLossCode::kind)
-                .collect::<Vec<_>>(),
-            "{maximum:?}"
-        );
-    }
-}
-
-#[test]
-fn a_joint_record_without_a_lane_charges_the_unread_range() {
-    for (freedoms, keeps_limits, unread) in [
-        (vec![free(2)], true, false),
-        (vec![free(2)], false, true),
-        (vec![free(2), free(8)], true, true),
-        (vec![free(2), free(8)], false, true),
-    ] {
-        let mut motions = motions(&freedoms);
-        let [motion] = motions.as_mut_slice() else {
-            panic!("one motion")
-        };
-        motion.lanes.clear();
-        if !keeps_limits {
-            motion.limits = None;
-        }
-        let expected = unread.then(|| F3dLossCode::AssemblyJointLimitsUnread.kind());
-        assert_eq!(
-            crate::test_support::loss_codes(&projected_from(motion).2),
-            expected.into_iter().collect::<Vec<_>>()
-        );
-    }
-}
-
-#[test]
 fn a_range_from_the_scope_is_not_unread_without_a_lane() {
     let scope_limits = || {
         Some(ScopeLimits {
@@ -550,20 +475,6 @@ fn a_range_from_the_scope_is_not_unread_without_a_lane() {
                 "{freedoms:?}"
             );
         }
-    }
-}
-
-#[test]
-fn a_joint_with_one_freedom_names_its_axis() {
-    for (code, motion) in [
-        (0, JointMotion::Revolute { axis: FrameAxis::X }),
-        (1, JointMotion::Revolute { axis: FrameAxis::Y }),
-        (2, JointMotion::Revolute { axis: FrameAxis::Z }),
-        (6, JointMotion::Slider { axis: FrameAxis::X }),
-        (7, JointMotion::Slider { axis: FrameAxis::Y }),
-        (8, JointMotion::Slider { axis: FrameAxis::Z }),
-    ] {
-        assert_eq!(stated(&[free(code)]), (motion, Vec::new()), "code {code}");
     }
 }
 

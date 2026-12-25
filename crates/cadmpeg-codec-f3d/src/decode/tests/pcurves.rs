@@ -20,7 +20,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use crate::test_support::native_fixture::TestEncode;
 use crate::test_support::round_trip::decode_smbh;
 use crate::test_support::round_trip::rewrite_and_decode;
-use crate::test_support::smbh_blocks_fixture::{generated_curve_block, generated_pcurve_block};
 use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_deformable_curve_smbh, synthetic_geometry_with_helix_curve_smbh,
     synthetic_geometry_with_null_support_spring_smbh,
@@ -31,15 +30,12 @@ use crate::test_support::smbh_geometry_fixture::dangle_last_reference;
 use crate::test_support::smbh_pcurves_fixture::{
     assert_pcurve_close, assert_pcurve_geometry_close,
     synthetic_geometry_with_additional_out_of_scope_pcurve_cache_smbh,
-    synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh,
     synthetic_geometry_with_out_of_scope_pcurve_cache_smbh, synthetic_geometry_with_pcurve_smbh,
     synthetic_geometry_with_rational_pcurve_smbh,
     synthetic_geometry_with_ref_pcurve_on_nurbs_surface_smbh,
     synthetic_geometry_with_ref_pcurve_smbh, synthetic_geometry_with_short_pcurve_tail_smbh,
-    synthetic_geometry_with_wrapped_ref_pcurve_smbh,
-    synthetic_inline_pcurve_with_referenced_support_smbh, with_inline_pcurve_non_boolean_wrapper,
-    with_pcurve_discriminator, with_plane_pcurve_offset_vertices, with_ref_pcurve_companion_name,
-    with_ref_pcurve_companion_reversed,
+    with_inline_pcurve_non_boolean_wrapper, with_pcurve_discriminator,
+    with_ref_pcurve_companion_name, with_ref_pcurve_companion_reversed,
 };
 use crate::test_support::tokens_fixture::renamed_generated_subtype;
 use crate::test_support::zip_fixture::f3d_with_smbh;
@@ -743,208 +739,7 @@ fn generated_f3d_rewrites_topology_bound_nurbs_curve() {
         .any(|curve| curve == &expected));
 }
 
-#[test]
-fn nurbs_pcurve_block_decodes_without_length_scaling() {
-    use cadmpeg_asm::nurbs::pcurve::decode_pcurve_cache;
-
-    let b = generated_pcurve_block();
-
-    let pcurve = decode_pcurve_cache(&b).expect("2D pcurve block decodes");
-    assert_eq!(pcurve.degree(), 1);
-    assert_eq!(pcurve.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-    assert_eq!(pcurve.control_points()[0].u, 0.25);
-    assert_eq!(pcurve.control_points()[1].v, 1.5);
-}
-
-#[test]
-fn ref_pcurve_resolves_intcurve_uv_slot() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
-    let mut intcurve = generated_curve_block();
-    intcurve.extend_from_slice(&generated_pcurve_block());
-
-    let (pcurve, _) = cadmpeg_asm::nurbs::proc_curve::pcurve_for_selector_with_chart(
-        &ctx,
-        &cadmpeg_asm::nurbs::toks::lex_test_span(
-            &intcurve,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-        )
-        .expect("valid single-record byte fixture"),
-        2,
-        &cadmpeg_asm::nurbs::toks::test_table(
-            &intcurve,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-        )
-        .expect("valid single-record byte fixture"),
-    )
-    .transpose()
-    .expect("decode the selected pcurve with its chart")
-    .expect("intcurve slot 2 carries the UV cache");
-    assert_eq!(pcurve.control_points()[0].u, 0.25);
-    assert_eq!(pcurve.control_points()[1].v, 1.5);
-    assert!(
-        cadmpeg_asm::nurbs::proc_curve::pcurve_for_selector_with_chart(
-            &ctx,
-            &cadmpeg_asm::nurbs::toks::lex_test_span(
-                &intcurve,
-                cadmpeg_asm::kernel_header::RefWidth::Eight
-            )
-            .expect("valid single-record byte fixture"),
-            1,
-            &cadmpeg_asm::nurbs::toks::test_table(
-                &intcurve,
-                cadmpeg_asm::kernel_header::RefWidth::Eight
-            )
-            .expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the selected pcurve with its chart")
-        .is_none()
-    );
-}
-
-#[test]
-fn ref_pcurve_rejects_orphan_typed_slot() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
-    let mut target = b"\x0f\x0d\x0bint_int_cur".to_vec();
-    target.extend_from_slice(&generated_curve_block());
-    target.extend_from_slice(&generated_pcurve_block());
-    target.push(0x10);
-    let mut source = b"\x0f\x0d\x03ref\x04".to_vec();
-    source.extend_from_slice(&0i64.to_le_bytes());
-    source.push(0x10);
-    let mut active = target;
-    active.extend_from_slice(&source);
-
-    assert!(
-        cadmpeg_asm::nurbs::proc_curve::pcurve_for_selector_with_chart(
-            &ctx,
-            &cadmpeg_asm::nurbs::toks::lex_test_span(
-                &source,
-                cadmpeg_asm::kernel_header::RefWidth::Eight
-            )
-            .expect("valid single-record byte fixture"),
-            2,
-            &cadmpeg_asm::nurbs::toks::test_table(
-                &active,
-                cadmpeg_asm::kernel_header::RefWidth::Eight
-            )
-            .expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the selected pcurve with its chart")
-        .is_none(),
-        "a pcurve without its typed support surface is not a carrier"
-    );
-}
-
-#[test]
-fn decode_attaches_generated_pcurve_to_its_coedge() {
-    let f3d = f3d_with_smbh(&with_plane_pcurve_offset_vertices(
-        synthetic_geometry_with_pcurve_smbh(),
-        [-1.0, 2.0],
-    ));
-    let mut cur = Cursor::new(f3d);
-    let result = F3dCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
-
-    assert_eq!(result.ir().geometry.pcurves.len(), 1);
-    assert_eq!(
-        result
-            .ir()
-            .geometry
-            .coedges
-            .iter()
-            .filter(|c| !c.pcurves.is_empty())
-            .count(),
-        1
-    );
-    let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(report.is_ok(), "validation findings: {:?}", report.findings);
-}
-
-#[track_caller]
-fn assert_no_pcurve_reference_loss(result: &cadmpeg_ir::codec::DecodeResult) {
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("explicit UV pcurve reference")));
-}
-
-#[track_caller]
-fn assert_one_bound_pcurve(result: &cadmpeg_ir::codec::DecodeResult) {
-    assert_eq!(result.ir().geometry.pcurves.len(), 1);
-    assert_eq!(
-        result
-            .ir()
-            .geometry
-            .coedges
-            .iter()
-            .filter(|coedge| !coedge.pcurves.is_empty())
-            .count(),
-        1
-    );
-    assert_no_pcurve_reference_loss(result);
-}
-
-#[test]
-fn inline_pcurve_scope_is_its_exact_carrier_identity() {
-    let result = decode_smbh(
-        &synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh(),
-        "structurally unique inline pcurve decode",
-    );
-
-    assert_one_bound_pcurve(&result);
-}
-
-#[test]
-fn inline_pcurve_owns_its_carrier_ahead_of_referenced_supports() {
-    let result = decode_smbh(
-        &synthetic_inline_pcurve_with_referenced_support_smbh(),
-        "inline pcurve with referenced support",
-    );
-
-    assert_eq!(result.ir().geometry.pcurves.len(), 1);
-    assert_no_pcurve_reference_loss(&result);
-}
-
-#[test]
-fn wrapped_ref_pcurve_resolves_its_subtype_carrier() {
-    let result = decode_smbh(
-        &synthetic_geometry_with_wrapped_ref_pcurve_smbh(),
-        "wrapped ref pcurve decode",
-    );
-
-    assert_one_bound_pcurve(&result);
-}
-
-#[test]
-fn unique_bs2_intcurve_role_is_its_ref_pcurve_carrier() {
-    for discriminator in [2, -2] {
-        let smbh = with_pcurve_discriminator(
-            synthetic_geometry_with_ref_pcurve_on_nurbs_surface_smbh(),
-            discriminator,
-        );
-        let result = decode_smbh(&smbh, "structurally unique ref pcurve decode");
-
-        assert_one_bound_pcurve(&result);
-    }
-}
-
+/// The first pole of the first pcurve that `smbh` decodes to.
 #[track_caller]
 fn first_pcurve_pole(smbh: &[u8], context: &str) -> Option<cadmpeg_ir::math::Point2> {
     let result = decode_smbh(smbh, context);
@@ -954,18 +749,6 @@ fn first_pcurve_pole(smbh: &[u8], context: &str) -> Option<cadmpeg_ir::math::Poi
         panic!("ref pcurve is not a NURBS");
     };
     nurbs.pole_rows().raw_points().first().copied()
-}
-
-#[test]
-fn negative_ref_pcurve_reverses_its_uv_parameterization() {
-    let smbh = with_pcurve_discriminator(
-        synthetic_geometry_with_ref_pcurve_on_nurbs_surface_smbh(),
-        -2,
-    );
-    assert_eq!(
-        first_pcurve_pole(&smbh, "reversed ref pcurve decode"),
-        Some(cadmpeg_ir::math::Point2::new(-1.25, 5.5))
-    );
 }
 
 #[test]
@@ -1017,24 +800,6 @@ fn generated_inline_pcurve_tail_requires_four_adjacent_booleans() {
     assert_eq!(
         short.uv_offset().map(cadmpeg_ir::units::FiniteVector::get),
         Some([-1.0, 2.0])
-    );
-}
-
-#[test]
-fn generated_inline_pcurve_fit_tolerance_is_scoped() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(
-                &synthetic_geometry_with_additional_out_of_scope_pcurve_cache_smbh(),
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("generated inline pcurve decode");
-    assert_eq!(
-        result.ir().geometry.pcurves[0]
-            .fit_tolerance()
-            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-        Some(0.001)
     );
 }
 

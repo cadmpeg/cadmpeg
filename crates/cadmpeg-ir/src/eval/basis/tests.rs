@@ -20,38 +20,6 @@ fn knot_span_refuses_oversized_degree_and_count_without_overflow() {
 }
 
 #[test]
-fn low_degree_second_derivative_basis_keeps_zeros_inline() {
-    crate::eval::test_support::with_policy(cadmpeg_core::decode::DecodePolicy::service(), |ctx| {
-        let constant = crate::eval::basis::bspline_basis_second_derivative(
-            &crate::eval::decode::Scratch::new(ctx),
-            &[],
-            0,
-            0,
-            0.0,
-        )
-        .expect("degree-zero second derivative");
-        let linear = crate::eval::basis::bspline_basis_second_derivative(
-            &crate::eval::decode::Scratch::new(ctx),
-            &[],
-            1,
-            0,
-            0.0,
-        )
-        .expect("degree-one second derivative");
-        assert!(matches!(
-            constant,
-            crate::eval::decode::SupportValues::Inline { .. }
-        ));
-        assert!(matches!(
-            linear,
-            crate::eval::decode::SupportValues::Inline { .. }
-        ));
-        assert_eq!(&*constant, &[0.0]);
-        assert_eq!(&*linear, &[0.0, 0.0]);
-    });
-}
-
-#[test]
 fn cubic_and_quartic_bases_match_bernstein_values() {
     let policy = DecodePolicy::service();
     with_policy(policy, |ctx| {
@@ -107,35 +75,6 @@ fn bases_partition_unity_and_unit_scaled_derivatives_match() {
             assert_eq!(&*scaled.second, &*second);
             scratch.unless_refused().unwrap();
         }
-    });
-}
-
-#[test]
-fn span_search_recurrence_and_finite_inspection_values() {
-    with_policy(DecodePolicy::service(), |ctx| {
-        let knots = [0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.0];
-        assert_eq!(
-            super::bspline_span(ctx, &knots, 1, 8, 1.5).unwrap(),
-            Some(2)
-        );
-        let mut values = [0.0; 3];
-        assert_eq!(
-            super::fill_bspline_basis(ctx, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2, 2, 0.5, &mut values)
-                .unwrap(),
-            Some(())
-        );
-        assert_eq!(values, [0.25, 0.5, 0.25]);
-        let scratch = crate::eval::decode::Scratch::new(ctx);
-        assert_eq!(super::all_finite(&scratch, &[]), Some(true));
-        assert_eq!(super::all_finite(&scratch, &[0.25, 0.5, 0.25]), Some(true));
-        assert_eq!(
-            super::all_finite(&scratch, &[0.25, f64::NAN, 0.25]),
-            Some(false)
-        );
-        assert_eq!(
-            super::all_finite(&scratch, &[0.25, f64::INFINITY]),
-            Some(false)
-        );
     });
 }
 

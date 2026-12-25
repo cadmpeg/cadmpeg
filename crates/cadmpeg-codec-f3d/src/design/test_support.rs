@@ -121,17 +121,6 @@ pub(crate) fn parse_scope_record(
     .unwrap()
 }
 
-pub(crate) fn fusion_segment_type(
-    guid: &str,
-    version: u32,
-) -> crate::records::entity_header::SegmentType {
-    crate::records::entity_header::SegmentType::try_new(
-        "f3d:Design/MetaStream.dat:design-type#0".into(),
-        design_type(guid, None, version, "Fusion", vec![]),
-    )
-    .unwrap()
-}
-
 pub(crate) fn parameter_record(
     owner: Option<u32>,
     expression: &str,
@@ -236,41 +225,6 @@ pub(super) fn primary_record(
     }
 }
 
-pub(super) fn append_point_data(
-    bytes: &mut Vec<u8>,
-    record_index: u32,
-    position: [f64; 3],
-    reference_type: u32,
-    inputs: [u32; 2],
-) -> [usize; 3] {
-    let point_at = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"282");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 27]);
-    let position_at = bytes.len();
-    for value in position {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&reference_type.to_le_bytes());
-    for _ in 0..3 {
-        bytes.extend_from_slice(&(-1.0f64).to_le_bytes());
-    }
-    let count_at = bytes.len();
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for target in inputs {
-        bytes.push(1);
-        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-    }
-    bytes.resize(point_at + 208, 0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    [point_at, position_at, count_at]
-}
-
 pub(super) fn push_reference(out: &mut Vec<u8>, reference: u32) {
     out.push(1);
     out.extend_from_slice(&reference.to_le_bytes());
@@ -286,50 +240,8 @@ pub(super) fn push_genesis_block(out: &mut Vec<u8>, genesis: u64) {
     out.extend_from_slice(&genesis.to_le_bytes());
 }
 
-pub(super) fn assembly_operand_frame_fixture(scope_record_index: u32) -> Vec<u8> {
-    let mut bytes = vec![0_u8; 648];
-    bytes[0..4].copy_from_slice(&3_u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"273");
-    bytes[7..11].copy_from_slice(&scope_record_index.to_le_bytes());
-    bytes[20] = 1;
-    bytes[25] = 1;
-    for (reference_at, transform_at, reference, translation) in [
-        (28, 40, 70_u32, [1.0_f64, 2.0, 3.0]),
-        (168, 180, 80_u32, [4.0, 5.0, 6.0]),
-    ] {
-        bytes[reference_at] = 1;
-        bytes[reference_at + 1..reference_at + 5].copy_from_slice(&reference.to_le_bytes());
-        for (ordinal, value) in [
-            1.0,
-            0.0,
-            0.0,
-            translation[0],
-            0.0,
-            1.0,
-            0.0,
-            translation[1],
-            0.0,
-            0.0,
-            1.0,
-            translation[2],
-            0.0,
-            0.0,
-            0.0,
-            1.0,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            bytes[transform_at + ordinal * 8..transform_at + ordinal * 8 + 8]
-                .copy_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes[637..641].copy_from_slice(&3_u32.to_le_bytes());
-    bytes[641..644].copy_from_slice(b"259");
-    bytes[644..648].copy_from_slice(&scope_record_index.to_le_bytes());
-    bytes
-}
-
+/// The placement of the sketch `suffix` by the Sketch scope `scope`, and the
+/// planar sketch that it places.
 pub(crate) fn placed_sketch(
     record_index: u32,
     scope: u32,
@@ -538,90 +450,8 @@ pub(crate) fn annotation_frame(
     }
 }
 
-pub(crate) fn base_feature_scope(
-    id: &str,
-    record_index: u32,
-    classes: (&str, &str),
-    kind_offset: usize,
-    frame_length: usize,
-    metadata_record: u32,
-) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::references::DesignClassTag;
-
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-        id,
-        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
-        record_index,
-    );
-    scope.class_tag = DesignClassTag::try_from(classes.0.to_owned()).unwrap();
-    scope.paired_class_tag = DesignClassTag::try_from(classes.1.to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = u64_from_index(frame_length);
-            draft.kind_offset = u64_from_index(kind_offset);
-            draft.paired_byte_offset = u64_from_index(frame_length);
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![metadata_record]);
-            draft.reference_count_offset =
-                draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
-}
-
-pub(crate) fn base_feature_result_body_frame(
-    body_count: usize,
-    id: &str,
-    record_index: u32,
-    classes: (&str, &str),
-) -> (
-    Vec<u8>,
-    crate::records::feature::scope::DesignParameterScope,
-) {
-    let count = u32::try_from(body_count).expect("fixture value fits u32");
-    let frame_length = 262 + 52 * body_count;
-    let mut bytes = vec![0u8; frame_length];
-    bytes[19] = 1;
-    bytes[20..24].copy_from_slice(&(2 * count).to_le_bytes());
-    let mut cursor = 24;
-    for base in [101u64, 201] {
-        for ordinal in 0..u64::from(count) {
-            bytes[cursor] = 1;
-            bytes[cursor + 1..cursor + 9].copy_from_slice(&(base + ordinal).to_le_bytes());
-            cursor += 15;
-        }
-    }
-    bytes[cursor] = 1;
-    bytes[cursor + 7..cursor + 11].copy_from_slice(&count.to_le_bytes());
-    cursor += 11;
-    for ordinal in 0..count {
-        crate::test_support::write_marked_reference(&mut bytes, cursor, 201 + ordinal);
-        cursor += 11;
-    }
-    cursor += 1;
-    bytes[cursor] = 1;
-    bytes[cursor + 1..cursor + 9].copy_from_slice(&301u64.to_le_bytes());
-    cursor += 11;
-    bytes[cursor..cursor + 4].copy_from_slice(&count.to_le_bytes());
-    cursor += 4;
-    for ordinal in 0..count {
-        crate::test_support::write_marked_reference(&mut bytes, cursor, 401 + ordinal);
-        cursor += 11;
-    }
-    assert!(cursor <= frame_length);
-    let scope = base_feature_scope(
-        id,
-        record_index,
-        classes,
-        frame_length - 102,
-        frame_length,
-        301,
-    );
-    (bytes, scope)
-}
-
+/// The history-state lanes of a named scope tail: three marked lanes that share
+/// one ordinal. The first lane stores the preceding state and repeats the epoch.
 pub(crate) fn push_named_tail_lanes(
     bytes: &mut Vec<u8>,
     [first, second, third]: [u8; 3],

@@ -4,6 +4,7 @@
 //! sketch's closed regions differ from the stored profile (§6 "Sources";
 //! §6.1 "Flags" and "Profiles and regions").
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -70,7 +71,7 @@ pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
         &native.feature_input_lanes,
     )
     .unwrap();
-    let sketch_id = SketchId::mint("sldprt:model:sketch#test").unwrap();
+    let sketch_id = mint::<SketchId>("sldprt:model:sketch#test");
     let node = nodes
         .iter_mut()
         .find(|node| node.name.as_deref() == Some("Sketch1"))

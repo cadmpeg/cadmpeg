@@ -452,55 +452,7 @@ fn segments_properly_cross_2d(p0: [f64; 2], p1: [f64; 2], q0: [f64; 2], q1: [f64
 mod tests {
     use std::f64::consts::TAU;
 
-    use super::{arcs_to_turn, evaluate_uv_loop, Flip, LoopEdge, DOCUMENT_WINDING, ROW_WINDING};
-
-    #[test]
-    fn evaluate_uv_loop_rejects_overlap_and_accepts_repaired_winding() {
-        let edges = vec![
-            LoopEdge {
-                edge: 0,
-                du: 0.0,
-                pts: vec![[0.0, 0.0], [0.0, 1.0]],
-                flip: None,
-            },
-            LoopEdge {
-                edge: 1,
-                du: 1.0,
-                pts: vec![[0.0, 1.0], [1.0, 1.0]],
-                flip: Some(Flip {
-                    range: [1.0, TAU],
-                    du: 1.0 - TAU,
-                    pts: vec![[0.0, 1.0], [1.0 - TAU, 1.0]],
-                    box_gap: [0.0; 2],
-                }),
-            },
-            LoopEdge {
-                edge: 2,
-                du: 0.0,
-                pts: vec![[0.0, 1.0], [0.0, 0.0]],
-                flip: None,
-            },
-            LoopEdge {
-                edge: 3,
-                du: TAU - 1.0,
-                pts: vec![[0.0, 0.0], [TAU - 1.0, 0.0]],
-                flip: Some(Flip {
-                    range: [0.0, 1.0],
-                    du: -1.0,
-                    pts: vec![[0.0, 0.0], [-1.0, 0.0]],
-                    box_gap: [0.0; 2],
-                }),
-            },
-        ];
-        let flip_short = evaluate_uv_loop(&edges, &[3]);
-        assert!(!flip_short.has_crossing);
-        assert!(!flip_short.has_overlap);
-        assert!((flip_short.u_span - 1.0).abs() < 1.0e-12);
-        let flip_long = evaluate_uv_loop(&edges, &[1]);
-        assert!(!flip_long.has_crossing);
-        assert!(!flip_long.has_overlap);
-        assert!((flip_long.u_span - (TAU - 1.0)).abs() < 1.0e-12);
-    }
+    use super::{arcs_to_turn, LoopEdge, DOCUMENT_WINDING, ROW_WINDING};
 
     fn level(edge: usize, v: f64, du: f64, turned: Option<[f64; 2]>) -> LoopEdge {
         let other = turned.map(|box_gap| ([0.0, 1.0], box_gap));

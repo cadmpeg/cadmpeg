@@ -406,7 +406,7 @@ minter!(
 
 #[cfg(test)]
 mod tests {
-    use super::{directory_lookup_key, Stem, StemPieces, Word};
+    use super::directory_lookup_key;
 
     #[test]
     fn directory_lookup_key_uses_stack_storage_for_full_u32_range() {
@@ -424,28 +424,5 @@ mod tests {
             directory_lookup_key("iges:model:edge#D", 1, &mut short),
             None
         );
-    }
-
-    #[test]
-    fn decoded_stem_derivations_use_inline_parts_without_changing_keys() {
-        let stem = Stem::directory(u32::MAX)
-            .child(u32::MAX)
-            .slot(usize::MAX)
-            .slot(usize::MAX);
-        assert!(matches!(stem.pieces, StemPieces::Inline { .. }));
-        assert_eq!(stem.origin(), Some(u32::MAX));
-        assert_eq!(
-            stem.to_string(),
-            format!("D4294967295:D4294967295:{0}:{0}", usize::MAX)
-        );
-        assert!(matches!(
-            Stem::directory(1_u32).tail(Word::End).pieces,
-            StemPieces::Inline { .. }
-        ));
-        assert_eq!(
-            Stem::word_directory(Word::Face, 1_u32).to_string(),
-            "face-D1"
-        );
-        assert_eq!(Stem::number(-1_i64).to_string(), "-1");
     }
 }

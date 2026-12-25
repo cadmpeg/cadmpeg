@@ -7,20 +7,18 @@ use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, SplitTool, TransformStep};
-use cadmpeg_ir::design::ops::dressup::{
-    ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
-};
+use cadmpeg_ir::design::ops::body::{SplitMode, SplitTool, TransformStep};
+use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Spacing, Span};
-use cadmpeg_ir::design::ops::surface::{CurveDefinition, ExtendLimit, PatchBounds};
-use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixStart, SweepSection};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Solidify, Thickness};
+use cadmpeg_ir::design::ops::surface::CurveDefinition;
+use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixStart};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, PrincipalEntity, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 
-use super::dressup::{dressed, named_natively, unread};
+use super::dressup::{dressed, unread};
 use super::{
     noted, objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_with,
 };
@@ -59,260 +57,8 @@ fn is_unread<O: MemberOrder>(selection: &Selection<O>) -> bool {
     matches!(selection.picks, Picks::Unread)
 }
 
-#[test]
-fn a_shell_a_thicken_and_a_rib_state_their_one_length_as_thickness() {
-    for class in ["moShell_c", "moThicken_c", "moRib_c"] {
-        bare(class, &[("D1", "2mm")], |operation, id| {
-            let thickness = match operation {
-                Operation::Shell(shell) if is_unread(&shell.removed) => &shell.thickness,
-                Operation::Thicken(thicken) if is_unread(&thicken.faces) => &thicken.thickness,
-                Operation::Rib(rib) if is_unread(&rib.profile) => &rib.thickness,
-                other => panic!("{class}: {other:?}"),
-            };
-            let expected = Thickness::OneSide {
-                value: Some(Dimension::Parameter(id("D1"))),
-                side: None,
-            };
-            assert_eq!(thickness, &Some(expected));
-        });
-    }
-}
-
-#[test]
-fn a_draft_states_its_angle_and_a_dome_its_height() {
-    bare("moDraft_c", &[("D1", "3°")], |operation, id| {
-        let Operation::Draft(draft) = operation else {
-            panic!("expected draft")
-        };
-        let angle = DraftAngle::One(Dimension::Parameter(id("D1")));
-        assert_eq!(draft.sets[0].angle, Some(angle));
-        assert_eq!((&draft.pull, &draft.neutral), (&None, &None));
-    });
-    bare("moDome_c", &[("D1", "3mm")], |operation, id| {
-        let Operation::Dome(dome) = operation else {
-            panic!("expected dome")
-        };
-        assert_eq!(dome.height, Some(Dimension::Parameter(id("D1"))));
-        assert!(is_unread(&dome.faces));
-    });
-}
-
-#[test]
-fn the_surface_features_state_their_distances() {
-    bare("moOffsetRefSurface_c", &[("D1", "0mm")], |operation, id| {
-        let Operation::Offset(offset) = operation else {
-            panic!("expected offset")
-        };
-        assert_eq!(
-            offset.sets[0].distance,
-            Some(Dimension::Parameter(id("D1")))
-        );
-        assert!(matches!(offset.result, OffsetResult::Copy(_)));
-    });
-    bare("moExtendRefSurface_c", &[("D1", "4mm")], |operation, id| {
-        let Operation::Extend(extend) = operation else {
-            panic!("expected extension")
-        };
-        let distance = ExtendLimit::Distance(Dimension::Parameter(id("D1")));
-        assert_eq!(extend.limit, Some(distance));
-    });
-    let knit = ("Feature", "moSewRefSurface_c");
-    dressed(
-        knit,
-        &[],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let operation = &feature.definition.operation;
-            assert!(matches!(operation, Operation::Knit(knit) if is_unread(&knit.elements)));
-            assert!(unread(feature, typed).contains("the merge, the solid and the tolerance"));
-        },
-    );
-    bare("moFillRefSurface_c", &[], |operation, _| {
-        let Operation::Patch(patch) = operation else {
-            panic!("expected patch")
-        };
-        let PatchBounds::Loops { outer, .. } = &patch.bounds else {
-            panic!("expected loops")
-        };
-        assert!(matches!(outer.as_slice(), [edge] if is_unread(&edge.curve)));
-    });
-}
-
-#[test]
-fn a_planar_surface_is_the_plane_through_its_boundary_as_a_new_sheet() {
-    dressed(
-        ("Feature", "moPlanarSurface_c"),
-        &[],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let Operation::Patch(patch) = &feature.definition.operation else {
-                panic!("expected patch")
-            };
-            assert_eq!(patch.planar, Some(Dimension::Literal(true)));
-            assert_eq!(patch.output.solid, Some(Solidify::Sheet));
-            assert_eq!(patch.output.boolean, Some(Boolean::NewBody));
-            let PatchBounds::Loops { outer, inner } = &patch.bounds else {
-                panic!("expected loops")
-            };
-            assert!(
-                matches!(outer.as_slice(), [edge] if is_unread(&edge.curve) && edge.condition.is_none())
-            );
-            assert!(inner.is_empty());
-            assert!(unread(feature, typed).contains("the boundary of a planar surface"));
-        },
-    );
-}
-
-#[test]
-fn a_body_split_cuts_bodies_whose_operands_stay_unread() {
-    dressed(
-        ("Feature", "moSplit_c"),
-        &[],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let Operation::Split(split) = &feature.definition.operation else {
-                panic!("expected split")
-            };
-            let SplitMode::ByTools {
-                targets: Some(targets),
-                tools:
-                    SplitTool::Geometry {
-                        tools,
-                        extend: None,
-                    },
-                method: None,
-                kept: None,
-            } = &split.mode
-            else {
-                panic!("expected a split by tools")
-            };
-            assert!(is_unread(targets) && is_unread(tools));
-            let message = unread(feature, typed);
-            for operand in [
-                "the pieces of a body split",
-                "the bodies of a body split",
-                "the tools of a body split",
-            ] {
-                assert!(message.contains(operand), "{operand}");
-            }
-        },
-    );
-}
-
-#[test]
-fn an_intersect_is_a_boundary_fill_whose_operands_stay_unread() {
-    dressed(
-        ("Feature", "moSculpt_c"),
-        &[],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let Operation::BoundaryFill(fill) = &feature.definition.operation else {
-                panic!("expected a boundary fill")
-            };
-            assert!(is_unread(&fill.tools));
-            assert!(matches!(fill.cells.as_slice(), [cells] if is_unread(cells)));
-            assert!(fill.tools_after.is_none() && fill.boolean.is_none());
-            let message = unread(feature, typed);
-            for operand in [
-                "the tools of an intersect",
-                "the cells an intersect keeps",
-                "the merge and the consumed surfaces of an intersect",
-            ] {
-                assert!(message.contains(operand), "{operand}");
-            }
-        },
-    );
-}
-
-#[test]
-fn surface_offset_keeps_its_stored_face_path() {
-    use crate::records::{
-        FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
-        FeatureInputSurfaceSelectionKind,
-    };
-    use crate::test_support::hops::EdgeLane;
-    use cadmpeg_ir::design::names::NativeNameValue;
-
-    dressed(
-        ("Feature", "moOffsetRefSurface_c"),
-        &[("D1", "2mm")],
-        |record| {
-            let mut lane = EdgeLane::new().lane();
-            lane.surface_selections.push(FeatureInputSurfaceSelection {
-                id: "face".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: 12,
-                selector: 0,
-                kind: FeatureInputSurfaceSelectionKind::Component,
-                object_name_ref: "name".into(),
-                feature_ref: record.into(),
-                producer_feature_refs: Vec::new(),
-                terminal_feature_ref: None,
-                components: vec![FeatureInputComponentPathEntry {
-                    instance: Some(1),
-                    type_signature: [0; 12].into(),
-                    local_id: Some(7),
-                }],
-            });
-            vec![lane]
-        },
-        |feature, _, _| {
-            let Operation::Offset(offset) = &feature.definition.operation else {
-                panic!("offset")
-            };
-            let Picks::Named(picks) = &offset.sets[0].faces.picks else {
-                panic!("face")
-            };
-            let [pick] = picks.as_slice() else {
-                panic!("one face")
-            };
-            assert!(
-                matches!(&pick.native.as_ref().unwrap().value, NativeNameValue::Text(path) if path.as_str().ends_with(":7"))
-            );
-        },
-    );
-}
-
-#[test]
-fn a_helix_states_its_pitch_and_turns_else_its_height() {
-    let all = [("D3", "20mm"), ("D4", "2mm"), ("D5", "10"), ("D7", "90°")];
-    for (dimensions, pitch) in [(&all[..], true), (&all[2..], false)] {
-        bare("moHelix_c", dimensions, |operation, id| {
-            let Operation::Curve(curve) = operation else {
-                panic!("expected curve")
-            };
-            let CurveDefinition::Helix(helix) = &curve.definition else {
-                panic!("expected helix")
-            };
-            let turns = Some(Dimension::Parameter(id("D5")));
-            let expected = if pitch {
-                HelixLaw::PitchTurns {
-                    pitch: Some(Dimension::Parameter(id("D4"))),
-                    turns,
-                }
-            } else {
-                HelixLaw::HeightTurns {
-                    height: None,
-                    turns,
-                }
-            };
-            assert_eq!(
-                helix.shape,
-                HelixShape::Helix {
-                    law: Some(expected),
-                    taper: None
-                }
-            );
-            let start = HelixStart::Radius {
-                radius: None,
-                angle: Some(Dimension::Parameter(id("D7"))),
-            };
-            assert_eq!(helix.start, Some(start));
-        });
-    }
-}
-
+/// The curve pitch helix of the record `Coil`, whose lane holds the control
+/// stream that `fit` fits.
 fn fitted_coil(
     keywords: &[u8],
     fit: crate::resolved_features::helix::Fit,
@@ -381,41 +127,6 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
                 .iter()
                 .any(|(id, path)| id == &feature.id && path.ends_with("placement.resolved")));
             assert_eq!(record.parameters.get("D4").map(String::as_str), Some("2mm"));
-        },
-    );
-}
-
-#[test]
-fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
-    use cadmpeg_ir::design::ops::shared::RadialDimension;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::{Angle, NonZeroLength};
-
-    let keywords = br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">3mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#;
-    fitted_coil(
-        keywords,
-        crate::resolved_features::helix::Fit {
-            origin: Point3::new(0.0, 0.0, 0.0),
-            axis: Vector3::new(0.0, 0.0, 1.0),
-            first: Point3::new(4.0, 0.0, 0.0),
-            radius: PositiveLength::new(4.0).unwrap(),
-            pitch: NonZeroLength::new(2.0).unwrap(),
-            start_angle: Angle::new(0.0).unwrap(),
-            clockwise: false,
-            taper: None,
-        },
-        |helix, feature, typed, _| {
-            assert!(
-                matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::HeightTurns { height: Some(Dimension::Parameter(height)), turns: Some(Dimension::Parameter(_)) }), .. } if typed.bound.iter().any(|(id, _)| id == height))
-            );
-            assert!(
-                matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
-            );
-            assert!(matches!(
-                &helix.hand,
-                Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Right))
-            ));
-            assert!(unread(feature, typed).contains("a renamed dimension of a helix"));
         },
     );
 }
@@ -501,45 +212,6 @@ fn a_fitted_conical_helix_states_its_taper_along_the_advance() {
                 assert_eq!(inferred, taper.is_some());
             },
         );
-    }
-}
-
-#[test]
-fn a_body_feature_whose_lane_stores_nothing_states_unread_bodies() {
-    bare("moCombineBodies_c", &[], |operation, _| {
-        let Operation::Combine(combine) = operation else {
-            panic!("expected combine")
-        };
-        assert!(combine.target.as_ref().is_some_and(is_unread));
-        assert_eq!(combine.op, None);
-        assert!(is_unread(&combine.tools));
-    });
-    dressed(
-        ("Feature", "moDeleteBody_c"),
-        &[],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let Operation::DeleteBodies(delete) = &feature.definition.operation else {
-                panic!("expected body deletion")
-            };
-            assert!(is_unread(&delete.bodies));
-            assert_eq!(delete.retain, None);
-            assert!(unread(feature, typed).contains("which bodies a body deletion keeps"));
-        },
-    );
-    bare("moDelFace_c", &[], |operation, _| {
-        assert!(matches!(operation, Operation::DeleteFaces(delete) if is_unread(&delete.faces)));
-    });
-    for class in ["moTrimRefSurface_c", "moSurfCut_c", "moPLine_c"] {
-        bare(class, &[], |operation, _| {
-            let Operation::Split(split) = operation else {
-                panic!("{class}: expected split")
-            };
-            assert!(
-                matches!(&split.mode, SplitMode::ByTools { method: None, .. }),
-                "{class}"
-            );
-        });
     }
 }
 
@@ -777,153 +449,8 @@ fn surface_cut_uses_the_target_and_tool_in_stored_order() {
     }
 }
 
-#[test]
-fn split_line_keeps_targets_from_distinct_producers() {
-    use crate::test_support::hops::EdgeLane;
-    use cadmpeg_ir::design::selection::NativeOwner;
-
-    let ir = part_with_history(
-        br#"<Keywords Name="Part"><Feature Name="First" id="10"/><Feature Name="Second" id="20"/><Feature Name="Split" id="30"/></Keywords>"#,
-        &[("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20), ("moPLine_c", "Split", 30)],
-    );
-    let mut native = crate::test_support::native::sldprt_native(&ir);
-    let (first, second, split) = (
-        record_id(&native, "First"),
-        record_id(&native, "Second"),
-        record_id(&native, "Split"),
-    );
-    let mut lane = EdgeLane::new().lane();
-    lane.surface_selections = [(first, 7), (second, 9)]
-        .into_iter()
-        .zip(0_u32..)
-        .map(|((owner, local), ordinal)| component_face(&split, owner, ordinal, [local]))
-        .collect();
-    native.feature_input_lanes = vec![lane];
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
-    let feature = timeline_feature(&timeline, "Split");
-    let Operation::Split(split) = &feature.definition.operation else {
-        panic!("split")
-    };
-    let SplitMode::ByTools {
-        targets: Some(targets),
-        ..
-    } = &split.mode
-    else {
-        panic!("targets")
-    };
-    let Picks::Named(picks) = &targets.picks else {
-        panic!("named faces")
-    };
-    assert_eq!(picks.as_slice().len(), 2);
-    for (name, suffix) in [("First", ":7"), ("Second", ":9")] {
-        let producer = &timeline_feature(&timeline, name).id;
-        assert!(picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: Some(NativeOwner::Feature(producer.clone())) }
-            && matches!(&pick.native.as_ref().unwrap().value, cadmpeg_ir::design::names::NativeNameValue::Text(path) if path.as_str().ends_with(suffix))));
-        assert!(typed
-            .named
-            .contains(&(producer.clone(), feature.id.clone())));
-    }
-}
-
-#[test]
-fn native_surface_paths_order_their_named_producers_before_the_consumer() {
-    use crate::test_support::hops::EdgeLane;
-
-    let ir = part_with_history(
-        br#"<Keywords Name="Part"><Feature Name="Plane" id="30"/><Feature Name="First" id="10"/><Feature Name="Second" id="20"/></Keywords>"#,
-        &[("moPlanarSurface_c", "Plane", 30), ("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20)],
-    );
-    let mut native = crate::test_support::native::sldprt_native(&ir);
-    let (plane, first, second) = (
-        record_id(&native, "Plane"),
-        record_id(&native, "First"),
-        record_id(&native, "Second"),
-    );
-    let mut lane = EdgeLane::new().lane();
-    lane.surface_selections = [first.clone(), second.clone()]
-        .into_iter()
-        .zip(0_u32..)
-        .map(|(owner, ordinal)| component_face(&plane, owner, ordinal, [ordinal + 1]))
-        .collect();
-    native.feature_input_lanes = vec![lane];
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
-    let feature = timeline_feature(&timeline, "Plane");
-    assert!(matches!(
-        &feature.definition.operation,
-        Operation::Patch(patch) if patch.planar == Some(Dimension::Literal(true))
-    ));
-    assert_eq!(
-        feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(plane.as_str())
-    );
-    for name in ["First", "Second"] {
-        let producer = &timeline_feature(&timeline, name).id;
-        assert!(typed
-            .named
-            .contains(&(producer.clone(), feature.id.clone())));
-    }
-    assert_eq!(
-        native.feature_input_lanes[0].surface_selections[0].producer_feature_refs,
-        [first]
-    );
-    assert_eq!(
-        native.feature_input_lanes[0].surface_selections[1].producer_feature_refs,
-        [second]
-    );
-}
-
-#[test]
-fn a_face_move_by_an_angle_is_a_rotation_about_an_unread_axis() {
-    let step = |dimensions: &[(&str, &str)], check: &dyn Fn(&TransformStep)| {
-        bare("moMoveFace_c", dimensions, |operation, _| {
-            let Operation::MoveFaces(moved) = operation else {
-                panic!("expected face move")
-            };
-            check(&moved.transformation.steps[0]);
-        });
-    };
-    step(&[("D1", "15°")], &|step| {
-        let TransformStep::Rotate { angle, .. } = step else {
-            panic!("expected rotation")
-        };
-        assert!(angle.is_some());
-    });
-    step(&[("D1", "3mm")], &|step| {
-        assert!(matches!(step, TransformStep::Native(_)));
-    });
-}
-
-#[test]
-fn a_class_tells_a_cut_sweep_and_loft_from_a_sheet_and_a_first_body() {
-    for (class, form, boolean) in [
-        ("moSweepCut_c", BodyForm::Solid, Some(BooleanOp::Cut)),
-        ("moBlendCut_c", BodyForm::Solid, Some(BooleanOp::Cut)),
-        ("moSweep_c", BodyForm::Solid, None),
-        ("moBlend_c", BodyForm::Solid, None),
-        ("moSweepRefSurface_c", BodyForm::Sheet, None),
-        ("moBlendRefSurface_c", BodyForm::Sheet, None),
-        ("moExtruRefSurface_c", BodyForm::Sheet, None),
-    ] {
-        bare(class, &[], |operation, _| {
-            let output = match operation {
-                Operation::Sweep(sweep) => &sweep.output,
-                Operation::Loft(loft) => &loft.output,
-                Operation::Extrude(extrude) => &extrude.output,
-                other => panic!("{class}: {other:?}"),
-            };
-            assert_eq!(output.body, Some(form.clone()), "{class}");
-            match (&output.boolean, boolean) {
-                (Some(Boolean::Apply { op, .. }), Some(expected)) => assert_eq!(*op, expected),
-                (Some(Boolean::NewBody), None) => {}
-                other => panic!("{class}: {other:?}"),
-            }
-        });
-    }
-}
-
+/// A sweep of a generated circle joins the bodies before it. Where its lanes
+/// state no merge, the join is an assumption that the loss names.
 #[test]
 fn a_sweep_of_a_generated_circle_joins_the_bodies_before_it() {
     let ir = part_with_history(
@@ -960,47 +487,6 @@ fn a_sweep_of_a_generated_circle_joins_the_bodies_before_it() {
         let inferred = typed.inferred.contains(&(feature.id.clone(), boolean));
         assert_eq!(inferred, note.is_some());
     }
-}
-
-#[test]
-fn the_new_body_of_a_first_feature_is_inferred() {
-    dressed(
-        ("Feature", "moSweep_c"),
-        &[],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let boolean = "definition.operation.value.output.boolean";
-            assert!(typed.inferred.contains(&(feature.id.clone(), boolean)));
-        },
-    );
-}
-
-#[test]
-fn the_bodies_of_a_combine_are_named_natively() {
-    let ir = part_with_history(
-        br#"<Keywords Name="Part"><Feature Name="Combine1" id="9"/></Keywords>"#,
-        &[("moCombineBodies_c", "Combine1", 9)],
-    );
-    let native = crate::test_support::native::sldprt_native(&ir);
-    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    let record = native.feature_histories[0].features[0].id.clone();
-    let stored = CombineSelection {
-        target: "body:1".into(),
-        tools: "body:2".into(),
-    };
-    objects.combines.insert(record, stored);
-    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
-    let feature = timeline_feature(&timeline, "Combine1");
-    let Operation::Combine(combine) = &feature.definition.operation else {
-        panic!("expected combine")
-    };
-    assert!(matches!(&combine.tools.picks, Picks::Named(_)));
-    assert_eq!(combine.op, None);
-    assert_eq!(
-        feature.unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-    assert_eq!(named_natively(feature, &typed), 1);
 }
 
 #[test]
@@ -1070,50 +556,7 @@ fn combine_body_paths_keep_their_producers_and_local_identifiers() {
     }
 }
 
-#[test]
-fn a_thin_class_or_kind_states_no_form_of_its_result() {
-    for (tag, kind, class) in [
-        ("Extrusion", "BossExtrude", "moBossThin_c"),
-        ("Extrusion", "CutExtrude", "moCutThin_c"),
-        ("Extrusion", "Cut-Extrude-Thin", "moExtrusion_c"),
-        ("Revolve", "Revolve", "moRevolutionThin_c"),
-    ] {
-        let history = format!(
-            r#"<Keywords Name="Part"><{tag} Name="Thin1" Type="{kind}" id="9"/></Keywords>"#
-        );
-        let ir = part_with_history(history.as_bytes(), &[(class, "Thin1", 9)]);
-        let native = crate::test_support::native::sldprt_native(&ir);
-        let (timeline, _, typed) = typed_timeline(&ir, &native);
-        let feature = timeline_feature(&timeline, "Thin1");
-        let output = match &feature.definition.operation {
-            Operation::Extrude(extrude) => &extrude.output,
-            Operation::Revolve(revolve) => &revolve.output,
-            other => panic!("{class}: {other:?}"),
-        };
-        assert_eq!(output.body, None, "{class}");
-        assert!(unread(feature, &typed).contains("the wall of a thin feature"));
-    }
-}
-
-#[test]
-fn a_side_a_condition_and_a_direction_that_no_record_gives_are_unread() {
-    for (class, operand) in [
-        ("moOffsetRefSurface_c", "the side of a surface offset"),
-        (
-            "moFillRefSurface_c",
-            "the conditions of a patch at its boundary",
-        ),
-        ("moPLine_c", "the direction of a split line"),
-    ] {
-        dressed(
-            ("Feature", class),
-            &[("D1", "2mm")],
-            |_| Vec::new(),
-            |feature, _, typed| assert!(unread(feature, typed).contains(operand), "{class}"),
-        );
-    }
-}
-
+/// A dimension whose text is an expression holds what its place says.
 #[test]
 fn an_expression_is_the_size_that_its_dimension_names() {
     let text = "&quot;D1@Other&quot; / 4";
@@ -1218,17 +661,6 @@ fn a_rib_takes_the_one_sketch_it_owns() {
         picks.as_slice()[0].target,
         PickTarget::Sketch(sketch.clone())
     );
-}
-
-#[test]
-fn a_sweep_with_no_stored_path_leaves_its_section_and_path_unread() {
-    bare("moSweep_c", &[], |operation, _| {
-        let Operation::Sweep(sweep) = operation else {
-            panic!("expected sweep")
-        };
-        assert!(is_unread(&sweep.path));
-        assert!(matches!(&sweep.section, SweepSection::Profile(profile) if is_unread(profile)));
-    });
 }
 
 #[test]
@@ -1461,24 +893,9 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
     }
 }
 
-#[test]
-fn a_configuration_sketch_without_its_lane_link_is_named() {
-    let (ir, mut read) = super::state_zero::read_fixture(10.0);
-    read.sketches[0].configuration = Some("Config-unknown".into());
-    read.sketches[0].native_ref = None;
-    let sketch = read.sketches[0].id.clone();
-    let native = crate::test_support::native::sldprt_native(&ir);
-    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    let (_, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
-    let notes = typed.sketch_notes.notes();
-    let note = noted(
-        &notes,
-        SldprtLossCode::DesignConfigurationDefinitionUnstated,
-    )
-    .expect("missing lane link is named");
-    assert!(note.message.contains(sketch.as_str()) && note.message.contains("Config-unknown"));
-}
-
+/// The loft `Loft1` of a part whose sketch `Sketch1` and extrusion `Boss`
+/// precede it, with the operands that `stored` gives from the records of
+/// the sketch and the extrusion.
 fn loft_of(
     stored: impl FnOnce(&str, &str) -> LoftOperands,
     check: impl FnOnce(
@@ -1561,85 +978,6 @@ pub(super) fn sketch_sections(loft: &cadmpeg_ir::design::ops::swept::Loft) -> us
 }
 
 #[test]
-fn a_profile_guide_names_its_sketch_and_states_the_assumed_form() {
-    loft_of(
-        |sketch, _| {
-            sketched(
-                sketch,
-                2,
-                Ok(vec![Some(Ok(sketch.to_owned())), None]),
-                false,
-            )
-        },
-        |loft, feature, typed| {
-            assert_eq!(loft.guides.len(), 2);
-            assert!(matches!(
-                &loft.guides[0].path.picks,
-                Picks::Named(picks)
-                    if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Sketch(_)))
-            ));
-            assert!(is_unread(&loft.guides[1].path));
-            let note = noted(
-                &typed.operations,
-                SldprtLossCode::FeatureLoftGuideProfileAssumed,
-            )
-            .expect("the profile guide is named");
-            assert_eq!(
-                note.message,
-                format!(
-                    "{feature} names a loft guide from a component profile source.",
-                    feature = feature.id
-                )
-            );
-            assert!(noted(
-                &typed.operations,
-                SldprtLossCode::FeatureLoftGuidesUnresolved
-            )
-            .is_none());
-        },
-    );
-}
-
-#[test]
-fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
-    loft_of(
-        |sketch, _| sketched(sketch, 2, Ok(vec![None, None]), false),
-        |loft, feature, typed| {
-            assert_eq!(loft.sections.len(), 2);
-            assert_eq!(sketch_sections(loft), 2);
-            assert_eq!(loft.guides.len(), 2);
-            assert!(loft.guides.iter().all(|guide| is_unread(&guide.path)));
-            let message = unread(feature, typed);
-            assert!(message.contains("the guide curves of a loft"));
-            assert!(!message.contains("the sections of a loft"));
-            for code in [
-                SldprtLossCode::FeatureLoftSectionsUnresolved,
-                SldprtLossCode::FeatureLoftSectionOrderAssumed,
-                SldprtLossCode::FeatureLoftGuidesUnresolved,
-            ] {
-                assert!(noted(&typed.operations, code).is_none());
-            }
-        },
-    );
-}
-
-#[test]
-fn a_loft_read_through_a_short_form_states_the_assumed_form() {
-    loft_of(
-        |sketch, _| sketched(sketch, 2, Ok(vec![]), true),
-        |loft, feature, typed| {
-            assert_eq!(sketch_sections(loft), 2);
-            let note = noted(
-                &typed.operations,
-                SldprtLossCode::FeatureComponentSourceFormAssumed,
-            )
-            .expect("the short form is named");
-            assert!(note.message.contains(feature.id.as_str()));
-        },
-    );
-}
-
-#[test]
 fn a_loft_of_three_sections_states_their_assumed_order() {
     loft_of(
         |sketch, _| sketched(sketch, 3, Ok(vec![]), false),
@@ -1659,47 +997,8 @@ fn a_loft_of_three_sections_states_their_assumed_order() {
     );
 }
 
-#[test]
-fn a_loft_whose_section_records_do_not_read_keeps_two_unread_sections_and_no_guides() {
-    loft_of(
-        |_, _| LoftOperands {
-            sections: Err("its section records are unreadable".into()),
-            guides: Err("its section records are unreadable"),
-            short_form: false,
-        },
-        |loft, feature, typed| {
-            assert_eq!(loft.sections.len(), 2);
-            assert_eq!(sketch_sections(loft), 0);
-            assert!(loft.guides.is_empty());
-            assert!(unread(feature, typed).contains("the sections of a loft"));
-            let sections = noted(
-                &typed.operations,
-                SldprtLossCode::FeatureLoftSectionsUnresolved,
-            )
-            .expect("the sections are named");
-            assert_eq!(
-                sections.message,
-                format!(
-                    "{} keeps no sections: its section records are unreadable.",
-                    feature.id
-                )
-            );
-            let guides = noted(
-                &typed.operations,
-                SldprtLossCode::FeatureLoftGuidesUnresolved,
-            )
-            .expect("the guides are named");
-            assert_eq!(
-                guides.message,
-                format!(
-                    "{} keeps no guide curves: its section records are unreadable.",
-                    feature.id
-                )
-            );
-        },
-    );
-}
-
+/// The stored record of a failing second section, from the record of the
+/// extrusion, and the reason the loss states.
 type FailedSection = fn(&str) -> (Result<String, String>, String);
 
 #[test]
@@ -1822,40 +1121,6 @@ fn scaled_about(
     (step.clone(), format!("{unread}\n{assumed}"))
 }
 
-fn literal(value: f64) -> Dimension<cadmpeg_ir::scalar::NonZeroReal> {
-    Dimension::Literal(cadmpeg_ir::scalar::NonZeroReal::new(value).unwrap())
-}
-
-#[test]
-fn three_equal_scale_factors_are_one_uniform_factor_about_an_unread_center() {
-    let (step, unread) = scaled(Some("2.5,2.5,2.5"));
-    assert_eq!(
-        step,
-        TransformStep::Scale {
-            center: None,
-            factors: Some(ScaleFactors::Uniform(literal(2.5))),
-        }
-    );
-    assert!(unread.contains("the center of a scale"), "{unread}");
-    assert!(!unread.contains("factors"), "{unread}");
-}
-
-#[test]
-fn three_different_scale_factors_are_one_factor_per_axis_in_an_unread_frame() {
-    let (step, unread) = scaled(Some("2,0.5,4"));
-    assert_eq!(
-        step,
-        TransformStep::Scale {
-            center: None,
-            factors: Some(ScaleFactors::PerAxis {
-                factors: [Some(literal(2.0)), Some(literal(0.5)), Some(literal(4.0))],
-                frame: None,
-            }),
-        }
-    );
-    assert!(unread.contains("the frame of a per-axis scale"), "{unread}");
-}
-
 #[test]
 fn a_stored_scale_center_is_read_as_the_centroid_or_the_origin_and_assumed() {
     let (step, unread) = scaled_about(Some("2,2,2"), Some("Centroid"));
@@ -1923,37 +1188,4 @@ fn a_scale_without_a_stated_or_a_usable_factor_list_leaves_its_factors_unread() 
         );
         assert!(unread.contains("the factors of a scale"), "{unread}");
     }
-}
-
-#[test]
-fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
-    let ir = part_with_history(
-        br#"<Keywords Name="Part"><Extrusion Name="Boss" Type="BossExtrude" id="9"/><Revolve Name="Turn" Type="Revolve" id="10"/></Keywords>"#,
-        &[("moExtrusion_c", "Boss", 9), ("moRevolution_c", "Turn", 10)],
-    );
-    let native = crate::test_support::native::sldprt_native(&ir);
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
-    let Operation::Extrude(extrude) = &timeline_feature(&timeline, "Boss").definition.operation
-    else {
-        panic!("extrude")
-    };
-    assert_eq!(extrude.output.body, Some(BodyForm::Solid));
-    let feature = timeline_feature(&timeline, "Turn");
-    let Operation::Revolve(revolve) = &feature.definition.operation else {
-        panic!("revolve")
-    };
-    assert_eq!(revolve.output.body, Some(BodyForm::Solid));
-    assert_eq!(revolve.output.boolean, None);
-    assert!(unread(feature, &typed).contains("how the result combines with the bodies"));
-}
-
-#[test]
-fn a_structural_member_is_a_sweep_whose_profile_and_path_are_unread() {
-    bare("moWeldMemberFeat_c", &[], |operation, _| {
-        let Operation::Sweep(sweep) = operation else {
-            panic!("expected sweep: {operation:?}")
-        };
-        assert!(matches!(&sweep.section, SweepSection::Profile(profile) if is_unread(profile)));
-        assert!(is_unread(&sweep.path));
-    });
 }

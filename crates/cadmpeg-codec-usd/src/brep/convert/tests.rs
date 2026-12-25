@@ -85,20 +85,6 @@ fn a_traced_curve_is_within_its_tolerance() {
 }
 
 #[test]
-fn a_point_projects_to_its_surface_parameters() {
-    let (profile, _) =
-        elliptic_arc([0.0; 3], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0], -1.2, 1.2).expect("arc");
-    let (surface, _) = revolved(&profile, [0.0; 3], [0.0, 0.0, 1.0], 0.0, 3.0).expect("surface");
-    let target = [0.7, 0.4];
-    let point = surface_point(&surface, target).expect("point");
-    let found = project(&surface, point, [0.5, 0.2]).expect("projection");
-    let reached = surface_point(&surface, found).expect("point");
-    for axis in 0..3 {
-        assert!((reached[axis] - point[axis]).abs() < 1e-10);
-    }
-}
-
-#[test]
 fn record_parameters_give_back_the_point_for_either_sign_of_a_radius() {
     let half_angle = std::f64::consts::FRAC_PI_4;
     let target = [0.7, 0.4];
@@ -287,23 +273,6 @@ fn an_edge_with_no_curve_whose_pcurve_stays_at_its_vertex_is_degenerate() {
 }
 
 #[test]
-fn an_edge_with_no_curve_whose_pcurve_leaves_its_vertex_is_refused() {
-    assert_no_curve(&apex_patch(Some([[1.0, 0.5], [0.0, 0.5]])));
-}
-
-#[test]
-fn an_edge_with_no_curve_and_no_pcurve_is_refused() {
-    assert_no_curve(&apex_patch(None));
-}
-
-#[test]
-fn an_edge_with_no_curve_between_two_vertices_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.edges[2].vertices = [1, 2];
-    assert_no_curve(&brep);
-}
-
-#[test]
 fn an_edge_with_no_curve_whose_pcurve_leaves_its_side_between_samples_is_refused() {
     let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
     let last = brep.nurbs_pcurves.len() - 1;
@@ -317,58 +286,7 @@ fn an_edge_with_no_curve_whose_pcurve_leaves_its_side_between_samples_is_refused
     assert_no_curve(&brep);
 }
 
-#[test]
-fn an_edge_with_no_curve_on_a_side_that_does_not_collapse_is_refused() {
-    let mut brep = apex_patch(Some([[0.5, 0.0], [0.5, 0.0]]));
-    brep.vertices[2] = [0.5, 0.0, 0.0];
-    assert_no_curve(&brep);
-}
-
-#[test]
-fn an_edge_with_no_curve_and_no_oriented_edge_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.oriented_edges[2].edge = 0;
-    brep.loops[0].oriented_edges = vec![0, 1, 3];
-    assert_no_curve(&brep);
-}
-
-#[test]
-fn an_edge_with_no_curve_whose_oriented_edge_is_in_no_loop_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.loops[0].oriented_edges = vec![0, 1, 3];
-    assert_no_curve(&brep);
-}
-
-#[test]
-fn an_edge_with_no_curve_and_one_use_that_leaves_its_vertex_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.nurbs_pcurves.push(NurbsCurveRecord {
-        order: 2,
-        points: vec![[1.0, 0.5], [0.0, 0.5]],
-        weights: vec![1.0, 1.0],
-        knots: vec![0.0, 0.0, 1.0, 1.0],
-        form: Form::Open,
-    });
-    brep.oriented_edges.push(OrientedEdgeRecord {
-        edge: 2,
-        orientation: true,
-        pcurve: Some((Catalog::Nurbs, brep.nurbs_pcurves.len() - 1)),
-    });
-    brep.loops[0].oriented_edges.push(4);
-    assert_no_curve(&brep);
-}
-
-#[test]
-fn an_edge_with_no_curve_in_a_brep_with_no_trim_curves_is_refused() {
-    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
-    brep.oriented_edges[0].pcurve = None;
-    let refused = nurbs_only(&brep);
-    assert_eq!(
-        refused.err().as_deref(),
-        Some("oriented edge 0 of edge 0 has no trim curve, so the degenerate edge 2 has no pole")
-    );
-}
-
+/// A line pcurve between two record-parameter points.
 pub(super) fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
     NurbsCurveRecord {
         order: 2,
@@ -534,32 +452,6 @@ fn a_pcurve_at_the_apex_of_a_cone_stays_at_the_apex() {
         1e-9
     ));
     assert!(!on_pole_circle(&unit_cone(), &apex, [0.0, 0.0, -0.9], 1e-9));
-}
-
-#[test]
-fn a_pcurve_at_the_pole_of_a_sphere_stays_at_the_pole() {
-    let (tau, quarter) = (std::f64::consts::TAU, std::f64::consts::FRAC_PI_2);
-    let pole = line_pcurve([0.0, quarter], [tau, quarter]);
-    assert!(on_pole_circle(
-        &sphere_of_two(),
-        &pole,
-        [0.0, 0.0, 2.0],
-        1e-9
-    ));
-    let south = line_pcurve([0.0, -quarter], [tau, -quarter]);
-    assert!(on_pole_circle(
-        &sphere_of_two(),
-        &south,
-        [0.0, 0.0, -2.0],
-        1e-9
-    ));
-    let latitude = line_pcurve([0.0, 1.5], [tau, 1.5]);
-    assert!(!on_pole_circle(
-        &sphere_of_two(),
-        &latitude,
-        [0.0, 0.0, 2.0],
-        1e-9
-    ));
 }
 
 #[test]

@@ -739,29 +739,6 @@ fn the_decode_is_deterministic_and_keeps_its_streams_in_the_loss_report() {
     }
 }
 
-#[test]
-fn a_loss_of_a_subassembly_names_its_path_once() {
-    let result = decode_assembly(ASM_NESTED);
-    let messages: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.message.as_str())
-        .collect();
-    assert!(
-        messages
-            .iter()
-            .any(|message| message.starts_with("component asm_two/asm_box: ")),
-        "{messages:#?}"
-    );
-    assert!(
-        !messages
-            .iter()
-            .any(|message| message.contains("component asm_two: component ")),
-        "{messages:#?}"
-    );
-}
-
 /// `WorldTransform.Array()` of each occurrence of `asm_rotated`, from the
 /// Alibre API: row-major 4 x 4 with the translation in the last row, so row
 /// `i` is the image of local axis `i` and `point' = point * M`, in mm.

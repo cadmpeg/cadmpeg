@@ -99,14 +99,6 @@ pub(crate) fn tabulated_hyperbola_file() -> Vec<u8> {
     owned_test_file(&tabulated_hyperbola_entities())
 }
 
-pub(crate) fn tabulated_hyperbola_file_with_global(global: &[u8]) -> Vec<u8> {
-    owned_test_file_with_global_and_line_fonts(
-        &tabulated_hyperbola_entities(),
-        global,
-        &[(1, 1), (3, 1)],
-    )
-}
-
 fn tabulated_hyperbola_entities() -> Vec<OwnedTestEntity> {
     vec![
         OwnedTestEntity::new(
@@ -233,15 +225,6 @@ REVOLVE 120,1,3,0,1.5707963267948966;",
     )
 }
 
-pub(crate) fn placed_hyperbola_surface_of_revolution_file() -> Vec<u8> {
-    placed_exact_revolution_file(
-        104,
-        b"104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
-        b"124,1,0,0,10,0,1,0,20,0,0,1,30;",
-        b"120,1,3,0,1.5707963267948966;",
-    )
-}
-
 pub(crate) fn placed_overflow_surface_of_revolution_file() -> Vec<u8> {
     placed_exact_revolution_file(
         126,
@@ -269,19 +252,6 @@ fn placed_exact_revolution_file(
             transforms: &[(7, 5)],
             ..DirectoryFields::default()
         },
-    )
-}
-
-pub(crate) fn plane_file() -> Vec<u8> {
-    owned_test_file_with_global(
-        &[OwnedTestEntity::new(
-            108,
-            0,
-            "PLANE",
-            "00000000",
-            "108,0,0,1,2,0,0,0,2,0;",
-        )],
-        FIXTURE_GLOBAL,
     )
 }
 
@@ -364,57 +334,6 @@ AXIS@00010000 123,0,0,1;
 CYLINDER@00010000 192,1,3,10;
 OFFSET 140,{indicator_x},0,0,2,5;"
     ))
-}
-
-pub(crate) fn pointer_defined_surface_file(entity_type: i64, form: i64) -> Vec<u8> {
-    let include_axis = !(entity_type == 196 && form == 0);
-    let include_reference = form == 1;
-    let mut entities = vec![OwnedTestEntity::new(
-        116,
-        0,
-        "LOCATION",
-        "00010000",
-        "116,1,2,3,0;",
-    )];
-    if include_axis {
-        entities.push(OwnedTestEntity::new(
-            123,
-            0,
-            "AXIS",
-            "00010000",
-            "123,0,0,1;",
-        ));
-    }
-    if include_reference {
-        entities.push(OwnedTestEntity::new(
-            123,
-            0,
-            "REFDIR",
-            "00010000",
-            "123,1,0,0;",
-        ));
-    }
-    let parameters = match (entity_type, form) {
-        (190, 0) => "190,1,3;",
-        (190, 1) => "190,1,3,5;",
-        (192, 0) => "192,1,3,2;",
-        (192, 1) => "192,1,3,2,5;",
-        (194, 0) => "194,1,3,2,30;",
-        (194, 1) => "194,1,3,2,30,5;",
-        (196, 0) => "196,1,2;",
-        (196, 1) => "196,1,2,3,5;",
-        (198, 0) => "198,1,3,4,1;",
-        (198, 1) => "198,1,3,4,1,5;",
-        _ => panic!("unexpected branch"),
-    };
-    entities.push(OwnedTestEntity::new(
-        entity_type,
-        form,
-        "SURFACE",
-        "00000000",
-        parameters,
-    ));
-    owned_test_file_with_global(&entities, FIXTURE_GLOBAL)
 }
 
 pub(crate) fn pointer_defined_surface_with_reference(

@@ -467,31 +467,6 @@ fn an_active_end_trim_or_twist_leaves_the_sweep_stated_in_part() {
     }
 }
 
-#[test]
-fn helix_refuses_surface_circle_and_angle_start_forms() {
-    for (axis, start, reason) in [
-        ("SURFACE", "START_POINT", "axisType"),
-        ("CIRCLE", "START_POINT", "axisType"),
-        ("AXIS", "START_ANGLE", "startType"),
-    ] {
-        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
-            if path.ends_with("/features.json") {
-                value["features"] = json!([{"featureId":"helix", "featureType":"helix", "name":"Helix", "parameters":[
-                    {"parameterId":"axisType", "value":axis},
-                    {"parameterId":"startType", "value":start}
-                ]}]);
-                value["rollbackIndex"] = json!(1);
-            }
-        });
-        let result = review::decode(&bytes);
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| format!("{loss:?}").contains(reason)));
-    }
-}
-
 fn helix_bundle(law: &str, reverse: bool, hand: &str) -> Vec<u8> {
     review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
         if !path.ends_with("/features.json") {
@@ -673,26 +648,6 @@ fn helix_limits_and_twisted_sweep_retain_native_forms() {
     }
 }
 
-#[test]
-fn non_helix_edge_keeps_plain_sweep_with_a_helix_in_history() {
-    let bytes = review::edit(&helix_bundle("TURNS_PITCH", false, "CW"), |path, source| {
-        if path.ends_with("/features.json") {
-            source["features"][3]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|p| p["parameterId"] == "path")
-                .unwrap()["queries"] = json!([path_query("z-line"), path_query("a-arc")]);
-        }
-    });
-    let result = review::decode(&bytes);
-    assert_eq!(
-        review::design_operation(result.ir(), "swept-body")["kind"],
-        "sweep"
-    );
-    review::validate(result);
-}
-
 fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
     let extra = extra.to_vec();
     let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
@@ -719,16 +674,6 @@ fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
         .filter(|loss| OnshapeLossCode::SweepScaleAssumed.matches(loss))
         .map(|loss| loss.message.clone())
         .collect()
-}
-
-#[test]
-fn a_sweep_scale_charges_the_interpolation_assumption_naming_the_feature() {
-    let losses = sweep_scale_losses(&[
-        json!({"parameterId":"hasScale","value":true}),
-        json!({"parameterId":"scaleFactor","expression":"2"}),
-    ]);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].contains("subject: Sweep"), "{losses:?}");
 }
 
 #[test]

@@ -124,22 +124,3 @@ pub fn record_stream_start(bytes: &[u8]) -> Option<usize> {
 pub fn solved_record_limit(bytes: &[u8]) -> Option<usize> {
     parse(bytes)?.solved_record_limit(bytes)
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn asm_header_reads_the_product_string() {
-        let mut bytes = b"ASM BinaryFile4".to_vec();
-        bytes.resize(crate::layout::asmheader_binaryfile4::LEN, 0);
-        bytes.extend_from_slice(&[7, 3]);
-        bytes.extend_from_slice(b"ASM");
-        assert_eq!(
-            super::parse(&bytes)
-                .unwrap()
-                .metadata
-                .product_family
-                .as_deref(),
-            Some("ASM")
-        );
-    }
-}

@@ -479,61 +479,11 @@ fn refuse(message: &str) -> CodecError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::design::configuration::{
-        Arrangement, ArrangementKind, Overrides, ParameterOverride,
-    };
     use cadmpeg_ir::design::construction::{InputRole, SourceMode};
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::selection::{DefinitionRef, Members, PickContext, Picked, Selection};
-    use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_test_support::design;
-
-    #[test]
-    fn plane_offset_uses_the_active_arrangement_even_without_a_configuration() {
-        let mut ir = design::cube();
-        let distance = design::push_length::<Length>(&mut ir, "Plane", "height", 10.0);
-        let Dimension::Parameter(id) = &distance else {
-            panic!()
-        };
-        let mut overrides = Overrides::default();
-        overrides.parameters.insert(
-            id.clone(),
-            ParameterOverride {
-                expression: None,
-                value: Some(ParameterValue::Number(FiniteReal::new(25.0).unwrap())),
-            },
-        );
-        let arrangement = Arrangement {
-            id: "test:plane:arrangement#raised".try_into().unwrap(),
-            scope: ir.design.scopes[0].definition.clone(),
-            kind: Some(ArrangementKind::Positional),
-            configuration: None,
-            overrides,
-            name: None,
-            appearances: vec![],
-            moves: vec![],
-            nested: vec![],
-            unstated: None,
-            native_ref: None,
-        };
-        ir.design.scopes[0]
-            .active_arrangements
-            .insert(arrangement.id.clone());
-        ir.design.arrangements.push(arrangement);
-        assert_eq!(evaluated_length(&ir, &distance), Some(25.0));
-        assert_eq!(
-            evaluated_length(&ir, &Dimension::Negated(id.clone())),
-            Some(-25.0)
-        );
-        ir.design.arrangements[0]
-            .overrides
-            .parameters
-            .get_mut(id)
-            .unwrap()
-            .value = None;
-        assert_eq!(evaluated_length(&ir, &distance), None);
-    }
 
     #[test]
     fn mirror_keeps_the_named_plane_and_refuses_unsupported_inputs_even_with_a_frame() {

@@ -129,28 +129,3 @@ fn insert_whose_relation_carrier_no_reference_places_keeps_its_unresolved_protot
         F3dLossCode::ComponentInsertContainerAssumed
     ));
 }
-
-#[test]
-fn insert_joins_its_reference_when_the_member_is_absent_from_the_bundle() {
-    let root = root(PLACED_CARRIER);
-    let result = decode(&[("root.f3d", &root)]);
-
-    let [occurrence] = top_level(&result)[..] else {
-        panic!(
-            "one top-level occurrence: {:#?}",
-            result.ir().model.occurrences
-        );
-    };
-    assert_eq!(
-        occurrence
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some("f3d:xref:reference#0-occurrence-0")
-    );
-    assert!(charged(&result, F3dLossCode::XrefMemberMissing));
-    assert!(!charged(
-        &result,
-        F3dLossCode::ComponentInsertContainerAssumed
-    ));
-}

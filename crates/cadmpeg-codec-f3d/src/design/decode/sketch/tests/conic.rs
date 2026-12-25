@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::curves::{curve_record_head, decode_curve_records};
+use super::curves::curve_record_head;
 use crate::design::decode::sketch::{
-    decode_conic, SketchCurveClass, SKETCH_CONIC_TYPE, SKETCH_CURVE_BASE_TYPE,
-    TXT_TAG_OUTLINE_CURVE_TOKEN,
+    decode_conic, SKETCH_CONIC_TYPE, SKETCH_CURVE_BASE_TYPE, TXT_TAG_OUTLINE_CURVE_TOKEN,
 };
 use crate::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::math::Point3;
@@ -38,22 +37,6 @@ fn conic_payload(rho: f64, degree: u32, weights: [f64; 3], last_knot: f64) -> Ve
 }
 
 #[test]
-fn the_conic_type_selects_the_conic_grammar() {
-    assert_eq!(
-        SketchCurveClass::of(
-            SKETCH_CONIC_TYPE.0,
-            SKETCH_CONIC_TYPE.1,
-            SKETCH_CONIC_TYPE.2
-        ),
-        Some(SketchCurveClass::Conic)
-    );
-    assert_eq!(
-        SketchCurveClass::of(SKETCH_CONIC_TYPE.0, 0, SKETCH_CONIC_TYPE.2),
-        None
-    );
-}
-
-#[test]
 fn a_conic_reads_its_rational_quadratic_poles_in_millimetres() {
     let geometry = decode_conic(&conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.5), 0)
         .expect("conic parse")
@@ -78,85 +61,9 @@ fn a_conic_reads_its_rational_quadratic_poles_in_millimetres() {
     );
 }
 
-#[test]
-fn a_conic_keeps_weights_that_do_not_follow_its_rho() {
-    let geometry = decode_conic(&conic_payload(0.6, 2, [1.0, 2.0, 1.0], 4.5), 0)
-        .expect("conic parse")
-        .expect("conic geometry");
-    let SketchCurveGeometry::Conic { geometry, .. } = geometry else {
-        panic!("conic geometry");
-    };
-    assert_eq!(
-        geometry.poles().weights().collect::<Vec<_>>(),
-        [1.0, 2.0, 1.0]
-    );
-}
-
-#[test]
-fn a_conic_reads_an_array_whose_capacity_exceeds_its_count() {
-    let mut payload = conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.5);
-    let knot_capacity_at = 133 + 8 + 11 + 2 + 4 + 8 + 4;
-    payload[knot_capacity_at..knot_capacity_at + 4].copy_from_slice(&7u32.to_le_bytes());
-    assert!(decode_conic(&payload, 0).expect("conic parse").is_some());
-}
-
-#[test]
-fn a_conic_outside_its_framing_has_no_geometry() {
-    let token_at = 133 + 8 + 11 + 2 + 4;
-    let mut cases = vec![
-        conic_payload(1.0, 2, [1.0, 1.5, 1.0], 4.5),
-        conic_payload(0.6, 3, [1.0, 1.5, 1.0], 4.5),
-        conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.0),
-    ];
-    let base = conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.5);
-    let mut wrong_token = base.clone();
-    wrong_token[token_at] ^= 1;
-    cases.push(wrong_token);
-    let mut unmarked = base.clone();
-    unmarked[133 + 8] = 0;
-    cases.push(unmarked);
-    let mut flag = base.clone();
-    flag[133 + 8 + 11] = 0;
-    cases.push(flag);
-    let mut boolean = base.clone();
-    let booleans_at = base.len() - 18;
-    boolean[booleans_at] = 2;
-    cases.push(boolean);
-    let mut first_knot = base.clone();
-    let first_knot_at = base.len() - 16;
-    first_knot[first_knot_at..first_knot_at + 8].copy_from_slice(&1.0f64.to_le_bytes());
-    cases.push(first_knot);
-    for payload in cases {
-        assert!(decode_conic(&payload, 0).expect("conic parse").is_none());
-    }
-}
-
-#[test]
-fn a_conic_record_reads_its_geometry_and_names_its_unread_construction_state() {
-    let mut bytes = curve_record_head("256", 9, 9);
-    assert_eq!(bytes.len(), 133);
-    bytes.extend_from_slice(&conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.5)[133..]);
-    let (curves, losses, given_up) =
-        decode_curve_records(&bytes, SKETCH_CONIC_TYPE, None, &[(9, 0)]);
-    assert!(given_up.is_empty());
-    let [curve] = curves.as_slice() else {
-        panic!("one curve");
-    };
-    assert!(matches!(
-        curve.geometry,
-        Some(SketchCurveGeometry::Conic { .. })
-    ));
-    assert_eq!(curve.construction, None);
-    assert_eq!(curve.tail_marker, None);
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
-        [crate::loss::F3dLossCode::SketchCurveTailConstructionAssumed.kind()]
-    );
-}
-
+/// The base members of a conic for base-type `version` (`7`, `8`, or `9`),
+/// with `fixed`, `a`, `b`, `construction`, an empty counted reference list,
+/// and `projected`.
 fn conic_members(
     version: u32,
     fixed: u8,

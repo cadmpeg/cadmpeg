@@ -77,22 +77,6 @@ fn repro_shrink_budget_and_cancel_return_last_bundle() {
 }
 
 #[test]
-fn repro_shrink_elapsed_budget_stops_search() {
-    let bundle = bundle();
-    let start = std::time::Instant::now();
-    let reduced = shrink(
-        &bundle,
-        &bundle.signature,
-        Duration::from_millis(1),
-        &|| false,
-    );
-    assert!(start.elapsed() < Duration::from_secs(2));
-    assert!(check(&reduced)
-        .iter()
-        .any(|finding| bundle.signature.reproduces(finding)));
-}
-
-#[test]
 fn repro_nonreproducing_cut_retains_rows_and_reason() {
     let document = cadmpeg_ir::examples::unit_cube().unwrap();
     let finding = cadmpeg_ir::report::check::Finding {

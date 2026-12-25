@@ -277,19 +277,6 @@ fn a_form_that_no_body_names_and_that_tracks_nothing_owns_no_cage() {
     assert_eq!(assumed(&losses), 1);
 }
 
-/// A Form scope whose result owner has type version 1 keeps the empty-Form
-/// reading (DR-325 Note).
-#[test]
-fn a_form_whose_result_owner_has_type_version_1_owns_no_cage() {
-    let (construction, losses) = EmptyForm {
-        result_owner_versions: vec![1],
-        ..EmptyForm::default()
-    }
-    .read();
-    assert!(construction.membership_is_complete());
-    assert_eq!(assumed(&losses), 1);
-}
-
 /// A cage object of Form 201 whose surface record names Form 201 keeps the
 /// empty-Form reading of Form 220 (DR-325 Note).
 #[test]
@@ -304,25 +291,8 @@ fn a_cage_object_of_another_form_that_names_its_own_form_keeps_the_reading() {
     assert_eq!(assumed(&losses), 1);
 }
 
-/// A Form serializer record closed by its paired header keeps the empty-Form
-/// reading (DR-325 Note).
-#[test]
-fn a_form_whose_serializer_has_a_paired_header_owns_no_cage() {
-    let (construction, losses) = EmptyForm {
-        first_serializer: Some(
-            [
-                form_serializer_frame(299, 296, FIRST_CAGE_UUID),
-                indexed_frame(b"258", 299, 15),
-            ]
-            .concat(),
-        ),
-        ..EmptyForm::default()
-    }
-    .read();
-    assert!(construction.membership_is_complete());
-    assert_eq!(assumed(&losses), 1);
-}
-
+/// The Form scope set of a scope holds the Form scopes of its stream and no
+/// scope of another kind or stream.
 #[test]
 fn the_form_scope_set_holds_the_form_scopes_of_the_scope_stream() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};

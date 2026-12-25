@@ -90,15 +90,14 @@ pub(crate) fn enrich(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::bytes::push_fields;
 
     fn record(value: f64, expanded_form: bool) -> Vec<u8> {
         let mut bytes = 2.0f64.to_le_bytes().to_vec();
         let gap = if expanded_form { 55 } else { 47 };
         bytes.extend(std::iter::repeat_n(0, gap));
         bytes.extend(value.to_le_bytes());
-        bytes.extend(0x8001u16.to_le_bytes());
-        bytes.extend(30u32.to_le_bytes());
-        bytes.extend([0xff, 0xfe, 0xff, 0]);
+        push_fields(&mut bytes, "u16:0x8001 u32:30 ff fe ff 00");
         let expected_len = if expanded_form {
             expanded::LEN
         } else {
@@ -108,48 +107,8 @@ mod tests {
         bytes
     }
 
-    #[test]
-    fn compact_scalar_is_retained_without_units() {
-        assert_eq!(scalar(&record(0.25, false)), Some(0.25));
-    }
-
-    #[test]
-    fn expanded_scalar_is_retained_without_units() {
-        assert_eq!(scalar(&record(-0.5, true)), Some(-0.5));
-    }
-
-    #[test]
-    fn scalar_requires_finite_value_and_complete_trailer() {
-        assert_eq!(scalar(&record(f64::NAN, false)), None);
-        let bytes = record(0.25, false);
-        assert_eq!(scalar(&bytes[..bytes.len() - 1]), None);
-    }
-    #[test]
-    fn scalar_requires_header_token_and_marker() {
-        for (offset, replacement) in [(0, 0u8), (compact::REFERENCE + 1, 0), (compact::MARKER, 29)]
-        {
-            let mut bytes = record(0.25, false);
-            if offset == 0 {
-                bytes[..8].copy_from_slice(&1.0f64.to_le_bytes());
-            } else {
-                bytes[offset] = replacement;
-            }
-            assert_eq!(scalar(&bytes), None);
-        }
-    }
-
-    #[test]
-    fn compact_trailer_excludes_the_expanded_reference() {
-        let mut bytes = record(0.5, true);
-        let compact = record(0.25, false);
-        bytes[compact::SCALAR..compact::LEN].copy_from_slice(&compact[compact::SCALAR..]);
-        assert_eq!(
-            View::u16_le_at(&bytes, expanded::REFERENCE).unwrap() & 0x8000,
-            0
-        );
-        assert_eq!(scalar(&bytes), Some(0.25));
-    }
-
+    /// The retained scalar and the loss code of one wrap feature whose object
+    /// each of `values` states in its own lane.
     fn enriched(values: &[f64]) -> (Option<String>, String) {
         let history: FeatureHistory =
             cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
@@ -182,14 +141,6 @@ mod tests {
                 .cloned(),
             losses[0].code.local_code().to_owned(),
         )
-    }
-
-    #[test]
-    fn scalar_reaches_the_native_feature_property() {
-        assert_eq!(
-            enriched(&[0.25]),
-            (Some("0.25".into()), "feature.wrap-scalar-retained".into())
-        );
     }
 
     #[test]

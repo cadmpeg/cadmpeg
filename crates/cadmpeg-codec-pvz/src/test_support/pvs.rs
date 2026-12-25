@@ -148,15 +148,6 @@ pub(crate) fn definition(name: &str, children: Vec<Node>) -> Node {
     }
 }
 
-/// A geometry element naming `member`, with bounds (§3.8).
-pub(crate) fn geometry(member: &str, bounds: [f32; 6]) -> Node {
-    let mut payload = inline_atom(member);
-    for value in bounds {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    Node::typed(0x23, 0x01, payload)
-}
-
 /// A child occurrence of definition `index` (§3.9).
 pub(crate) fn occurrence(index: u64, place: Place, feature_id: &str) -> Node {
     let mut payload = uleb(index);

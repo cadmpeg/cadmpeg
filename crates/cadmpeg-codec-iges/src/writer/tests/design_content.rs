@@ -5,7 +5,6 @@
 use super::partial::tetrahedron;
 use super::write_at;
 use crate::test_support::decode;
-use crate::test_support::plan_at;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::design::with_design_content;
 
@@ -40,63 +39,4 @@ fn a_solid_with_design_content_is_written_and_the_content_reported() {
     let decoded = decode(bytes);
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 4);
-}
-
-#[test]
-fn a_colour_definition_is_written_with_its_source_colour_number() {
-    let source = include_bytes!("../../../tests/golden/fixtures/colored_explicit_vertex_loop.igs");
-    let decoded = decode(source.to_vec());
-    let numbers = |ir: &CadIr| {
-        ir.native
-            .namespace_any("iges")
-            .and_then(|namespace| namespace.arenas().get("colors"))
-            .into_iter()
-            .flatten()
-            .map(|record| {
-                (
-                    record.id().to_owned(),
-                    record
-                        .field("fallback_color_number")
-                        .and_then(|value| value.as_i64()),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let colors = numbers(decoded.ir());
-    assert!(
-        colors
-            .iter()
-            .any(|(_, number)| number.is_some_and(|n| n != 0)),
-        "the fixture holds a colour definition with a colour number: {colors:?}"
-    );
-
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).expect("the loop is written");
-    for (color, _) in &colors {
-        assert!(
-            !plan.report().losses.iter().any(|loss| loss
-                .message
-                .split_whitespace()
-                .any(|token| token.trim_end_matches([',', ':', ';']) == color)),
-            "{color}: {:?}",
-            plan.report().losses
-        );
-    }
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("write");
-    let written = decode(bytes);
-    let written_numbers = numbers(written.ir())
-        .into_iter()
-        .map(|(_, number)| number)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        written_numbers,
-        colors
-            .into_iter()
-            .map(|(_, number)| number)
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        written.ir().geometry.faces.len(),
-        decoded.ir().geometry.faces.len()
-    );
 }

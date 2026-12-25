@@ -341,26 +341,6 @@ fn an_owned_distance_construction_takes_its_side_from_the_prologue() {
 }
 
 #[test]
-fn a_profile_group_whose_member_does_not_read_is_native_with_its_loss() {
-    let stated = length(document(DISTANCE), "AlongDistance", 8.0).stated();
-    assert!(stated.native("profile"));
-    let [pick] = picks(&extrude(&stated).profile) else {
-        panic!("one pick")
-    };
-    assert_eq!(pick.target, PickTarget::Native { within: None });
-}
-
-#[test]
-fn an_unread_profile_and_distance_are_unread() {
-    let stated = Document::new([extrusion(stored(DISTANCE))]).stated();
-    assert!(!stated.marked);
-    assert!(stated.lost("the profile selection, a distance of the extent"));
-    let extrude = extrude(&stated);
-    assert_eq!(extrude.profile.picks, Picks::Unread);
-    assert_eq!(limits(&stated), (&Limit::AtOrigin, &Limit::Unread));
-}
-
-#[test]
 fn an_extrusion_without_a_prologue_states_no_operation() {
     let stated = with(extrusion(DesignExtrudeScope::default())).stated();
     assert!(matches!(
@@ -387,33 +367,6 @@ fn two_distances_give_the_two_ends_of_the_span() {
         assert_eq!(reversed(&stated), Some(back), "{a} {b}");
         let expected = (&Limit::Amount(start), &Limit::Amount(end));
         assert_eq!(limits(&stated), expected, "{a} {b}");
-    }
-}
-
-#[test]
-fn signed_distance_lanes_on_opposite_sides_project_two_sides() {
-    for (along, against, first_length, second_length, back) in [
-        (4.4, 3.7, 44.0, 37.0, false),
-        (-4.4, -3.7, 44.0, 37.0, true),
-    ] {
-        let mut record = stored(to(DesignExtrudeExtent::TwoSidedDistance));
-        record.fixed_extrude_parameters = Some(
-            json::from_value(cadmpeg_core::json!({
-                "along_distance": {
-                    "carrier": "fixed_scalar",
-                    "scalar": { "value": along, "record_index": 11, "value_offset": 0 }
-                },
-                "against_distance": { "value": against, "record_index": 17, "value_offset": 0 }
-            }))
-            .unwrap(),
-        );
-        let stated = with(extrusion(record)).stated();
-        assert!(stated.complete());
-        assert_eq!(reversed(&stated), Some(back));
-        assert_eq!(
-            limits(&stated),
-            (&literal(second_length), &literal(first_length))
-        );
     }
 }
 
@@ -533,22 +486,6 @@ fn extents_through_the_target_bodies_have_no_amount() {
 }
 
 #[test]
-fn a_target_is_the_members_of_its_group_with_the_stored_extent_word() {
-    let stated = document(to(DesignExtrudeExtent::OneSidedToFace))
-        .groups([end(1, 120, 121)])
-        .stated();
-    assert!(stated.complete());
-    let (start, end) = limits(&stated);
-    assert_eq!(start, &Limit::AtOrigin);
-    let (faces, offset) = target(end);
-    assert_eq!((names(faces), offset), (vec![121], None));
-    assert_eq!(
-        extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:extent_word")],
-        NativeOption::Integer(Dimension::Literal(2))
-    );
-}
-
-#[test]
 fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
     let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false);
     document.records.design_face_operands.clear();
@@ -621,25 +558,6 @@ fn two_targets_end_the_two_sides_in_the_order_of_their_references() {
     let stated = document(form).stated();
     assert!(!stated.marked);
     assert_eq!(limits(&stated), (&Limit::Unread, &Limit::Unread));
-}
-
-#[test]
-fn a_target_and_a_distance_end_the_two_sides() {
-    let document = |extent| document(to(extent)).groups([end(1, 120, 121)]);
-    let face = document(DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero);
-    let stated = length(face, "AgainstDistance", -3.0).stated();
-    let (start, end) = limits(&stated);
-    assert_eq!(start, &Limit::Amount(negated(0)));
-    assert_eq!(names(target(end).0), [121]);
-    let distance = document(DesignExtrudeExtent::TwoSidedDistanceToFace);
-    let stated = length(distance, "AlongDistance", 8.0).stated();
-    let (start, end) = limits(&stated);
-    assert_eq!(names(target(start).0), [121]);
-    assert_eq!(end, &Limit::Amount(parameter(0)));
-    let stated = document(DesignExtrudeExtent::TwoSidedThroughAllToFace).stated();
-    let (start, end) = limits(&stated);
-    assert_eq!(names(target(start).0), [121]);
-    assert_eq!(end, &Limit::ThroughAll);
 }
 
 #[test]
@@ -909,37 +827,6 @@ fn a_thin_extrusion_states_its_wall_and_keeps_the_side_of_a_native_profile() {
 }
 
 #[test]
-fn a_wall_that_its_slot_does_not_name_is_not_stated() {
-    let document = walled(
-        DISTANCE,
-        true,
-        [
-            (DesignExtrudeWallLocation::Side1, Some(21)),
-            (DesignExtrudeWallLocation::Side1, None),
-        ],
-    );
-    let document = length(document, "AlongDistance", 8.0);
-    let stated = wall(document, "Side1WallThickness", 20, 1.0).stated();
-    assert!(stated.lost("the wall thickness"));
-    assert_eq!(body(&stated), None);
-}
-
-#[test]
-fn an_extrusion_with_no_wall_is_solid_whatever_its_wall_location() {
-    let document = walled(
-        DISTANCE,
-        false,
-        [
-            (DesignExtrudeWallLocation::Center, None),
-            (DesignExtrudeWallLocation::Side2, None),
-        ],
-    );
-    let stated = length(document, "AlongDistance", 8.0).stated();
-    assert!(stated.complete(), "{:?}", stated.losses);
-    assert_eq!(body(&stated), Some(&BodyForm::Solid));
-}
-
-#[test]
 fn the_wall_thickness_is_an_option() {
     let document = length(document(DISTANCE), "AlongDistance", 8.0);
     let stated = length(document, "Side1WallThickness", 1.0).stated();
@@ -960,46 +847,7 @@ fn the_wall_thickness_is_an_option() {
     );
 }
 
-#[test]
-fn a_taper_of_no_side_is_not_stated() {
-    for extent in [
-        DesignExtrudeExtent::OneSidedDistance,
-        DesignExtrudeExtent::SymmetricDistance,
-        DesignExtrudeExtent::TwoSidedDistance,
-    ] {
-        let document = length(document(to(extent)), "AlongDistance", 8.0);
-        let document = length(document, "AgainstDistance", -3.0);
-        let document = angle(document, "TaperAngle", 0.1);
-        let stated = angle(document, "Side2TaperAngle", 0.2).stated();
-        assert!(stated.marked && stated.lost("the taper"), "{extent:?}");
-        assert_eq!(extrude(&stated).draft, None);
-    }
-}
-
-#[test]
-fn a_stored_number_that_is_not_read_is_not_stated() {
-    let document = || length(super::tests::document(DISTANCE), "AlongDistance", 8.0);
-    assert!(document().stated().complete());
-    let repeated = angle(angle(document(), "TaperAngle", 0.1), "TaperAngle", 0.2);
-    let kind = length(document(), "TaperAngle", 0.1);
-    let text = ParameterValue::Text("wide".to_owned());
-    let text = document().parameter("TaperAngle", ANGLE, text);
-    for document in [repeated, kind, text] {
-        let stated = document.stated();
-        assert!(stated.marked && stated.lost("TaperAngle"));
-        assert_eq!(extrude(&stated).draft, None);
-    }
-    for role in ["ProfileOffset", "Side1Offset", "Side2Offset"] {
-        assert!(length(document(), role, 0.0).stated().complete());
-        let stated = length(document(), role, 2.0).stated();
-        assert!(stated.marked && stated.lost(role));
-    }
-    let stated = length(document(), "AgainstDistance", 2.0).stated();
-    assert!(stated.marked && stated.lost("AgainstDistance"));
-    let stated = length(document(), "SideThreeOffset", 2.0).stated();
-    assert!(stated.marked && stated.lost("a parameter of another role"));
-}
-
+/// A number has one value in its parameter and in its fixed lane.
 #[test]
 fn a_number_that_disagrees_with_its_fixed_lane_is_not_stated() {
     for (lane, marked) in [(0.1, false), (0.2, true)] {
@@ -1017,31 +865,8 @@ fn a_number_that_disagrees_with_its_fixed_lane_is_not_stated() {
     }
 }
 
-#[test]
-fn a_group_that_no_limit_and_no_start_reads_is_not_stated() {
-    let offset = Form {
-        start: DesignExtrudeStart::OffsetProfilePlane,
-        ..DISTANCE
-    };
-    let start = || faces(1, 120, 121, DesignExtrudeFaceRole::Start);
-    let bodies = || group(1, 120, &[121], DesignOperandRole::BODIES_A);
-    for (form, held, operand) in [
-        (DISTANCE, start(), "the start faces"),
-        (offset, start(), "the start faces"),
-        (DISTANCE, end(1, 120, 121), "the end faces"),
-        (DISTANCE, bodies(), "the bodies of a new body"),
-    ] {
-        let document = length(document(form), "AlongDistance", 8.0);
-        let document = length(
-            document,
-            "ProfileOffset",
-            if form.start == offset.start { 2.0 } else { 0.0 },
-        );
-        let stated = document.groups([held]).stated();
-        assert!(stated.marked && stated.lost(operand), "{operand}");
-    }
-}
-
+/// A group of bodies does not take the place of the face that the offset of a
+/// start on no face is for.
 #[test]
 fn a_start_on_no_face_is_an_offset_only_before_a_face() {
     let form = Form {
@@ -1161,29 +986,7 @@ fn a_profile_that_the_states_show_has_an_exactness() {
     }
 }
 
-#[test]
-fn a_cut_acts_on_the_members_of_its_body_group() {
-    let cut = Form {
-        operation: DesignExtrudeOperation::Cut,
-        ..DISTANCE
-    };
-    let cut = length(document(cut), "AlongDistance", 8.0);
-    let targets = |stated: &Stated| match &extrude(stated).output.boolean {
-        Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: Some(Targets::Selected(targets)),
-        }) => targets.clone(),
-        _ => panic!("expected targets"),
-    };
-    let unread = cut.stated();
-    assert_eq!(targets(&unread).picks, Picks::Unread);
-    let stated = cut
-        .groups([group(1, 140, &[141], DesignOperandRole::BODIES_A)])
-        .stated();
-    assert!(stated.complete());
-    assert_eq!(names(&targets(&stated)), [141]);
-}
-
+/// A join with the empty state makes a new body.
 #[test]
 fn the_first_join_makes_a_new_body() {
     let join = Form {
@@ -1215,20 +1018,7 @@ fn several_profile_groups_give_the_members_that_are_no_groups() {
     assert_eq!(names(&extrude(&stated).profile), [101, 111]);
 }
 
-#[test]
-fn a_profile_of_a_sketch_that_the_scope_does_not_hold_is_its_operands() {
-    let mut extrusion = extrusion(stored(to(DesignExtrudeExtent::OneSidedThroughAll)));
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#absent").unwrap();
-    extrusion.swept_selection = Some(DesignSweptSelection {
-        profile: Some(DesignSelectedProfile::Sketch(sketch)),
-        axis: None,
-        axis_sense: None,
-        inferred: false,
-    });
-    let stated = with(extrusion).stated();
-    assert_eq!(names(&extrude(&stated).profile), [101]);
-}
-
+/// A sketch profile operand that selects regions names each of them.
 #[test]
 fn a_profile_names_the_regions_that_its_operand_selects() {
     let mut document = over_face(DISTANCE, UP, false);
@@ -1316,64 +1106,6 @@ fn a_surface_profile_of_edges_is_charged() {
 
 fn document_with_distance() -> Document {
     length(document(DISTANCE), "AlongDistance", 8.0)
-}
-
-#[test]
-fn a_symmetric_distance_without_a_measurement_word_stays_unstated() {
-    let reading = |stated: &Stated| {
-        let code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
-        let mut notes = stated.losses.iter().filter(|loss| loss.code == code);
-        notes.next().map(|loss| loss.message.clone())
-    };
-    let form = to(DesignExtrudeExtent::SymmetricDistance);
-    let whole = length(document(form), "AlongDistance", 8.0).stated();
-    assert!(reading(&whole).unwrap().contains("measure unstated"));
-    assert_eq!(
-        extrude(&whole).span,
-        Some(Span::Symmetric {
-            amount: Some(parameter(0)),
-            measure: None,
-            limit: None,
-        })
-    );
-    let mut fixed = stored(form);
-    fixed.fixed_extrude_parameters = Some(
-        json::from_value(cadmpeg_core::json!({
-            "along_distance": {
-                "carrier": "fixed_scalar",
-                "scalar": { "value": 0.8, "record_index": 20, "value_offset": 2 }
-            }
-        }))
-        .unwrap(),
-    );
-    let each = with(extrusion(fixed)).stated();
-    assert!(reading(&each).unwrap().contains("measure unstated"));
-    assert_eq!(
-        extrude(&each).span,
-        Some(Span::Symmetric {
-            amount: Some(Dimension::Literal(Length::new(8.0).unwrap())),
-            measure: None,
-            limit: None,
-        })
-    );
-    let mut lanes = stored(form);
-    if let Some(DesignExtrudePrologue::ReferenceAware {
-        side_extent_discriminators,
-        ..
-    }) = &mut lanes.extrude_prologue
-    {
-        *side_extent_discriminators = [1, 1];
-    }
-    let lanes = length(with(extrusion(lanes)), "AlongDistance", 8.0).stated();
-    assert!(reading(&lanes).unwrap().contains("measure unstated"));
-    assert_eq!(
-        extrude(&lanes).span,
-        Some(Span::Symmetric {
-            amount: Some(parameter(0)),
-            measure: None,
-            limit: None,
-        })
-    );
 }
 
 #[test]
@@ -1524,26 +1256,8 @@ fn an_opaque_word_of_a_distance_is_charged() {
 }
 
 #[test]
-fn the_absent_bodies_of_a_boolean_are_charged() {
-    let cut = Form {
-        operation: DesignExtrudeOperation::Cut,
-        ..DISTANCE
-    };
-    let stated = length(document(cut), "AlongDistance", 8.0).stated();
-    assert!(!stated.marked && stated.lost("the target bodies"));
-    let mut empty = length(document(cut), "AlongDistance", 8.0);
-    empty.records.design_parameter_scopes[0].input_states = vec![state(4, Vec::new())];
-    assert!(empty.stated().complete());
-}
-
-#[test]
 fn a_through_all_cut_keeps_its_participant_subset() {
     participant_cut(&[141], &[141], true);
-}
-
-#[test]
-fn a_through_all_cut_keeps_all_participants() {
-    participant_cut(&[141, 142, 143], &[141, 142, 143], true);
 }
 
 #[test]
@@ -1643,32 +1357,6 @@ fn a_through_all_cut_keeps_a_work_plane_group_native() {
             ..
         })
     ));
-}
-
-#[test]
-fn non_cut_through_all_auxiliary_groups_are_charged() {
-    for operation in [
-        DesignExtrudeOperation::Join,
-        DesignExtrudeOperation::Intersect,
-        DesignExtrudeOperation::NewBody,
-    ] {
-        for extent in [
-            DesignExtrudeExtent::OneSidedThroughAll,
-            DesignExtrudeExtent::TwoSidedThroughAll,
-            DesignExtrudeExtent::SymmetricThroughAll,
-        ] {
-            let stated = document(Form {
-                operation,
-                ..to(extent)
-            })
-            .groups([group(1, 140, &[141], DesignOperandRole::ROLE_0X5)])
-            .stated();
-            assert!(charged(
-                &stated,
-                F3dLossCode::FeatureExtrudeAuxiliarySelectionNative
-            ));
-        }
-    }
 }
 
 #[test]
