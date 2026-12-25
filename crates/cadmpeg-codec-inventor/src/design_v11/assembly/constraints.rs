@@ -16,7 +16,7 @@ use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
     AxisValue, Construction, FrameAxis, FrameValue, PlaneValue,
@@ -92,7 +92,7 @@ pub(crate) fn project(
         (occurrence.id.clone(), occurrence.transform)
     });
     let mut features = Vec::new();
-    let mut rejections: Vec<(InventorLossCode, usize, Vec<String>)> = Vec::new();
+    let mut rejections: Vec<(InventorLossCode, NamedCount)> = Vec::new();
     for node in constraints {
         match joint(&occurrences, &root_id, node) {
             Ok(feature) => {
@@ -103,29 +103,28 @@ pub(crate) fn project(
                 return Err(error);
             }
             Err(Failure::Reject(rejection)) => {
-                let example = format!(
+                let name = format_args!(
                     "inventor:assembly:constraint#{}-{} ({})",
                     node.segment_token, node.record_ordinal, rejection.reason
                 );
                 match rejections
                     .iter_mut()
-                    .find(|(code, _, _)| *code == rejection.code)
+                    .find(|(code, _)| *code == rejection.code)
                 {
-                    Some((_, count, examples)) => {
-                        *count += 1;
-                        if examples.len() < MAX_LOSS_EXAMPLES {
-                            examples.push(example);
-                        }
-                    }
-                    None => rejections.push((rejection.code, 1, vec![example])),
+                    Some((_, constraints)) => constraints.push(name),
+                    None => rejections.push((
+                        rejection.code,
+                        NamedCount::showing(MAX_LOSS_EXAMPLES).with([name]),
+                    )),
                 }
             }
         }
     }
-    for (code, count, examples) in &rejections {
+    for (code, constraints) in &rejections {
         losses.push((*code).note(format!(
-            "{count} assembly constraint(s) keep their native records; first: {}",
-            examples.join("; ")
+            "{} assembly constraint(s) keep their native records: {}",
+            constraints.count(),
+            constraints.separated("; ")
         )));
     }
     if features.is_empty() {

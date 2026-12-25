@@ -6,7 +6,7 @@ use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -22,7 +22,7 @@ pub(crate) const PUBLIC_ACCESS: &str = "Public Access";
 
 pub(crate) const SHAPE_CONTENTS: &str = "Shape Contents";
 
-const SHAPE_DATA: &str = "Shape Data";
+pub(crate) const SHAPE_DATA: &str = "Shape Data";
 pub(crate) const DOCUMENT_DATA: &str = "Document Data";
 
 pub(crate) const SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
@@ -33,7 +33,10 @@ pub(crate) const SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
 );
 
 fn evidence(has: impl Fn(&str) -> bool, class: CompoundClassId) -> bool {
-    class == SCENE_CLASS && has(BREP_DATA) && has(SHAPE_DATA) && has(DOCUMENT_DATA)
+    class == SCENE_CLASS
+        && has(SHAPE_DATA)
+        && has(DOCUMENT_DATA)
+        && (has(BREP_DATA) || has(SHAPE_CONTENTS))
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
@@ -92,6 +95,47 @@ pub(crate) fn reports<'a>(
         .map(|note| IronCadLossCode::ContainerNoncanonical.note(note))
         .collect();
     Ok((losses, streams.give_ups(ctx, true)?))
+}
+
+/// What `state` makes of the stream `name`, which the scene does not need, in
+/// the budget that the scene leaves. A stream that does not open and one that
+/// `state` refuses are charged with the reason. An absent, empty or damaged
+/// stream is left to the stream inventory.
+pub(crate) fn spare_stream<'a, T>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    name: &str,
+    losses: &mut Vec<LossNote>,
+    state: impl FnOnce(View<'a>) -> Result<Result<T, String>, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    let Some(entry) = snapshot.stream(name) else {
+        return Ok(None);
+    };
+    let length = entry.logical_size();
+    if length == 0 || entry.chain_error().is_some() {
+        return Ok(None);
+    }
+    let stated = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
+        Ok(stream) => state(stream)?,
+        Err(error) => Err(format!("the stream does not open ({error})")),
+    };
+    match stated {
+        Ok(stated) => Ok(Some(stated)),
+        Err(reason) => {
+            losses.push(IronCadLossCode::SceneStreamsPending.note(format!(
+                "stream `{name}` of {length} bytes is not decoded: {reason}"
+            )));
+            Ok(None)
+        }
+    }
+}
+
+/// The reason that `limit` keeps `what` of a spare stream out of the model.
+pub(crate) fn unheld(limit: &ResourceLimit, what: &str) -> String {
+    format!(
+        "the {} budget left by the scene cannot hold {what}",
+        limit.dimension.as_str()
+    )
 }
 
 fn stream_part<'a>(entry: &CompoundStreamEntry, bytes: &'a [u8]) -> Part<'a> {

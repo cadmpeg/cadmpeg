@@ -8,8 +8,7 @@
 use std::fmt;
 
 use crate::loss::StepLossCode;
-
-const PCURVE_UNPROVED_NOTE_EXEMPLARS: usize = 8;
+use cadmpeg_core::text::NamedCount;
 
 pub(super) struct PcurveAdmission {
     pub(super) curve: u64,
@@ -23,38 +22,20 @@ pub(super) fn pcurve_admission_note(
     if admissions.is_empty() {
         return None;
     }
-    let message = format!("{}", AdmissionWarning(admissions));
-    Some(StepLossCode::PcurveGlobalFidelityUnproved.note(message))
+    Some(StepLossCode::PcurveGlobalFidelityUnproved.note(format!(
+        "a finite endpoint and locus witness admits {} pcurve relation(s); global model-space point-set equality and direction are unproved: {}",
+        admissions.len(),
+        NamedCount::of(admissions)
+    )))
 }
 
-struct AdmissionWarning<'a>(&'a [PcurveAdmission]);
-
-impl fmt::Display for AdmissionWarning<'_> {
+impl fmt::Display for PcurveAdmission {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let count = self.0.len();
-        write!(output, "a finite endpoint and locus witness admits {count} pcurve relation(s); global model-space point-set equality and direction are unproved: ")?;
-        for (index, admission) in self
-            .0
-            .iter()
-            .take(PCURVE_UNPROVED_NOTE_EXEMPLARS)
-            .enumerate()
-        {
-            if index != 0 {
-                output.write_str(", ")?;
-            }
-            write!(
-                output,
-                "curve #{} on surface #{} at coedge use #{}",
-                admission.curve, admission.surface, admission.coedge_use
-            )?;
-        }
-        if let Some(unnamed) = count
-            .checked_sub(PCURVE_UNPROVED_NOTE_EXEMPLARS)
-            .filter(|count| *count > 0)
-        {
-            write!(output, ", and {unnamed} more")?;
-        }
-        Ok(())
+        write!(
+            output,
+            "curve #{} on surface #{} at coedge use #{}",
+            self.curve, self.surface, self.coedge_use
+        )
     }
 }
 

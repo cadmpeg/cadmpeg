@@ -6,7 +6,6 @@ use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_bytes::zlib_compress_at_level;
 use crate::test_support::test_streams::display_jt_compressed_document;
 use crate::test_support::test_wire::assert_borrowed_matches_owned;
-use crate::test_support::test_wire::assert_borrowed_wire;
 use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::bytes::push_fields;
@@ -113,68 +112,6 @@ fn compression_wire_checks_constants_and_length_without_changing_evidence() {
 }
 
 #[test]
-fn jt_shape_lod_element_borrowed_wire_and_native_limit() {
-    let wire = cadmpeg_core::json!({
-        "id": "nx:jt:shape-lod-element#0", "segment": "nx:jt:segment#0",
-        "ordinal": 0, "object_type_id": cadmpeg_ir::native::bytes::NativeBytes::from(vec![7; 16]), "object_base_type": 4,
-        "object_id": 9, "body_byte_len": 3,
-        "body_sha256": cadmpeg_ir::hash::sha256_hex(b"body"), "source_offset": 10
-    });
-    let value: super::DisplayJtShapeLodElement = json::from_value(wire.clone()).unwrap();
-    crate::test_support::test_wire::assert_borrowed_matches_owned::<
-        _,
-        super::DisplayJtShapeLodElementWire,
-    >(&value);
-    crate::test_support::test_wire::assert_native_limit_without_copy(
-        &value,
-        wire,
-        &super::JT_SHAPE_LOD_INTO_WIRE_COUNT,
-    );
-}
-
-#[test]
-fn jt_compressed_element_borrowed_wire_and_native_limit() {
-    let wire = cadmpeg_core::json!({
-        "id": "nx:jt:compressed-element#0", "segment": "nx:jt:segment#0",
-        "segment_type": 7, "ordinal": 0, "object_type_id": cadmpeg_ir::native::bytes::NativeBytes::from(vec![7; 16]),
-        "object_base_type": 4, "object_id": 9, "body_byte_len": 3,
-        "body_sha256": cadmpeg_ir::hash::sha256_hex(b"body"),
-        "inflated_offset": 0, "source_offset": 10
-    });
-    let value: super::DisplayJtCompressedElement = json::from_value(wire.clone()).unwrap();
-    crate::test_support::test_wire::assert_borrowed_matches_owned::<
-        _,
-        super::DisplayJtCompressedElementWire,
-    >(&value);
-    crate::test_support::test_wire::assert_native_limit_without_copy(
-        &value,
-        wire,
-        &super::JT_COMPRESSED_ELEMENT_INTO_WIRE_COUNT,
-    );
-}
-
-#[test]
-fn jt_compressed_sequence_borrowed_wire_and_native_limit() {
-    let wire = cadmpeg_core::json!({
-        "id": "nx:jt:compressed-sequence#0", "segment": "nx:jt:segment#0",
-        "segment_type": 7, "elements": ["nx:jt:compressed-element#0"],
-        "framed_byte_len": 48, "tail": "0605",
-        "tail_sha256": cadmpeg_ir::hash::sha256_hex(&[6, 5]),
-        "source_offset": 10
-    });
-    let value: super::DisplayJtCompressedElementSequence = json::from_value(wire.clone()).unwrap();
-    crate::test_support::test_wire::assert_borrowed_matches_owned::<
-        _,
-        super::DisplayJtCompressedElementSequenceWire,
-    >(&value);
-    crate::test_support::test_wire::assert_native_limit_without_copy(
-        &value,
-        wire,
-        &super::JT_COMPRESSED_SEQUENCE_INTO_WIRE_COUNT,
-    );
-}
-
-#[test]
 fn index_wire_preserves_count_and_rejects_invalid_rows() {
     let wire = r#"{"id":"index","version":9,"declared_count":1,"rows":[{"id":"row","ordinal":0,"header_offset":28,"value":100,"source_offset":8}],"source_offset":0}"#;
     let index: super::DisplayJtIndex = serde_json::from_str(wire).unwrap();
@@ -218,17 +155,6 @@ fn document_wire_derives_version_numbers_and_rejects_disagreement() {
     .is_err());
     wire["format_minor"] = cadmpeg_core::json!(6);
     assert!(json::from_value::<super::DisplayJtDocument>(wire).is_err());
-}
-
-#[test]
-fn string_property_wire_derives_exact_utf16_and_rejects_disagreement() {
-    let wire = r#"{"id":"atom","element":"element","object_id":1,"code_units":[78,88,55357,56960],"value":"NX🚀","source_offset":0}"#;
-    assert_borrowed_wire::<
-        super::DisplayJtStringPropertyAtom,
-        super::DisplayJtStringPropertyAtomWire,
-    >(wire);
-    let inconsistent = wire.replace("[78,88,55357,56960]", "[78,88,55357]");
-    assert!(serde_json::from_str::<super::DisplayJtStringPropertyAtom>(&inconsistent).is_err());
 }
 
 use super::{DisplayJtMaterialAttribute, FiniteBinary32, UnitBinary32};

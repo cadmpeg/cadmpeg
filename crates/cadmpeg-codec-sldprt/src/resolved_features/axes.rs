@@ -28,6 +28,7 @@ use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};
@@ -1088,8 +1089,8 @@ pub(crate) fn enrich_history_revolution_inputs(
         .map(|(id, source)| (id.to_owned(), source))
         .collect::<HashMap<_, _>>();
     let mut noted = HashSet::new();
-    let mut taken = crate::loss::NamedCount::default();
-    let mut untaken = crate::loss::NamedCount::default();
+    let mut taken = NamedCount::default();
+    let mut untaken = NamedCount::default();
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)

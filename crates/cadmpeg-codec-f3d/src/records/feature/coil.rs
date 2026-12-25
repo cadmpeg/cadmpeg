@@ -184,7 +184,7 @@ pub(crate) enum DesignCoilSelection {
 }
 
 /// Exact placement construction carried by a compact Coil scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignCoilPlacementWire")]
 pub(crate) struct DesignCoilPlacement {
     /// First ordered placement-construction reference.
@@ -203,28 +203,6 @@ pub(crate) struct DesignCoilPlacement {
     pub(crate) transform_class_tag: DesignClassTag,
     /// Explicit matrix and its byte offset; absent for the encoded identity form.
     pub(crate) explicit_transform: Option<Located<SketchPlacementMatrix>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static COIL_PLACEMENT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignCoilPlacement {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        COIL_PLACEMENT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            selection_record_index: self.selection_record_index,
-            selection_record_byte_offset: self.selection_record_byte_offset,
-            selection_class_tag: self.selection_class_tag.clone(),
-            selection: self.selection.clone(),
-            transform_record_index: self.transform_record_index,
-            transform_record_byte_offset: self.transform_record_byte_offset,
-            transform_class_tag: self.transform_class_tag.clone(),
-            explicit_transform: self.explicit_transform,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -359,7 +337,7 @@ pub(crate) struct DesignCoilTransform {
 }
 
 /// Coil-specific records carried by a Coil parameter scope.
-#[derive(Debug, PartialEq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(try_from = "DesignCoilScopeWire")]
 pub(crate) struct DesignCoilScope {
     pub(crate) operation: Option<RecordedValue<DesignExtrudeOperation>>,
@@ -369,27 +347,6 @@ pub(crate) struct DesignCoilScope {
     pub(crate) clockwise: Option<MaybeRecordedValue<bool>>,
     pub(crate) placement: Option<DesignCoilPlacement>,
     pub(crate) transform: Option<DesignCoilTransform>,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static COIL_SCOPE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignCoilScope {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        COIL_SCOPE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            operation: self.operation,
-            extent: self.extent,
-            section: self.section,
-            section_placement: self.section_placement,
-            clockwise: self.clockwise,
-            placement: self.placement.clone(),
-            transform: self.transform.clone(),
-        }
-    }
 }
 
 #[derive(Serialize)]

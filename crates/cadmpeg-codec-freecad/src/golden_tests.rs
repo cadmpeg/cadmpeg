@@ -459,52 +459,81 @@ mod step_comparison {
     const PERTURBED_VECTOR: &str = "#95 = VECTOR('',#37,0.8823529411764707);\n";
 
     #[test]
-    fn last_place_disagreement_agrees() {
-        assert!(step_texts_agree(LINUX_VECTOR, PERTURBED_VECTOR).is_ok());
-    }
+    fn step_comparison_cases() {
+        type ExpectedMismatch<'a> = (&'a str, &'a str, &'a str);
+        type StepCase<'a> = (&'a str, &'a str, &'a str, Option<ExpectedMismatch<'a>>);
 
-    #[test]
-    fn tiny_signed_residual_agrees() {
-        let positive = "#329 = DIRECTION('',(1.,0.,0.0000000000000002));\n";
-        let negative = "#329 = DIRECTION('',(1.,0.,-0.0000000000000002));\n";
-        assert!(step_texts_agree(positive, negative).is_ok());
-    }
-
-    #[test]
-    fn a_moved_instance_reference_disagrees() {
-        let moved = "#95 = VECTOR('',#38,0.8823529411764706);\n";
-        assert!(step_texts_agree(LINUX_VECTOR, moved).is_err());
-    }
-
-    #[test]
-    fn a_renumbered_record_disagrees() {
-        let moved = "#96 = VECTOR('',#37,0.8823529411764706);\n";
-        assert!(step_texts_agree(LINUX_VECTOR, moved).is_err());
-    }
-
-    #[test]
-    fn a_different_entity_disagrees() {
-        let moved = "#95 = DIRECTION('',#37,0.8823529411764706);\n";
-        assert!(step_texts_agree(LINUX_VECTOR, moved).is_err());
-    }
-
-    #[test]
-    fn a_sign_flip_disagrees() {
-        let moved = "#95 = VECTOR('',#37,-0.8823529411764706);\n";
-        assert!(step_texts_agree(LINUX_VECTOR, moved).is_err());
-    }
-
-    #[test]
-    fn a_change_above_the_tolerance_disagrees() {
-        let moved = "#95 = VECTOR('',#37,0.8823539411764706);\n";
-        let error = step_texts_agree(LINUX_VECTOR, moved)
-            .expect_err("a change above the tolerance must be reported");
-        assert!(error.contains("at line 1"), "{error}");
-    }
-
-    #[test]
-    fn a_dropped_record_disagrees() {
-        assert!(step_texts_agree(&format!("{LINUX_VECTOR}#96 = X();\n"), LINUX_VECTOR).is_err());
+        let extra = format!("{LINUX_VECTOR}#96 = X();\n");
+        let cases: [StepCase<'_>; 8] = [
+            (
+                "last-place disagreement",
+                LINUX_VECTOR,
+                PERTURBED_VECTOR,
+                None,
+            ),
+            (
+                "tiny signed residual",
+                "#329 = DIRECTION('',(1.,0.,0.0000000000000002));\n",
+                "#329 = DIRECTION('',(1.,0.,-0.0000000000000002));\n",
+                None,
+            ),
+            (
+                "moved instance reference",
+                LINUX_VECTOR,
+                "#95 = VECTOR('',#38,0.8823529411764706);\n",
+                Some((
+                    "at line 1",
+                    "golden: #95 = VECTOR('',#37,",
+                    "actual: #95 = VECTOR('',#38,",
+                )),
+            ),
+            (
+                "renumbered record",
+                LINUX_VECTOR,
+                "#96 = VECTOR('',#37,0.8823529411764706);\n",
+                Some(("at line 1", "golden: #95 =", "actual: #96 =")),
+            ),
+            (
+                "different entity",
+                LINUX_VECTOR,
+                "#95 = DIRECTION('',#37,0.8823529411764706);\n",
+                Some(("at line 1", "VECTOR", "DIRECTION")),
+            ),
+            (
+                "sign flip",
+                LINUX_VECTOR,
+                "#95 = VECTOR('',#37,-0.8823529411764706);\n",
+                Some(("at line 1", ",0.8823529411764706", ",-0.8823529411764706")),
+            ),
+            (
+                "change above tolerance",
+                LINUX_VECTOR,
+                "#95 = VECTOR('',#37,0.8823539411764706);\n",
+                Some(("at line 1", "0.8823529411764706", "0.8823539411764706")),
+            ),
+            (
+                "dropped record",
+                &extra,
+                LINUX_VECTOR,
+                Some(("at line 2", "golden: #96 = X();", "actual: <end of file>")),
+            ),
+        ];
+        for (name, expected, actual, mismatch) in cases {
+            match mismatch {
+                None => assert_eq!(step_texts_agree(expected, actual), Ok(()), "{name}"),
+                Some((line, golden_fragment, actual_fragment)) => {
+                    let Err(error) = step_texts_agree(expected, actual) else {
+                        panic!("{name} must report a mismatch");
+                    };
+                    assert!(
+                        error.contains(line)
+                            && error.contains(golden_fragment)
+                            && error.contains(actual_fragment),
+                        "{name}: {error}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -571,56 +600,43 @@ mod native_elision {
     }
 
     #[test]
-    fn a_changed_non_id_member_moves_the_digest() {
-        let (before, after) = (one_object_native("Box"), one_object_native("Cube"));
+    fn native_elision_and_placement_cases() {
+        let (before_obj, after_obj) = (one_object_native("Box"), one_object_native("Cube"));
+        assert_eq!(identity_shape(&before_obj), identity_shape(&after_obj));
+        let (before_elided, after_elided) = (elided_native(&before_obj), elided_native(&after_obj));
         assert_eq!(
-            identity_shape(&before),
-            identity_shape(&after),
-            "the two documents must hold the same arena, population and identity"
+            before_elided["__arena_counts"],
+            after_elided["__arena_counts"]
         );
-        let (before, after) = (elided_native(&before), elided_native(&after));
-        assert_eq!(before["__arena_counts"], after["__arena_counts"]);
-        assert!(
-            arena_digest(&before, "objects") != arena_digest(&after, "objects"),
-            "the digest must state a member other than the record identity"
+        assert_ne!(
+            arena_digest(&before_elided, "objects"),
+            arena_digest(&after_elided, "objects")
         );
-    }
 
-    #[test]
-    fn a_drift_moves_only_the_digest_of_its_own_arena() {
-        let before = elided_native(&two_arena_native("Box", "Length"));
-        let after = elided_native(&two_arena_native("Box", "Width"));
+        let base_two = two_arena_native("Box", "Length");
+        let drifted_two = two_arena_native("Box", "Width");
+        let (base_block, drifted_block) = (elided_native(&base_two), elided_native(&drifted_two));
         assert_eq!(
-            arena_digest(&before, "objects"),
-            arena_digest(&after, "objects"),
-            "an arena no record moved in must keep its digest"
+            arena_digest(&base_block, "objects"),
+            arena_digest(&drifted_block, "objects")
         );
-        assert!(
-            arena_digest(&before, "properties") != arena_digest(&after, "properties"),
-            "the arena the drifted record sits in must be the one whose digest moves"
+        assert_ne!(
+            arena_digest(&base_block, "properties"),
+            arena_digest(&drifted_block, "properties")
         );
-    }
-
-    #[test]
-    fn each_digest_is_the_canonical_json_of_its_arena() {
-        let native = two_arena_native("Box", "Length");
-        let block = elided_native(&native);
         for arena in ["objects", "properties"] {
-            let records = &native.namespace_any("fcstd").unwrap().arenas()[arena];
+            let records = &base_two.namespace_any("fcstd").unwrap().arenas()[arena];
             assert_eq!(
-                arena_digest(&block, arena),
+                arena_digest(&base_block, arena),
                 cadmpeg_core::json!(cadmpeg_ir::hash::canonical_json_sha256(
                     &cadmpeg_core::decode::test_support::service_decode_context(),
                     records
                 )
                 .expect("the native records state canonical JSON")),
-                "the digest of `{arena}` covers the bytes a CADIR document writes for it"
+                "canonical digest mismatch for `{arena}`"
             );
         }
-    }
 
-    #[test]
-    fn placement_snapshots_compare_calculated_frames_and_pin_other_fields() {
         for (arena, frame_field) in [
             ("attachments", "effective_frame"),
             ("product_nodes", "local_transform"),
@@ -659,17 +675,38 @@ mod native_elision {
                 before["__arena_values"]["fcstd"][arena],
                 json::to_value(&native.namespace_any("fcstd").unwrap().arenas()[arena]).unwrap()
             );
-            let mut after = before.clone();
-            after["__arena_values"]["fcstd"][arena][0][frame_field][0][0] =
+
+            let mut tolerated = before.clone();
+            tolerated["__arena_values"]["fcstd"][arena][0][frame_field][0][0] =
                 cadmpeg_core::json!(1.0 + cadmpeg_ir::compare::FLOAT_TOLERANCE / 4.0);
-            assert!(cadmpeg_ir::compare::values_agree(&before, &after).is_ok());
-            after["__arena_values"]["fcstd"][arena][0][frame_field][0][0] =
+            assert_eq!(
+                cadmpeg_ir::compare::values_agree(&before, &tolerated),
+                Ok(())
+            );
+
+            let mut moved_frame = before.clone();
+            moved_frame["__arena_values"]["fcstd"][arena][0][frame_field][0][0] =
                 cadmpeg_core::json!(2.0);
-            assert!(cadmpeg_ir::compare::values_agree(&before, &after).is_err());
-            let mut after = before.clone();
-            after["__arena_values"]["fcstd"][arena][0]["object"] =
+            let frame_error = cadmpeg_ir::compare::values_agree(&before, &moved_frame)
+                .expect_err("frame drift outside tolerance must disagree");
+            assert!(
+                frame_error.contains(frame_field)
+                    && frame_error.contains("1.0")
+                    && frame_error.contains("2.0"),
+                "{arena}: {frame_error}"
+            );
+
+            let mut moved_object = before.clone();
+            moved_object["__arena_values"]["fcstd"][arena][0]["object"] =
                 cadmpeg_core::json!("fcstd:native:object#Other");
-            assert!(cadmpeg_ir::compare::values_agree(&before, &after).is_err());
+            let object_error = cadmpeg_ir::compare::values_agree(&before, &moved_object)
+                .expect_err("object identity change must disagree");
+            assert!(
+                object_error.contains("object")
+                    && object_error.contains("Box")
+                    && object_error.contains("Other"),
+                "{arena}: {object_error}"
+            );
         }
     }
 }

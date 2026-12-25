@@ -378,14 +378,7 @@ fn analytic_surface_points_that_overflow_report_the_non_finite_point() {
 }
 
 fn overflowing_plane() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        crate::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    )
+    crate::test_support::xy_plane_at(Point3::new(f64::MAX, 0.0, 0.0))
 }
 
 #[test]

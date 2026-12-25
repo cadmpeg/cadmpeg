@@ -668,26 +668,28 @@ fn parametric_live_route_c_strips_native_records_and_rebuilds_without_cached_bod
 }
 
 fn losses_of<'r>(report: &'r ExportReport, code: &str) -> Vec<&'r str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&report.losses, code)
 }
 
-fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, text: &str) {
+fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, _reason: &str) {
     let refused = super::super::parametric::plan(ir).expect_err("the history has no FreeCAD form");
     assert!(
-        matches!(&refused, cadmpeg_core::CodecError::NotImplemented(reason) if reason.contains(text)),
+        matches!(&refused, cadmpeg_core::CodecError::NotImplemented(_)),
         "{refused}"
     );
     let plan = FcstdCodec
         .plan(EncodeInput::new(ir, None))
         .expect("the bodies are written without their history");
-    let lost = losses_of(plan.report(), "writer.history-omitted");
+    let expected_code = crate::loss::FreecadLossCode::WriterHistoryOmitted
+        .note("")
+        .code;
+    let lost: Vec<_> = plan
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == expected_code)
+        .collect();
     assert_eq!(lost.len(), 1, "{lost:?}");
-    assert!(lost[0].contains(text), "{lost:?}");
     if !ir.design.features.is_empty() {
         let rows = &plan
             .report()

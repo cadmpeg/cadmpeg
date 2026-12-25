@@ -33,12 +33,7 @@ fn named_occurrence(id: &str, definition: &str, name: &str) -> Occurrence {
 }
 
 fn scaled() -> Transform {
-    Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("finite scale")
+    cadmpeg_test_support::model::scale_xyz(2.0, 1.0, 1.0)
 }
 
 fn record_ids(step: &str, keyword: &str) -> Vec<String> {

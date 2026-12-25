@@ -14,14 +14,14 @@ fn reverse_of(pick: Picked) -> FeatureOperation {
 
 #[test]
 fn a_reversal_picks_bodies() {
-    let refused = "ReverseBodies.bodies picks";
+    let refused = "design.reversebodies-bodies-picks-picks-bodies";
     assert_finding(&with(reverse_of(entity(NameKind::Face, 1))), refused);
-    assert_no_finding_containing(&with(reverse_of(entity(NameKind::Body, 1))), refused);
+    assert_no_finding(&with(reverse_of(entity(NameKind::Body, 1))), refused);
 }
 
 #[test]
 fn an_assembly_feature_runs_no_reversal() {
-    let excluded = "which an assembly feature does not run";
+    let excluded = "design.definition-states-assembly-operation-assembly-feature";
     for reverse in [
         reverse_of(entity(NameKind::Body, 1)),
         FeatureOperation::unresolved(OperationFamily::ReverseBodies),

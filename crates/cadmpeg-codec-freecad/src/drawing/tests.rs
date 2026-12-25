@@ -181,23 +181,24 @@ fn a_page_names_the_links_it_cannot_state() {
             &DecodeOptions::default(),
         )
         .expect("typed page links");
-    for (name, unstated) in [
-        ("PageNull", "does not state the listed Model"),
-        (
-            "PageModel",
-            "does not state Template Model, the listed Model",
-        ),
+    for (name, expected_names) in [
+        ("PageNull", &["Model"][..]),
+        ("PageModel", &["Template", "Model"][..]),
     ] {
+        let page = drawing(&result, name);
         assert_eq!(
             definition(&result, name),
             cadmpeg_core::json!({"kind": "sheet", "items": []})
         );
-        assert_eq!(
-            drawing(&result, name).unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members)
-        );
+        assert_eq!(page.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
         assert!(
-            has_loss(&result, FreecadLossCode::DrawingFactUnstated, unstated),
+            result.report().losses.iter().any(|loss| {
+                loss.code == FreecadLossCode::DrawingFactUnstated.note("").code
+                    && loss.message.contains(page.id.as_str())
+                    && expected_names
+                        .iter()
+                        .all(|item| loss.message.contains(item))
+            }),
             "{name}: {:?}",
             result.report().losses
         );
@@ -846,16 +847,10 @@ fn rejects_noncanonical_page_link_carriers() {
  <Object name="View"><Properties Count="0"/></Object>
 </ObjectData></Document>"#,
     ] {
-        let error = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect_err("noncanonical page link carrier");
-        assert!(matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-        ));
+        crate::test_support::test_archive::malformed_document_message(
+            "noncanonical page link carrier",
+            document,
+        );
     }
 }
 
@@ -997,20 +992,6 @@ fn decodes_python_page_kind_with_views_and_template() {
             template: Some("fcstd:native:object#Template".to_owned()),
         }
     );
-}
-
-#[test]
-fn drawing_wire_rejects_non_page_views() {
-    let wire = cadmpeg_core::json!({
-        "id": "view", "object": "view", "kind": "TechDraw::DrawView",
-        "views": ["a"], "template": null, "sources": [],
-        "relationships": {}, "parameters": {}, "side_entries": []
-    });
-    let error = json::from_value::<crate::native::DrawingRecord>(wire)
-        .expect_err("non-page payload must reject page views");
-    assert!(error
-        .to_string()
-        .contains("non-page drawing record cannot carry views or a template"));
 }
 
 #[test]

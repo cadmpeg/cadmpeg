@@ -13,6 +13,7 @@ use crate::history::literals::{format_length_mm, parse_dimension_display_length}
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::geometry::parallel;
@@ -104,9 +105,9 @@ pub(crate) struct Axis {
 
 #[derive(Debug, Default)]
 pub(crate) struct OffsetSideReport {
-    pub(crate) unstated: crate::loss::NamedCount,
-    pub(crate) contradicted: crate::loss::NamedCount,
-    pub(crate) displayed: crate::loss::NamedCount,
+    pub(crate) unstated: NamedCount,
+    pub(crate) contradicted: NamedCount,
+    pub(crate) displayed: NamedCount,
 }
 
 impl OffsetSideReport {
@@ -168,7 +169,7 @@ impl Datums {
             return Vec::new();
         }
         planes.sort_unstable();
-        let mut named = crate::loss::NamedCount::default();
+        let mut named = NamedCount::default();
         for plane in planes {
             named.push(plane);
         }
@@ -427,7 +428,7 @@ impl Node<'_> {
                 if !same_scalar(distance.get(), 0.0)
                     && other.get().signum() != stated.get().signum() =>
             {
-                report.contradicted.push(&format!(
+                report.contradicted.push(format!(
                     "{label}: plane-data point on the other side of the stored frame; the \
                      frame's side kept"
                 ));
@@ -436,20 +437,20 @@ impl Node<'_> {
             (StoredOffsetSide::Stated(stated), _) => stated,
             (frame, StoredOffsetSide::Stated(stated)) => {
                 if let StoredOffsetSide::Contradicted(difference) = frame {
-                    report.contradicted.push(&format!(
+                    report.contradicted.push(format!(
                         "{label}: stored frame {difference}; the plane-data point's side kept"
                     ));
                 }
                 stated
             }
             (StoredOffsetSide::Contradicted(difference), _) => {
-                report.contradicted.push(&format!(
+                report.contradicted.push(format!(
                     "{label}: stored frame {difference}; D1's sign kept"
                 ));
                 distance
             }
             (StoredOffsetSide::Unstated, StoredOffsetSide::Contradicted(difference)) => {
-                report.contradicted.push(&format!(
+                report.contradicted.push(format!(
                     "{label}: plane-data point {difference}; D1's sign kept"
                 ));
                 distance

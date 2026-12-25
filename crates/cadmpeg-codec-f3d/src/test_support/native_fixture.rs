@@ -1,70 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed F3D native-namespace helpers for crate tests.
 
-use cadmpeg_core::serde_erase::json;
-use serde::Serialize;
-use std::cell::Cell;
 use std::io::Write;
-use std::thread::LocalKey;
 
 use cadmpeg_ir::codec::write::Encoder;
 
 use crate::F3dCodec;
-
-#[track_caller]
-pub(crate) fn assert_borrowed_native_retained_limit<T: Serialize>(
-    record: &T,
-    arena_name: &str,
-    clone_count: &'static LocalKey<Cell<usize>>,
-) -> serde_json::Value {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
-    let arena = DecodeArena::new();
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let mut stored = cadmpeg_ir::NativeNamespace::default();
-    stored
-        .set_arena(&service, arena_name, std::slice::from_ref(record))
-        .unwrap();
-    assert_eq!(stored.arenas()[arena_name].len(), 1);
-
-    let text = json::to_string(&stored.arenas()[arena_name][0]).unwrap();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = u64::try_from(text.len()).unwrap() - 1;
-    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    clone_count.with(|count| count.set(0));
-    let error = namespace
-        .set_arena(&limited, arena_name, std::slice::from_ref(record))
-        .unwrap_err();
-    assert_eq!(clone_count.with(Cell::get), 0);
-    assert!(matches!(
-        cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"
-    ));
-    namespace
-        .set_arena(&service, arena_name, std::slice::from_ref(record))
-        .unwrap();
-    json::to_value(&namespace.arenas()[arena_name][0]).unwrap()
-}
-
-#[track_caller]
-pub(crate) fn assert_nested_native_retained_limit<T: Serialize>(
-    id: &str,
-    value: &T,
-    arena_name: &str,
-    clone_count: &'static LocalKey<Cell<usize>>,
-) {
-    #[derive(Serialize)]
-    struct NestedRecord<'a, T> {
-        id: &'a str,
-        value: &'a T,
-    }
-
-    assert_borrowed_native_retained_limit(&NestedRecord { id, value }, arena_name, clone_count);
-}
 
 pub(crate) trait TestEncode {
     fn encode(

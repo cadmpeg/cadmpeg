@@ -37,6 +37,7 @@ use cadmpeg_ir::tessellation::{
     MeshColors, Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
 };
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, Face, FaceLoops, Point, Region, Sense, Shell, Vertex,
 };
@@ -1524,15 +1525,16 @@ impl Builder<'_, '_, '_, '_> {
         }
         self.tallies.rejected_curves += broken;
         self.tallies.unread_curves += unread;
-        let region = crate::ids::region(key);
-        let shell = Shell::with_members(crate::ids::shell(key), region.clone(), edges, Vec::new());
-        self.ir.geometry.shells.push(shell);
-        self.ir.geometry.regions.push(Region::new(
-            region.clone(),
-            crate::ids::body(key),
-            vec![crate::ids::shell(key)],
-        ));
-        self.body(prim, key, BodyKind::Wire);
+        let color = self.display_color(prim);
+        let ids = WireBodyIds {
+            body: crate::ids::body(key),
+            region: crate::ids::region(key),
+            shell: crate::ids::shell(key),
+        };
+        if let Some(body) = (self.ir.geometry).push_wire_body(ids, edges, Vec::new()) {
+            body.name = Some(definition_name(prim, key).to_owned());
+            body.color = color;
+        }
         self.transferred = true;
         self.admit("usd_curves")?;
         Ok(Some(crate::ids::body(key)))
