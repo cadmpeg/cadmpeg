@@ -3008,7 +3008,7 @@ impl<'a> Read<'a> {
                     within: Some(within.clone()),
                 },
             };
-            return selections::selection(vec![named(target, profile.record_index)]).ok();
+            return Some(vec![named(target, profile.record_index)]);
         }
         if profile.region_selection.is_none() {
             let whole = PickTarget::Sketch(sketch.clone());
