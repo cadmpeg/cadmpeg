@@ -1,11 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::final_pcurve_patch_layout;
 use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::NUBS_MARKER;
 use crate::test_support::carrier::put_int;
 
-fn f64_at(bytes: &[u8], offset: usize) -> f64 {
-    f64::from_le_bytes(bytes[offset..offset + 8].try_into().expect("f64 payload"))
+/// The tokens of a fixture record.
+fn tokens(bytes: &[u8], int_width: RefWidth) -> crate::sab::TokenSlice {
+    crate::nurbs::toks::lex_test_span(bytes, int_width).expect("valid record fixture")
+}
+
+/// The curve of a bare block.
+fn block_curve(block: &[u8], int_width: RefWidth) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
+    crate::nurbs::core::curve_cache(&tokens(block, int_width)).expect("a curve block")
+}
+
+/// The surface of a bare block.
+fn block_surface(block: &[u8], int_width: RefWidth) -> cadmpeg_ir::geometry::nurbs::NurbsSurface {
+    crate::nurbs::core::surface_cache(&tokens(block, int_width)).expect("a surface block")
+}
+
+/// The number that the token at `position` stores, or the first number of a
+/// vector or position.
+fn number_at(tokens: &[crate::sab::Token], position: usize) -> f64 {
+    use crate::sab::Token;
+    match &tokens[position] {
+        Token::Double(value) => *value,
+        Token::Vector3([first, ..]) | Token::Position([first, ..]) => *first,
+        token => panic!("{token:?} stores no number"),
+    }
 }
 
 fn push_f64(out: &mut Vec<u8>, value: f64) {
@@ -21,6 +44,13 @@ fn push_ident(out: &mut Vec<u8>, value: &str) {
 fn push_string(out: &mut Vec<u8>, value: &str) {
     out.extend_from_slice(&[0x07, u8::try_from(value.len()).expect("test value fits")]);
     out.extend_from_slice(value.as_bytes());
+}
+
+fn push_position(out: &mut Vec<u8>, values: [f64; 3]) {
+    out.push(0x13);
+    for value in values {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
 }
 
 fn push_vector(out: &mut Vec<u8>, values: [f64; 3]) {
@@ -89,6 +119,24 @@ fn pcurve_block(int_width: RefWidth) -> Vec<u8> {
         push_f64(&mut b, component);
     }
     b
+}
+
+#[track_caller]
+fn decode_surface_record(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    int_width: RefWidth,
+) -> Option<crate::nurbs::proc_surface::DecodedProceduralSurface> {
+    let tokens = crate::nurbs::toks::lex_test_span(bytes, int_width)
+        .expect("valid single-record byte fixture");
+    crate::nurbs::proc_surface::procedural_surface_resolving_refs(
+        ctx,
+        &tokens,
+        &crate::nurbs::toks::test_table(bytes, int_width)
+            .expect("valid single-record byte fixture"),
+    )
+    .transpose()
+    .expect("decode the procedural surface")
 }
 
 mod cache_selection;

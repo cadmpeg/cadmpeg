@@ -5,8 +5,7 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::{
-    collect_poles, is_periodic, marker_positions, BsplineMarker, KnotLayout, ReadPoles3,
-    INT_WIDTHS, LEN_TO_MM,
+    collect_poles, is_periodic, BsplineMarker, KnotLayout, ReadPoles3, LEN_TO_MM,
 };
 use crate::nurbs::toks::{self, Cur, LexedPayload};
 use crate::sab::Token;
@@ -17,15 +16,6 @@ use crate::nurbs::toks::take_knot_table as knots;
 
 // resource-cap: MAX_RECOVERY_SURFACE_POLES = 2
 const MAX_RECOVERY_SURFACE_POLES: u64 = 200_000;
-
-macro_rules! propagate_resource {
-    ($result:expr) => {
-        match $result {
-            Ok(value) => value,
-            Err(error) => return Some(Err(error)),
-        }
-    };
-}
 
 fn control_points(cur: &mut Cur<'_>, count: usize, marker: BsplineMarker) -> Option<ReadPoles3> {
     collect_poles(count, marker, || cur.take_f64())
@@ -627,68 +617,6 @@ pub fn final_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<Cu
         .rev()
         .find_map(|marker| located_curve_block(scope, marker))?;
     CurvePatchLayout::new(&payload, start, block)
-}
-
-pub(super) fn take_surface_block(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<NurbsSurface> {
-    toks::read_payload(bytes, position, int_width, |cur| {
-        let (surface, end) = surface_block(cur.toks(), cur.pos())?;
-        cur.set_pos(end);
-        Some(surface)
-    })
-}
-
-pub(super) fn take_curve_block(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<NurbsCurve> {
-    toks::read_payload(bytes, position, int_width, |cur| {
-        let (curve, end) = curve_block(cur.toks(), cur.pos())?;
-        cur.set_pos(end);
-        Some(curve)
-    })
-}
-
-/// Decode the unique well-formed surface cache across both integer widths.
-///
-/// This generic entry point has no stream-width, owning-scope, or family-role
-/// witness. It therefore withholds when more than one `(width, marker)`
-/// candidate decodes.
-pub fn decode_surface_cache(record_bytes: &[u8]) -> Option<NurbsSurface> {
-    decode_unique_cache(record_bytes, take_surface_block)
-}
-
-/// Decode the unique well-formed 3D curve cache across both integer widths.
-///
-/// This generic entry point has no stream-width or owning-scope witness. It
-/// therefore withholds when more than one `(width, marker)` candidate decodes.
-pub fn decode_curve_cache(record_bytes: &[u8]) -> Option<NurbsCurve> {
-    decode_unique_cache(record_bytes, take_curve_block)
-}
-
-/// The one cache that `take` reads at a B-spline marker of `record_bytes`,
-/// across both integer widths. `None` when more than one candidate decodes.
-pub(super) fn decode_unique_cache<T>(
-    record_bytes: &[u8],
-    take: impl Fn(&[u8], &mut usize, RefWidth) -> Option<T>,
-) -> Option<T> {
-    let positions = marker_positions(record_bytes);
-    let mut decoded = None;
-    for width in INT_WIDTHS {
-        for mut position in positions.iter().copied() {
-            if let Some(candidate) = take(record_bytes, &mut position, width) {
-                if decoded.is_some() {
-                    return None;
-                }
-                decoded = Some(candidate);
-            }
-        }
-    }
-    decoded
 }
 
 #[cfg(test)]

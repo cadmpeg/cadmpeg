@@ -19,44 +19,41 @@ pub(super) fn collect_attributes<'r>(
     id_cache: &mut super::dense::IdCache,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut current = first;
-    let mut inline = [0_i64; 8];
-    let mut inline_len = 0_usize;
-    let mut overflow: Option<super::FastSet<i64>> = None;
-    loop {
-        let fresh = match &mut overflow {
-            Some(set) => set.insert(current),
-            None => {
-                if inline[..inline_len].contains(&current) {
-                    false
-                } else if inline_len < inline.len() {
-                    inline[inline_len] = current;
-                    inline_len += 1;
-                    true
-                } else {
-                    let mut set = super::FastSet::default();
-                    set.extend(inline);
-                    let inserted = set.insert(current);
-                    overflow = Some(set);
-                    inserted
-                }
-            }
-        };
-        if !fresh {
-            break;
-        }
-        let Some(record) = lookup(current) else {
-            break;
-        };
-        if mark_emitted(current) {
+    for (index, record) in attribute_chain(first, &mut lookup) {
+        if mark_emitted(index) {
             out.push(source_attribute(record, target.clone(), id_cache, format)?);
         }
-        let Some(next) = attribute_next(record) else {
-            break;
-        };
-        current = next;
     }
     Ok(())
+}
+
+/// The records of the attribute chain that starts at record `first`, with their
+/// indexes. The chain ends at an index that `lookup` does not hold or that it
+/// has given before.
+fn attribute_chain<'r>(
+    first: i64,
+    mut lookup: impl FnMut(i64) -> Option<&'r Record>,
+) -> impl Iterator<Item = (i64, &'r Record)> {
+    const INLINE: usize = 8;
+    let mut next = Some(first);
+    let mut inline = [0_i64; INLINE];
+    let mut given = 0_usize;
+    let mut overflow = super::FastSet::<i64>::default();
+    std::iter::from_fn(move || {
+        let current = next.take()?;
+        if inline[..given.min(INLINE)].contains(&current)
+            || (given >= INLINE && !overflow.insert(current))
+        {
+            return None;
+        }
+        if let Some(slot) = inline.get_mut(given) {
+            *slot = current;
+        }
+        given += 1;
+        let record = lookup(current)?;
+        next = attribute_next(record);
+        Some((current, record))
+    })
 }
 
 fn is_integer(token: Option<&Token>) -> bool {
@@ -391,28 +388,10 @@ fn direct_attribute_color(record: &Record) -> Option<DirectAttributeColor> {
 /// The first well-formed exact direct-color carrier on an attribute chain.
 pub fn attribute_chain_color_carrier<'a>(
     entity: &Record,
-    max_steps: usize,
-    mut by_index: impl FnMut(i64) -> Option<&'a Record>,
+    by_index: impl FnMut(i64) -> Option<&'a Record>,
 ) -> Option<(&'a Record, DirectAttributeColor)> {
-    let mut current = entity.ref_at(0)?;
-    let mut inline = [0; 8];
-    let mut overflow: super::FastSet<i64> = super::FastSet::default();
-    for step in 0..max_steps {
-        if inline[..step.min(8)].contains(&current) {
-            return None;
-        }
-        if step < 8 {
-            inline[step] = current;
-        } else if !overflow.insert(current) {
-            return None;
-        }
-        let record = by_index(current)?;
-        if let Some(color) = direct_attribute_color(record) {
-            return Some((record, color));
-        }
-        current = attribute_next(record)?;
-    }
-    None
+    attribute_chain(entity.ref_at(0)?, by_index)
+        .find_map(|(_, record)| direct_attribute_color(record).map(|color| (record, color)))
 }
 
 /// The first well-formed exact direct color on `entity`'s attribute chain.
@@ -420,10 +399,8 @@ pub fn attribute_chain_color(
     entity: &Record,
     by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
 ) -> Option<Color> {
-    attribute_chain_color_carrier(entity, by_index.len(), |index| {
-        by_index.get(&index).copied()
-    })
-    .map(|(_, decoded)| decoded.color)
+    attribute_chain_color_carrier(entity, |index| by_index.get(&index).copied())
+        .map(|(_, decoded)| decoded.color)
 }
 
 /// The first non-empty name attribute on `entity`'s attribute chain.
@@ -438,50 +415,23 @@ pub(crate) fn attribute_chain_name_text<'a>(
     entity: &Record,
     by_index: &HashMap<i64, &'a Record, impl std::hash::BuildHasher>,
 ) -> Option<&'a str> {
-    attribute_chain_name_with(entity, by_index.len(), |index| {
-        by_index.get(&index).copied()
-    })
+    attribute_chain_name_with(entity, |index| by_index.get(&index).copied())
 }
 
 pub(super) fn attribute_chain_name_with<'a>(
     entity: &Record,
-    max_steps: usize,
-    mut by_index: impl FnMut(i64) -> Option<&'a Record>,
+    by_index: impl FnMut(i64) -> Option<&'a Record>,
 ) -> Option<&'a str> {
-    let mut current = entity.ref_at(0)?;
-    let mut inline = [0; 8];
-    let mut overflow: super::FastSet<i64> = super::FastSet::default();
-    for step in 0..max_steps {
-        if inline[..step.min(8)].contains(&current) {
-            return None;
-        }
-        if step < 8 {
-            inline[step] = current;
-        } else if !overflow.insert(current) {
-            return None;
-        }
-        let record: &'a Record = by_index(current)?;
-        if record.name == "string_attrib-name_attrib-gen-attrib" {
-            let mut values = record.tokens.iter().filter_map(|token| match token {
+    attribute_chain(entity.ref_at(0)?, by_index)
+        .filter(|(_, record)| record.name == "string_attrib-name_attrib-gen-attrib")
+        .find_map(|(_, record)| {
+            let mut values = record.tokens.iter().rev().filter_map(|token| match token {
                 Token::Str(value) => Some(value.as_str()),
                 _ => None,
             });
-            let mut previous = None;
-            let mut last = None;
-            for value in &mut values {
-                previous = last;
-                last = Some(value);
-            }
-            if let (Some("name"), Some(value)) = (previous, last) {
-                if !value.is_empty() {
-                    return Some(value);
-                }
-            }
-        }
-        let next = attribute_next(record)?;
-        current = next;
-    }
-    None
+            let value = values.next()?;
+            (values.next() == Some("name") && !value.is_empty()).then_some(value)
+        })
 }
 
 pub(super) const UNNAMED_RECORD: &str = "untyped-record";

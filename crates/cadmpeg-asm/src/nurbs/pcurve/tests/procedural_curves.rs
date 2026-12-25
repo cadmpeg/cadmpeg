@@ -23,7 +23,7 @@ fn decodes_current_cacheless_helix_record() {
         .expect("valid complete helix record")
         .try_into()
         .expect("one helix record");
-    let definition = crate::nurbs::proc_curve::helix_definition(&record.tokens)
+    let (definition, _) = crate::nurbs::proc_curve::helix_definition(&record.tokens)
         .expect("current cache-less helix definition");
     let crate::nurbs::proc_curve::HelixDefinition {
         angle_range,

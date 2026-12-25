@@ -11,7 +11,8 @@ use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind, record_unreadab
 
 use crate::loss::IronCadLossCode;
 use crate::test_support::{
-    acis_stream, face_body, face_body_on, node, parasolid_record, plane_face_body, record, Sab,
+    acis_stream, face_body, face_body_on, node, parasolid_record, plane_face_body,
+    plane_face_body_with_extension, record, Sab,
 };
 use crate::{dialect, tree};
 
@@ -59,20 +60,14 @@ fn the_result_record_decodes_and_the_feature_record_is_retained() {
     let payload = part(&body, &body);
     let (bodies, losses) = classified(&payload);
     assert_eq!(count(&losses, IronCadLossCode::FeatureShapeRetained), 1);
-    assert_eq!(count(&losses, IronCadLossCode::BodyExtensionsRetained), 1);
+    assert_eq!(count(&losses, IronCadLossCode::BodyExtensionsRetained), 0);
     assert!(bodies.given_up.is_empty());
     let ids: Vec<_> = bodies
         .retained
         .iter()
         .map(|record| record.id().as_str().to_owned())
         .collect();
-    assert_eq!(
-        ids,
-        [
-            "ironcad:source:kernel-record#0",
-            "ironcad:source:kernel-record#1"
-        ]
-    );
+    assert_eq!(ids, ["ironcad:source:kernel-record#0"]);
 
     let decoded = transferred(&payload, bodies, losses);
     assert_eq!(decoded.ir.geometry.bodies.len(), 1);
@@ -82,6 +77,17 @@ fn the_result_record_decodes_and_the_feature_record_is_retained() {
         1
     );
     assert_eq!(decoded.ir.model.product_definitions.len(), 1);
+}
+
+#[test]
+fn an_extension_integer_other_than_the_constant_is_charged_and_retained() {
+    let payload = part(&plane_face_body(), &plane_face_body_with_extension(7));
+    let (bodies, losses) = classified(&payload);
+    assert_eq!(count(&losses, IronCadLossCode::BodyExtensionsRetained), 1);
+    assert!(bodies
+        .retained
+        .iter()
+        .any(|record| record.id().as_str() == "ironcad:source:kernel-record#1"));
 }
 
 #[test]

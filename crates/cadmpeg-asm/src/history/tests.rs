@@ -197,14 +197,7 @@ fn archive_with_active(
     active: FramedSpan,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
     crate::test_support::with_service_context(bytes, |ctx| {
-        decode_record_archive_with_frames::<std::collections::hash_map::RandomState>(
-            ctx,
-            states,
-            bytes,
-            RefWidth::Eight,
-            Some(active),
-            None,
-        )
+        decode_record_archive_with_frames(ctx, states, bytes, RefWidth::Eight, Some(active), None)
     })?
 }
 

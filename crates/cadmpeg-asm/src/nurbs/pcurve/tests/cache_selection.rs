@@ -2,9 +2,9 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::core::curve_cache;
-use crate::nurbs::core::decode_curve_cache;
-use crate::nurbs::core::decode_surface_cache;
 use crate::nurbs::core::surface_cache;
+use crate::nurbs::pcurve::tests::block_curve;
+use crate::nurbs::pcurve::tests::block_surface;
 use crate::nurbs::pcurve::tests::curve_block;
 use crate::nurbs::pcurve::tests::curve_block_with_endpoint;
 use crate::nurbs::pcurve::tests::pcurve_block;
@@ -16,6 +16,19 @@ use crate::nurbs::pcurve::tests::surface_block;
 use crate::nurbs::pcurve::tests::surface_block_with_x_offset;
 use crate::nurbs::toks::lex_test_span;
 use crate::test_support::carrier::put_int;
+
+#[test]
+fn a_pcurve_layout_reads_at_the_stream_width_only() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let block = pcurve_block(int_width);
+        assert!(super::final_pcurve_patch_layout(&block, int_width).is_some());
+        let other_width = match int_width {
+            RefWidth::Four => RefWidth::Eight,
+            RefWidth::Eight => RefWidth::Four,
+        };
+        assert!(super::final_pcurve_patch_layout(&block, other_width).is_none());
+    }
+}
 
 /// One framed `head` record that holds the construction scope `scope`.
 fn framed_record(
@@ -51,8 +64,7 @@ fn an_edit_of_a_compound_face_writes_the_block_that_the_decoder_reads() {
         let (mut bytes, records) = framed_record("spline", &scope, int_width);
         let edits = crate::edit::AsmEditSet::from_framed(records.clone(), int_width);
 
-        let moved = decode_surface_cache(&surface_block_with_x_offset(int_width, 6.0))
-            .expect("the moved face");
+        let moved = block_surface(&surface_block_with_x_offset(int_width, 6.0), int_width);
         edits
             .patch_nurbs_surface(
                 &mut bytes,
@@ -124,8 +136,10 @@ fn an_edit_of_a_curve_that_wraps_its_source_writes_the_solved_block() {
             let (mut bytes, records) = framed_record("intcurve", &scope, int_width);
             let edits = crate::edit::AsmEditSet::from_framed(records.clone(), int_width);
 
-            let moved = decode_curve_cache(&curve_block_with_endpoint(int_width, [6.0, 0.0, 0.0]))
-                .expect("the moved curve");
+            let moved = block_curve(
+                &curve_block_with_endpoint(int_width, [6.0, 0.0, 0.0]),
+                int_width,
+            );
             edits
                 .patch_nurbs_curve(
                     &mut bytes,
@@ -221,11 +235,14 @@ fn a_context_first_curve_reads_and_writes_the_block_after_its_source() {
                     framed_record("intcurve", &scope, int_width)
                 };
                 let (mut bytes, records) = record_with(&solved, FIT);
-                assert_eq!(curve_cache(&records[0].tokens), decode_curve_cache(&solved));
+                assert_eq!(
+                    curve_cache(&records[0].tokens),
+                    Some(block_curve(&solved, int_width))
+                );
 
                 let edits = crate::edit::AsmEditSet::from_framed(records.clone(), int_width);
                 let moved_block = curve_block_with_endpoint(int_width, [6.0, 0.0, 0.0]);
-                let moved = decode_curve_cache(&moved_block).expect("the moved curve");
+                let moved = block_curve(&moved_block, int_width);
                 edits
                     .patch_nurbs_curve(
                         &mut bytes,

@@ -1545,3 +1545,134 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
         }
     }
 }
+
+/// A sum surface without a solved cache is fitted over the ranges of its two
+/// curves, so a conic operand states the angles over which it runs.
+#[test]
+fn a_cacheless_sum_of_a_conic_and_a_line_can_be_fitted() {
+    let bounds = |bounds: Option<[f64; 2]>| match bounds {
+        Some([low, high]) => vec![
+            Token::True,
+            Token::Double(low),
+            Token::True,
+            Token::Double(high),
+        ],
+        None => vec![Token::False, Token::False],
+    };
+    let turn = std::f64::consts::TAU;
+    for (angles, range) in [(Some([0.25, 1.5]), [0.25, 1.5]), (None, [0.0, turn])] {
+        let mut tokens = vec![
+            Token::SubtypeOpen,
+            Token::Ident("sum_spl_sur".into()),
+            Token::Long(23_100),
+            Token::Ident("ellipse".into()),
+            Token::Position([0.0; 3]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Vector3([2.0, 0.0, 0.0]),
+            Token::Double(0.5),
+        ];
+        tokens.extend(bounds(angles));
+        tokens.extend([
+            Token::Ident("straight".into()),
+            Token::Position([0.0; 3]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+        ]);
+        tokens.extend(bounds(Some([0.0, 3.0])));
+        tokens.extend([Token::Position([0.0; 3]), Token::Enum(2)]);
+        tokens.extend([Token::False, Token::False, Token::False, Token::False]);
+        tokens.extend([
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+        ]);
+        tokens.extend(std::iter::repeat_n(Token::Long(0), 6));
+        tokens.extend([Token::False, Token::SubtypeClose]);
+        let record = Record {
+            index: 4,
+            name: "spline-surface".into(),
+            tokens: tokens.into(),
+            offset: 0,
+            len: 0,
+        };
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .expect("test decode context");
+        let decoded = nurbs::proc_surface::procedural_surface_resolving_refs(
+            &ctx,
+            &record.tokens,
+            &subtype_table(std::slice::from_ref(&record)),
+        )
+        .transpose()
+        .expect("the construction decodes")
+        .expect("a sum surface");
+
+        let mut out = AsmBrep::default();
+        let construction =
+            super::construct_surface(&mut out, &record, 4, decoded, crate::asm_format!("f3d"))
+                .expect("the neutral type admits the sum");
+        let [conic, line] = out.curves.as_slice() else {
+            panic!("a sum has two curves");
+        };
+        assert_eq!(
+            conic
+                .parameter_range
+                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+            Some(range)
+        );
+        assert_eq!(line.parameter_range, None);
+
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        ir.geometry.surfaces = vec![Surface {
+            id: SurfaceId::mint("f3d:brep:entity#4").unwrap(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: construction.id.clone(),
+                cache: None,
+            },
+            source_object: None,
+        }];
+        ir.geometry.curves = out.curves;
+        ir.geometry.procedural_surfaces = vec![construction];
+        let fitted = cadmpeg_ir::codec::write::approximation::Approximator::new(&ir, &ctx)
+            .surface("f3d:brep:entity#4");
+        let Some(SolvedSurfaceGeometry::Nurbs(fitted)) = fitted else {
+            panic!("the sum has a fit over its ranges");
+        };
+        let u_knots = fitted.u_knots();
+        assert_eq!([u_knots[0], u_knots[u_knots.len() - 1]], range);
+    }
+}
+
+#[test]
+fn a_refused_blend_is_not_counted_as_partial() {
+    use cadmpeg_ir::geometry::blends::BlendCrossSection;
+
+    let mut out = AsmBrep::default();
+    let mut emit = |radius: f64| {
+        super::emit_blend_surface(
+            &mut out,
+            4,
+            super::BlendSurfaceParts {
+                supports: Box::new([
+                    Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                        record: None,
+                    })),
+                    None,
+                ]),
+                spine: None,
+                radius_offsets: [radius; 2],
+                cross_section: BlendCrossSection::Circular,
+                native: None,
+            },
+            crate::asm_format!("f3d"),
+        )
+        .map(|_| out.stats.partial_procedural_supports)
+        .ok()
+    };
+    assert_eq!(emit(f64::INFINITY), None);
+    assert_eq!(emit(2.0), Some(1));
+}

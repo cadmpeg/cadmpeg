@@ -4,7 +4,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
-use cadmpeg_ir::geometry::helix::{HelixSurfaceConstruction, HelixSurfaceProfile};
+use cadmpeg_ir::geometry::helix::{HelixFrame, HelixSurfaceConstruction, HelixSurfaceProfile};
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{
@@ -19,15 +19,15 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::Hash;
 
 use super::native_bytes::{
-    native_enum, native_f64, native_i64, native_ident, native_intcurve_base,
-    native_length_prefixed_string, native_point, native_ref, native_string, native_subident,
-    native_surface_base, native_u16_string, native_vector,
+    native_enum, native_f64, native_i64, native_ident, native_intcurve_base, native_length_point,
+    native_length_prefixed_string, native_optional_f64, native_point, native_ref, native_string,
+    native_subident, native_surface_base, native_u16_string, native_vector,
 };
 use crate::writer::primitives::{native_bool, unique_knot_count};
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
@@ -267,13 +267,9 @@ fn native_procedural_surface_definition(
                 for flag in leading_flags {
                     bytes.push(native_bool(*flag));
                 }
-                native_point(
+                native_length_point(
                     bytes,
-                    [
-                        trailing_point.x / LEN_TO_MM,
-                        trailing_point.y / LEN_TO_MM,
-                        trailing_point.z / LEN_TO_MM,
-                    ],
+                    [trailing_point.x, trailing_point.y, trailing_point.z],
                 );
                 for vector in trailing_vectors {
                     native_vector(bytes, [vector.x, vector.y, vector.z]);
@@ -319,14 +315,7 @@ fn native_procedural_surface_definition(
                     for flag in frame.secondary_flags {
                         bytes.push(native_bool(flag));
                     }
-                    native_point(
-                        bytes,
-                        [
-                            frame.point.x / LEN_TO_MM,
-                            frame.point.y / LEN_TO_MM,
-                            frame.point.z / LEN_TO_MM,
-                        ],
-                    );
+                    native_length_point(bytes, [frame.point.x, frame.point.y, frame.point.z]);
                     for flag in frame.trailing_flags {
                         bytes.push(native_bool(flag));
                     }
@@ -992,14 +981,7 @@ fn native_procedural_surface_definition(
                         native_optional_f64(bytes, *endpoint);
                     }
                 }
-                native_point(
-                    bytes,
-                    [
-                        basepoint.x / LEN_TO_MM,
-                        basepoint.y / LEN_TO_MM,
-                        basepoint.z / LEN_TO_MM,
-                    ],
-                );
+                native_length_point(bytes, [basepoint.x, basepoint.y, basepoint.z]);
                 native_revision_surface_tail(bytes, "sum surface", form, Some(solved_cache))?;
                 bytes.push(0x10);
                 return Ok(true);
@@ -1051,14 +1033,7 @@ fn native_procedural_surface_definition(
                 )?;
                 native_nurbs_curve(bytes, &curve)?;
             }
-            native_point(
-                bytes,
-                [
-                    basepoint.x / LEN_TO_MM,
-                    basepoint.y / LEN_TO_MM,
-                    basepoint.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [basepoint.x, basepoint.y, basepoint.z]);
             native_nurbs_surface(bytes, solved_cache)?;
             if let Some(cache_fit_tolerance) = procedural.cache_fit_tolerance() {
                 native_f64(bytes, cache_fit_tolerance.get() / LEN_TO_MM);
@@ -1101,14 +1076,7 @@ fn native_procedural_surface_definition(
                     for endpoint in &form.reference_endpoints {
                         native_optional_f64(bytes, *endpoint);
                     }
-                    native_point(
-                        bytes,
-                        [
-                            axis_origin.x / LEN_TO_MM,
-                            axis_origin.y / LEN_TO_MM,
-                            axis_origin.z / LEN_TO_MM,
-                        ],
-                    );
+                    native_length_point(bytes, [axis_origin.x, axis_origin.y, axis_origin.z]);
                     native_vector(
                         bytes,
                         [axis_direction.x, axis_direction.y, axis_direction.z],
@@ -1168,14 +1136,7 @@ fn native_procedural_surface_definition(
                 bytes.push(0x0f);
                 native_ident(bytes, "rot_spl_sur")?;
                 native_nurbs_curve(bytes, &directrix)?;
-                native_point(
-                    bytes,
-                    [
-                        axis_origin.x / LEN_TO_MM,
-                        axis_origin.y / LEN_TO_MM,
-                        axis_origin.z / LEN_TO_MM,
-                    ],
-                );
+                native_length_point(bytes, [axis_origin.x, axis_origin.y, axis_origin.z]);
                 native_vector(
                     bytes,
                     [axis_direction.x, axis_direction.y, axis_direction.z],
@@ -2176,14 +2137,7 @@ fn native_cacheless_procedural_surface_definition(
                 bytes,
                 &native_loft_curve(target, definition_payload.second(), None)?,
             )?;
-            native_point(
-                bytes,
-                [
-                    basepoint.x / LEN_TO_MM,
-                    basepoint.y / LEN_TO_MM,
-                    basepoint.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [basepoint.x, basepoint.y, basepoint.z]);
             bytes.push(0x10);
             return Ok(true);
         }
@@ -2348,14 +2302,7 @@ fn native_law_expression(
         LawExpression::Integer { value } => native_i64(bytes, *value),
         LawExpression::Double { value } => native_f64(bytes, *value),
         LawExpression::Point { value } => {
-            native_point(
-                bytes,
-                [
-                    value.x / LEN_TO_MM,
-                    value.y / LEN_TO_MM,
-                    value.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [value.x, value.y, value.z]);
         }
         LawExpression::Vector { value } => {
             native_vector(bytes, [value.x, value.y, value.z]);
@@ -2421,14 +2368,7 @@ fn native_law_expression(
             native_i64(bytes, *native_id);
             native_compound_loft_float_array(bytes, knots)?;
             native_compound_loft_float_array(bytes, controls)?;
-            native_point(
-                bytes,
-                [
-                    point.x / LEN_TO_MM,
-                    point.y / LEN_TO_MM,
-                    point.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [point.x, point.y, point.z]);
         }
         LawExpression::Algebraic { operator, operands } => {
             let arity = match operator.as_str() {
@@ -2484,14 +2424,9 @@ fn native_sweep_law(
         (_, LawExpression::Text { value }) => native_string(bytes, value.as_str())?,
         (Second, LawExpression::Integer { value }) => native_i64(bytes, *value),
         (LegacyFirst | Second, LawExpression::Double { value }) => native_f64(bytes, *value),
-        (LegacyFirst | Second, LawExpression::Point { value }) => native_point(
-            bytes,
-            [
-                value.x / LEN_TO_MM,
-                value.y / LEN_TO_MM,
-                value.z / LEN_TO_MM,
-            ],
-        ),
+        (LegacyFirst | Second, LawExpression::Point { value }) => {
+            native_length_point(bytes, [value.x, value.y, value.z]);
+        }
         (LegacyFirst | Second, LawExpression::Vector { value }) => {
             native_vector(bytes, [value.x, value.y, value.z]);
         }
@@ -2779,6 +2714,48 @@ struct SweepSurfaceRecord<'a> {
     solved_cache: Option<&'a NurbsSurface>,
 }
 
+/// A curve field of a sweep and its parameter range, in the stored unit. The
+/// revision form also stores the two optional `endpoints` of the curve, and
+/// its range bounds are optional fields.
+fn native_sweep_curve(
+    bytes: &mut Vec<u8>,
+    target: &CadIr,
+    curve: &CurveId,
+    range: [f64; 2],
+    endpoints: Option<[Option<f64>; 2]>,
+) -> Result<(), CodecError> {
+    let curve = native_loft_curve(target, curve, Some(range))?;
+    native_nurbs_curve(bytes, &curve)?;
+    if let Some(endpoints) = endpoints {
+        for value in endpoints.into_iter().chain(range.map(Some)) {
+            native_optional_f64(bytes, value);
+        }
+    } else {
+        for value in range {
+            native_f64(bytes, value);
+        }
+    }
+    Ok(())
+}
+
+/// The optional profile frame, the origin and the directions of a sweep.
+fn native_sweep_frame(
+    bytes: &mut Vec<u8>,
+    profile_frame: Option<&(Point3, Vector3)>,
+    origin: &Point3,
+    directions: &[Vector3; 3],
+) {
+    bytes.push(native_bool(profile_frame.is_some()));
+    if let Some((point, direction)) = profile_frame {
+        native_length_point(bytes, [point.x, point.y, point.z]);
+        native_vector(bytes, [direction.x, direction.y, direction.z]);
+    }
+    native_length_point(bytes, [origin.x, origin.y, origin.z]);
+    for direction in directions {
+        native_vector(bytes, [direction.x, direction.y, direction.z]);
+    }
+}
+
 fn encode_native_sweep_surface(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -2793,178 +2770,30 @@ fn encode_native_sweep_surface(
         solved_cache,
     } = input;
     let cache_fit_tolerance = procedural.cache_fit_tolerance();
-    if let Some(form) = construction
+    let form = construction
         .cache
         .as_ref()
-        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
-    {
-        if let cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout::LawDriven {
-            mode,
-            profile_range,
-            profile_frame,
-            origin,
-            directions,
-            first_law,
-            first_mode,
-            first_range,
-            law_direction,
-            path_mode,
-            path_flag,
-            path_range,
-            path_parameter,
-            second_law_flag,
-            second_law,
-            formula_mode,
-            formula,
-            trailing_flag,
-        } = &construction.layout
-        {
-            native_surface_base(bytes, "spline")?;
-            bytes.push(0x0f);
-            native_ident(bytes, "sweep_sur")?;
-            native_i64(bytes, form.revision.get());
-            bytes.push(native_bool(form.primary_flag));
-            native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in form.profile_endpoints {
-                native_optional_f64(bytes, value);
-            }
-            for value in profile_range {
-                native_optional_f64(bytes, Some(*value));
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_sweep_law(bytes, first_law, SweepLawSlot::RevisionFirst)?;
-            native_i64(bytes, *first_mode);
-            for value in first_range {
-                native_optional_f64(bytes, Some(*value));
-            }
-            native_vector(bytes, [law_direction.x, law_direction.y, law_direction.z]);
-            native_i64(bytes, *path_mode);
-            bytes.push(native_bool(*path_flag));
-            let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-            let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in form.path_endpoints {
-                native_optional_f64(bytes, value);
-            }
-            for value in path_range {
-                native_optional_f64(bytes, Some(*value / LEN_TO_MM));
-            }
-            native_f64(bytes, *path_parameter);
-            bytes.push(native_bool(*second_law_flag));
-            native_sweep_law(bytes, second_law, SweepLawSlot::Second)?;
-            native_i64(bytes, *formula_mode);
-            native_law_formula(bytes, target, formula)?;
-            bytes.push(native_bool(*trailing_flag));
-            native_revision_tail_head(bytes, "sweep surface", &form.cache, solved_cache)?;
-            native_revision_tail_discontinuities(bytes, &construction.discontinuities)?;
-            bytes.push(native_bool(construction.discontinuity_flag));
-            bytes.push(0x10);
-            return Ok(());
-        }
-        let SweepSurfaceLayout::ExplicitFormula {
-            mode,
-            profile_range,
-            profile_frame,
-            origin,
-            directions,
-            trajectory_flag,
-            path_range,
-            path_parameter,
-            formula_flag,
-            formula,
-            trailing_flag,
-        } = &construction.layout
-        else {
+        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form);
+    let profile_endpoints = form.map(|form| form.profile_endpoints);
+    let path_endpoints = form.map(|form| form.path_endpoints);
+    native_surface_base(bytes, "spline")?;
+    bytes.push(0x0f);
+    if let Some(form) = form {
+        if !matches!(
+            construction.layout,
+            SweepSurfaceLayout::LawDriven { .. } | SweepSurfaceLayout::ExplicitFormula { .. }
+        ) {
             return Err(CodecError::Malformed(
                 "revision-gated sweep generation requires the explicit formula layout".into(),
             ));
-        };
-        native_surface_base(bytes, "spline")?;
-        bytes.push(0x0f);
+        }
         native_ident(bytes, "sweep_sur")?;
         native_i64(bytes, form.revision.get());
         bytes.push(native_bool(form.primary_flag));
-        native_i64(bytes, *mode);
-        let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-        native_nurbs_curve(bytes, &profile)?;
-        for value in form.profile_endpoints {
-            native_optional_f64(bytes, value);
-        }
-        for value in profile_range {
-            native_optional_f64(bytes, Some(*value));
-        }
-        bytes.push(native_bool(profile_frame.is_some()));
-        if let Some((point, direction)) = profile_frame {
-            native_point(
-                bytes,
-                [
-                    point.x / LEN_TO_MM,
-                    point.y / LEN_TO_MM,
-                    point.z / LEN_TO_MM,
-                ],
-            );
-            native_vector(bytes, [direction.x, direction.y, direction.z]);
-        }
-        native_point(
-            bytes,
-            [
-                origin.x / LEN_TO_MM,
-                origin.y / LEN_TO_MM,
-                origin.z / LEN_TO_MM,
-            ],
-        );
-        for direction in directions {
-            native_vector(bytes, [direction.x, direction.y, direction.z]);
-        }
-        native_i64(bytes, 1);
-        bytes.push(native_bool(*trajectory_flag));
-        let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-        let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-        native_nurbs_curve(bytes, &spine)?;
-        for value in form.path_endpoints {
-            native_optional_f64(bytes, value);
-        }
-        for value in path_range {
-            native_optional_f64(bytes, Some(*value / LEN_TO_MM));
-        }
-        native_f64(bytes, *path_parameter);
-        bytes.push(native_bool(*formula_flag));
-        native_law_formula(bytes, target, formula)?;
-        bytes.push(native_bool(*trailing_flag));
-        native_revision_tail_head(bytes, "sweep surface", &form.cache, solved_cache)?;
-        native_revision_tail_discontinuities(bytes, &construction.discontinuities)?;
-        bytes.push(native_bool(construction.discontinuity_flag));
-        bytes.push(0x10);
-        return Ok(());
+    } else {
+        native_ident(bytes, "sweep_spl_sur")?;
+        native_enum(bytes, construction.primary_kind);
     }
-    native_surface_base(bytes, "spline")?;
-    bytes.push(0x0f);
-    native_ident(bytes, "sweep_spl_sur")?;
-    native_enum(bytes, construction.primary_kind);
     match &construction.layout {
         SweepSurfaceLayout::ProfileFirst {
             secondary_kind,
@@ -2979,14 +2808,7 @@ fn encode_native_sweep_surface(
             for direction in directions {
                 native_vector(bytes, [direction.x, direction.y, direction.z]);
             }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [origin.x, origin.y, origin.z]);
             for parameter in parameters {
                 native_f64(bytes, *parameter);
             }
@@ -3008,42 +2830,12 @@ fn encode_native_sweep_surface(
             trailing_flag,
         } => {
             native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in profile_range {
-                native_f64(bytes, *value);
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
+            native_sweep_curve(bytes, target, profile, *profile_range, profile_endpoints)?;
+            native_sweep_frame(bytes, profile_frame.as_ref(), origin, directions);
             native_i64(bytes, 1);
             bytes.push(native_bool(*trajectory_flag));
-            let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-            let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in path_range {
-                native_f64(bytes, *value / LEN_TO_MM);
-            }
+            let path_range = path_range.map(|value| value / LEN_TO_MM);
+            native_sweep_curve(bytes, target, spine, path_range, path_endpoints)?;
             native_f64(bytes, *path_parameter);
             bytes.push(native_bool(*formula_flag));
             native_law_formula(bytes, target, formula)?;
@@ -3066,51 +2858,17 @@ fn encode_native_sweep_surface(
             trailing_flags,
         } => {
             native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in profile_range {
-                native_f64(bytes, *value);
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
+            native_sweep_curve(bytes, target, profile, *profile_range, None)?;
+            native_sweep_frame(bytes, profile_frame.as_ref(), origin, directions);
             native_i64(bytes, 2);
             bytes.push(native_bool(*trajectory_flag));
-            let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-            let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in path_range {
-                native_f64(bytes, *value / LEN_TO_MM);
-            }
+            let path_range = path_range.map(|value| value / LEN_TO_MM);
+            native_sweep_curve(bytes, target, spine, path_range, None)?;
             native_f64(bytes, *path_parameter);
             for flag in guide_flags {
                 bytes.push(native_bool(*flag));
             }
-            let guide_curve = native_loft_curve(target, guide_curve, Some(*guide_range))?;
-            native_nurbs_curve(bytes, &guide_curve)?;
-            for value in guide_range {
-                native_f64(bytes, *value);
-            }
+            native_sweep_curve(bytes, target, guide_curve, *guide_range, None)?;
             for mode in guide_modes {
                 native_i64(bytes, *mode);
             }
@@ -3137,42 +2895,12 @@ fn encode_native_sweep_surface(
             legacy_flag,
         } => {
             native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in profile_range {
-                native_f64(bytes, *value);
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
+            native_sweep_curve(bytes, target, profile, *profile_range, None)?;
+            native_sweep_frame(bytes, profile_frame.as_ref(), origin, directions);
             native_i64(bytes, 3);
             bytes.push(native_bool(*trajectory_flag));
-            let native_path_range = [path_range[0] / LEN_TO_MM, path_range[1] / LEN_TO_MM];
-            let spine = native_loft_curve(target, spine, Some(native_path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in path_range {
-                native_f64(bytes, *value / LEN_TO_MM);
-            }
+            let path_range = path_range.map(|value| value / LEN_TO_MM);
+            native_sweep_curve(bytes, target, spine, path_range, None)?;
             native_f64(bytes, *path_parameter);
             native_enum(bytes, *singularity);
             let support = target
@@ -3215,48 +2943,29 @@ fn encode_native_sweep_surface(
             formula,
             trailing_flag,
         } => {
+            // The path range of the older form is not a length.
+            let (first_slot, path_range) = if form.is_some() {
+                let path_range = path_range.map(|value| value / LEN_TO_MM);
+                (SweepLawSlot::RevisionFirst, path_range)
+            } else {
+                (SweepLawSlot::LegacyFirst, *path_range)
+            };
             native_i64(bytes, *mode);
-            let profile = native_loft_curve(target, profile, Some(*profile_range))?;
-            native_nurbs_curve(bytes, &profile)?;
-            for value in profile_range {
-                native_f64(bytes, *value);
-            }
-            bytes.push(native_bool(profile_frame.is_some()));
-            if let Some((point, direction)) = profile_frame {
-                native_point(
-                    bytes,
-                    [
-                        point.x / LEN_TO_MM,
-                        point.y / LEN_TO_MM,
-                        point.z / LEN_TO_MM,
-                    ],
-                );
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            for direction in directions {
-                native_vector(bytes, [direction.x, direction.y, direction.z]);
-            }
-            native_sweep_law(bytes, first_law, SweepLawSlot::LegacyFirst)?;
+            native_sweep_curve(bytes, target, profile, *profile_range, profile_endpoints)?;
+            native_sweep_frame(bytes, profile_frame.as_ref(), origin, directions);
+            native_sweep_law(bytes, first_law, first_slot)?;
             native_i64(bytes, *first_mode);
-            for value in first_range {
-                native_f64(bytes, *value);
+            for value in *first_range {
+                if form.is_some() {
+                    native_optional_f64(bytes, Some(value));
+                } else {
+                    native_f64(bytes, value);
+                }
             }
             native_vector(bytes, [law_direction.x, law_direction.y, law_direction.z]);
             native_i64(bytes, *path_mode);
             bytes.push(native_bool(*path_flag));
-            let spine = native_loft_curve(target, spine, Some(*path_range))?;
-            native_nurbs_curve(bytes, &spine)?;
-            for value in path_range {
-                native_f64(bytes, *value);
-            }
+            native_sweep_curve(bytes, target, spine, path_range, path_endpoints)?;
             native_f64(bytes, *path_parameter);
             bytes.push(native_bool(*second_law_flag));
             native_sweep_law(bytes, second_law, SweepLawSlot::Second)?;
@@ -3264,6 +2973,13 @@ fn encode_native_sweep_surface(
             native_law_formula(bytes, target, formula)?;
             bytes.push(native_bool(*trailing_flag));
         }
+    }
+    if let Some(form) = form {
+        native_revision_tail_head(bytes, "sweep surface", &form.cache, solved_cache)?;
+        native_revision_tail_discontinuities(bytes, &construction.discontinuities)?;
+        bytes.push(native_bool(construction.discontinuity_flag));
+        bytes.push(0x10);
+        return Ok(());
     }
     native_nurbs_surface(
         bytes,
@@ -3667,13 +3383,9 @@ fn native_variable_blend_value(
                 for tangent in point.tangents {
                     native_f64(bytes, tangent.unwrap_or(UNSET_VARIABLE_BLEND_TANGENT));
                 }
-                native_point(
+                native_length_point(
                     bytes,
-                    [
-                        point.location.x / LEN_TO_MM,
-                        point.location.y / LEN_TO_MM,
-                        point.location.z / LEN_TO_MM,
-                    ],
+                    [point.location.x, point.location.y, point.location.z],
                 );
                 native_vector(bytes, [point.normal.x, point.normal.y, point.normal.z]);
             }
@@ -3743,14 +3455,7 @@ fn native_vertex_blend_boundary(
                         ],
                     );
                 } else {
-                    native_point(
-                        bytes,
-                        [
-                            twist.x / LEN_TO_MM,
-                            twist.y / LEN_TO_MM,
-                            twist.z / LEN_TO_MM,
-                        ],
-                    );
+                    native_length_point(bytes, [twist.x, twist.y, twist.z]);
                 }
             }
             native_f64(bytes, parameters[0]);
@@ -3758,14 +3463,7 @@ fn native_vertex_blend_boundary(
             bytes.push(native_bool(*sense));
         }
         VertexBlendBoundaryGeometry::Degenerate { location, normals } => {
-            native_point(
-                bytes,
-                [
-                    location.x / LEN_TO_MM,
-                    location.y / LEN_TO_MM,
-                    location.z / LEN_TO_MM,
-                ],
-            );
+            native_length_point(bytes, [location.x, location.y, location.z]);
             for normal in normals {
                 native_vector(bytes, [normal.x, normal.y, normal.z]);
             }
@@ -4233,14 +3931,7 @@ fn native_rolling_ball_side(
         Some(geometry) => native_optional_support_pcurve(bytes, geometry, side.pcurve.as_ref())?,
         None => native_optional_pcurve(bytes, side.pcurve.as_ref())?,
     }
-    native_point(
-        bytes,
-        [
-            side.location.x / LEN_TO_MM,
-            side.location.y / LEN_TO_MM,
-            side.location.z / LEN_TO_MM,
-        ],
-    );
+    native_length_point(bytes, [side.location.x, side.location.y, side.location.z]);
     native_optional_pcurve(bytes, side.secondary_pcurve.as_ref())?;
     if let Some(extension) = &side.extension {
         native_i64(bytes, extension.value);
@@ -4907,13 +4598,9 @@ pub(crate) fn native_procedural_curve(
                 for flag in leading_flags {
                     bytes.push(native_bool(*flag));
                 }
-                native_point(
+                native_length_point(
                     bytes,
-                    [
-                        trailing_point.x / LEN_TO_MM,
-                        trailing_point.y / LEN_TO_MM,
-                        trailing_point.z / LEN_TO_MM,
-                    ],
+                    [trailing_point.x, trailing_point.y, trailing_point.z],
                 );
                 for vector in trailing_vectors {
                     native_vector(bytes, [vector.x, vector.y, vector.z]);
@@ -5542,17 +5229,9 @@ pub(crate) fn native_procedural_curve(
         bytes.push(0x10);
         return Ok(true);
     }
-    let (angle_range, center, major, minor, pitch, apex_factor, axis) =
+    let helix =
         match procedural.definition() {
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix_payload) => (
-                helix_payload.angle_range(),
-                helix_payload.center().as_raw(),
-                helix_payload.major(),
-                helix_payload.minor(),
-                helix_payload.pitch(),
-                &helix_payload.apex_factor(),
-                helix_payload.axis(),
-            ),
+            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix) => helix,
             cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Offset(_)
             | cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SpatialOffset(_) => {
                 return Err(CodecError::NotImplemented(format!(
@@ -5591,31 +5270,7 @@ pub(crate) fn native_procedural_curve(
         };
     native_intcurve_base(bytes, reversed)?;
     bytes.push(0x0f);
-    native_ident(bytes, "helix_int_cur")?;
-    for value in *angle_range {
-        bytes.push(0x0a);
-        native_f64(bytes, value);
-    }
-    native_point(
-        bytes,
-        [
-            center.x / LEN_TO_MM,
-            center.y / LEN_TO_MM,
-            center.z / LEN_TO_MM,
-        ],
-    );
-    for vector in [major, minor, pitch] {
-        native_point(
-            bytes,
-            [
-                vector.x / LEN_TO_MM,
-                vector.y / LEN_TO_MM,
-                vector.z / LEN_TO_MM,
-            ],
-        );
-    }
-    native_f64(bytes, apex_factor.get());
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
+    native_helix_fields(bytes, helix)?;
     native_nurbs_curve(bytes, solved_cache)?;
     write_cache_fit_tolerance(bytes);
     bytes.push(0x10);
@@ -5678,44 +5333,142 @@ fn native_embedded_cacheless_helix(
 
 fn native_helix_scope(
     bytes: &mut Vec<u8>,
-    helix_payload: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
+    helix: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
 ) -> Result<(), CodecError> {
-    let angle_range = helix_payload.angle_range();
-    let center = helix_payload.center().as_raw();
-    let major = helix_payload.major();
-    let minor = helix_payload.minor();
-    let pitch = helix_payload.pitch();
-    let apex_factor = helix_payload.apex_factor();
-    let axis = helix_payload.axis();
-
     bytes.push(0x0f);
-    native_ident(bytes, "helix_int_cur")?;
-    for value in *angle_range {
-        bytes.push(0x0a);
-        native_f64(bytes, value);
-    }
-    native_point(
-        bytes,
-        [
-            center.x / LEN_TO_MM,
-            center.y / LEN_TO_MM,
-            center.z / LEN_TO_MM,
-        ],
-    );
-    for vector in [major, minor, pitch] {
-        native_point(
-            bytes,
-            [
-                vector.x / LEN_TO_MM,
-                vector.y / LEN_TO_MM,
-                vector.z / LEN_TO_MM,
-            ],
-        );
-    }
-    native_f64(bytes, apex_factor.get());
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
+    native_helix_fields(bytes, helix)?;
     bytes.push(0x10);
     Ok(())
+}
+
+/// The name of a `helix_int_cur` scope and its fields up to the solved cache.
+fn native_helix_fields(
+    bytes: &mut Vec<u8>,
+    helix_payload: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
+) -> Result<(), CodecError> {
+    native_ident(bytes, "helix_int_cur")?;
+    for value in *helix_payload.angle_range() {
+        native_optional_f64(bytes, Some(value));
+    }
+    let frame = HelixFrame {
+        center: helix_payload.center().get(),
+        major: helix_payload.major().get(),
+        minor: helix_payload.minor().get(),
+        pitch: helix_payload.pitch().get(),
+        axis: helix_payload.axis().get(),
+    };
+    native_helix_frame(bytes, &frame, helix_payload.apex_factor());
+    Ok(())
+}
+
+/// The fields of a helix after its angle range, on a curve or as the path of
+/// a surface.
+fn native_helix_frame(bytes: &mut Vec<u8>, frame: &HelixFrame, apex_factor: FiniteReal) {
+    let center = frame.center;
+    native_length_point(bytes, [center.x, center.y, center.z]);
+    for vector in [frame.major, frame.minor, frame.pitch] {
+        native_length_point(bytes, [vector.x, vector.y, vector.z]);
+    }
+    native_f64(bytes, apex_factor.get());
+    native_vector(bytes, [frame.axis.x, frame.axis.y, frame.axis.z]);
+}
+
+/// Write an analytic surface record: `head` with the record kind, the fields
+/// of the kind, the forward sense, and the four optional U and V bounds.
+///
+/// Without `bounds` the four are absent; a plane then stores no bound field.
+/// Any other surface writes nothing and gives `false`.
+pub(super) fn native_analytic_surface(
+    bytes: &mut Vec<u8>,
+    geometry: &SolvedSurfaceGeometry,
+    head: fn(&mut Vec<u8>, &str) -> Result<(), CodecError>,
+    bounds: Option<&[Option<f64>; 4]>,
+) -> Result<bool, CodecError> {
+    let cone = |bytes: &mut Vec<u8>,
+                origin: Point3,
+                frame: &OrthonormalFrame3,
+                radius: f64,
+                ratio: f64,
+                half_angle: f64| {
+        let axis = frame.axis().as_raw();
+        let reference = frame.reference().as_raw();
+        head(bytes, "cone")?;
+        native_length_point(bytes, [origin.x, origin.y, origin.z]);
+        native_vector(bytes, [axis.x, axis.y, axis.z]);
+        native_vector(
+            bytes,
+            [reference.x, reference.y, reference.z].map(|value| value * radius / LEN_TO_MM),
+        );
+        native_f64(bytes, ratio);
+        bytes.extend_from_slice(&[0x0b, 0x0b]);
+        native_f64(bytes, half_angle.sin());
+        native_f64(bytes, half_angle.cos());
+        native_f64(bytes, radius / LEN_TO_MM);
+        Ok::<(), CodecError>(())
+    };
+    match geometry {
+        SolvedSurfaceGeometry::Plane(plane) => {
+            let origin = plane.origin().get();
+            let normal = plane.frame().axis().as_raw();
+            let u_axis = plane.frame().reference().as_raw();
+            head(bytes, "plane")?;
+            native_length_point(bytes, [origin.x, origin.y, origin.z]);
+            native_vector(bytes, [normal.x, normal.y, normal.z]);
+            native_vector(bytes, [u_axis.x, u_axis.y, u_axis.z]);
+        }
+        SolvedSurfaceGeometry::Cylinder(cylinder) => cone(
+            bytes,
+            cylinder.origin().get(),
+            cylinder.frame(),
+            cylinder.radius().get(),
+            1.0,
+            0.0,
+        )?,
+        SolvedSurfaceGeometry::Cone(surface) => cone(
+            bytes,
+            surface.origin().get(),
+            surface.frame(),
+            surface.radius().get(),
+            surface.ratio().get(),
+            surface.half_angle().get(),
+        )?,
+        SolvedSurfaceGeometry::Sphere(sphere) => {
+            let center = sphere.center().get();
+            let axis = sphere.frame().axis().as_raw();
+            let reference = sphere.frame().reference().as_raw();
+            head(bytes, "sphere")?;
+            native_length_point(bytes, [center.x, center.y, center.z]);
+            native_f64(bytes, sphere.radius().get() / LEN_TO_MM);
+            native_vector(bytes, [reference.x, reference.y, reference.z]);
+            native_vector(bytes, [axis.x, axis.y, axis.z]);
+        }
+        SolvedSurfaceGeometry::Torus(torus) => {
+            let center = torus.center().get();
+            let axis = torus.frame().axis().as_raw();
+            let reference = torus.frame().reference().as_raw();
+            head(bytes, "torus")?;
+            native_length_point(bytes, [center.x, center.y, center.z]);
+            native_vector(bytes, [axis.x, axis.y, axis.z]);
+            native_f64(bytes, torus.major_radius().get() / LEN_TO_MM);
+            native_f64(bytes, torus.minor_radius().get() / LEN_TO_MM);
+            native_vector(bytes, [reference.x, reference.y, reference.z]);
+        }
+        SolvedSurfaceGeometry::Nurbs(_)
+        | SolvedSurfaceGeometry::Unknown { .. }
+        | SolvedSurfaceGeometry::Polygonal(_)
+        | SolvedSurfaceGeometry::Transformed(_) => return Ok(false),
+    }
+    bytes.push(native_bool(false));
+    match bounds {
+        Some(bounds) => {
+            for bound in bounds {
+                native_optional_f64(bytes, *bound);
+            }
+        }
+        None if matches!(geometry, SolvedSurfaceGeometry::Plane(_)) => {}
+        None => bytes.extend_from_slice(&[0x0b; 4]),
+    }
+    Ok(true)
 }
 
 /// Write the `helix_spl_circ` or `helix_spl_line` subtype of `construction`.
@@ -5728,12 +5481,6 @@ fn native_helix_surface_subtype(
     let path = construction.path();
     let profile = *construction.profile();
     let path_angle_range = *path.angle_range();
-    let center = *path.center();
-    let major = *path.major();
-    let minor = *path.minor();
-    let pitch = *path.pitch();
-    let apex_factor = path.apex_factor();
-    let axis = *path.axis();
     bytes.push(0x0f);
     let circular = matches!(profile, HelixSurfaceProfile::Circle(_));
     native_ident(
@@ -5756,26 +5503,14 @@ fn native_helix_surface_subtype(
     for value in path_angle_range {
         native_f64(bytes, value);
     }
-    native_point(
-        bytes,
-        [
-            center.x / LEN_TO_MM,
-            center.y / LEN_TO_MM,
-            center.z / LEN_TO_MM,
-        ],
-    );
-    for vector in [major, minor, pitch] {
-        native_point(
-            bytes,
-            [
-                vector.x / LEN_TO_MM,
-                vector.y / LEN_TO_MM,
-                vector.z / LEN_TO_MM,
-            ],
-        );
-    }
-    native_f64(bytes, apex_factor.get());
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
+    let frame = HelixFrame {
+        center: path.center().get(),
+        major: path.major().get(),
+        minor: path.minor().get(),
+        pitch: path.pitch().get(),
+        axis: path.axis().get(),
+    };
+    native_helix_frame(bytes, &frame, path.apex_factor());
     for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
         native_ident(bytes, sentinel)?;
     }
@@ -5856,110 +5591,23 @@ fn native_embedded_surface(
             "source-less F3D carrier has no solved geometry".into(),
         ));
     };
-    match geometry {
-        SolvedSurfaceGeometry::Plane(plane_surface) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            let u_axis = plane_surface.frame().reference().as_raw();
-            native_ident(bytes, "plane")?;
-            native_point(
-                bytes,
-                [
-                    origin.x / LEN_TO_MM,
-                    origin.y / LEN_TO_MM,
-                    origin.z / LEN_TO_MM,
-                ],
-            );
-            native_vector(bytes, [normal.x, normal.y, normal.z]);
-            native_vector(bytes, [u_axis.x, u_axis.y, u_axis.z]);
-            bytes.push(0x0b);
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let radius = cylinder_surface.radius().get();
-            native_embedded_cone(bytes, origin, *axis, *ref_direction, radius, 1.0, 0.0)?;
-        }
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            native_embedded_cone(
-                bytes,
-                origin,
-                *axis,
-                *ref_direction,
-                radius,
-                ratio,
-                half_angle,
-            )?;
-        }
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            let radius = sphere_surface.radius().get();
-            native_ident(bytes, "sphere")?;
-            native_point(
-                bytes,
-                [
-                    center.x / LEN_TO_MM,
-                    center.y / LEN_TO_MM,
-                    center.z / LEN_TO_MM,
-                ],
-            );
-            native_f64(bytes, radius / LEN_TO_MM);
-            native_vector(bytes, [ref_direction.x, ref_direction.y, ref_direction.z]);
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            bytes.extend_from_slice(&[0x0b; 5]);
-        }
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            native_ident(bytes, "torus")?;
-            native_point(
-                bytes,
-                [
-                    center.x / LEN_TO_MM,
-                    center.y / LEN_TO_MM,
-                    center.z / LEN_TO_MM,
-                ],
-            );
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            native_f64(bytes, major_radius / LEN_TO_MM);
-            native_f64(bytes, minor_radius / LEN_TO_MM);
-            native_vector(bytes, [ref_direction.x, ref_direction.y, ref_direction.z]);
-            bytes.extend_from_slice(&[0x0b; 5]);
-        }
+    if native_analytic_surface(bytes, geometry, native_ident, None)? {
+        return Ok(());
+    }
+    let unsupported = match geometry {
         SolvedSurfaceGeometry::Nurbs(surface) => {
             native_ident(bytes, "spline")?;
-            native_nurbs_surface(bytes, surface)?;
-        }
-        SolvedSurfaceGeometry::Unknown { .. } => {
-            return Err(CodecError::NotImplemented(
-                "source-less F3D embedded procedural or unknown support surfaces are unsupported"
-                    .into(),
-            ));
+            return native_nurbs_surface(bytes, surface);
         }
         SolvedSurfaceGeometry::Polygonal(_) => {
-            return Err(CodecError::NotImplemented(
-                "source-less F3D embedded polygonal support surfaces are unsupported".into(),
-            ));
+            "source-less F3D embedded polygonal support surfaces are unsupported"
         }
         SolvedSurfaceGeometry::Transformed(_) => {
-            return Err(CodecError::NotImplemented(
-                "source-less F3D embedded transformed support surfaces are unsupported".into(),
-            ));
+            "source-less F3D embedded transformed support surfaces are unsupported"
         }
-    }
-    Ok(())
+        _ => "source-less F3D embedded procedural or unknown support surfaces are unsupported",
+    };
+    Err(CodecError::NotImplemented(unsupported.into()))
 }
 
 pub(in crate::writer) fn native_support_pcurve(
@@ -6405,16 +6053,6 @@ fn write_intcurve_discontinuities(
     Ok(())
 }
 
-fn native_optional_f64(bytes: &mut Vec<u8>, value: Option<f64>) {
-    match value {
-        Some(value) => {
-            bytes.push(0x0a);
-            native_f64(bytes, value);
-        }
-        None => bytes.push(0x0b),
-    }
-}
-
 /// The support field of a revision-gated offset with its bounds. A support
 /// that is a linear helix construction is written as its `helix_spl_line`,
 /// which has no place to state the negated normal of the first boolean.
@@ -6448,140 +6086,23 @@ fn native_embedded_surface_with_bounds(
     bounds: &[Option<f64>; 4],
 ) -> Result<(), CodecError> {
     match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-            native_embedded_cone_with_bounds(bytes, geometry, bounds)?;
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-            native_embedded_cone_with_bounds(bytes, geometry, bounds)?;
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            let radius = sphere_surface.radius().get();
-            native_ident(bytes, "sphere")?;
-            native_point(
-                bytes,
-                [
-                    center.x / LEN_TO_MM,
-                    center.y / LEN_TO_MM,
-                    center.z / LEN_TO_MM,
-                ],
-            );
-            native_f64(bytes, radius / LEN_TO_MM);
-            native_vector(bytes, [ref_direction.x, ref_direction.y, ref_direction.z]);
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            bytes.push(0x0b);
-            for bound in bounds {
-                native_optional_f64(bytes, *bound);
-            }
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            native_ident(bytes, "torus")?;
-            native_point(
-                bytes,
-                [
-                    center.x / LEN_TO_MM,
-                    center.y / LEN_TO_MM,
-                    center.z / LEN_TO_MM,
-                ],
-            );
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            native_f64(bytes, major_radius / LEN_TO_MM);
-            native_f64(bytes, minor_radius / LEN_TO_MM);
-            native_vector(bytes, [ref_direction.x, ref_direction.y, ref_direction.z]);
-            bytes.push(0x0b);
-            for bound in bounds {
-                native_optional_f64(bytes, *bound);
-            }
-        }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
             native_embedded_surface(bytes, geometry)?;
             for bound in bounds {
                 native_optional_f64(bytes, *bound);
             }
+            return Ok(());
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => {
-            native_embedded_surface(bytes, geometry)?;
-            for bound in bounds {
-                native_optional_f64(bytes, *bound);
-            }
+        SurfaceGeometry::Solved(solved)
+            if native_analytic_surface(bytes, solved, native_ident, Some(bounds))? =>
+        {
+            return Ok(());
         }
-        SurfaceGeometry::Procedural { .. }
-        | SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Unknown { .. }
-            | SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Transformed(_),
-        ) => {
-            return Err(CodecError::Malformed(
-                "support bounds require an embeddable analytic or spline support".into(),
-            ));
-        }
+        _ => {}
     }
-    Ok(())
-}
-
-fn native_embedded_cone_with_bounds(
-    bytes: &mut Vec<u8>,
-    geometry: &SurfaceGeometry,
-    bounds: &[Option<f64>; 4],
-) -> Result<(), CodecError> {
-    let (origin, axis, ref_direction, radius, ratio, half_angle) = match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let radius = cylinder_surface.radius().get();
-            (origin, *axis, *ref_direction, radius, 1.0, 0.0)
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            (origin, *axis, *ref_direction, radius, ratio, half_angle)
-        }
-        _ => {
-            return Err(CodecError::Malformed(
-                "cone bounds helper requires an analytic cone support".into(),
-            ));
-        }
-    };
-    native_ident(bytes, "cone")?;
-    native_point(
-        bytes,
-        [
-            origin.x / LEN_TO_MM,
-            origin.y / LEN_TO_MM,
-            origin.z / LEN_TO_MM,
-        ],
-    );
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
-    native_vector(
-        bytes,
-        [
-            ref_direction.x * radius / LEN_TO_MM,
-            ref_direction.y * radius / LEN_TO_MM,
-            ref_direction.z * radius / LEN_TO_MM,
-        ],
-    );
-    native_f64(bytes, ratio);
-    bytes.extend_from_slice(&[0x0b, 0x0b]);
-    native_f64(bytes, half_angle.sin());
-    native_f64(bytes, half_angle.cos());
-    native_f64(bytes, radius / LEN_TO_MM);
-    bytes.push(0x0b);
-    for bound in bounds {
-        native_optional_f64(bytes, *bound);
-    }
-    Ok(())
+    Err(CodecError::Malformed(
+        "support bounds require an embeddable analytic or spline support".into(),
+    ))
 }
 
 fn native_revision_surface_tail<F: Default>(
@@ -6793,42 +6314,6 @@ fn native_cache_first_curve_context(
     }
     write_intcurve_discontinuities(bytes, context.discontinuities())?;
     native_i64(bytes, form.extension);
-    Ok(())
-}
-
-fn native_embedded_cone(
-    bytes: &mut Vec<u8>,
-    origin: cadmpeg_ir::math::Point3,
-    axis: Vector3,
-    ref_direction: Vector3,
-    radius: f64,
-    ratio: f64,
-    half_angle: f64,
-) -> Result<(), CodecError> {
-    native_ident(bytes, "cone")?;
-    native_point(
-        bytes,
-        [
-            origin.x / LEN_TO_MM,
-            origin.y / LEN_TO_MM,
-            origin.z / LEN_TO_MM,
-        ],
-    );
-    native_vector(bytes, [axis.x, axis.y, axis.z]);
-    native_vector(
-        bytes,
-        [
-            ref_direction.x * radius / LEN_TO_MM,
-            ref_direction.y * radius / LEN_TO_MM,
-            ref_direction.z * radius / LEN_TO_MM,
-        ],
-    );
-    native_f64(bytes, ratio);
-    bytes.extend_from_slice(&[0x0b, 0x0b]);
-    native_f64(bytes, half_angle.sin());
-    native_f64(bytes, half_angle.cos());
-    native_f64(bytes, radius / LEN_TO_MM);
-    bytes.extend_from_slice(&[0x0b; 5]);
     Ok(())
 }
 
