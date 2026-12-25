@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
@@ -28,13 +28,24 @@ struct Bare {
     kind: Kind,
 }
 
-/// The parameter an expression names as its whole text.
+/// The parameter an expression names as its whole text. A sign may stand
+/// before the name or before parentheses round it.
 fn bare(scope: &Scope, value: &Value) -> Option<Bare> {
-    let text = value.as_str()?.trim();
-    let (negated, name) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest.trim()),
-        None => (false, text),
-    };
+    let mut name = value.as_str()?.trim();
+    let mut negated = false;
+    loop {
+        if let Some(rest) = name.strip_prefix('-') {
+            negated = !negated;
+            name = rest.trim_start();
+        } else if let Some(inner) = name
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            name = inner.trim();
+        } else {
+            break;
+        }
+    }
     let mut chars = name.chars();
     let named = chars
         .next()
@@ -79,13 +90,32 @@ pub(super) fn length_link<T>(scope: &Scope, expr: &Value, stored: f64) -> Option
     Some(Dimension::Parameter(bare.id))
 }
 
-/// The length link of a signed expression: the parameter, or its negation.
+/// The positive length of an expression: its length link, or its value.
+pub(super) fn positive_length(scope: &Scope, expr: &Value) -> Option<Dimension<PositiveLength>> {
+    let stored = scope.eval_json(expr, Kind::Length)?;
+    let literal = make::positive(stored)?;
+    Some(length_link(scope, expr, stored).unwrap_or(literal))
+}
+
+/// The signed length of an expression: its signed link, or its value.
 pub(super) fn signed_length(scope: &Scope, expr: &Value) -> Option<Dimension<Length>> {
+    let literal = make::length(scope.eval_json(expr, Kind::Length)?)?;
+    Some(signed_link(scope, expr, Kind::Length).unwrap_or(literal))
+}
+
+/// The signed angle of an expression: its signed link, or its value.
+pub(super) fn signed_angle(scope: &Scope, expr: &Value) -> Option<Dimension<Angle>> {
+    let literal = make::angle(scope.eval_json(expr, Kind::Angle)?)?;
+    Some(signed_link(scope, expr, Kind::Angle).unwrap_or(literal))
+}
+
+/// The link of a signed expression of `kind`: the parameter, or its negation.
+pub(super) fn signed_link<T>(scope: &Scope, expr: &Value, kind: Kind) -> Option<Dimension<T>> {
     let bare = bare(scope, expr)?;
-    if bare.kind != Kind::Length {
+    if bare.kind != kind {
         return None;
     }
-    let evaluated = scope.eval_json(expr, Kind::Length)?;
+    let evaluated = scope.eval_json(expr, kind)?;
     let target = if bare.negated {
         -bare.value
     } else {
@@ -102,7 +132,7 @@ pub(super) fn signed_length(scope: &Scope, expr: &Value) -> Option<Dimension<Len
 }
 
 /// An angle link of a non-negative angle parameter.
-pub(super) fn angle_link(scope: &Scope, expr: &Value) -> Option<Dimension<Angle>> {
+pub(super) fn angle_link<T>(scope: &Scope, expr: &Value) -> Option<Dimension<T>> {
     let bare = bare(scope, expr)?;
     if bare.negated || bare.kind != Kind::Angle || bare.value < 0.0 {
         return None;
@@ -158,6 +188,11 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
                             reals.insert(name);
                         }
                     }
+                }
+            }
+            Some("coil") => {
+                if let Some(name) = unitless_name(scope, feature.get("turns")) {
+                    reals.insert(name);
                 }
             }
             _ => {}
@@ -499,5 +534,21 @@ mod tests {
             signed_length(&scope, &json!("-depth")).unwrap(),
             Dimension::Negated(_)
         ));
+    }
+
+    #[test]
+    fn a_sign_outside_parentheses_belongs_to_the_link() {
+        let params = json!([{"name": "depth", "expr": "4 mm", "unit": "mm"}]);
+        let scope = scope(&params);
+        let link = |text: &str| signed_length(&scope, &json!(text)).unwrap();
+        for text in ["-depth", "-(depth)", "-( depth )"] {
+            assert!(matches!(link(text), Dimension::Negated(_)), "{text}");
+        }
+        for text in ["depth", "(depth)", "-(-depth)"] {
+            assert!(matches!(link(text), Dimension::Parameter(_)), "{text}");
+        }
+        for text in ["-(depth) - (depth)", "2 depth"] {
+            assert!(matches!(link(text), Dimension::Literal(_)), "{text}");
+        }
     }
 }

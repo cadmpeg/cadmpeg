@@ -43,7 +43,8 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::ops::swept::{
-    Extrude, ExtrudeDirection, ExtrudeOrigin, Primitive, PrimitiveShape, Revolve,
+    DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft, Primitive,
+    PrimitiveShape, Revolve,
 };
 use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
@@ -58,7 +59,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
@@ -491,6 +492,9 @@ impl Walk<'_, '_> {
         let mut typed = BTreeSet::new();
         // The roles each point has on the curves that are neutral entities.
         let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();
+        // The points that place each infinite line. The line has no ends, so
+        // they hold no role on it.
+        let mut placing = Vec::new();
         for (index, curve) in (0_u64..).zip(curves) {
             let entity = curve
                 .get("id")
@@ -507,6 +511,14 @@ impl Walk<'_, '_> {
                     of: entity_id.clone(),
                     role,
                 });
+            }
+            if sketch::infinite_line(curve) {
+                loci.endless.insert(index);
+                placing.extend(
+                    ["a", "b"]
+                        .iter()
+                        .filter_map(|field| Some((index, curve.get(*field)?.as_u64()?))),
+                );
             }
             loci.curves.insert(index, entity_id.clone());
             loci.classes
@@ -531,12 +543,34 @@ impl Walk<'_, '_> {
                         && constraint.get("p").and_then(Value::as_u64) == Some(0)
                 })
             });
+        let constrained = constraints::point_operands(body);
+        let on_endless = constraints::points_on(body, &loci.endless);
+        let mut placed_lines = BTreeMap::new();
+        for &(_, point) in &placing {
+            *placed_lines.entry(point).or_insert(0_usize) += 1;
+        }
+        // A point of two infinite lines holds them together.
+        let only_placing: BTreeSet<u64> = placed_lines
+            .iter()
+            .filter(|&(point, lines)| {
+                *lines == 1 && !roles.contains_key(point) && !constrained.contains(point)
+            })
+            .map(|(&point, _)| point)
+            .collect();
+        let has_origin = points
+            .first()
+            .and_then(Option::as_ref)
+            .is_some_and(|point| point.id == "origin");
+        placing.retain(|(_, point)| !only_placing.contains(point) || (*point == 0 && has_origin));
         let mut origin = None;
         for (index, point) in (0_u64..).zip(&points) {
             let Some(point) = point else {
                 continue;
             };
             let is_origin = point.id == "origin";
+            if !is_origin && only_placing.contains(&index) {
+                continue;
+            }
             let held = roles.remove(&index).unwrap_or_default();
             if is_origin && held.is_empty() && !origin_named {
                 continue;
@@ -558,12 +592,15 @@ impl Walk<'_, '_> {
             if is_origin {
                 origin = Some(entity_id.clone());
             }
+            let helper = is_origin
+                || (held.is_empty()
+                    && (placed_lines.contains_key(&index) || on_endless.contains(&index)));
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
                 &sketch_id,
                 PlanarCurve::Point(position),
                 held,
-                is_origin.then_some(true),
+                helper.then_some(true),
                 None,
             ));
         }
@@ -573,7 +610,7 @@ impl Walk<'_, '_> {
             loci: &loci,
             scope: &self.scope,
         }
-        .relations(body, origin.as_ref());
+        .relations(body, origin.as_ref(), &placing);
         self.ir
             .design
             .sketch_constraints
@@ -624,6 +661,7 @@ fn curve_roles(curve: &Value) -> Vec<(u64, DefiningRole)> {
     };
     let centre = || index("c").map(|point| (point, DefiningRole::Center));
     match curve.get("type").and_then(Value::as_str) {
+        Some("line") if sketch::infinite_line(curve) => Vec::new(),
         Some("line" | "conic") => ends(index("a"), index("b")),
         Some("arc") => ends(index("a"), index("b"))
             .into_iter()
@@ -1142,6 +1180,7 @@ fn extrude(
     } else {
         Span::one_side(termination()?)
     };
+    let (draft, native_options) = extrude_draft(extent, scope, &span)?;
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile: operations::profile(record, sketch)?,
         loops: operations::loop_nesting(record),
@@ -1150,20 +1189,71 @@ fn extrude(
         }),
         origin: Some(start(record, scope, reversed)?),
         span: Some(span),
-        draft: None,
+        draft,
         fit: None,
         outside: None,
         sheet_cut: None,
         output: make::output(record, bodies),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     })))
 }
 
+/// The draft of an extrude, and the options of it that have no neutral form.
+/// A stored taper that is positive widens the profile, and a neutral one
+/// narrows it. The second side takes the first taper where it states none. A
+/// taper of zero is no draft.
+fn extrude_draft(
+    extent: &Value,
+    scope: &Scope,
+    span: &Span<Length>,
+) -> Option<(Option<ExtrudeDraft>, NativeOptions)> {
+    let taper = |field: &str| match extent.get(field).filter(|taper| !taper.is_null()) {
+        Some(taper) => Some(Some(
+            bind::signed_angle(scope, taper)?.opposite(Angle::negated),
+        )),
+        None => Some(None),
+    };
+    let mut options = NativeOptions::new();
+    let mut keep = |field: &str| {
+        if let Some((name, option)) =
+            make::codec_name(field).zip(extent.get(field).and_then(make::option))
+        {
+            options.insert(name, option);
+        }
+    };
+    let end = taper("taper")?;
+    let two_sided =
+        matches!(span, Span::Between { start, .. } if !matches!(**start, Limit::AtOrigin));
+    let start = if two_sided {
+        taper("taper2")?.or_else(|| end.clone())
+    } else {
+        keep("taper2");
+        None
+    };
+    let drafted = [&end, &start]
+        .into_iter()
+        .flatten()
+        .any(|angle| !matches!(angle, Dimension::Literal(angle) if angle.get() == 0.0));
+    if !drafted {
+        return Some((None, options));
+    }
+    keep("corner");
+    Some((
+        Some(ExtrudeDraft {
+            end,
+            start,
+            neutral: Some(DraftNeutral::Origin),
+            holes: Some(HoleDraft::WithRegion),
+        }),
+        options,
+    ))
+}
+
 /// The start of an extrude: its profile plane, or that plane at its start
 /// offset. A From Object start, or an offset that does not resolve, has no
-/// neutral start. A reversed extrude stores the evaluated offset: the writer
-/// negates a bound name, and that would apply the sign twice.
+/// neutral start. The stored offset is along the sketch normal, and the neutral
+/// one along the extrude, so a reversed extrude turns its sign round.
 fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin> {
     let extent = record.get("extent")?;
     if extent.get("from").is_some_and(|from| !from.is_null()) {
@@ -1172,13 +1262,12 @@ fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin>
     Some(match extent.get("start_offset") {
         None | Some(Value::Null) => ExtrudeOrigin::ProfilePlane,
         Some(offset) => {
-            let distance = if reversed {
-                make::length(scope.eval_json(offset, Kind::Length)?)?
+            let along_normal = bind::signed_length(scope, offset)?;
+            ExtrudeOrigin::Offset(if reversed {
+                along_normal.opposite(Length::negated)
             } else {
-                bind::signed_length(scope, offset)
-                    .or_else(|| make::length(scope.eval_json(offset, Kind::Length)?))?
-            };
-            ExtrudeOrigin::Offset(distance)
+                along_normal
+            })
         }
     })
 }
@@ -1366,10 +1455,7 @@ fn primitive(
             .eval_json(record.get(key)?, Kind::Length)
             .filter(|value| *value > 0.0)
     };
-    let positive = |key: &str| {
-        let value = length(key)?;
-        bind::length_link(scope, record.get(key)?, value).or_else(|| make::positive(value))
-    };
+    let positive = |key: &str| bind::positive_length(scope, record.get(key)?);
     let radius = |key: &str| positive(key).map(RadialDimension::Radius);
     let full = || make::angle(TAU);
     let upright =
@@ -1415,16 +1501,18 @@ fn primitive(
             axial()?,
         ),
         "cone" => {
-            let top = scope
-                .eval_json(record.get("top_radius")?, Kind::Length)
-                .and_then(make::non_negative)?;
+            let bounded = |key: &str, value: f64| {
+                let literal = make::non_negative(value)?;
+                Some(RadialDimension::Radius(
+                    bind::length_link(scope, record.get(key)?, value).unwrap_or(literal),
+                ))
+            };
+            let top = scope.eval_json(record.get("top_radius")?, Kind::Length)?;
             (
                 PrimitiveShape::Cone {
                     radii: [
-                        Some(RadialDimension::Radius(
-                            length("radius").and_then(make::non_negative)?,
-                        )),
-                        Some(RadialDimension::Radius(top)),
+                        Some(bounded("radius", length("radius")?)?),
+                        Some(bounded("top_radius", top)?),
                     ],
                     height: Some(positive("height")?),
                     angle: Some(full()?),

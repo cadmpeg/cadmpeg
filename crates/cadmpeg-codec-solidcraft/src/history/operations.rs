@@ -47,10 +47,13 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroReal, PositiveReal, SlopeAngle};
+use cadmpeg_ir::scalar::{
+    FiniteReal, InteriorAngle, NonZeroReal, PositiveLength, PositiveReal, SlopeAngle,
+};
 use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
+use super::bind;
 use super::expr::{Kind, Scope};
 use super::make;
 use super::names;
@@ -124,6 +127,15 @@ impl Inputs<'_> {
             .or_else(|| make::unread(Value::Array(names.to_vec()).to_string()))
     }
 
+    fn positive(&self, value: Option<&Value>) -> Option<Dimension<PositiveLength>> {
+        bind::positive_length(self.scope, value?)
+    }
+
+    fn interior_angle(&self, value: &Value) -> Option<Dimension<InteriorAngle>> {
+        let literal = InteriorAngle::new(self.scope.eval_json(value, Kind::Angle)?)?;
+        Some(bind::angle_link(self.scope, value).unwrap_or(Dimension::Literal(literal)))
+    }
+
     /// The operation of a feature record of `kind`; `None` for a kind
     /// without neutral semantics or inputs that do not resolve.
     pub(super) fn operation(&self, kind: &str, record: &Value) -> Option<FeatureOperation> {
@@ -194,13 +206,11 @@ impl Inputs<'_> {
     }
 
     fn offset_face(&self, record: &Value) -> Option<FeatureOperation> {
-        let distance = self
-            .scope
-            .eval_json(record.get("distance")?, Kind::Length)?;
+        let distance = bind::signed_length(self.scope, record.get("distance")?)?;
         Some(FeatureOperation::Offset(Box::new(Offset {
             sets: vec![OffsetSet {
                 faces: picked(record, "faces", "face_names")?,
-                distance: Some(make::length(distance)?),
+                distance: Some(distance),
             }],
             result: OffsetResult::Move {},
             join: None,
@@ -215,32 +225,21 @@ impl Inputs<'_> {
     fn hole(&self, record: &Value) -> Option<FeatureOperation> {
         let position = sketch::point(record.get("position"), self.scope)?;
         let direction = sketch::numbers3(record.get("direction"))?;
-        let diameter = make::positive(length(self.scope, record.get("diameter"))?)?;
+        let diameter = self.positive(record.get("diameter"))?;
         let treatment = record.get("hole")?;
         let (head, bottom) = match treatment.get("type")?.as_str()? {
             "simple" => (None, None),
-            "drilled" => {
-                let tip = self
-                    .scope
-                    .eval_json(treatment.get("tip_angle")?, Kind::Angle)?;
-                (
-                    None,
-                    Some(HoleBottom::DrillPoint {
-                        angle: Some(Dimension::Literal(InteriorAngle::new(tip)?)),
-                        depth_to: None,
-                    }),
-                )
-            }
+            "drilled" => (
+                None,
+                Some(HoleBottom::DrillPoint {
+                    angle: Some(self.interior_angle(treatment.get("tip_angle")?)?),
+                    depth_to: None,
+                }),
+            ),
             "counterbore" => (
                 Some(HoleHead::Counterbore {
-                    diameter: Some(make::positive(length(
-                        self.scope,
-                        treatment.get("cb_diameter"),
-                    )?)?),
-                    depth: Some(make::positive(length(
-                        self.scope,
-                        treatment.get("cb_depth"),
-                    )?)?),
+                    diameter: Some(self.positive(treatment.get("cb_diameter"))?),
+                    depth: Some(self.positive(treatment.get("cb_depth"))?),
                 }),
                 None,
             ),
@@ -248,7 +247,10 @@ impl Inputs<'_> {
         };
         let extent = match record.get("depth") {
             None | Some(Value::Null) => Limit::ThroughAll,
-            depth => Limit::Amount(make::length(length(self.scope, depth)?)?),
+            Some(depth) => {
+                length(self.scope, Some(depth))?;
+                Limit::Amount(bind::signed_length(self.scope, depth)?)
+            }
         };
         Some(FeatureOperation::Hole(Box::new(Hole {
             positions: HolePositions::Placed(vec![make::point(position)?]),
@@ -325,8 +327,7 @@ impl Inputs<'_> {
                     return None;
                 }
                 let distance = reference.get("distance")?;
-                let length = super::bind::signed_length(self.scope, distance)
-                    .or_else(|| make::length(self.scope.eval_json(distance, Kind::Length)?))?;
+                let length = bind::signed_length(self.scope, distance)?;
                 input.role = Some(InputRole {
                     subject: Subject::Whole,
                     relation: Relation::Offset,
@@ -380,8 +381,11 @@ impl Inputs<'_> {
         let angle = match record.get("angle") {
             None | Some(Value::Null) => None,
             Some(angle) => {
-                let angle = self.scope.eval_json(angle, Kind::Angle)?;
-                Some(DraftAngle::One(Dimension::Literal(SlopeAngle::new(angle)?)))
+                let literal = SlopeAngle::new(self.scope.eval_json(angle, Kind::Angle)?)?;
+                Some(DraftAngle::One(
+                    bind::signed_link(self.scope, angle, Kind::Angle)
+                        .unwrap_or(Dimension::Literal(literal)),
+                ))
             }
         };
         Some(FeatureOperation::Draft(Box::new(Draft {
@@ -446,7 +450,7 @@ impl Inputs<'_> {
     }
 
     fn fillet(&self, record: &Value) -> Option<FeatureOperation> {
-        let radius = make::positive(length(self.scope, record.get("radius"))?)?;
+        let radius = self.positive(record.get("radius"))?;
         let size = match record.get("style").and_then(|style| {
             style
                 .as_str()
@@ -474,19 +478,17 @@ impl Inputs<'_> {
     }
 
     fn chamfer(&self, record: &Value) -> Option<FeatureOperation> {
-        let distance = make::positive(length(self.scope, record.get("distance"))?)?;
+        let distance = self.positive(record.get("distance"))?;
         let second = record.get("distance2").filter(|value| !value.is_null());
         let angle = record.get("angle").filter(|value| !value.is_null());
         let size = match (second, angle) {
             (Some(second), _) => ChamferSize::Distances {
                 first: Some(distance),
-                second: Some(make::positive(length(self.scope, Some(second))?)?),
+                second: Some(self.positive(Some(second))?),
             },
             (None, Some(angle)) => ChamferSize::DistanceAngle {
                 distance: Some(distance),
-                angle: Some(Dimension::Literal(InteriorAngle::new(
-                    self.scope.eval_json(angle, Kind::Angle)?,
-                )?)),
+                angle: Some(self.interior_angle(angle)?),
             },
             (None, None) => ChamferSize::Distance(distance),
         };
@@ -520,10 +522,7 @@ impl Inputs<'_> {
             bodies: record.get("body").and_then(|name| self.bodies(name)),
             removed,
             thickness: Some(Thickness::OneSide {
-                value: Some(make::positive(length(
-                    self.scope,
-                    record.get("thickness"),
-                )?)?),
+                value: Some(self.positive(record.get("thickness"))?),
                 side,
             }),
             faces: Vec::new(),
@@ -539,14 +538,10 @@ impl Inputs<'_> {
         let [x, y, z] = translation.as_slice() else {
             return None;
         };
-        let along = |value: &Value| {
-            self.scope
-                .eval_json(value, Kind::Length)
-                .and_then(make::length)
-        };
+        let along = |value: &Value| bind::signed_length(self.scope, value);
         let mut steps = Vec::new();
         if let Some(angle) = record.get("angle").filter(|value| !value.is_null()) {
-            let angle = self.scope.eval_json(angle, Kind::Angle)?;
+            let angle = bind::signed_angle(self.scope, angle)?;
             if record
                 .get("rotate_about")
                 .is_some_and(|about| !about.is_null())
@@ -560,7 +555,7 @@ impl Inputs<'_> {
             };
             steps.push(TransformStep::Rotate {
                 axis: make::axis(origin, direction)?,
-                angle: Some(make::angle(angle)?),
+                angle: Some(angle),
             });
         }
         steps.push(TransformStep::Components {
@@ -591,10 +586,11 @@ impl Inputs<'_> {
 
     fn scale(&self, record: &Value) -> Option<FeatureOperation> {
         let factor = |value: &Value| {
-            self.scope
-                .eval_json(value, Kind::Unitless)
-                .and_then(NonZeroReal::new)
-                .map(Dimension::Literal)
+            let literal = NonZeroReal::new(self.scope.eval_json(value, Kind::Unitless)?)?;
+            Some(
+                bind::signed_link(self.scope, value, Kind::Unitless)
+                    .unwrap_or(Dimension::Literal(literal)),
+            )
         };
         let factors = match record.get("factors").and_then(Value::as_array) {
             Some(factors) => {
@@ -705,7 +701,7 @@ impl Inputs<'_> {
         // A negative spacing is carried by the direction. Binding the name
         // would keep that flip and also emit the negative expression.
         let pitch = if spacing >= 0.0 {
-            super::bind::length_link(self.scope, spacing_expr, spacing)
+            bind::length_link(self.scope, spacing_expr, spacing)
                 .or_else(|| make::length(spacing))?
         } else {
             make::length(signed.abs())?
@@ -714,7 +710,7 @@ impl Inputs<'_> {
             direction: make::direction(direction)?,
             run: PatternRun::new(
                 Spacing::Pitch {
-                    count: Some(super::bind::count_dimension(
+                    count: Some(bind::count_dimension(
                         self.scope,
                         count_expr,
                         self.integers,
@@ -756,7 +752,7 @@ impl Inputs<'_> {
     fn circular(&self, pattern: &Value) -> Option<PatternLayout> {
         let origin = sketch::point(pattern.get("origin"), self.scope)?;
         let mut axis = unit(sketch::numbers3(pattern.get("axis"))?)?;
-        let count = super::bind::count_dimension(self.scope, pattern.get("count")?, self.integers)?;
+        let count = bind::count_dimension(self.scope, pattern.get("count")?, self.integers)?;
         let angle = pattern.get("angle")?;
         let total = self.scope.eval_json(angle, Kind::Angle)?;
         let (left, sides) = match pattern.get("alignment").and_then(Value::as_str) {
@@ -782,7 +778,7 @@ impl Inputs<'_> {
         let span = if total < 0.0 {
             make::angle(-total)?
         } else {
-            super::bind::angle_link(self.scope, angle).or_else(|| make::angle(total))?
+            bind::angle_link(self.scope, angle).or_else(|| make::angle(total))?
         };
         Some(PatternLayout::Circular(CircularLayout {
             axis: make::axis(origin, axis)?,
@@ -832,9 +828,9 @@ impl Inputs<'_> {
         let count_expr = pattern.get("count")?;
         let spacing_expr = pattern.get("spacing")?;
         let distance = length(self.scope, Some(spacing_expr))?;
-        let distance = super::bind::length_link(self.scope, spacing_expr, distance)
+        let distance = bind::length_link(self.scope, spacing_expr, distance)
             .or_else(|| make::length(distance))?;
-        let count = Some(super::bind::count_dimension(
+        let count = Some(bind::count_dimension(
             self.scope,
             count_expr,
             self.integers,
@@ -955,13 +951,11 @@ impl Inputs<'_> {
         }
         let axis = make::unit3(sketch::numbers3(record.get("axis")).unwrap_or([0.0, 0.0, 1.0]))?;
         let base = sketch::point(record.get("base"), self.scope)?;
-        let size = make::positive(length(self.scope, record.get("section_size"))?)?;
-        let diameter = make::positive(length(self.scope, record.get("diameter"))?)?;
-        let pitch = length(self.scope, record.get("pitch"))?;
-        let turns = self
-            .scope
-            .eval_json(record.get("turns")?, Kind::Unitless)
-            .filter(|turns| *turns > 0.0)?;
+        let size = self.positive(record.get("section_size"))?;
+        let diameter = self.positive(record.get("diameter"))?;
+        let pitch = self.positive(record.get("pitch"))?;
+        let turns_expr = record.get("turns")?;
+        let turns = PositiveReal::new(self.scope.eval_json(turns_expr, Kind::Unitless)?)?;
         let start = match record.get("start_angle") {
             None | Some(Value::Null) => 0.0,
             Some(angle) => self.scope.eval_json(angle, Kind::Angle)?,
@@ -1013,8 +1007,11 @@ impl Inputs<'_> {
                 }),
                 shape: HelixShape::Helix {
                     law: Some(HelixLaw::PitchTurns {
-                        pitch: Some(make::positive(pitch)?),
-                        turns: Some(Dimension::Literal(PositiveReal::new(turns)?)),
+                        pitch: Some(pitch),
+                        turns: Some(
+                            bind::signed_link(self.scope, turns_expr, Kind::Unitless)
+                                .unwrap_or(Dimension::Literal(turns)),
+                        ),
                     }),
                     taper: None,
                 },

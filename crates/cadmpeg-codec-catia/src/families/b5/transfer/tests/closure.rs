@@ -18,6 +18,7 @@ use crate::families::b5::tests::test_loop_metadata;
 use crate::families::b5::transfer::edges::b5_supports_agree;
 use crate::families::b5::transfer::{transfer, SurfacePlan};
 use crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges;
+use crate::test_support::test_geometry::{self, line_pcurve};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
@@ -615,20 +616,8 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
             SurfaceId::mint("catia:test:surface#surface-11".to_string()).expect("identity grammar"),
         ),
     ]);
-    let pcurve_20 = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-        )
-        .expect("valid LinePcurve fixture"),
-    );
-    let pcurve_21 = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 1.0),
-            Point2::new(1.0, 0.0),
-        )
-        .expect("valid LinePcurve fixture"),
-    );
+    let pcurve_20 = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
+    let pcurve_21 = line_pcurve(Point2::new(0.0, 1.0), Point2::new(1.0, 0.0));
     let pcurves = BTreeMap::from([
         (
             20,
@@ -750,14 +739,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
 #[test]
 fn procedural_support_requires_physical_edge_endpoint_agreement() {
     let plane = || SurfacePlan {
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         procedure: None,
     };
     let surfaces = BTreeMap::from([(10, plane()), (11, plane())]);
@@ -765,13 +747,7 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
         (
             20,
             (
-                PcurveGeometry::Line(
-                    cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        Point2::new(0.0, 0.0),
-                        Point2::new(1.0, 0.0),
-                    )
-                    .expect("valid LinePcurve fixture"),
-                ),
+                line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
                 false,
                 crate::test_support::test_b5::finite_pair([0.0, 1.0]),
             ),
@@ -779,13 +755,7 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
         (
             21,
             (
-                PcurveGeometry::Line(
-                    cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        Point2::new(1.0, 0.0),
-                        Point2::new(-1.0, 0.0),
-                    )
-                    .expect("valid LinePcurve fixture"),
-                ),
+                line_pcurve(Point2::new(1.0, 0.0), Point2::new(-1.0, 0.0)),
                 false,
                 crate::test_support::test_b5::finite_pair([0.0, 1.0]),
             ),
@@ -1309,14 +1279,7 @@ fn lifted_support_ends_set_the_endpoint_gate_residual() {
     let surfaces = BTreeMap::from([(
         4,
         SurfacePlan {
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             procedure: None,
         },
     )]);
@@ -1348,13 +1311,7 @@ fn assert_overflowing_supports_agree(surface: SurfaceGeometry) {
     let pcurves = BTreeMap::from([(
         20,
         (
-            PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    Point2::new(0.0, 0.0),
-                    Point2::new(f64::MAX, 0.0),
-                )
-                .expect("valid LinePcurve fixture"),
-            ),
+            line_pcurve(Point2::new(0.0, 0.0), Point2::new(f64::MAX, 0.0)),
             false,
             crate::test_support::test_b5::finite_pair([-1.0, 1.0]),
         ),

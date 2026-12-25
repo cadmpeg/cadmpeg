@@ -122,6 +122,9 @@ pub(crate) struct Walk {
     pub(crate) extensions: Vec<reader::WalkedExtension>,
     /// The curves of the contacts of fill surfaces, in stream order.
     pub(crate) curve_contacts: Vec<reader::WalkedCurveContact>,
+    /// The name of each solid loft read and the word that states whether it merges its result, in
+    /// stream order.
+    pub(crate) loft_merges: Vec<(String, u32)>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
@@ -523,6 +526,7 @@ fn read<'b>(
         feature_children: r.feature_children,
         extensions: r.extensions,
         curve_contacts: r.curve_contacts,
+        loft_merges: r.loft_merges,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,
