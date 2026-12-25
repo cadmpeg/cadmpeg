@@ -16,8 +16,8 @@ fn planar_path_orders_the_lines_and_arc_by_their_endpoints() {
     assert!(
         matches!(curves[1].geometry.definition(), SketchGeometryDefinition::Arc { radius, .. } if (radius.get() - 6.0).abs() < EPS_TEST)
     );
-    assert!(coincident(curves[0].end, curves[1].start));
-    assert!(coincident(curves[1].end, curves[2].start));
+    assert!(curves[0].end.vector_from(curves[1].start).norm() <= PATH_JOIN_TOLERANCE_MM);
+    assert!(curves[1].end.vector_from(curves[2].start).norm() <= PATH_JOIN_TOLERANCE_MM);
 }
 
 #[test]
@@ -446,6 +446,24 @@ fn a_closed_chain_starts_at_the_earliest_record() {
         curves.iter().map(|curve| curve.offset).collect::<Vec<_>>(),
         vec![10, 20, 30]
     );
+}
+
+#[test]
+fn a_path_that_meets_itself_has_no_order() {
+    // Each line starts where the line before it ends.
+    let run = |points: &[[f64; 2]]| {
+        ordered(
+            points
+                .windows(2)
+                .enumerate()
+                .map(|(offset, ends)| placed(offset, ends[0], ends[1]))
+                .collect(),
+        )
+    };
+    let [a, b, c, d] = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 1.0]];
+    assert!(run(&[a, b, c, d]).is_some());
+    assert!(run(&[a, b, c, b]).is_none());
+    assert!(run(&[a, b, c, d, b]).is_none());
 }
 
 #[test]

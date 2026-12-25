@@ -78,11 +78,7 @@ fn resolved_placement(
         return None;
     }
     let transform = super::checked_solved_frame(placement)?;
-    let m = transform.value.rows();
-    let determinant = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    if determinant <= 0.0 {
+    if !transform.value.is_right_handed() {
         return None;
     }
     let mut candidates = headers.iter().filter(|header| {

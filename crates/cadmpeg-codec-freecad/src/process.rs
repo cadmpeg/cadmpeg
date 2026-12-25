@@ -18,7 +18,6 @@ use std::num::NonZeroU32;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec_id;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ProgramId, SetupId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::document::CadIr;
@@ -182,7 +181,7 @@ struct Steps<'a> {
 /// The objects an operation takes the path of, where it is a modifier: one
 /// whose `Base` links whole objects.
 fn inputs<'a>(graph: &Graph<'a>, object: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
-    let base = graph.property(object, "Base")?;
+    let base = graph.names.property(object, "Base")?;
     let whole = base.type_name.starts_with("App::PropertyLink")
         && !base.type_name.starts_with("App::PropertyLinkSub");
     whole.then(|| graph.links(object, "Base"))
@@ -609,11 +608,8 @@ fn function(fields: &mut Fields<'_, '_>) -> Option<FunctionStep> {
 
 /// The negation of `Active`.
 fn suppressed(fields: &mut Fields<'_, '_>) -> Option<ProcessDimension<bool>> {
-    fields.boolean("Active").map(|active| match active {
-        Dimension::Literal(active) => Dimension::Literal(!active),
-        Dimension::Parameter(active) => Dimension::Negated(active),
-        Dimension::Negated(inactive) => Dimension::Parameter(inactive),
-    })
+    let active = fields.boolean("Active")?;
+    Some(active.opposite(|active| !active))
 }
 
 /// A loss that no record's fields charge.

@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{chart_ending_on_edge_vertices, sample, Approximator, Axis, FitBudget, SEED_PATCHES};
+use super::{
+    chart_ending_on_edge_vertices, sample, trims_meet_vertices, Approximator, Axis, FitBudget,
+    SEED_PATCHES,
+};
 use crate::eval::admission::EvaluationAdmission;
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::{
-    LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve,
+    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve,
 };
-use crate::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+use crate::geometry::procedural_curves::{
+    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
+};
 use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, MAX_GEOMETRY_NESTING,
 };
-use crate::ids::{CurveId, ProceduralCurveId, SurfaceId};
+use crate::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
+use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
+use crate::topology::PcurveUse;
 use crate::transform::Transform2;
 use crate::units::FinitePoint2;
 use cadmpeg_core::decode::WorkBudget;
@@ -431,6 +438,57 @@ fn fitting_retains_an_evaluation_resource_refusal() {
     );
 }
 
+#[test]
+fn a_trim_must_reach_both_vertices_of_its_edge() {
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for (range, meets) in [
+        ([0.0, 10.0], true),
+        ([10.0, 0.0], true),
+        ([0.0, 1.0e-9], false),
+        ([0.0, 5.0], false),
+    ] {
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let pcurve = PcurveId::mint("test:model:pcurve#bottom").unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        let edge = ir.geometry.edges[0].id.clone();
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter_mut()
+            .find(|coedge| coedge.edge == edge)
+            .unwrap();
+        coedge.pcurves = vec![PcurveUse {
+            pcurve,
+            isoparametric: None,
+            parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+        }];
+        let owner = coedge.owner_loop.clone();
+        let index = ModelIndex::new_model_only(&ir);
+        let owner = index.loops(owner.as_str(), StandardIndex).unwrap();
+        let face = index.faces(owner.face.as_str(), StandardIndex).unwrap();
+        assert_eq!(
+            trims_meet_vertices(
+                &ir,
+                &index,
+                &[face],
+                [[0.0, 10.0], [0.0, 10.0]],
+                RESIDUAL,
+                &Approximator::new(&ir, &context).evaluation,
+                &mut |u, v| Some(Point3::new(u, v, 0.0)),
+            ),
+            meets,
+            "{range:?}"
+        );
+    }
+}
+
 /// The sampled residual limit of a model whose linear tolerance is `1e-6`.
 const RESIDUAL: f64 = 2.5e-7;
 
@@ -749,6 +807,72 @@ fn an_offset_refuses_a_source_corner_at_the_end_of_its_range() {
     assert!(fit([0.0, 0.5]).is_none());
     assert!(fit([0.0, 0.25]).is_some());
     assert!(fit([0.5, 1.0]).is_some());
+}
+
+#[test]
+fn a_spatial_offset_of_a_spline_is_fitted_over_the_domain_of_the_spline() {
+    use crate::geometry::curve_payloads::SpatialOffsetCurveConstruction;
+    use crate::math::Vector3;
+
+    let source = CurveId::mint("test:offset:curve#source").unwrap();
+    let owner = CurveId::mint("test:offset:curve#offset").unwrap();
+    let construction = ProceduralCurveId::mint("test:offset:construction#offset").unwrap();
+    // The parabola (2t, 2t^2).
+    let parabola = NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(2.0, 2.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let mut ir = crate::examples::unit_cube().unwrap();
+    for (id, geometry) in [
+        (
+            &source,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(parabola)),
+        ),
+        (
+            &owner,
+            CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+        ),
+    ] {
+        ir.geometry.curves.push(Curve {
+            id: id.clone(),
+            geometry,
+            parameter_range: None,
+            source_object: None,
+        });
+    }
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction,
+        ProceduralCurveDefinition::SpatialOffset(
+            SpatialOffsetCurveConstruction::try_new(
+                source,
+                0.25,
+                Vector3::new(0.0, 0.0, 1.0),
+                None,
+            )
+            .unwrap(),
+        ),
+    ));
+    let fitted = approximate(&ir, &owner).expect("fitted offset");
+    for t in [0.0_f64, 0.31, 0.77, 1.0] {
+        let normal = 0.25 / 1.0_f64.hypot(2.0 * t);
+        let expected = Point3::new(2.0 * t - 2.0 * t * normal, 2.0 * t * t + normal, 0.0);
+        let actual =
+            crate::eval::decode::curve_point_solved(EvaluationAdmission::Standard, &fitted, t)
+                .unwrap()
+                .get();
+        assert!(actual.distance(expected) <= ir.tolerances.linear.get());
+    }
 }
 
 #[test]

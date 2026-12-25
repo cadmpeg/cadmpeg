@@ -2,34 +2,9 @@
 #![allow(clippy::unwrap_used)]
 
 use cadmpeg_ir::codec::DecodeResult;
-use cadmpeg_ir::design::construction::{FrameValue, InputReference};
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointMotion};
-use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
-
-fn joints(result: &DecodeResult) -> Vec<&Feature> {
-    result
-        .ir()
-        .design
-        .features
-        .iter()
-        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
-        .collect()
-}
-
-fn typed_joint(feature: &Feature) -> &Joint {
-    let FeatureOperation::Joint(joint) = &feature.definition.operation else {
-        panic!("a joint")
-    };
-    joint
-}
-
-fn frame(connector: &JointConnector) -> &FrameValue {
-    let JointConnector::Frame(frame) = connector else {
-        panic!("a frame")
-    };
-    frame.resolved.as_ref().unwrap()
-}
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::refs::Member;
 use serde_json::Value;
 
 use crate::test_support::messages;
@@ -37,6 +12,31 @@ use crate::test_support::{
     assembly_document_with_list, assembly_document_with_relations, relation_list_body,
     OccurrenceSpec, RelationSpec, SiteSpec,
 };
+
+/// The joints of the container that the root scope lists for the relations.
+fn joints(result: &DecodeResult) -> Vec<&Joint> {
+    let design = &result.ir().design;
+    let listed = |container: &cadmpeg_ir::design::container::Container| {
+        design
+            .scopes
+            .iter()
+            .any(|scope| scope.roots.contains(container.id()))
+    };
+    design
+        .containers
+        .iter()
+        .filter(|container| listed(container))
+        .flat_map(cadmpeg_ir::design::container::Container::members)
+        .filter_map(|member| match member {
+            Member::Feature(id) => design.features.iter().find(|feature| feature.id == *id),
+            Member::Container(_) => None,
+        })
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Joint(joint) => Some(&**joint),
+            _ => None,
+        })
+        .collect()
+}
 
 /// Agreement of a computed value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
@@ -156,72 +156,20 @@ fn planar(flags: u32, offset: f64) -> RelationSpec {
     }
 }
 
+/// §9.6: a ground relation states the fact of the state word, which is
+/// occurrence state and no joint.
 #[test]
-fn a_ground_relation_states_a_grounded_joint_at_the_occurrence_placement() {
+fn a_ground_relation_is_a_native_record_of_a_grounded_occurrence() {
     let result = decode(&[ground_first()]);
-    let joints = &joints(&result);
-    let [joint] = joints.as_slice() else {
-        panic!("one joint")
-    };
-    let typed = typed_joint(joint);
-    assert!(matches!(
-        typed.kind,
-        JointKind::Motion {
-            motion: JointMotion::Rigid,
-            ..
-        }
-    ));
-    let occurrence = &result.ir().model.occurrences[0];
-    let expected = occurrence.transform.unwrap().affine_rows();
-    let fixed = frame(&typed.connectors[0]);
-    let origin = fixed.origin.get();
-    for (actual, expected) in [origin.x, origin.y, origin.z]
-        .into_iter()
-        .zip(expected.map(|row| row[3]))
-    {
-        assert!((actual - expected).abs() <= EPS_VALUE);
-    }
-    for (column, axis) in [fixed.x_axis, fixed.y_axis, fixed.z_axis]
-        .into_iter()
-        .enumerate()
-    {
-        let axis = cadmpeg_ir::math::Vector3::from(axis);
-        for (row, actual) in [axis.x, axis.y, axis.z].into_iter().enumerate() {
-            assert!((actual - expected[row][column]).abs() <= EPS_VALUE);
-        }
-    }
-    let JointConnector::Frame(connector) = &typed.connectors[1] else {
-        panic!("a frame")
-    };
-    let InputReference::Picks(selection) = connector.inputs[0].reference.as_ref().unwrap() else {
-        panic!("a selection")
-    };
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("named picks")
-    };
-    let Some(PickContext::Occurrence(path)) = &picks.as_slice()[0].context else {
-        panic!("an occurrence")
-    };
-    assert_eq!(
-        path.0[0].occurrence,
-        StepRef::Occurrence(occurrence.id.clone())
-    );
+    assert_eq!(grounded(&result), [Some(true), Some(false)]);
+    assert!(result.ir().design.features.is_empty());
+    assert!(result.ir().design.containers.is_empty());
     let records = records(&result);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["kind"], "ground");
-    let arena = &result
-        .ir()
-        .native
-        .namespace_any("solidedge")
-        .unwrap()
-        .arenas()["assembly_relations"];
     assert_eq!(
-        joint
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(arena[0].id()),
-        "the joint names its native record"
+        records[0]["operands"][0]["occurrence"],
+        result.ir().model.occurrences[0].id.as_str()
     );
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
     assert_eq!(count(&result, "assembly.relation-unread"), 0);
@@ -229,11 +177,11 @@ fn a_ground_relation_states_a_grounded_joint_at_the_occurrence_placement() {
 }
 
 #[test]
-fn a_ground_relation_of_an_occurrence_that_is_not_grounded_states_no_joint() {
+fn the_state_word_holds_over_a_ground_relation() {
     let mut free = occurrences();
     free[0].state = 4;
     let result = decode_with(&free, &[ground_first()], &PICKS);
-    assert!(joints(&result).is_empty());
+    assert_eq!(grounded(&result), [Some(false), Some(false)]);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert_eq!(records(&result).len(), 1);
 }
@@ -241,13 +189,13 @@ fn a_ground_relation_of_an_occurrence_that_is_not_grounded_states_no_joint() {
 #[test]
 fn a_grounded_occurrence_without_a_ground_relation_adds_a_loss() {
     let result = decode(&[]);
-    assert!(joints(&result).is_empty());
+    assert_eq!(grounded(&result), [Some(true), Some(false)]);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert!(records(&result).is_empty());
 }
 
 #[test]
-fn a_ground_relation_with_another_placement_is_not_transferred() {
+fn an_occurrence_keeps_its_placement_over_another_one_in_its_ground_relation() {
     let relation = RelationSpec::Ground {
         id: 30,
         reference: FIRST,
@@ -255,7 +203,8 @@ fn a_ground_relation_with_another_placement_is_not_transferred() {
         translation: [0.5, 0.0, 0.0],
     };
     let result = decode(&[relation]);
-    assert!(joints(&result).is_empty());
+    assert_eq!(grounded(&result), [Some(true), Some(false)]);
+    assert_eq!(placed_at(&result), Some([0.0; 3]));
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
 }
@@ -277,8 +226,7 @@ fn a_planar_relation_states_its_operands_offset_and_sense() {
     assert_eq!(operands[1]["pick"], PICKS[1]);
     let second = &result.ir().model.occurrences[1];
     assert_eq!(operands[0]["occurrence"], second.id.as_str());
-    // The ground relation is the only typed joint.
-    assert_eq!(joints(&result).len(), 1);
+    assert!(result.ir().design.features.is_empty());
     assert_eq!(count(&result, "assembly.relation-not-typed"), 1);
 }
 
@@ -391,7 +339,7 @@ fn a_relation_listed_twice_is_transferred_once() {
         assembly_document_with_relations(&occurrences(), &sites(), &[30, 30], &relations, &PICKS);
     let result = crate::test_support::decode(bytes);
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
-    assert_eq!(joints(&result).len(), 1);
+    assert_eq!(records(&result).len(), 1);
 }
 
 #[test]
@@ -411,21 +359,30 @@ fn a_document_without_a_relation_list_leaves_its_grounded_occurrence_unrelated()
         &sites()[..1],
     );
     let result = crate::test_support::decode(bytes);
-    assert!(joints(&result).is_empty());
     // §9.6: an occurrence has a ground relation if and only if its state word
     // is 2. The occurrence has state 2 and the document has no relation.
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert!(records(&result).is_empty());
 }
 
-/// The translation column of a joint frame, in millimetres.
-fn frame_translation(result: &DecodeResult) -> [f64; 3] {
-    let joints = joints(result);
-    let [joint] = joints.as_slice() else {
-        panic!("one joint")
+/// The grounding of each occurrence, in stored order.
+fn grounded(result: &DecodeResult) -> Vec<Option<bool>> {
+    let [scope] = result.ir().design.scopes.as_slice() else {
+        panic!("one scope")
     };
-    let origin = frame(&typed_joint(joint).connectors[0]).origin.get();
-    [origin.x, origin.y, origin.z]
+    result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| scope.occurrences[&occurrence.id].grounded)
+        .collect()
+}
+
+/// The translation of the first occurrence, in millimetres.
+fn placed_at(result: &DecodeResult) -> Option<[f64; 3]> {
+    let transform = result.ir().model.occurrences[0].transform?;
+    Some(transform.affine_rows().map(|row| row[3]))
 }
 
 /// Decodes the assembly of `occurrences` that stores `list` as its relation
@@ -445,17 +402,19 @@ fn decode_list(
 }
 
 #[test]
-fn an_unknown_state_word_states_no_ground_check() {
+fn a_ground_relation_grounds_an_occurrence_with_an_unknown_state_word() {
     // §9.6: only the state words 1, 2 and 4 say whether a ground relation exists.
     let mut odd = occurrences();
     odd[0].state = 6;
     odd[1].state = 0;
     let result = decode_with(&odd, &[], &PICKS);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
-    assert!(joints(&result).is_empty());
+    assert_eq!(count(&result, "assembly.grounding-unread"), 2);
+    assert_eq!(grounded(&result), [None, None]);
     let result = decode_with(&odd, &[ground_first()], &PICKS);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
-    assert_eq!(joints(&result).len(), 1);
+    assert_eq!(count(&result, "assembly.grounding-unread"), 2);
+    assert_eq!(grounded(&result), [Some(true), None]);
 }
 
 #[test]
@@ -470,9 +429,10 @@ fn an_unreadable_occurrence_placement_takes_the_frame_of_its_ground_relation() {
         translation: [0.5, 0.0, 0.0],
     };
     let result = decode_with(&unreadable, &[relation], &PICKS);
-    let translation = frame_translation(&result);
+    let translation = placed_at(&result).unwrap();
     assert!((translation[0] - 500.0).abs() <= EPS_VALUE);
     assert!(translation[1].abs() <= EPS_VALUE && translation[2].abs() <= EPS_VALUE);
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
     assert_eq!(count(&result, "assembly.relation-unread"), 0);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
 }
@@ -483,7 +443,7 @@ fn an_absent_relation_list_leaves_a_grounded_occurrence_without_a_relation() {
     let result = decode_list(&occurrences(), None, &[]);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert_eq!(count(&result, "assembly.relation-unread"), 0);
-    assert!(joints(&result).is_empty());
+    assert_eq!(grounded(&result), [Some(true), Some(false)]);
 }
 
 #[test]
@@ -516,7 +476,6 @@ fn a_ground_relation_longer_than_its_fields_is_read() {
         bytes: vec![0xAB; 9],
     };
     let result = decode(&[relation]);
-    assert_eq!(joints(&result).len(), 1);
     assert_eq!(count(&result, "assembly.relation-unread"), 0);
     assert_eq!(records(&result).len(), 1);
 }
@@ -560,7 +519,6 @@ fn a_count_above_the_entries_present_reads_the_entries_present() {
     list[8..12].copy_from_slice(&3_u32.to_le_bytes());
     let result = decode_list(&occurrences(), Some(list), &[ground_first()]);
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
-    assert_eq!(joints(&result).len(), 1);
     assert_eq!(records(&result).len(), 1);
 }
 
@@ -586,11 +544,10 @@ fn a_bad_entry_mark_skips_that_entry_and_continues() {
     assert_eq!(records.len(), 2);
     assert!(records.iter().any(|r| r["kind"] == "ground"));
     assert!(records.iter().any(|r| r["kind"] == "axial"));
-    assert_eq!(joints(&result).len(), 1);
 }
 
 #[test]
-fn two_ground_relations_of_one_occurrence_state_one_joint() {
+fn an_occurrence_uses_its_first_ground_relation() {
     let again = RelationSpec::Ground {
         id: 35,
         reference: FIRST,
@@ -598,7 +555,7 @@ fn two_ground_relations_of_one_occurrence_state_one_joint() {
         translation: [0.0; 3],
     };
     let result = decode(&[ground_first(), again]);
-    assert_eq!(joints(&result).len(), 1);
+    assert_eq!(grounded(&result), [Some(true), Some(false)]);
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
 }
@@ -1142,4 +1099,347 @@ fn point_relation_with_a_zero_reference_is_not_transferred() {
     );
     assert!(records(&result).is_empty());
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
+}
+
+#[test]
+fn compact_axial_relation_reads_its_fields_and_tail_values() {
+    use crate::layout::assembly_axial_compact as axial;
+    for tail in [0_u32, 1, 3] {
+        let mut bytes = [0_u8; axial::LEN];
+        bytes[axial::OPERAND_FIRST..axial::OPERAND_FIRST + 4]
+            .copy_from_slice(&SECOND.to_le_bytes());
+        bytes[axial::OPERAND_SECOND..axial::OPERAND_SECOND + 4]
+            .copy_from_slice(&FIRST.to_le_bytes());
+        bytes[axial::PICK_FIRST..axial::PICK_FIRST + 4].copy_from_slice(&PICKS[0].to_le_bytes());
+        bytes[axial::PICK_SECOND..axial::PICK_SECOND + 4].copy_from_slice(&PICKS[1].to_le_bytes());
+        bytes[axial::ONE..axial::ONE + 4].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[axial::FLAGS..axial::FLAGS + 4].copy_from_slice(&0x8000_3000_u32.to_le_bytes());
+        bytes[axial::OFFSET..axial::OFFSET + 8].copy_from_slice(&0.012_f64.to_le_bytes());
+        bytes[axial::TAIL..axial::TAIL + 4].copy_from_slice(&tail.to_le_bytes());
+        let result = decode(&[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 32,
+                form: 6,
+                bytes: bytes[8..].to_vec(),
+            },
+        ]);
+        let records = records(&result);
+        let axial_rec = records.iter().find(|r| r["kind"] == "axial").unwrap();
+        assert_eq!(axial_rec["flags"], 0x8000_3000_u32);
+        assert_eq!(axial_rec["suppressed"], false);
+        assert!((axial_rec["offset"].as_f64().unwrap() - 12.0).abs() <= EPS_VALUE);
+        assert_eq!(count(&result, "assembly.relation-unread"), 0);
+    }
+}
+
+#[test]
+fn compact_axial_relation_notes_an_unexpected_tail_value() {
+    use crate::layout::assembly_axial_compact as axial;
+    let mut bytes = [0_u8; axial::LEN];
+    bytes[axial::OPERAND_FIRST..axial::OPERAND_FIRST + 4].copy_from_slice(&SECOND.to_le_bytes());
+    bytes[axial::OPERAND_SECOND..axial::OPERAND_SECOND + 4].copy_from_slice(&FIRST.to_le_bytes());
+    bytes[axial::PICK_FIRST..axial::PICK_FIRST + 4].copy_from_slice(&PICKS[0].to_le_bytes());
+    bytes[axial::PICK_SECOND..axial::PICK_SECOND + 4].copy_from_slice(&PICKS[1].to_le_bytes());
+    bytes[axial::ONE..axial::ONE + 4].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[axial::FLAGS..axial::FLAGS + 4].copy_from_slice(&0x3000_u32.to_le_bytes());
+    bytes[axial::TAIL..axial::TAIL + 4].copy_from_slice(&2_u32.to_le_bytes());
+    let result = decode(&[
+        ground_first(),
+        RelationSpec::Raw {
+            id: 32,
+            form: 6,
+            bytes: bytes[8..].to_vec(),
+        },
+    ]);
+    assert!(records(&result).iter().any(|r| r["kind"] == "axial"));
+    let notes = messages(&result, "assembly.relation-unread");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("offset 52") && notes[0].contains("0x2"));
+}
+
+fn axis_pick_bytes(high_word: u16, tag: u8, point: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
+    use crate::layout::assembly_axis_pick as axis;
+    let mut bytes = [0_u8; axis::LEN];
+    bytes[axis::MARKER..axis::MARKER + 2].copy_from_slice(&axis::MARKER_VALUE.to_le_bytes());
+    bytes[axis::MARKER + 2..axis::MARKER + 4].copy_from_slice(&high_word.to_le_bytes());
+    bytes[axis::TAG] = tag;
+    for (at, values) in [(axis::POINT, point), (axis::DIRECTION, direction)] {
+        for (index, value) in values.into_iter().enumerate() {
+            bytes[at + index * 8..at + (index + 1) * 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes.to_vec()
+}
+
+#[test]
+fn plane_pick_matches_low_marker_with_varying_high_bytes() {
+    let mut bytes = crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    bytes[10..12].copy_from_slice(&0x5102_u16.to_le_bytes());
+    let plane = super::plane_pick(&bytes).unwrap();
+    assert!((plane.point[0] - 10.0).abs() <= EPS_VALUE);
+    assert_eq!(plane.normal, [1.0, 0.0, 0.0]);
+}
+
+fn decode_with_picks(
+    occurrences: &[OccurrenceSpec],
+    listed: &[u32],
+    objects: &[RelationSpec],
+) -> DecodeResult {
+    crate::test_support::decode(assembly_document_with_relations(
+        occurrences,
+        &sites(),
+        listed,
+        objects,
+        &[],
+    ))
+}
+
+#[test]
+fn verified_planar_and_axial_relations_emit_typed_joints() {
+    let mut occ = occurrences();
+    occ[1].translation = [0.01, 0.0, 0.0];
+    let p_first = RelationSpec::Raw {
+        id: PICKS[0],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let p_second = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let result = decode_with_picks(
+        &occ,
+        &[30, 31],
+        &[ground_first(), planar(0x3002, 0.0), p_first, p_second],
+    );
+    let found_joints = joints(&result);
+    assert_eq!(found_joints.len(), 1);
+    let coincident = found_joints[0];
+    assert_eq!(coincident.kind, JointKind::Coincident { offset: None });
+    assert_eq!(
+        coincident.alignment,
+        Some(cadmpeg_ir::design::ops::shared::Alignment::Opposed)
+    );
+    assert!(matches!(coincident.connectors[0], JointConnector::Plane(_)));
+    assert_eq!(count(&result, "assembly.relation-not-typed"), 0);
+    assert_eq!(records(&result).len(), 2);
+
+    // Axis pick tags 3 and 23 emit a Concentric joint when collinear.
+    let a_first = RelationSpec::Raw {
+        id: PICKS[0],
+        form: 9,
+        bytes: axis_pick_bytes(0x4E28, 3, [0.0, 0.005, 0.0], [1.0, 0.0, 0.0])[8..].to_vec(),
+    };
+    let a_second = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 9,
+        bytes: axis_pick_bytes(0x5109, 23, [0.02, 0.005, 0.0], [-1.0, 0.0, 0.0])[8..].to_vec(),
+    };
+    let mut axial_bytes = [0_u8; 56];
+    axial_bytes[8..12].copy_from_slice(&SECOND.to_le_bytes());
+    axial_bytes[12..16].copy_from_slice(&FIRST.to_le_bytes());
+    axial_bytes[16..20].copy_from_slice(&PICKS[0].to_le_bytes());
+    axial_bytes[20..24].copy_from_slice(&PICKS[1].to_le_bytes());
+    axial_bytes[32..36].copy_from_slice(&1_u32.to_le_bytes());
+    axial_bytes[36..40].copy_from_slice(&0x8000_3000_u32.to_le_bytes());
+    axial_bytes[52..56].copy_from_slice(&1_u32.to_le_bytes());
+    let axial_res = decode_with_picks(
+        &occ,
+        &[30, 32],
+        &[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 32,
+                form: 6,
+                bytes: axial_bytes[8..].to_vec(),
+            },
+            a_first,
+            a_second,
+        ],
+    );
+    let axial_joints = joints(&axial_res);
+    assert_eq!(axial_joints.len(), 1);
+    let concentric = axial_joints[0];
+    assert_eq!(concentric.kind, JointKind::Concentric);
+    assert_eq!(concentric.alignment, None);
+    assert!(matches!(concentric.connectors[0], JointConnector::Axis(_)));
+    assert_eq!(count(&axial_res, "assembly.relation-not-typed"), 0);
+}
+
+/// §9.6: the picks of a planar relation state directions. Two stored normals
+/// whose length is `1.00008` have the angle of the unit normals.
+#[test]
+fn a_planar_relation_compares_the_angle_of_its_normals_and_not_their_length() {
+    let decode_tilted = |tilt: f64| {
+        let normal = [1.000_08 * tilt.cos(), 1.000_08 * tilt.sin(), 0.0];
+        let pick = |id, point, normal| RelationSpec::Raw {
+            id,
+            form: 9,
+            bytes: crate::test_support::plane_pick_bytes(point, normal)[8..].to_vec(),
+        };
+        decode_with_picks(
+            &occurrences(),
+            &[30, 31],
+            &[
+                ground_first(),
+                planar(0x3002, 0.0),
+                pick(PICKS[0], [0.0; 3], [-1.000_08, 0.0, 0.0]),
+                pick(PICKS[1], [0.01, 0.0, 0.0], normal),
+            ],
+        )
+    };
+    let parallel = decode_tilted(0.0);
+    let found = joints(&parallel);
+    let [joint] = found.as_slice() else {
+        panic!("one joint: {found:?}");
+    };
+    let x_axes = joint.connectors.each_ref().map(|connector| {
+        let JointConnector::Plane(plane) = connector else {
+            panic!("a plane connector: {connector:?}");
+        };
+        let x_axis = *plane.resolved.as_ref().unwrap().x_axis.as_raw();
+        [x_axis.x, x_axis.y, x_axis.z]
+    });
+    assert_eq!(x_axes, [[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]);
+
+    let tilted = decode_tilted(1.0_f64.to_radians());
+    assert!(joints(&tilted).is_empty());
+    let notes = messages(&tilted, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("plane normal sense mismatch"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn unverified_planar_or_offset_relation_remains_native_only() {
+    let mut occ = occurrences();
+    occ[1].translation = [0.025, 0.0, 0.0];
+    let p_first = RelationSpec::Raw {
+        id: PICKS[0],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let p_second = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    // Gap of 15 mm contradicts zero offset.
+    let mismatch = decode_with_picks(
+        &occ,
+        &[30, 31],
+        &[ground_first(), planar(0x3002, 0.0), p_first, p_second],
+    );
+    assert!(joints(&mismatch).is_empty());
+    let notes = messages(&mismatch, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("failed geometric verification (non-coplanar planes)"),
+        "{notes:?}"
+    );
+
+    // Suppressed planar relation emits no joint and states it is suppressed.
+    let suppressed = decode_with_picks(
+        &occ,
+        &[30, 31],
+        &[
+            ground_first(),
+            RelationSpec::Patched {
+                spec: Box::new(planar(0x3002, 0.0)),
+                at: 40,
+                bytes: 0x8000_0200_u32.to_le_bytes().to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 9,
+                bytes: crate::test_support::plane_pick_bytes([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0])
+                    [8..]
+                    .to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 9,
+                bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])
+                    [8..]
+                    .to_vec(),
+            },
+        ],
+    );
+    assert!(joints(&suppressed).is_empty());
+    let notes = messages(&suppressed, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("1 suppressed"), "{notes:?}");
+
+    // Non-collinear axial relation emits no joint and names the failed check.
+    let mut axial_bytes = [0_u8; 56];
+    axial_bytes[8..12].copy_from_slice(&SECOND.to_le_bytes());
+    axial_bytes[12..16].copy_from_slice(&FIRST.to_le_bytes());
+    axial_bytes[16..20].copy_from_slice(&PICKS[0].to_le_bytes());
+    axial_bytes[20..24].copy_from_slice(&PICKS[1].to_le_bytes());
+    axial_bytes[32..36].copy_from_slice(&1_u32.to_le_bytes());
+    axial_bytes[36..40].copy_from_slice(&0x8000_3000_u32.to_le_bytes());
+    axial_bytes[52..56].copy_from_slice(&1_u32.to_le_bytes());
+    let non_collinear = decode_with_picks(
+        &occ,
+        &[30, 32],
+        &[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 32,
+                form: 6,
+                bytes: axial_bytes[8..].to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 9,
+                bytes: axis_pick_bytes(0x4E28, 3, [0.0, 0.005, 0.0], [1.0, 0.0, 0.0])[8..].to_vec(),
+            },
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 9,
+                bytes: axis_pick_bytes(0x5109, 23, [0.0, 0.025, 0.0], [1.0, 0.0, 0.0])[8..]
+                    .to_vec(),
+            },
+        ],
+    );
+    assert!(joints(&non_collinear).is_empty());
+    let notes = messages(&non_collinear, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("failed geometric verification (non-collinear axes)"),
+        "{notes:?}"
+    );
+
+    // Non-zero offset stays native-only and states non-zero offset.
+    let mut occ_off = occurrences();
+    occ_off[1].translation = [0.01, 0.0, 0.0];
+    let p_first = RelationSpec::Raw {
+        id: PICKS[0],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.005, 0.0, 0.0], [-1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let p_second = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes([0.01, 0.0, 0.0], [1.0, 0.0, 0.0])[8..]
+            .to_vec(),
+    };
+    let offset_res = decode_with_picks(
+        &occ_off,
+        &[30, 31],
+        &[ground_first(), planar(0x3002, 0.005), p_first, p_second],
+    );
+    assert!(joints(&offset_res).is_empty());
+    let notes = messages(&offset_res, "assembly.relation-not-typed");
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("1 with non-zero offset"), "{notes:?}");
 }

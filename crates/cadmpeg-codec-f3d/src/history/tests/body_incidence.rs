@@ -3,7 +3,7 @@
 fn simple_topology() -> crate::history_records::AsmHistoricalTopology {
     use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
     AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: Vec::new(),
@@ -23,7 +23,7 @@ fn wire_topology(free_vertex: bool) -> crate::history_records::AsmHistoricalTopo
         member_refs,
     };
     AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         body_regions: vec![relation(1, vec![2])].into(),
         region_shells: vec![relation(2, vec![3])].into(),
         shell_faces: vec![relation(3, Vec::new())].into(),
@@ -243,7 +243,7 @@ fn one_closure_walk_answers_every_query() {
     );
 
     let incomplete = crate::history_records::AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         ..Default::default()
     };
     assert_eq!(
@@ -276,7 +276,7 @@ fn body_queries_validate_each_snapshot() {
     use std::collections::BTreeSet;
     let topology = simple_topology();
     let incomplete = crate::history_records::AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         ..Default::default()
     };
     assert_eq!(

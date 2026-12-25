@@ -2,6 +2,7 @@
 
 use super::super::operand::{Links, ReadProfile};
 use super::super::{preceding_profile_feature_dependencies, ProfileFeatureOrder};
+use crate::design::names::Names;
 use crate::native::{
     LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord,
     RetainedXml,
@@ -141,6 +142,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
     let (ordinals, _) = super::super::feature_ordinals(
         &objects,
         &properties_by_owner,
+        &Names::new(&objects, &properties),
         &HashMap::new(),
         &HashSet::new(),
     )
@@ -151,7 +153,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
         &objects,
         &properties_by_owner,
         &payloads,
-        &ir.geometry.bodies,
+        &ir.geometry,
         ProfileFeatureOrder {
             feature_ids: &feature_ids,
             ordinals: &ordinals,
@@ -184,7 +186,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
         &objects,
         &properties_by_owner,
         &payloads,
-        &ir.geometry.bodies,
+        &ir.geometry,
         ProfileFeatureOrder {
             feature_ids: &feature_ids,
             ordinals: &forward_ordinals,
@@ -200,7 +202,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
             &objects,
             &properties_by_owner,
             &payloads,
-            &ir.geometry.bodies,
+            &ir.geometry,
             ProfileFeatureOrder {
                 feature_ids: &feature_ids,
                 ordinals: &ordinals,
@@ -226,7 +228,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
         &with_noncurve_dependency,
         &properties_by_owner,
         &payloads,
-        &ir.geometry.bodies,
+        &ir.geometry,
         ProfileFeatureOrder {
             feature_ids: &feature_ids,
             ordinals: &noncurve_ordinals,
@@ -243,7 +245,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
         &objects,
         &properties_by_owner,
         &payloads,
-        &ir.geometry.bodies,
+        &ir.geometry,
         ProfileFeatureOrder {
             feature_ids: &omitted_features,
             ordinals: &ordinals,

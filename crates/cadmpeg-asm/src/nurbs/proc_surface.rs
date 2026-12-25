@@ -7,11 +7,11 @@ use crate::nurbs::blend::{
     var_blend_spl_sur, vertex_blend_spl_sur, SupportCaches,
 };
 use crate::nurbs::core::{curve_block, surface_block};
-use crate::nurbs::pcurve::{decode_pcurve_block_with_end, pcurve_block_with_end};
+use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_curve::{
-    embedded_base_curve_resolving_refs, embedded_support, embedded_surface,
-    embedded_surface_with_ranges, optional_embedded_surface_with_bounds, optional_helix_revision,
-    EmbeddedSupport,
+    embedded_base_curve_resolving_refs, embedded_cacheless_helix, embedded_support,
+    embedded_surface, embedded_surface_with_ranges, optional_embedded_surface_with_bounds,
+    optional_helix_revision, EmbeddedSupport,
 };
 use crate::nurbs::reader::{decode_nullable, millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
@@ -19,8 +19,10 @@ use crate::nurbs::two_section_skin::ruled_two_section_skin;
 use crate::sab::Token;
 use cadmpeg_core::decode::bounded_len;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, RollingBallSide, RollingBallSupportCurve};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::revision_forms::{
     RevisionCacheForm, RevisionSurfaceParameterization, VariableBlendCache,
 };
@@ -165,6 +167,15 @@ pub enum EmbeddedTSplineSubtransform {
     },
 }
 
+/// The reference curve of a taper surface.
+#[derive(Clone)]
+pub enum TaperReference {
+    /// A curve block or the solved cache of an embedded intcurve.
+    Nurbs(NurbsCurve),
+    /// An embedded `helix_int_cur` that stores no cache.
+    Helix(Box<ProceduralCurveDefinition>),
+}
+
 /// Source-native procedural semantics before embedded geometry is assigned IR ids.
 #[derive(Clone)]
 pub enum DecodedProceduralSurfaceDefinition {
@@ -193,7 +204,7 @@ pub enum DecodedProceduralSurfaceDefinition {
         /// Embedded base surface.
         support: SurfaceGeometry,
         /// Embedded reference curve.
-        reference: NurbsCurve,
+        reference: TaperReference,
         /// Embedded UV curve, absent for `nullbs`.
         pcurve: Option<PcurveNurbs>,
         /// Native taper parameter.
@@ -698,9 +709,7 @@ pub(super) fn decode_nullable_embedded_pcurve(
     int_width: RefWidth,
 ) -> Option<Nullable<PcurveNurbs>> {
     decode_nullable(bytes, position, "nullbs", |position| {
-        let (pcurve, end) = decode_pcurve_block_with_end(bytes, *position, int_width)?;
-        *position = end;
-        Some(pcurve)
+        take_pcurve_block(bytes, position, int_width)
     })
 }
 
@@ -1833,39 +1842,10 @@ pub(super) fn ellipse_to_nurbs(
         minor_direction[1] * minor_scale,
         minor_direction[2] * minor_scale,
     ];
-    let at = |mj: f64, mn: f64| {
-        Point3::new(
-            (center[0] + mj * major[0] + mn * minor[0]) * LEN_TO_MM,
-            (center[1] + mj * major[1] + mn * minor[1]) * LEN_TO_MM,
-            (center[2] + mj * major[2] + mn * minor[2]) * LEN_TO_MM,
-        )
-    };
-    // The rational quadratic circle states each pole with its own weight, so
-    // the carrier reads rows and there is no pole lane and weight lane to pair.
-    let corner = cadmpeg_ir::scalar::NonZeroReal::FRAC_1_SQRT_2;
-    let full = cadmpeg_ir::scalar::NonZeroReal::ONE;
-    let pole = |point, weight| cadmpeg_ir::geometry::nurbs::WeightedPole3 { point, weight };
-    NurbsCurve::new(
-        2,
-        vec![
-            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
-        ],
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational {
-            points: vec![
-                pole(at(1.0, 0.0), full),
-                pole(at(1.0, 1.0), corner),
-                pole(at(0.0, 1.0), full),
-                pole(at(-1.0, 1.0), corner),
-                pole(at(-1.0, 0.0), full),
-                pole(at(-1.0, -1.0), corner),
-                pole(at(0.0, -1.0), full),
-                pole(at(1.0, -1.0), corner),
-                pole(at(1.0, 0.0), full),
-            ],
-        },
-        false,
-    )
-    .ok()
+    let [center, major, minor] = [center, major, minor].map(|lane| lane.map(|v| v * LEN_TO_MM));
+    RationalArc::circular([0.0, std::f64::consts::TAU], [0.0, 1.0])?
+        .curve(center.into(), major.into(), minor.into())
+        .ok()
 }
 
 /// The highest stream save format version whose revision-gated loft profile
@@ -3693,6 +3673,19 @@ fn revision_sweep_sur(
     )))
 }
 
+/// The reference curve field of a revision-gated taper.
+fn taper_reference(cur: &mut Cur<'_>, table: &SubtypeTable) -> Option<TaperReference> {
+    let start = cur.pos();
+    if let Some(curve) = embedded_base_curve_resolving_refs(cur, table) {
+        return Some(TaperReference::Nurbs(curve));
+    }
+    cur.set_pos(start);
+    let definition = embedded_cacheless_helix(cur, table)?
+        .into_definition()
+        .ok()?;
+    Some(TaperReference::Helix(Box::new(definition)))
+}
+
 fn taper_spl_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
@@ -3733,7 +3726,7 @@ fn taper_spl_sur(
             Err(error) => return Some(Err(error)),
         };
         let support = support.into_surface()?;
-        let reference = embedded_base_curve_resolving_refs(&mut cur, table)?;
+        let reference = taper_reference(&mut cur, table)?;
         let reference_endpoints = [
             cur.take_optional_range_value()?.value(),
             cur.take_optional_range_value()?.value(),
@@ -3833,7 +3826,7 @@ fn taper_spl_sur(
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::Taper {
             support,
-            reference,
+            reference: TaperReference::Nurbs(reference),
             pcurve,
             parameter,
             taper,
@@ -5096,7 +5089,7 @@ fn procedural_resolving_refs(
             .or_else(|| {
                 (present & B_VAR_BLEND != 0)
                     .then(|| {
-                        var_blend_spl_sur(ctx, toks, Some(table), SupportCaches::Resolve)
+                        var_blend_spl_sur(ctx, toks, SupportCaches::Resolve(ctx, Some(table)))
                             .and_then(|result| result.map(|parsed| parsed.surface).transpose())
                     })
                     .flatten()

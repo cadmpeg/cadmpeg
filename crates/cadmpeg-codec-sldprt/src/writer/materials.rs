@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `SWObjects` material records a semantic write generates.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::truncate_f64_to_u8;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
@@ -40,6 +41,9 @@ pub(super) enum MaterialSkip {
     NoBaseColor,
     /// The part already has a body material; `SWObjects` holds one.
     SecondBodyMaterial,
+    /// The bound body shows another colour, or the binding names one instance
+    /// or state of the body.
+    NotShown,
 }
 
 impl MaterialSkip {
@@ -48,6 +52,9 @@ impl MaterialSkip {
             Self::NoBaseColor => "state no base colour",
             Self::SecondBodyMaterial => {
                 "state a second body material, and SWObjects holds one part material"
+            }
+            Self::NotShown => {
+                "are bound to a body that shows another colour, or to one instance or state of it"
             }
         }
     }
@@ -68,49 +75,33 @@ impl<'a> Materials<'a> {
     }
 }
 
-/// The part material from the body bindings, else from the body colours,
-/// then one record per distinct `moVisualProperties_c` appearance.
+/// The part material from the colours that the bodies show, one that an
+/// appearance states before any other, then one record per distinct
+/// `moVisualProperties_c` appearance.
 pub(super) fn swobjects_materials(ir: &CadIr) -> Materials<'_> {
-    let appearances = ir
-        .model
-        .appearances
-        .iter()
-        .map(|appearance| (&appearance.id, appearance))
-        .collect::<HashMap<_, _>>();
+    let display = DisplayIndex::of(ir);
     let mut materials = Materials::default();
-    let mut body = None;
-    for binding in &ir.model.appearance_bindings {
-        let AppearanceTarget::Body(_) = &binding.target.entity else {
-            continue;
-        };
-        let Some(appearance) = appearances.get(&binding.appearance) else {
-            continue;
-        };
-        let Some(color) = appearance.base_color else {
-            materials
-                .skipped
-                .push((appearance.id.as_str(), MaterialSkip::NoBaseColor));
-            continue;
-        };
-        let material = Material {
-            source: appearance.id.as_str(),
-            name: appearance.name.as_deref().unwrap_or("Material"),
-            color,
-        };
-        select_body_material(&mut body, material, &mut materials.skipped);
-    }
-    if body.is_none() {
-        for part_body in &ir.geometry.bodies {
-            let Some(color) = part_body.color else {
-                continue;
+    let (bound, plain): (Vec<_>, Vec<_>) = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter_map(|body| {
+            let look = display.look(&body.id)?;
+            let (source, name) = match look.appearance {
+                Some(appearance) => (appearance.id.as_str(), &appearance.name),
+                None => (body.id.as_str(), &body.name),
             };
             let material = Material {
-                source: part_body.id.as_str(),
-                name: part_body.name.as_deref().unwrap_or("Material"),
-                color,
+                source,
+                name: name.as_deref().unwrap_or("Material"),
+                color: look.color?,
             };
-            select_body_material(&mut body, material, &mut materials.skipped);
-        }
+            Some((look.appearance.is_some(), material))
+        })
+        .partition(|(bound, _)| *bound);
+    let mut body = None;
+    for (_, material) in bound.into_iter().chain(plain) {
+        select_body_material(&mut body, material, &mut materials.skipped);
     }
     materials.records.extend(body);
     for appearance in &ir.model.appearances {
@@ -134,6 +125,24 @@ pub(super) fn swobjects_materials(ir: &CadIr) -> Materials<'_> {
             .all(|written| written.record() != material.record())
         {
             materials.records.push(material);
+        }
+    }
+    for binding in &ir.model.appearance_bindings {
+        let (AppearanceTarget::Body(_), Some(appearance)) =
+            (&binding.target.entity, display.appearance(binding))
+        else {
+            continue;
+        };
+        let source = appearance.id.as_str();
+        if appearance.base_color.is_none() {
+            materials.skipped.push((source, MaterialSkip::NoBaseColor));
+        } else if !display.shows(binding)
+            && materials
+                .records
+                .iter()
+                .all(|written| written.source != source)
+        {
+            materials.skipped.push((source, MaterialSkip::NotShown));
         }
     }
     materials

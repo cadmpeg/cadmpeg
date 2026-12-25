@@ -8,12 +8,14 @@ use super::{
     entity_type, inherited_attribute, listed_pcurves, named_parameter, record_values,
     step_instance_id, RecordExt, ValueExt, SURFACE_CURVE_NAMES,
 };
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
+use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
-use cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError;
+use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
@@ -32,7 +34,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::topology::Point;
+use cadmpeg_ir::topology::{IncreasingParameterInterval, Point};
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
@@ -45,6 +47,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
+use super::placement2::placement2_references;
 use super::{opaque_record_id, StageOutcome};
 
 mod units;
@@ -53,6 +56,13 @@ pub(super) use self::units::{context_angle_unit_symbol, context_length_unit_symb
 const EPS_GEOMETRY_READ_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_GEOMETRY_READ_GEOMETRY: f64 = 1.0e-9;
 const EPS_GEOMETRY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
+
+/// The evaluation work that the splines of all offset curves of a file may use, where the
+/// share of its records is less.
+const OFFSET_FIT_WORK: usize = 1 << 26;
+/// The share of one record in the work of [`OFFSET_FIT_WORK`]. A control point is a record, and
+/// adds one span to a spline and to each offset of it.
+const OFFSET_FIT_WORK_PER_RECORD: usize = 1 << 10;
 
 macro_rules! geometry_or_none {
     ($value:expr) => {
@@ -256,34 +266,16 @@ pub(super) fn infer_edge_parameter_ranges(
         // degeneracy where no angle exists.
         let start_offset = conic_irreducible_offset(solved, start, tolerance);
         let end_offset = conic_irreducible_offset(solved, end, tolerance);
-        let start_seed = curve_endpoint_seed(solved, false, 0.0);
-        let Some(start_parameter) =
-            cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                ctx,
-                &model_index,
-                curve,
-                start,
-                start_seed,
-                tolerance + start_offset.unwrap_or(0.0),
-            )?
-        else {
-            continue;
-        };
-        let end_seed = curve_endpoint_seed(solved, true, start_parameter.get());
-        let Some(end_parameter) =
-            cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                ctx,
-                &model_index,
-                curve,
-                end,
-                end_seed,
-                tolerance + end_offset.unwrap_or(0.0),
-            )?
-        else {
-            continue;
-        };
-        let closed = ends.start == ends.end;
-        let Some(range) = edge_parameter_range(solved, start_parameter, end_parameter, closed)
+        let Some(range) = directed_curve_range(
+            ctx,
+            &model_index,
+            curve,
+            [
+                (start, tolerance + start_offset.unwrap_or(0.0)),
+                (end, tolerance + end_offset.unwrap_or(0.0)),
+            ],
+            ends.start == ends.end,
+        )?
         else {
             continue;
         };
@@ -388,91 +380,46 @@ fn conic_irreducible_offset(
     offset.is_finite().then_some(offset)
 }
 
-fn curve_endpoint_seed(geometry: &SolvedCurveGeometry, upper: bool, fallback: f64) -> f64 {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
-            nurbs_curve_parameter_domain(nurbs)
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-                .map_or(
-                    fallback,
-                    |[lower, upper_bound]| {
-                        if upper {
-                            upper_bound
-                        } else {
-                            lower
-                        }
-                    },
-                )
-        }
-        SolvedCurveGeometry::Transformed(placed) => {
-            curve_endpoint_seed(placed.basis(), upper, fallback)
-        }
-        _ => fallback,
-    }
+/// The interval on `curve` that runs along its parameter from the first to the
+/// second of `ends`, each a point met within the distance next to it. `closed`
+/// where both ends are one vertex.
+pub(super) fn directed_curve_range(
+    ctx: &DecodeContext<'_>,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+    ends: [(Point3, f64); 2],
+    closed: bool,
+) -> Result<Option<[f64; 2]>, CodecError> {
+    let Some(parameters) = vertex_parameters(ctx, index, curve, ends)? else {
+        return Ok(None);
+    };
+    Ok(edge_parameter_range(
+        model_curve_period(index, curve),
+        parameters,
+        closed,
+    ))
 }
 
+/// The range of an edge between the `parameters` of its start and its end on a
+/// curve that repeats with `period`. A `closed` edge spans one period, and an
+/// open edge whose ends have one parameter has no range.
 fn edge_parameter_range(
-    geometry: &SolvedCurveGeometry,
-    start: FiniteReal,
-    end: FiniteReal,
+    period: Option<IncreasingParameterInterval>,
+    parameters: [f64; 2],
     closed: bool,
 ) -> Option<[f64; 2]> {
-    let periodic_domain = match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
-            nurbs_curve_parameter_domain(nurbs)
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-        }
-        SolvedCurveGeometry::Transformed(placed) => {
-            return edge_parameter_range(placed.basis(), start, end, closed);
-        }
-        _ => None,
+    let Some(period) = period else {
+        return (parameters[1] > parameters[0]).then_some(parameters);
     };
-    let (start, end) = (start.get(), end.get());
-    let Some([lower, upper]) = periodic_domain else {
-        return (end > start).then_some([start, end]);
-    };
-    let period = upper - lower;
-    if period <= 0.0 {
-        return None;
+    let [lower, upper] = period.endpoints();
+    // Half the bounds first: the difference of two finite bounds can overflow.
+    let seam = (0.5 * upper - 0.5 * lower) * (2.0 * EPS_GEOMETRY_READ_GEOMETRY);
+    let [start, end] = forward_range(parameters, period, seam)?;
+    let turn = upper + (start - lower);
+    if closed && (end - start <= seam || turn - end <= seam) {
+        return forward_range([start; 2], period, seam);
     }
-    if !period.is_finite() {
-        let start = cadmpeg_ir::math::wrap_parameter(start, lower, upper)?.get();
-        let end = cadmpeg_ir::math::wrap_parameter(end, lower, upper)?.get();
-        let sweep = if end >= start {
-            end - start
-        } else {
-            (upper - start) + (end - lower)
-        };
-        return (sweep > 0.0)
-            .then_some(start + sweep)
-            .filter(|end| end.is_finite())
-            .map(|end| [start, end]);
-    }
-    let raw_span = end - start;
-    let sweep = if raw_span.is_finite() {
-        raw_span.rem_euclid(period)
-    } else {
-        (end.rem_euclid(period) - start.rem_euclid(period)).rem_euclid(period)
-    };
-    let tolerance = period * EPS_GEOMETRY_READ_GEOMETRY;
-    let sweep = if closed && (sweep <= tolerance || period - sweep <= tolerance) {
-        period
-    } else {
-        sweep
-    };
-    if sweep <= 0.0 || sweep > period + tolerance {
-        return None;
-    }
-    let normalized_start = cadmpeg_ir::math::wrap_parameter(start, lower, upper)?.get();
-    let normalized_start = if (normalized_start - upper).abs() <= tolerance {
-        lower
-    } else {
-        normalized_start
-    };
-    Some([normalized_start, normalized_start + sweep.min(period)])
+    (closed || end < turn).then_some([start, end])
 }
 
 pub(super) struct UnitScales {
@@ -629,9 +576,12 @@ pub(super) fn decode(
     let angle_scale = match plane_angle_scale(exchange, ctx)? {
         Some(scale) => scale,
         None => {
-            losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
+            // An exchange with no instance states no angle to scale.
+            if !exchange.records().is_empty() {
+                losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
                     "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
                 ));
+            }
             PositiveReal::ONE
         }
     };
@@ -1022,17 +972,14 @@ pub(super) fn decode(
         if record.partial("AXIS2_PLACEMENT_2D").is_none() {
             continue;
         }
-        let placement = named_parameter(record, "AXIS2_PLACEMENT_2D", 1)
-            .and_then(Value::reference)
-            .and_then(|point| points2.get(&point).copied())
-            .and_then(|origin| {
-                let x_axis = match named_parameter(record, "AXIS2_PLACEMENT_2D", 2) {
-                    Some(Value::Reference(direction)) => directions2.get(direction).copied()?,
-                    Some(Value::Omitted) | None => HypotDirection2::X_AXIS,
-                    _ => return None,
-                };
-                Some((origin, x_axis, x_axis.quarter_turn()))
-            });
+        let placement = placement2_references(record).and_then(|(location, direction)| {
+            let origin = *points2.get(&location)?;
+            let x_axis = match direction {
+                Some(direction) => *directions2.get(&direction)?,
+                None => HypotDirection2::X_AXIS,
+            };
+            Some((origin, x_axis, x_axis.quarter_turn()))
+        });
         if let Some(placement) = placement {
             placements2.insert(id, placement);
             typed.insert(id);
@@ -1100,6 +1047,16 @@ pub(super) fn decode(
         }
     }
     let mut curve_parameter_offsets = BTreeMap::<u64, f64>::new();
+    // For an offset that is no curve of the kind of its basis, and a replica
+    // of one, the curve whose parameter it has.
+    let mut curve_parameter_sources = BTreeMap::<u64, u64>::new();
+    let offset_fit_work = WorkBudget::new(
+        exchange
+            .records()
+            .len()
+            .checked_mul(OFFSET_FIT_WORK_PER_RECORD)
+            .map_or(OFFSET_FIT_WORK, |work| work.max(OFFSET_FIT_WORK)),
+    );
     let mut invalid_curves = BTreeMap::new();
     let mut invalid_surfaces = BTreeMap::new();
     for (id, record) in exchange.entities_any(LeafCurveEntity::NAMES) {
@@ -1113,18 +1070,7 @@ pub(super) fn decode(
             continue;
         }
         let record_scale = unit_scales.length([id]).get();
-        let parameter_offset = if curve_kind == LeafCurveEntity::Ellipse {
-            let first_radius = named_parameter(record, "ELLIPSE", 2).and_then(Value::number);
-            let second_radius = named_parameter(record, "ELLIPSE", 3).and_then(Value::number);
-            first_radius
-                .zip(second_radius)
-                .filter(|(first, second)| first.is_finite() && second.is_finite())
-                .and_then(|(first, second)| {
-                    (first < second).then_some(-std::f64::consts::FRAC_PI_2)
-                })
-        } else {
-            None
-        };
+        let mut parameter_offset = 0.0;
         let mut rejected = None;
         let geometry = match curve_kind {
             LeafCurveEntity::Line => named_parameter(record, "LINE", 1)
@@ -1159,35 +1105,17 @@ pub(super) fn decode(
                 .zip(named_parameter(record, "ELLIPSE", 3).and_then(Value::number))
                 .and_then(
                     |(((center, axis, reference_direction), first_radius), second_radius)| {
-                        let first_radius = first_radius * record_scale;
-                        let second_radius = second_radius * record_scale;
-                        let (major_direction, major_radius, minor_radius) =
-                            if first_radius >= second_radius {
-                                (*reference_direction.as_raw(), first_radius, second_radius)
-                            } else {
-                                // STEP ELLIPSE stores two ordered semiaxes;
-                                // neither position is required to be the
-                                // longer one. The IR ellipse is canonicalized
-                                // around its semi-major direction.
-                                (
-                                    axis.as_raw().cross(*reference_direction.as_raw()),
-                                    second_radius,
-                                    first_radius,
-                                )
-                            };
-                        let major_direction = UnitVector3::new(major_direction)?;
-                        let frame = OrthonormalFrame3::from_units(axis, major_direction)?;
-                        let major_radius = PositiveLength::new(major_radius)?;
-                        let minor_radius = PositiveLength::new(minor_radius)?;
-                        cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
-                            center,
-                            frame,
-                            major_radius,
-                            minor_radius,
-                        )
-                        .ok()
-                        .map(SolvedCurveGeometry::Ellipse)
-                        .map(CurveGeometry::Solved)
+                        let frame = OrthonormalFrame3::from_units(axis, reference_direction)?;
+                        let radii = [
+                            PositiveLength::new(first_radius * record_scale)?,
+                            PositiveLength::new(second_radius * record_scale)?,
+                        ];
+                        let (ellipse, shift) =
+                            cadmpeg_ir::geometry::analytic::EllipseCurve::from_semiaxes(
+                                center, frame, radii,
+                            );
+                        parameter_offset = shift;
+                        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)))
                     },
                 ),
             LeafCurveEntity::Parabola => named_parameter(record, "PARABOLA", 1)
@@ -1238,8 +1166,8 @@ pub(super) fn decode(
             }
         };
         if let Some(geometry) = geometry {
-            if let Some(offset) = parameter_offset {
-                curve_parameter_offsets.insert(id, offset);
+            if parameter_offset != 0.0 {
+                curve_parameter_offsets.insert(id, parameter_offset);
             }
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
@@ -1340,28 +1268,32 @@ pub(super) fn decode(
             let Some(transform) = transformation_operators.get(&operator_step).copied() else {
                 continue;
             };
-            let Some(basis) = ir
-                .geometry
-                .curves
-                .get(parent_index.0)
-                .and_then(|curve| curve.geometry.solved())
-            else {
+            let Some(parent) = ir.geometry.curves.get(parent_index.0) else {
                 continue;
             };
-            let basis = basis.clone();
-            let Ok(placed) = cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis), transform)
-            else {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "CURVE_REPLICA #{id} nests past the admitted inline basis depth"
-                )));
-                past_nesting.insert(id);
-                continue;
+            let construction =
+                ProceduralCurveId::from(ids::construction(kind!("curve_replica"), id));
+            let geometry = if let Some(basis) = parent.geometry.solved() {
+                let Ok(placed) =
+                    cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis.clone()), transform)
+                else {
+                    losses.push(StepLossCode::DecodeWarning.note(format!(
+                        "CURVE_REPLICA #{id} nests past the admitted inline basis depth"
+                    )));
+                    past_nesting.insert(id);
+                    continue;
+                };
+                CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed))
+            } else {
+                CurveGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                }
             };
-            let geometry = SolvedCurveGeometry::Transformed(placed);
             let curve_index = CurveIndex(ir.geometry.curves.len());
             let curve = CurveId::from(ids::data(kind!("curve"), id));
             let procedural = ProceduralCurve::new(
-                ProceduralCurveId::from(ids::construction(kind!("curve_replica"), id)),
+                construction,
                 ProceduralCurveDefinition::Replica {
                     source: CurveId::from(ids::data(kind!("curve"), parent_step)),
                     transform,
@@ -1370,13 +1302,16 @@ pub(super) fn decode(
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: curve.clone(),
-                geometry: CurveGeometry::Solved(geometry),
+                geometry,
                 source_object: None,
             });
             let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
             carrier_index.curves.insert(id, curve_index);
             if let Some(offset) = curve_parameter_offsets.get(&parent_step).copied() {
                 curve_parameter_offsets.insert(id, offset);
+            }
+            if let Some(source) = curve_parameter_sources.get(&parent_step).copied() {
+                curve_parameter_sources.insert(id, source);
             }
             typed.insert(id);
             typed.insert(operator_step);
@@ -1398,15 +1333,15 @@ pub(super) fn decode(
             }
             let curve = CurveId::from(ids::data(kind!("curve"), id));
             let basis = CurveId::from(ids::data(kind!("curve"), basis_step));
-            let Some(geometry) = carrier_index
-                .curves
-                .get(&basis_step)
-                .and_then(|index| ir.geometry.curves.get(index.0))
-                .map(|candidate| &candidate.geometry)
-            else {
-                continue;
+            let solved = |step: &u64| {
+                let index = carrier_index.curves.get(step)?;
+                ir.geometry.curves.get(index.0)?.geometry.solved()
             };
-            let Some(solved_geometry) = geometry.solved() else {
+            let geometry = solved(&basis_step);
+            let parameter_step = curve_parameter_sources
+                .get(&basis_step)
+                .unwrap_or(&basis_step);
+            let Some(parameter_geometry) = solved(parameter_step) else {
                 continue;
             };
             let record_scale = unit_scales.length([id]);
@@ -1426,6 +1361,7 @@ pub(super) fn decode(
                 let mut trim_context = TrimParameterContext {
                     points: &points,
                     geometry,
+                    parameter_geometry,
                     angle_scale: record_angle_scale,
                     linear_parameter_scale: linear_parameter_scale.get(),
                     parameter_offset,
@@ -1449,7 +1385,8 @@ pub(super) fn decode(
             let Some((start, end)) = start.zip(end) else {
                 continue;
             };
-            let parameter_range = trimmed_curve_parameter_range(geometry, start, end, sense);
+            let parameter_range =
+                trimmed_curve_parameter_range(parameter_geometry, start, end, sense);
             let construction_id =
                 ProceduralCurveId::from(ids::construction(kind!("trimmed_curve"), id));
             let mut local_cache = None;
@@ -1461,7 +1398,8 @@ pub(super) fn decode(
                     None,
                 )
                 .and_then(|admitted_payload| {
-                    local_cache = admitted_payload.local_cache(solved_geometry);
+                    local_cache =
+                        geometry.and_then(|geometry| admitted_payload.local_cache(geometry));
                     let mut definition = ProceduralCurveDefinition::Subset(admitted_payload);
                     if local_cache.is_some() {
                         definition.set_legacy_cache(
@@ -1585,41 +1523,63 @@ pub(super) fn decode(
             defer_geometry_dependency(&mut waiting_on, source_step, id);
             continue;
         }
-        let Some(geometry) = carrier_index
-            .curves
-            .get(&source_step)
-            .and_then(|index| ir.geometry.curves.get(index.0))
-            .and_then(|candidate| candidate.geometry.solved())
-        else {
-            continue;
-        };
         let curve = CurveId::from(ids::data(kind!("curve"), id));
         let curve_index = CurveIndex(ir.geometry.curves.len());
-        let copied_geometry = geometry.clone();
-        let procedural =
+        let construction = ProceduralCurveId::from(ids::construction(kind!("offset_curve"), id));
+        let mut definition =
             match cadmpeg_ir::geometry::curve_payloads::SpatialOffsetCurveConstruction::try_from_parts(
                 source,
                 distance * unit_scales.length([id]).get(),
                 reference_direction,
                 self_intersect,
-            )
-            .map(|admitted_payload| {
-                ProceduralCurve::new(
-                    ProceduralCurveId::from(ids::construction(kind!("offset_curve"), id)),
-                    ProceduralCurveDefinition::SpatialOffset(admitted_payload),
-                )
-            }) {
-                Ok(procedural) => procedural,
+            ) {
+                Ok(admitted_payload) => ProceduralCurveDefinition::SpatialOffset(admitted_payload),
                 Err(error) => {
                     losses.push(StepLossCode::DecodeWarning
                             .note(format!("curve construction #{id}: {error}")));
                     continue;
                 }
             };
+        let basis = carrier_index
+            .curves
+            .get(&source_step)
+            .and_then(|index| ir.geometry.curves.get(index.0))
+            .and_then(|source| source.geometry.solved());
+        let offset = definition.plane_offset().zip(basis);
+        let geometry = if let Some(solved) = offset.and_then(|(offset, basis)| offset.solve(basis))
+        {
+            CurveGeometry::Solved(solved)
+        } else {
+            let source = curve_parameter_sources.get(&source_step).copied();
+            curve_parameter_sources.insert(id, source.unwrap_or(source_step));
+            let linear = ir.tolerances.linear;
+            let fit = offset
+                .map(|(offset, basis)| offset_nurbs(ctx, &offset, basis, linear, &offset_fit_work))
+                .transpose()?
+                .flatten();
+            if fit.is_none() && offset_fit_work.exhausted() {
+                losses.push(StepLossCode::DecodeWarning.note(format!(
+                    "OFFSET_CURVE_3D #{id} has no solved spline: the work limit for the offsets \
+                     of the file is spent"
+                )));
+            }
+            match fit {
+                // Attaching the construction makes a solved carrier its cache.
+                Some(OffsetFit { curve, error }) => {
+                    definition.set_legacy_cache(LegacyCache::new(error))?;
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))
+                }
+                None => CurveGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                },
+            }
+        };
+        let procedural = ProceduralCurve::new(construction, definition);
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve.clone(),
-            geometry: CurveGeometry::Solved(copied_geometry),
+            geometry,
             source_object: None,
         });
         let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
@@ -2040,9 +2000,7 @@ pub(super) fn decode(
                 defer_geometry_dependency(&mut surface_waiting_on, support_step, id);
                 continue;
             };
-            let Some(solved_geometry) = geometry.solved() else {
-                continue;
-            };
+            let solved_geometry = geometry.solved();
             let Some(parameter_scales) = procedural_surface_parameter_scales(
                 &mut SurfaceScaleLookup {
                     ir,
@@ -2068,7 +2026,7 @@ pub(super) fn decode(
             for ((range, sense), domain) in parameter_ranges
                 .iter_mut()
                 .zip([u_sense, v_sense])
-                .zip(surface_periodic_domains(solved_geometry))
+                .zip(solved_geometry.map_or([None, None], SolvedSurfaceGeometry::periodic_domains))
             {
                 if let Some(domain) = domain {
                     if sense && range[1] < range[0] {
@@ -2129,7 +2087,7 @@ pub(super) fn decode(
             };
             ir.geometry.surfaces.push(Surface {
                 id: surface.clone(),
-                geometry: SurfaceGeometry::Solved(solved_geometry.clone()),
+                geometry: SurfaceGeometry::Solved(copied_surface(solved_geometry)),
                 source_object: None,
             });
             let _attached =
@@ -2176,17 +2134,11 @@ pub(super) fn decode(
                 boundary_pcurves.push(pcurve);
             }
             let implicit_outer = parameters.get(3).and_then(Value::logical);
-            let Some((boundaries, implicit_outer, geometry)) = ir
-                .geometry
-                .surfaces
-                .get(support_index.0)
-                .and_then(|surface| surface.geometry.solved())
-                .zip(boundaries)
-                .zip(implicit_outer)
-                .map(|((geometry, boundaries), implicit_outer)| {
-                    (boundaries, implicit_outer, geometry)
-                })
-                .filter(|(boundaries, _, _)| {
+            let Some(support_surface) = ir.geometry.surfaces.get(support_index.0) else {
+                continue;
+            };
+            let Some((boundaries, implicit_outer)) =
+                boundaries.zip(implicit_outer).filter(|(boundaries, _)| {
                     !boundaries.is_empty()
                         && boundaries.iter().all(|curve| {
                             step_instance_id(curve.as_str())
@@ -2197,10 +2149,11 @@ pub(super) fn decode(
                 continue;
             };
             let surface_index = SurfaceIndex(ir.geometry.surfaces.len());
-            let copied_geometry = geometry.clone();
+            let geometry =
+                SurfaceGeometry::Solved(copied_surface(support_surface.geometry.solved()));
             ir.geometry.surfaces.push(Surface {
                 id: surface.clone(),
-                geometry: SurfaceGeometry::Solved(copied_geometry),
+                geometry,
                 source_object: None,
             });
             let _attached = procedural_admission.add_surface(
@@ -2284,25 +2237,25 @@ pub(super) fn decode(
             let Some(transform) = transformation_operators.get(&operator_step).copied() else {
                 continue;
             };
-            let Some(basis) = ir
-                .geometry
-                .surfaces
-                .get(parent_index.0)
-                .and_then(|surface| surface.geometry.solved())
-            else {
+            let Some(parent) = ir.geometry.surfaces.get(parent_index.0) else {
                 continue;
             };
-            let basis = basis.clone();
-            let Ok(placed) =
-                cadmpeg_ir::geometry::PlacedSurface::try_new(Box::new(basis), transform)
-            else {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "SURFACE_REPLICA #{id} nests past the admitted inline basis depth"
-                )));
-                past_nesting.insert(id);
-                continue;
+            let geometry = match parent.geometry.solved() {
+                Some(basis) => {
+                    let Ok(placed) = cadmpeg_ir::geometry::PlacedSurface::try_new(
+                        Box::new(basis.clone()),
+                        transform,
+                    ) else {
+                        losses.push(StepLossCode::DecodeWarning.note(format!(
+                            "SURFACE_REPLICA #{id} nests past the admitted inline basis depth"
+                        )));
+                        past_nesting.insert(id);
+                        continue;
+                    };
+                    SolvedSurfaceGeometry::Transformed(placed)
+                }
+                None => SolvedSurfaceGeometry::Unknown { record: None },
             };
-            let geometry = SolvedSurfaceGeometry::Transformed(placed);
             let surface = SurfaceId::from(ids::data(kind!("surface"), id));
             let surface_index = SurfaceIndex(ir.geometry.surfaces.len());
             ir.geometry.surfaces.push(Surface {
@@ -2687,6 +2640,7 @@ pub(super) fn decode(
             typed.insert(id);
         }
     }
+    typed.extend(units::redundant_exponents(exchange));
     Ok((
         StageOutcome {
             value: GeometryData {
@@ -2993,24 +2947,7 @@ pub(super) fn associate_free_geometric_set_members(
         };
         for member in members.iter().filter_map(Value::reference) {
             let name = carrier_name(exchange, member, "geometric-set member name", losses);
-            if let Some(index) = index.curves.get(&member) {
-                if owned.curves.contains(index) {
-                    continue;
-                }
-                attach_geometry_source(ir, FreeCarrier::Curve(index.0), member, name.as_deref());
-            }
-            if let Some(index) = index.points.get(&member).map(|point| &point.index) {
-                if owned.points.contains(index) {
-                    continue;
-                }
-                attach_geometry_source(ir, FreeCarrier::Point(index.0), member, name.as_deref());
-            }
-            if let Some(index) = index.surfaces.get(&member) {
-                if owned.surfaces.contains(index) {
-                    continue;
-                }
-                attach_geometry_source(ir, FreeCarrier::Surface(index.0), member, name.as_deref());
-            }
+            attach_unowned_carrier(ir, index, owned, (member, member), name.as_deref());
         }
     }
 }
@@ -3375,7 +3312,10 @@ enum TrimMasterRepresentation {
 
 struct TrimParameterContext<'a> {
     points: &'a BTreeMap<u64, FinitePoint3>,
-    geometry: &'a CurveGeometry,
+    /// The basis curve, where it has a solved form.
+    geometry: Option<&'a SolvedCurveGeometry>,
+    /// The curve that gives the basis curve its parameter.
+    parameter_geometry: &'a SolvedCurveGeometry,
     angle_scale: f64,
     linear_parameter_scale: f64,
     parameter_offset: f64,
@@ -4143,10 +4083,11 @@ fn plane_angle_scale(
 const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
 
 /// A stated degree factor within this fraction of `π/180` agrees with it.
-/// The bound lies far above the rounding of `π/180` to the 15 or more
-/// significant digits an exchange writes (about 1e-15) and far below the
-/// `1/57.3` approximation (about 7.4e-5).
-const DEGREE_FACTOR_RELATIVE_TOLERANCE: f64 = 1.0e-9;
+/// The bound is half a unit in the ninth significant digit of `π/180`,
+/// relative to it, so it holds each rounding of `π/180` to nine or more
+/// digits, such as `0.0174532925`. It lies far below the `1/57.3`
+/// approximation (about 7.4e-5).
+const DEGREE_FACTOR_RELATIVE_TOLERANCE: f64 = 0.5e-10 / DEGREE_RADIANS;
 
 /// Whether `record` is a plane-angle `CONVERSION_BASED_UNIT` named `degree`.
 fn is_degree_unit(record: &RawRecord, exchange: &Exchange) -> bool {
@@ -4433,7 +4374,16 @@ fn trim_parameter(
     value: &Value,
     context: &mut TrimParameterContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    let (parameter, cartesian) = match value {
+    let (parameter, cartesian) = trim_selectors(value);
+    // A point gives a parameter only on a solved curve.
+    let cartesian = cartesian.filter(|_| context.geometry.is_some());
+    select_trim_parameter(parameter, cartesian, context)
+}
+
+/// The parameter value and the point reference that one trim of a
+/// `TRIMMED_CURVE` states, alone or in a list.
+pub(super) fn trim_selectors(value: &Value) -> (Option<&Value>, Option<&Value>) {
+    match value {
         Value::List(values) => (
             values.iter().find(|value| is_parameter_trim_value(value)),
             values
@@ -4443,23 +4393,25 @@ fn trim_parameter(
         value if is_parameter_trim_value(value) => (Some(value), None),
         Value::Reference(_) => (None, Some(value)),
         _ => (None, None),
-    };
-    select_trim_parameter(parameter, cartesian, context)
+    }
 }
 
 fn trimmed_curve_parameter_range(
-    geometry: &CurveGeometry,
+    geometry: &SolvedCurveGeometry,
     start: f64,
     end: f64,
     sense: bool,
 ) -> [f64; 2] {
-    directed_parameter_range(curve_periodic_domain(geometry), start, end, sense).0
+    let period = geometry
+        .period()
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+    directed_parameter_range(period, start, end, sense).0
 }
 
 /// Orders a directed STEP trim. A closed basis may cross its parameter seam, so
 /// the endpoint that follows the declared traversal moves onto the next branch
-/// of the periodic `domain` first. The flag is false when the ordered interval
-/// runs against the traversal.
+/// of the periodic `domain` first. The flag is true when the trim follows
+/// increasing parameters.
 fn directed_parameter_range(
     domain: Option<[f64; 2]>,
     mut start: f64,
@@ -4473,24 +4425,10 @@ fn directed_parameter_range(
             start = shift_periodic_parameter(start, domain);
         }
     }
-    let [from, to] = if sense { [start, end] } else { [end, start] };
-    if from <= to {
-        ([from, to], true)
+    if start <= end {
+        ([start, end], sense)
     } else {
-        ([to, from], false)
-    }
-}
-
-fn curve_periodic_domain(geometry: &CurveGeometry) -> Option<[f64; 2]> {
-    match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) if curve.periodic() => {
-            let [lower, upper] = nurbs_curve_parameter_domain(curve)?.endpoints();
-            (upper > lower).then_some([lower, upper])
-        }
-        _ => None,
+        ([end, start], false)
     }
 }
 
@@ -4507,11 +4445,8 @@ fn trim_parameter_value(
     context: &TrimParameterContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     let _depth = context.ctx.enter_nested("step_trim_parameter_value_walk")?;
-    let Some(geometry) = context.geometry.solved() else {
-        return Ok(None);
-    };
     let scale = parameter_scale(
-        geometry,
+        context.parameter_geometry,
         context.angle_scale,
         context.linear_parameter_scale,
         context.ctx,
@@ -4537,7 +4472,7 @@ fn trim_cartesian_parameter(
     let Some(point) = context.points.get(id) else {
         return Ok(None);
     };
-    let Some(geometry) = context.geometry.solved() else {
+    let Some(geometry) = context.geometry else {
         return Ok(None);
     };
     curve_parameter_at_point(context.ctx, geometry, point.get(), context.tolerance)
@@ -5395,12 +5330,13 @@ fn decode_pcurve_geometry(
                     );
                     records.insert(placement);
                     PcurveGeometry::Parabola(geometry_or_none!(
-                        cadmpeg_ir::geometry::pcurve::ParabolaPcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(vertex)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
-                            geometry_or_none!(PositiveReal::new(focal_distance)),
+                        cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
+                            vertex,
+                            cadmpeg_ir::units::FinitePoint2::from(x_axis).get(),
+                            cadmpeg_ir::units::FinitePoint2::from(y_axis).get(),
+                            focal_distance,
                         )
+                        .ok()
                     ))
                 }
                 "HYPERBOLA" => {
@@ -5511,6 +5447,11 @@ fn decode_pcurve_geometry(
                     for record in basis_records {
                         records.insert(record);
                     }
+                    let distance = if crate::geometry::pcurve_record_runs_back(&basis) {
+                        distance.negated()
+                    } else {
+                        distance
+                    };
 
                     PcurveGeometry::Offset(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::OffsetPcurve::from_finite_parts(
@@ -5695,13 +5636,10 @@ fn procedural_surface_parameter_scales(
         let key = surface_id.as_str().to_string();
         let key = geometry_or_none!(SurfaceId::mint(key).ok());
         active.insert(key);
-        let Some(solved) = geometry.solved() else {
-            return Ok(None);
-        };
         match surface_geometry_parameter_scales(
             lookup,
             surface_id,
-            solved,
+            geometry.solved(),
             length_scale,
             angle_scale,
             source_curve_parameter_scales,
@@ -5724,6 +5662,14 @@ fn procedural_surface_parameter_scales(
     }
 }
 
+/// The geometry a surface on `support` states before its construction is
+/// attached: that of its support, where the support states one.
+fn copied_surface(support: Option<&SolvedSurfaceGeometry>) -> SolvedSurfaceGeometry {
+    support
+        .cloned()
+        .unwrap_or(SolvedSurfaceGeometry::Unknown { record: None })
+}
+
 enum SurfaceScaleStep<'a> {
     Value(Option<[f64; 2]>),
     Support(&'a SurfaceId),
@@ -5732,28 +5678,24 @@ enum SurfaceScaleStep<'a> {
 fn surface_geometry_parameter_scales<'a>(
     lookup: &mut SurfaceScaleLookup<'a>,
     surface_id: &SurfaceId,
-    geometry: &SolvedSurfaceGeometry,
+    geometry: Option<&SolvedSurfaceGeometry>,
     length_scale: f64,
     angle_scale: f64,
     source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
     ctx: &DecodeContext<'_>,
 ) -> Result<SurfaceScaleStep<'a>, CodecError> {
     let _depth = ctx.enter_nested("step_surface_geometry_scale_walk")?;
-    let mut geometry = geometry;
-    while let SolvedSurfaceGeometry::Transformed(placed) = geometry {
-        geometry = placed.basis();
-    }
+    let geometry = geometry.map(SolvedSurfaceGeometry::unplaced);
     let scales = match geometry {
-        SolvedSurfaceGeometry::Plane(_) => Some([length_scale, length_scale]),
-        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
+        Some(SolvedSurfaceGeometry::Plane(_)) => Some([length_scale, length_scale]),
+        Some(SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_)) => {
             Some([angle_scale, length_scale])
         }
-        SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_) => {
+        Some(SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_)) => {
             Some([angle_scale, angle_scale])
         }
-        SolvedSurfaceGeometry::Nurbs(_) => Some([1.0, 1.0]),
-        SolvedSurfaceGeometry::Transformed(_) => None,
-        SolvedSurfaceGeometry::Unknown { .. } => {
+        Some(SolvedSurfaceGeometry::Nurbs(_)) => Some([1.0, 1.0]),
+        None | Some(SolvedSurfaceGeometry::Unknown { .. }) => {
             lookup.index.extend(lookup.ir);
             let Some(procedural) = lookup
                 .index
@@ -5775,7 +5717,7 @@ fn surface_geometry_parameter_scales<'a>(
             )
             .map(SurfaceScaleStep::Value);
         }
-        SolvedSurfaceGeometry::Polygonal(_) => None,
+        Some(SolvedSurfaceGeometry::Transformed(_) | SolvedSurfaceGeometry::Polygonal(_)) => None,
     };
     Ok(SurfaceScaleStep::Value(scales))
 }
@@ -5933,32 +5875,6 @@ fn directrix_geometry_parameter_scale(
         SolvedCurveGeometry::Degenerate(_)
         | SolvedCurveGeometry::Composite { .. }
         | SolvedCurveGeometry::Unknown { .. } => Ok(None),
-    }
-}
-
-pub(super) fn surface_periodic_domains(geometry: &SolvedSurfaceGeometry) -> [Option<[f64; 2]>; 2] {
-    match geometry {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [Some([0.0, std::f64::consts::TAU]), None],
-        SolvedSurfaceGeometry::Torus(_) => [
-            Some([0.0, std::f64::consts::TAU]),
-            Some([0.0, std::f64::consts::TAU]),
-        ],
-        SolvedSurfaceGeometry::Nurbs(surface) => [
-            surface
-                .u_periodic()
-                .then(|| knot_domain(surface.u_degree(), surface.u_knots(), surface.u_count()))
-                .flatten(),
-            surface
-                .v_periodic()
-                .then(|| knot_domain(surface.v_degree(), surface.v_knots(), surface.v_count()))
-                .flatten(),
-        ],
-        SolvedSurfaceGeometry::Transformed(placed) => surface_periodic_domains(placed.basis()),
-        SolvedSurfaceGeometry::Plane(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => [None, None],
     }
 }
 

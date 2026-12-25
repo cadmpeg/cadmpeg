@@ -137,7 +137,9 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
                     points: &[],
                     curves: &[],
                 };
-                super::super::decode_dimension_annotation_frames(&inputs, &entities).unwrap()
+                super::super::decode_dimension_annotation_frames(&inputs, &entities)
+                    .unwrap()
+                    .0
             };
         let decode = |parameters: &[DesignParameter]| decode_with(parameters, &[]);
         let frames = decode(&[document, dimension.clone()]);
@@ -262,6 +264,7 @@ fn decode_with_registration(null_slot: u32, registered: Option<u64>) -> usize {
         };
         super::super::decode_dimension_annotation_frames(&inputs, &[entity])
             .unwrap()
+            .0
             .len()
     })
 }

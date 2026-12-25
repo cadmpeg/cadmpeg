@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writes a body's B-rep as a `BrepArray` prim (spec §17).
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
@@ -118,7 +119,7 @@ pub(super) struct Prepared<'ir> {
     pub(super) breps: Vec<String>,
     pub(super) untrimmed_breps: Vec<String>,
     pub(super) pole_breps: Vec<String>,
-    pub(super) unmeshed: Vec<String>,
+    pub(super) faults: super::brep::FaceFaults,
     pub(super) tessellated: bool,
 }
 
@@ -139,7 +140,7 @@ impl<'ir> Prepared<'ir> {
             breps: Vec::new(),
             untrimmed_breps: Vec::new(),
             pole_breps: Vec::new(),
-            unmeshed: Vec::new(),
+            faults: super::brep::FaceFaults::default(),
             tessellated: false,
         };
         let mut meshes = FaceMeshes::new();
@@ -188,8 +189,8 @@ impl<'ir> Prepared<'ir> {
             }
             if !meshed.is_empty() {
                 batch.set_options(job.display);
-                let (mesh, unmeshed) = super::brep::mesh(body, &meshed, batch, meshes);
-                result.unmeshed = unmeshed;
+                let (mesh, faults) = super::brep::mesh(body, &meshed, batch, meshes);
+                result.faults = faults;
                 if let Some((mesh, faces)) = mesh {
                     result.tessellated = !exact;
                     let prim_count = result.prims.len() + 1 + usize::from(job.has_wires);
@@ -209,11 +210,7 @@ impl<'ir> Prepared<'ir> {
                         })
                         .map(Box::new);
                     let can_drop_mesh = properties.is_some()
-                        && mesh.colors().is_none()
-                        && mesh.texture_coordinates().is_empty()
-                        && mesh.channels().is_empty()
-                        && mesh.texture_assignments().is_empty()
-                        && mesh.triangle_groups().is_empty()
+                        && !mesh.stated_properties().any(super::read_from_the_mesh)
                         && matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Body { .. })
                         && mesh.state.is_none();
                     let tessellation_id = mesh.id.clone();
@@ -366,73 +363,28 @@ impl<'ir> Writer<'ir, '_> {
         const FACE_WEIGHT: u64 = 64 << 10;
         let mut jobs = Vec::new();
         let mut face_count = 0;
-        if workers <= 1 || bodies.len() < 4 {
-            for &queued in bodies {
-                let job = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                }
-                .prepare(queued);
+        let wave_len = if workers <= 1 || bodies.len() < 4 {
+            1
+        } else {
+            self.index.child_lists();
+            workers.checked_mul(2).unwrap_or(workers).max(16)
+        };
+        'waves: for wave in bodies.chunks(wave_len) {
+            let prep = BodyJobPrep {
+                index: &self.index,
+                positions: &self.positions,
+                body_tessellations: &self.body_tessellations,
+                mesh_options: &self.mesh_options,
+            };
+            let prepared = Schedule::at_once(workers).map(wave.len(), |at| prep.prepare(wave[at]));
+            for job in prepared {
                 face_count += job.faces.len();
                 self.mesh_options
-                    .entry(queued.body.id.clone())
+                    .entry(job.body.id.clone())
                     .or_insert(job.display);
                 jobs.push(job);
                 if face_count >= target {
-                    break;
-                }
-            }
-        } else {
-            self.index.child_lists();
-            let wave_len = workers.checked_mul(2).unwrap_or(workers).max(16);
-            for chunk in bodies.chunks(wave_len) {
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let collected = std::sync::Mutex::new(Vec::new());
-                let prep = BodyJobPrep {
-                    index: &self.index,
-                    positions: &self.positions,
-                    body_tessellations: &self.body_tessellations,
-                    mesh_options: &self.mesh_options,
-                };
-                let worker = || {
-                    let mut local = Vec::new();
-                    loop {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&queued) = chunk.get(idx) else {
-                            break;
-                        };
-                        local.push((idx, prep.prepare(queued)));
-                    }
-                    collected
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(local);
-                };
-                let helpers = workers.min(chunk.len()).max(1) - 1;
-                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-                let mut ordered: Vec<Option<Job<'ir>>> = (0..chunk.len()).map(|_| None).collect();
-                for part in collected
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                {
-                    for (idx, job) in part {
-                        ordered[idx] = Some(job);
-                    }
-                }
-                for job in ordered.into_iter().flatten() {
-                    face_count += job.faces.len();
-                    self.mesh_options
-                        .entry(job.body.id.clone())
-                        .or_insert(job.display);
-                    jobs.push(job);
-                    if face_count >= target {
-                        break;
-                    }
-                }
-                if face_count >= target {
-                    break;
+                    break 'waves;
                 }
             }
         }
@@ -476,7 +428,7 @@ impl<'ir> Writer<'ir, '_> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
-        let binding = self.binding_path(&body.id.to_string());
+        let binding = self.binding_path(&body.id);
         self.geometry_head(
             crate::brep::solid::PRIM_TYPE,
             name,
@@ -488,7 +440,7 @@ impl<'ir> Writer<'ir, '_> {
             let high = max.map(|value| outward(value, true));
             super::extent(&mut self.out, Some((low, high)));
         }
-        self.color_primvars(body.color);
+        self.color_primvars(self.display.color(&body.id));
         match brep.properties {
             Ok(properties) => self.out.append(properties),
             Err(packed) => brep_properties(&mut self.out, &packed),

@@ -180,13 +180,9 @@ impl Names {
             None => PickTarget::Native { within: None },
         };
         Picked {
-            target,
-            context: None,
             native: Some(native(id)),
-            domain: None,
             witness: self.witnesses.get(&(kind, id)).cloned(),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(target)
         }
     }
 

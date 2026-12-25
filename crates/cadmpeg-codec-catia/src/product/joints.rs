@@ -22,7 +22,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
     Picks, Selection, StepRef, Witness,
@@ -92,17 +92,11 @@ pub(super) fn emit(
     let occurrences = &mut ir.design.scopes[scope].occurrences;
     for occurrence in grounded {
         ctx.charge_entities(1, "catia grounded occurrence")?;
-        occurrences
-            .entry(occurrence)
-            .or_insert_with(unstated)
-            .grounded = Some(true);
+        occurrences.entry(occurrence).or_default().grounded = Some(true);
     }
     for occurrence in flexible {
         ctx.charge_entities(1, "catia flexible occurrence")?;
-        occurrences
-            .entry(occurrence)
-            .or_insert_with(unstated)
-            .flexible = Some(true);
+        occurrences.entry(occurrence).or_default().flexible = Some(true);
     }
     if features.is_empty() {
         return Ok(());
@@ -142,27 +136,10 @@ fn scope(
         return Ok(index);
     }
     ctx.charge_entities(1, "catia product design scope")?;
-    ir.design.scopes.push(DesignScope {
-        definition: definition.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
-        current: Vec::new(),
-        unproduced: crate::design_v11::unproduced_bodies(ir, definition, &BTreeSet::new()),
-        unstated: None,
-    });
+    let mut scope = DesignScope::new(definition.clone());
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    ir.design.scopes.push(scope);
     Ok(ir.design.scopes.len() - 1)
-}
-
-fn unstated() -> OccurrenceDesign {
-    OccurrenceDesign {
-        configuration: None,
-        arrangements: Vec::new(),
-        grounded: None,
-        flexible: None,
-        parameters: BTreeMap::new(),
-    }
 }
 
 fn feature(
@@ -322,16 +299,7 @@ fn held(within: &[Step], path: &[Step], reference: Attribute) -> Joint {
 /// The selection of the component at `path`, or of nothing for a component
 /// that the constraint has lost.
 fn component(path: &[Step]) -> OrderedSelection {
-    let pick = (!path.is_empty()).then(|| Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(occurrence_path(path))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    });
-    selection(pick)
+    selection((!path.is_empty()).then(|| Picked::component(occurrence_path(path))))
 }
 
 /// The sense that the orientation number states between two elements. `sided`

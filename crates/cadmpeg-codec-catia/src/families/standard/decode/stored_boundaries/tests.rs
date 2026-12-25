@@ -37,7 +37,6 @@ fn read(vertices: u8, rows: &[(&[u32], [usize; 2])], faces: &[&[&[u32]]]) -> Sto
     let table = BoundTable::bind(&table, &spine, &positions).expect("bound table");
     let uses = RowUses::read(&spine, &table, &owners);
     uses.into_boundaries(spine, &positions, &table)
-        .expect("bounded boundaries")
         .expect("closed boundaries")
 }
 
@@ -153,6 +152,18 @@ fn a_repeated_owner_slot_takes_a_run_with_other_points_as_an_assumption() {
     assert_eq!(read.owners[0], [0, 1]);
     assert_eq!(read.assumptions.inferred_owners, 1);
     assert_eq!(uses(&read), [[1, 1]; 6]);
+}
+
+/// Each of the two rows repeats another face. Each face has one open run, and
+/// it runs against the row that the other face repeats.
+#[test]
+fn two_rows_that_repeat_different_owners_exchange_their_faces() {
+    let rows: [(&[u32], [usize; 2]); 2] = [(&[0, 2, 1], [0, 0]), (&[0, 3, 1], [1, 1])];
+    let read = read(2, &rows, &[&[&[0, 2, 1, 3]], &[&[0, 3, 1, 2]]]);
+    assert_eq!(read.owners, [[0, 1], [1, 0]]);
+    assert_eq!(read.assumptions.inferred_owners, 0);
+    assert_eq!(read.assumptions.open_faces, 0);
+    assert_eq!(uses(&read), [[1, 1]; 2]);
 }
 
 /// Rows 0 and 1 bound face 0 between the same vertices, without points between
@@ -296,8 +307,7 @@ fn stored_vertices_with_one_coordinate_take_one_vertex_fan_each() {
         &faces,
         &[ends, second].concat(),
         &StoredPositions::new(&points),
-    )
-    .expect("bounded vertex fans");
+    );
     let mut apexes = [pairs[0][0], pairs[6][0]];
     assert_eq!([pairs[1][0], pairs[2][0]], [apexes[0]; 2]);
     assert_eq!([pairs[7][0], pairs[8][0]], [apexes[1]; 2]);

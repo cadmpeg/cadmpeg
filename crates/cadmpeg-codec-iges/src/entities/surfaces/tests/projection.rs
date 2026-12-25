@@ -7,6 +7,7 @@ use cadmpeg_test_support::edit;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
@@ -15,7 +16,7 @@ use crate::test_support::test_drawing_and_trimming::test_surface_domains::altern
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::asymmetric_parameter_domain_surface_file;
 use crate::test_support::test_drawing_and_trimming::test_surface_domains::subrange_nurbs_surface_file;
 use crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts;
-use crate::test_support::test_owned::OwnedTestEntity;
+use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
 use crate::test_support::test_surface_fixtures::degree_zero_nurbs_surface_file;
 use crate::test_support::test_surface_fixtures::multispan_degree_zero_nurbs_surface_file;
@@ -148,6 +149,41 @@ fn decode_uses_the_cylinder_normal_at_the_designated_parameters() {
         assert_lossless(&result);
         assert_valid_model(result.ir());
     }
+}
+
+/// The support of the second offset is the first offset, 2 outside a cylinder
+/// of radius 10. The second one lies 5 inside it.
+#[test]
+fn decode_solves_an_offset_of_an_offset_surface() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(116, 0, "ORIGIN", "00010000", "116,0,0,0,0;"),
+        OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+        OwnedTestEntity::new(192, 0, "CYLINDER", "00010000", "192,1,3,10;"),
+        OwnedTestEntity::new(140, 0, "OUTER", "00010000", "140,1,0,0,2,5;"),
+        OwnedTestEntity::new(140, 0, "INNER", "00000000", "140,-1,0,0,5,7;"),
+    ]));
+    let geometry = &result.ir().geometry;
+    let surface = geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == "iges:model:surface#D9")
+        .expect("the offset of the offset");
+    let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) = surface.geometry.solved_cache() else {
+        panic!("{:?}", surface.geometry);
+    };
+    assert_eq!(cylinder.radius().get(), 7.0);
+    let offset = geometry
+        .procedural_surfaces
+        .iter()
+        .find(|row| geometry.procedural_surface_owner(&row.id) == Some(&surface.id))
+        .expect("the construction of the offset");
+    let ProceduralSurfaceDefinition::Offset(offset) = offset.definition() else {
+        panic!("{:?}", offset.definition());
+    };
+    assert_eq!(offset.support().as_str(), "iges:model:surface#D7");
+    assert_eq!(offset.distance().get(), -5.0);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -320,14 +356,7 @@ fn rational_boundary_comparison_accepts_projectively_scaled_curves() {
         }
         .unwrap();
         assert_eq!(
-            homogeneous_curve_boundary_matches(
-                &first,
-                &scaled,
-                [0.0, 1.0],
-                0.0,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
+            homogeneous_curve_boundary_matches(&first, &scaled, [0.0, 1.0], 0.0,),
             Some(true)
         );
         scaled
@@ -344,14 +373,7 @@ fn rational_boundary_comparison_accepts_projectively_scaled_curves() {
             })
             .unwrap();
         assert_eq!(
-            homogeneous_curve_boundary_matches(
-                &first,
-                &scaled,
-                [0.0, 1.0],
-                0.0,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
+            homogeneous_curve_boundary_matches(&first, &scaled, [0.0, 1.0], 0.0,),
             Some(false)
         );
     });
@@ -462,14 +484,7 @@ fn numerical_followup_closure_uses_every_span_control_and_weight_scale() {
         let a = NurbsCurve::from_lanes(2, knots.clone(), first, None, false).unwrap();
         let b = NurbsCurve::from_lanes(2, knots, second, None, false).unwrap();
         assert_eq!(
-            homogeneous_curve_boundary_matches(
-                &a,
-                &b,
-                [0., 2.],
-                0.,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
+            homogeneous_curve_boundary_matches(&a, &b, [0., 2.], 0.,),
             Some(false)
         );
         for weight in [1., 1e-200, 1e200] {
@@ -490,25 +505,11 @@ fn numerical_followup_closure_uses_every_span_control_and_weight_scale() {
             )
             .unwrap();
             assert_eq!(
-                homogeneous_curve_boundary_matches(
-                    &a,
-                    &b,
-                    [0., 1.],
-                    0.001,
-                    &cadmpeg_core::decode::test_support::service_decode_context()
-                )
-                .unwrap(),
+                homogeneous_curve_boundary_matches(&a, &b, [0., 1.], 0.001,),
                 Some(false)
             );
             assert_eq!(
-                homogeneous_curve_boundary_matches(
-                    &a,
-                    &a,
-                    [0., 1.],
-                    0.,
-                    &cadmpeg_core::decode::test_support::service_decode_context()
-                )
-                .unwrap(),
+                homogeneous_curve_boundary_matches(&a, &a, [0., 1.], 0.,),
                 Some(true)
             );
         }
@@ -543,10 +544,7 @@ fn numerical_followup_ruled_rails_align_across_overflowing_knot_domains() {
             false,
         )
         .unwrap();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let pairs = super::super::aligned_homogeneous_spans(&first, &second, &ctx)
-            .unwrap()
-            .unwrap();
+        let pairs = super::super::aligned_homogeneous_spans(&first, &second).unwrap();
         assert_eq!(pairs.len(), 2);
         for (index, (a, b)) in pairs.into_iter().enumerate() {
             assert_eq!(a.controls.len(), 2);

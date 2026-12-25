@@ -20,13 +20,12 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{
     self, Aligned, Locus, LocusKind, Relation, SolvedRelation, SolvedSketch,
 };
+use super::operation::picks;
 use super::options;
 
 /// The design constraints of one sketch, with the point entities they mint.
@@ -226,45 +225,9 @@ impl Points<'_> {
 
 /// The point at `role` of a free curve.
 fn position(curve: &SketchEntity<Planar>, role: &DefiningRole) -> Option<FinitePoint2> {
-    let EntityDefinition::Free(curve) = &curve.definition else {
-        return None;
-    };
-    let on_circle = |center: &FinitePoint2, radius: f64, angle: f64| {
-        let (sin, cos) = angle.portable_sin_cos();
-        let center = center.get();
-        FinitePoint2::new(Point2 {
-            u: center.u + radius * cos,
-            v: center.v + radius * sin,
-        })
-    };
-    match (curve, role) {
-        (PlanarCurve::Line { start, .. }, DefiningRole::Start) => Some(*start),
-        (PlanarCurve::Line { end, .. }, DefiningRole::End) => Some(*end),
-        (
-            PlanarCurve::Arc { center, .. }
-            | PlanarCurve::Circle { center, .. }
-            | PlanarCurve::Ellipse { center, .. },
-            DefiningRole::Center,
-        ) => Some(*center),
-        (
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                ..
-            },
-            DefiningRole::Start,
-        ) => on_circle(center, radius.get(), start.get()),
-        (
-            PlanarCurve::Arc {
-                center,
-                radius,
-                end,
-                ..
-            },
-            DefiningRole::End,
-        ) => on_circle(center, radius.get(), end.get()),
-        _ => None,
+    match &curve.definition {
+        EntityDefinition::Free(curve) => curve.role_point(role),
+        EntityDefinition::Defined { .. } => None,
     }
 }
 
@@ -349,6 +312,44 @@ fn relation(
             point: points.entity(point)?,
             of: entity(points, carrier)?,
         },
+        Relation::OnModelVertex {
+            point,
+            vertex,
+            maker,
+        } => SketchRelation::Coincident {
+            a: points.operand(point)?,
+            b: Operand::Model(Box::new(picks::model_vertex(vertex, maker.as_ref())?)),
+        },
+        Relation::AtModelMidpoint { point, edge, maker } => SketchRelation::Midpoint {
+            point: points.entity(point)?,
+            of: Operand::Model(Box::new(picks::model_edge(edge, maker.as_ref())?)),
+        },
+        Relation::CenteredOnOrigin { line } => {
+            let end = |kind| Locus {
+                kind,
+                entity: line.clone(),
+            };
+            SketchRelation::Symmetric {
+                a: points.operand(&end(LocusKind::Start))?,
+                b: points.operand(&end(LocusKind::End))?,
+                about: Operand::Frame(PrincipalEntity::Origin),
+            }
+        }
+        Relation::Symmetric {
+            first,
+            second,
+            axis,
+        } => {
+            let about = entity(points, axis)?;
+            if !points.is_line_operand(&about) {
+                return Err("the mirror of a sketch constraint must be a line");
+            }
+            SketchRelation::Symmetric {
+                a: points.operand(first)?,
+                b: points.operand(second)?,
+                about,
+            }
+        }
         Relation::Length { of, value } => {
             let of = points.curve(of)?;
             let value = Dimension::Parameter(value.clone());

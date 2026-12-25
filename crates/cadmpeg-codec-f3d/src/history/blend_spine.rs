@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edge that a constant-radius blend face replaces.
 
-use crate::history_records::AsmHistoricalTopology;
+use super::topology_rows::unique_rows;
+use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::{
+    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalTopology,
+};
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+use cadmpeg_ir::units::UnitVector3;
 
 /// Millimetres between a circle centre and the torus axis line that holds it.
 const BLEND_SPINE_POSITION_TOLERANCE: f64 = 1.0e-6;
@@ -30,7 +34,7 @@ pub(super) enum BlendSpine {
 }
 
 /// The axis row and midpoint tangent of one edge.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct EdgeGeometry {
     axis: Option<(Point3, Vector3)>,
     tangent: Option<Vector3>,
@@ -103,9 +107,12 @@ impl CylinderAxis {
 /// The axis line of each surface with one cylinder row whose origin is
 /// finite and whose direction is finite and nonzero.
 pub(super) fn cylinder_axes(result: &AsmHistoricalTopology) -> FastMap<i64, CylinderAxis> {
-    unique_rows(&result.surface_cylinders, |row| {
-        (row.surface, (row.origin, row.axis, row.radius))
-    })
+    unique_rows(
+        result
+            .surface_cylinders
+            .iter()
+            .map(|row| (row.surface, (row.origin, row.axis, row.radius))),
+    )
     .into_iter()
     .filter_map(|(surface, row)| {
         let (origin, axis, radius) = row?;
@@ -125,21 +132,39 @@ pub(super) fn cylinder_axes(result: &AsmHistoricalTopology) -> FastMap<i64, Cyli
 /// The interior point of each sampled edge, or `None` for an edge with two
 /// samples or a non-finite point.
 pub(super) fn edge_points(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<Point3>> {
-    unique_rows(&topology.edge_samples, |row| (row.edge, row.interior))
-        .into_iter()
-        .map(|(edge, point)| (edge, point.filter(|point| finite(*point))))
-        .collect()
+    unique_rows(
+        topology
+            .edge_samples
+            .iter()
+            .map(|row| (row.edge, row.interior)),
+    )
+    .into_iter()
+    .map(|(edge, point)| (edge, point.filter(|point| finite(*point))))
+    .collect()
 }
 
 /// The start and end points of each edge with a vertex row, or `None` for an
 /// edge with two vertex rows, a vertex without one point row, or a point
 /// without one finite position.
 pub(super) fn edge_ends(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<[Point3; 2]>> {
-    let vertices = unique_rows(&topology.edge_vertices, |row| {
-        (row.edge, [row.start_vertex, row.end_vertex])
-    });
-    let points = unique_rows(&topology.vertex_points, |row| (row.entity, row.carrier));
-    let positions = unique_rows(&topology.point_positions, |row| (row.point, row.position));
+    let vertices = unique_rows(
+        topology
+            .edge_vertices
+            .iter()
+            .map(|row| (row.edge, [row.start_vertex, row.end_vertex])),
+    );
+    let points = unique_rows(
+        topology
+            .vertex_points
+            .iter()
+            .map(|row| (row.entity, row.carrier)),
+    );
+    let positions = unique_rows(
+        topology
+            .point_positions
+            .iter()
+            .map(|row| (row.point, row.position)),
+    );
     let position = |vertex| {
         unique(&points, vertex)
             .and_then(|point| unique(&positions, point))
@@ -166,9 +191,12 @@ pub(super) fn plane_rows(
         .chain(topology.surface_axes.iter().map(|row| row.surface))
         .chain(topology.surface_radii.iter().map(|row| row.surface))
         .collect::<FastSet<_>>();
-    let mut planes = unique_rows(&topology.surface_planes, |row| {
-        (row.surface, (row.origin, row.normal))
-    });
+    let mut planes = unique_rows(
+        topology
+            .surface_planes
+            .iter()
+            .map(|row| (row.surface, (row.origin, row.normal))),
+    );
     for (surface, plane) in &mut planes {
         if curved.contains(surface) {
             *plane = None;
@@ -181,25 +209,6 @@ fn finite(point: Point3) -> bool {
     point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
 }
 
-/// Rows of one state, keyed by slot. A slot with two rows maps to `None`.
-pub(super) fn unique_rows<'a, R, V>(
-    rows: impl IntoIterator<Item = &'a R>,
-    row: impl Fn(&'a R) -> (i64, V),
-) -> FastMap<i64, Option<V>>
-where
-    R: 'a,
-{
-    let mut unique = FastMap::default();
-    for entry in rows {
-        let (slot, value) = row(entry);
-        unique
-            .entry(slot)
-            .and_modify(|found| *found = None)
-            .or_insert(Some(value));
-    }
-    unique
-}
-
 fn unique<V: Copy>(rows: &FastMap<i64, Option<V>>, slot: i64) -> Option<V> {
     rows.get(&slot).copied().flatten()
 }
@@ -208,12 +217,28 @@ fn unique<V: Copy>(rows: &FastMap<i64, Option<V>>, slot: i64) -> Option<V> {
 /// row is a cylinder. A carrier with an axis and a radius and without a
 /// cylinder row is a torus. Other carriers have no spine.
 pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, BlendSpine> {
-    let cylinders = unique_rows(&result.surface_cylinders, |row| (row.surface, row.axis));
-    let axes = unique_rows(&result.surface_axes, |row| {
-        (row.surface, (row.origin, row.direction))
-    });
-    let radii = unique_rows(&result.surface_radii, |row| (row.surface, row.radius));
-    let mut spines = FastMap::default();
+    let cylinders = unique_rows(
+        result
+            .surface_cylinders
+            .iter()
+            .map(|row| (row.surface, row.axis)),
+    );
+    let axes = unique_rows(
+        result
+            .surface_axes
+            .iter()
+            .map(|row| (row.surface, (row.origin, row.direction))),
+    );
+    let radii = unique_rows(
+        result
+            .surface_radii
+            .iter()
+            .map(|row| (row.surface, row.radius)),
+    );
+    let mut spines = FastMap::with_capacity_and_hasher(
+        result.surfaces.len(),
+        std::hash::BuildHasherDefault::default(),
+    );
     for &surface in &result.surfaces {
         let spine = match (cylinders.get(&surface), unique(&axes, surface)) {
             (Some(Some(axis)), _) => axis.unit().map(|direction| BlendSpine::Line { direction }),
@@ -230,22 +255,35 @@ pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, Blend
     spines
 }
 
-/// The axis row and midpoint tangent of each edge in a preceding state.
-pub(super) fn edge_geometry(preceding: &AsmHistoricalTopology) -> FastMap<i64, EdgeGeometry> {
-    let curves = unique_rows(&preceding.edge_curves, |row| (row.entity, row.carrier));
-    let axes = unique_rows(&preceding.curve_axes, |row| {
-        (row.curve, (row.origin, row.direction))
-    });
-    let tangents = unique_rows(&preceding.edge_samples, |row| (row.edge, row.tangent));
-    let mut geometry = FastMap::default();
-    for &edge in &preceding.edges {
-        let axis = unique(&curves, edge)
-            .flatten()
-            .and_then(|curve| unique(&axes, curve));
-        let tangent = unique(&tangents, edge).flatten();
-        geometry.insert(edge, EdgeGeometry { axis, tangent });
+/// The rows of one state that hold the axis and the midpoint tangent of its
+/// edges.
+pub(super) struct EdgeRows<'a> {
+    curves: KeyedRows<'a, AsmHistoricalOptionalCarrierBinding>,
+    axes: KeyedRows<'a, AsmHistoricalCurveAxis>,
+    samples: KeyedRows<'a, AsmHistoricalEdgeSample>,
+}
+
+impl<'a> EdgeRows<'a> {
+    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+        Self {
+            curves: KeyedRows::new(&topology.edge_curves),
+            axes: KeyedRows::new(&topology.curve_axes),
+            samples: KeyedRows::new(&topology.edge_samples),
+        }
     }
-    geometry
+
+    /// The axis row and midpoint tangent of `edge`, each absent where the
+    /// state lacks or repeats a row that leads to it.
+    pub(super) fn geometry(&self, edge: i64) -> EdgeGeometry {
+        let axis = self
+            .curves
+            .sole(edge)
+            .and_then(|binding| binding.carrier)
+            .and_then(|curve| self.axes.sole(curve))
+            .map(|row| (row.origin, row.direction));
+        let tangent = self.samples.sole(edge).and_then(|sample| sample.tangent);
+        EdgeGeometry { axis, tangent }
+    }
 }
 
 fn parallel(left: Vector3, right: Vector3) -> bool {
@@ -302,7 +340,7 @@ const SAME_SURFACE_POSITION_TOLERANCE: f64 = 1.0e-9;
 const SAME_SURFACE_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
 /// The only plane row of a carrier with no cylinder, axis, or radius row.
-fn only_plane(topology: &AsmHistoricalTopology, surface: i64) -> Option<(Point3, Vector3)> {
+fn only_plane(topology: &AsmHistoricalTopology, surface: i64) -> Option<PlaneRow> {
     let mut planes = topology
         .surface_planes
         .iter()
@@ -320,11 +358,14 @@ fn only_plane(topology: &AsmHistoricalTopology, surface: i64) -> Option<(Point3,
             .surface_radii
             .iter()
             .any(|row| row.surface == surface);
-    (planes.next().is_none() && !curved).then_some((plane.origin, plane.normal.unit()?))
+    if planes.next().is_some() || curved {
+        return None;
+    }
+    plane.point_normal()
 }
 
 /// The only cylinder row of a carrier with no plane row.
-fn only_cylinder(topology: &AsmHistoricalTopology, surface: i64) -> Option<(Point3, Vector3, f64)> {
+fn only_cylinder(topology: &AsmHistoricalTopology, surface: i64) -> Option<CylinderRow> {
     let mut cylinders = topology
         .surface_cylinders
         .iter()
@@ -334,11 +375,10 @@ fn only_cylinder(topology: &AsmHistoricalTopology, surface: i64) -> Option<(Poin
         .surface_planes
         .iter()
         .any(|row| row.surface == surface);
-    (cylinders.next().is_none() && !planar).then_some((
-        cylinder.origin,
-        cylinder.axis.unit()?,
-        cylinder.radius,
-    ))
+    if cylinders.next().is_some() || planar {
+        return None;
+    }
+    Some((cylinder.axis_line()?, cylinder.radius))
 }
 
 /// Whether two carriers of different states are one surface: planes through
@@ -356,32 +396,37 @@ pub(super) fn same_surface(
     )
 }
 
-type PlaneRow = (Point3, Vector3);
-type CylinderRow = (Point3, Vector3, f64);
+/// The point and the normal.
+type PlaneRow = (Point3, UnitVector3);
+/// The axis line and the radius.
+type CylinderRow = ((Point3, UnitVector3), f64);
 
 pub(super) struct SurfaceIndex {
-    planes: FastMap<i64, Option<PlaneRow>>,
-    cylinders: FastMap<i64, Option<CylinderRow>>,
+    planes: FastMap<i64, Option<(Point3, Vector3)>>,
+    cylinders: FastMap<i64, Option<(Point3, Vector3, f64)>>,
 }
 
 impl SurfaceIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let planes = plane_rows(topology);
-        let mut cylinders = unique_rows(&topology.surface_cylinders, |row| {
-            (row.surface, (row.origin, row.axis, row.radius))
-        });
+        let mut cylinders = unique_rows(
+            topology
+                .surface_cylinders
+                .iter()
+                .map(|row| (row.surface, (row.origin, row.axis, row.radius))),
+        );
         cylinders.retain(|id, _| !planes.contains_key(id));
         Self { planes, cylinders }
     }
 
     fn plane(&self, id: i64) -> Option<PlaneRow> {
         let (origin, normal) = unique(&self.planes, id)?;
-        Some((origin, normal.unit()?))
+        Some((origin, UnitVector3::normalized(normal)?))
     }
 
     fn cylinder(&self, id: i64) -> Option<CylinderRow> {
         let (origin, axis, radius) = unique(&self.cylinders, id)?;
-        Some((origin, axis.unit()?, radius))
+        Some(((origin, UnitVector3::normalized(axis)?), radius))
     }
 
     pub(super) fn matches(&self, left: i64, other: &Self, right: i64) -> bool {
@@ -400,16 +445,16 @@ fn compare_surfaces(
     left_cylinder: Option<CylinderRow>,
     right_cylinder: Option<CylinderRow>,
 ) -> bool {
-    if let (Some((left, left_normal)), Some((right, right_normal))) = (left_plane, right_plane) {
-        return left_normal.cross(right_normal).norm() <= SAME_SURFACE_DIRECTION_TOLERANCE
-            && left_normal.dot(right.vector_from(left)).abs() <= SAME_SURFACE_POSITION_TOLERANCE;
+    if let (Some(left), Some(right)) = (left_plane, right_plane) {
+        return parallel::planes(left, right, SAME_SURFACE_DIRECTION_TOLERANCE)
+            .is_some_and(|(_, distance)| distance.abs() <= SAME_SURFACE_POSITION_TOLERANCE);
     }
-    if let (Some((left, left_axis, left_radius)), Some((right, right_axis, right_radius))) =
+    if let (Some((left, left_radius)), Some((right, right_radius))) =
         (left_cylinder, right_cylinder)
     {
-        return left_axis.cross(right_axis).norm() <= SAME_SURFACE_DIRECTION_TOLERANCE
-            && right.vector_from(left).cross(left_axis).norm() <= SAME_SURFACE_POSITION_TOLERANCE
-            && (left_radius - right_radius).abs() <= SAME_SURFACE_POSITION_TOLERANCE;
+        return (left_radius - right_radius).abs() <= SAME_SURFACE_POSITION_TOLERANCE
+            && parallel::lines(left, right, SAME_SURFACE_DIRECTION_TOLERANCE)
+                .is_some_and(|(_, distance)| distance <= SAME_SURFACE_POSITION_TOLERANCE);
     }
     false
 }

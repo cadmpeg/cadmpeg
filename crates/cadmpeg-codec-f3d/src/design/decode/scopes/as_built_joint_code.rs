@@ -3,9 +3,9 @@
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
-use super::assembly_operand_paths::StreamTypes;
 use crate::design::decode::joint_motion::entries::{skip_properties, skip_reference};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
+use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::identity::Located;
 
@@ -49,16 +49,16 @@ pub(super) fn members(
     joint: u32,
     types: &StreamTypes<'_>,
 ) -> Option<JointMembers> {
-    let (guid, version) = types.get(&u64::from(joint))?;
+    let (guid, version) = types.get(u64::from(joint))?;
     if !guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) || !matches!(version, 3..=6) {
         return None;
     }
     let (record, mut view) = after_properties(bytes, records, joint)?;
     let mut ordinal = None;
-    if *version < 5 {
+    if version < 5 {
         ordinal = Some(word(&mut view)?);
         // Version 4 stores one byte after the ordinal.
-        view.skip(usize::from(*version == 4))?;
+        view.skip(usize::from(version == 4))?;
     }
     let mut moves = false;
     for _ in 0..SLOTS {
@@ -72,10 +72,10 @@ pub(super) fn members(
             _ => return None,
         }
     }
-    if *version > 4 {
+    if version > 4 {
         let code = word(&mut view)?;
         // Version 6 stores one zero byte before the ordinal.
-        let separated = *version == 5 || flag(&mut view) == Some(false);
+        let separated = version == 5 || flag(&mut view) == Some(false);
         let ordinal = word(&mut view).filter(|_| separated && flag(&mut view) == Some(false));
         return Some(JointMembers {
             moves,
@@ -163,7 +163,6 @@ fn flag(view: &mut View<'_>) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
 
     use super::*;
     use crate::test_support::{indexed_header, push_marked_reference};
@@ -205,7 +204,10 @@ mod tests {
     }
 
     fn code(bytes: &[u8], version: u32) -> Option<(u32, u64)> {
-        let types = HashMap::from([(u64::from(JOINT), (JOINT_TYPE_GUID, version))]);
+        let types = crate::design::decode::meta::StreamTypes::from_iter([(
+            u64::from(JOINT),
+            (JOINT_TYPE_GUID, version),
+        )]);
         read(bytes, &IndexedRecordOffsets::build(bytes), SCOPE, &types)
             .map(|code| (code.value, code.offset))
     }

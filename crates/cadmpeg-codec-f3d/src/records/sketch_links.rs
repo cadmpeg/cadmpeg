@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::attributes::AttributeTarget;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashSet;
 
 cadmpeg_core::named_optional_field!(deserialize_sense, SketchLinkSense, "sense");
 /// The `sketch_attrib_def` sense value that constrains nothing, written as the
@@ -226,10 +227,35 @@ pub(crate) struct PersistentSubentityTag {
     pub(crate) token: cadmpeg_core::text::NonBlankString,
     #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
     pub(crate) token_integer: u32,
+    /// The word after the Design references, which separates groups with one
+    /// token and the same references. Envelope version 2 stores none.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) discriminator: u32,
     /// Ordered signed Design-stream references carried by this group.
     pub(crate) design_references: Vec<i64>,
     /// Position of this group in the owning attribute record.
     pub(crate) ordinal: u32,
+}
+
+impl PersistentSubentityTag {
+    /// The part of `id` that all groups of one attribute share.
+    pub(crate) fn attribute_id(&self) -> &str {
+        match self.id.rsplit_once(':') {
+            Some((attribute, ordinal)) if ordinal.bytes().all(|byte| byte.is_ascii_digit()) => {
+                attribute
+            }
+            _ => &self.id,
+        }
+    }
+}
+
+/// The attributes of `tags` that hold a group with a nonzero discriminator. A
+/// join by a Design reference alone leaves out all groups of them.
+pub(crate) fn discriminated_attributes(tags: &[PersistentSubentityTag]) -> HashSet<&str> {
+    tags.iter()
+        .filter(|tag| tag.discriminator != 0)
+        .map(PersistentSubentityTag::attribute_id)
+        .collect()
 }
 
 fn deserialize_persistent_tag_token<'de, D: Deserializer<'de>>(
@@ -237,6 +263,40 @@ fn deserialize_persistent_tag_token<'de, D: Deserializer<'de>>(
 ) -> Result<cadmpeg_core::text::NonBlankString, D::Error> {
     cadmpeg_core::text::NonBlankString::new(String::deserialize(deserializer)?)
         .ok_or_else(|| serde::de::Error::custom("token must not be empty"))
+}
+
+/// The id family of a tag group that the solved B-rep of the model holds.
+const TAG_FAMILY: &str = "persistent-subentity-tag#";
+/// The id family of a tag group on a face or edge of a body outside the
+/// current model.
+const PAST_TAG_FAMILY: &str = "past-subentity-tag#";
+
+impl PersistentSubentityTag {
+    /// Moves the group to the family of the bodies outside the current model.
+    pub(crate) fn set_past(&mut self) {
+        self.id = self.id.replacen(TAG_FAMILY, PAST_TAG_FAMILY, 1);
+    }
+
+    /// Whether the target belongs to a body outside the current model.
+    pub(crate) fn is_past(&self) -> bool {
+        is_past_tag_id(&self.id)
+    }
+}
+
+/// The faces of `tags` that belong to bodies outside the current model.
+pub(crate) fn past_faces(tags: &[PersistentSubentityTag]) -> std::collections::HashSet<&str> {
+    tags.iter()
+        .filter(|tag| tag.is_past())
+        .filter_map(|tag| match &tag.target {
+            AttributeTarget::Face(face) => Some(face.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the tag group `id` is on a body outside the current model.
+pub(crate) fn is_past_tag_id(id: &str) -> bool {
+    id.contains(PAST_TAG_FAMILY)
 }
 
 #[cfg(test)]

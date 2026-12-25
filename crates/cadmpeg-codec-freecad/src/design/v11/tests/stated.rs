@@ -12,6 +12,9 @@ use serde_json::Value;
 use super::decode;
 use crate::test_support::test_archive::{archive_entries, rewrite_entry, CORE_OPERATIONS};
 
+mod build_order;
+mod helix_parameters;
+mod stage_parameters;
 mod tool_payload;
 
 /// A document of objects `(name, type, properties)`, decoded.
@@ -21,6 +24,11 @@ fn document(objects: &[(&str, &str, &str)]) -> CadIr {
 
 /// A document with side entries.
 fn document_with(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> CadIr {
+    decode(&document_archive(objects, lists), DecodeDepth::Design)
+}
+
+/// The archive of a document of `objects` with the side entries `lists`.
+fn document_archive(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> Vec<u8> {
     let declared = objects
         .iter()
         .map(|(name, kind, _)| format!("<Object type=\"{kind}\" name=\"{name}\"/>"))
@@ -41,7 +49,7 @@ fn document_with(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> Cad
         "<Document SchemaVersion=\"4\" FileVersion=\"1\"><Objects Count=\"{count}\">{declared}</Objects><ObjectData Count=\"{count}\">{stored}</ObjectData></Document>"
     );
     let entries = [&[("Document.xml", document.as_bytes())], lists].concat();
-    decode(&archive_entries(&entries), DecodeDepth::Design)
+    archive_entries(&entries)
 }
 
 /// The entry of a list of `count` members.
@@ -685,8 +693,8 @@ fn a_part_helix_states_its_hand_and_its_cone() {
     assert_eq!(helix["hand"]["value"], json!("left"));
     assert_eq!(helix["shape"]["value"]["taper"]["kind"], json!("angle"));
     assert_eq!(
-        helix["shape"]["value"]["law"]["value"]["pitch"]["value"],
-        json!(2.0)
+        helix["shape"]["value"]["law"]["value"]["pitch"],
+        json!({"kind": "parameter", "value": "fcstd:design:parameter#Object:Pitch"})
     );
 }
 
@@ -1094,27 +1102,19 @@ fn polar_pattern(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
 }
 
 #[test]
-fn a_whole_turn_fits_its_instances_into_the_turn() {
-    let spacing = polar(0, 15, &[-1.0; 14]);
-    assert_eq!(spacing["kind"], json!("fit"));
+fn a_whole_turn_is_a_span_of_its_bound_angle() {
+    let pattern = polar_pattern(0, 15, &[-1.0; 14]);
+    let spacing = &pattern["layout"]["value"]["angular"]["spacing"];
+    assert_eq!(spacing["kind"], json!("span"));
     assert_eq!(
         spacing["value"]["count"]["value"],
         json!("fcstd:design:parameter#Pattern:Occurrences")
     );
-}
-
-#[test]
-fn a_whole_turn_keeps_its_angle_bound_to_the_pattern() {
-    let pattern = polar_pattern(0, 6, &[-1.0; 5]);
-    let angle = &pattern["native_options"]["fcstd:Angle"];
-    assert_eq!(angle["kind"], json!("angle"));
     assert_eq!(
-        angle["value"]["value"],
+        spacing["value"]["span"]["value"],
         json!("fcstd:design:parameter#Pattern:Angle")
     );
-    // One instance has no gap, so the angle stays its span.
-    let single = polar_pattern(0, 1, &[]);
-    assert!(single["native_options"].get("fcstd:Angle").is_none());
+    assert_eq!(pattern["native_options"], json!({}));
 }
 
 #[test]

@@ -71,6 +71,201 @@ impl Hasher for IdentityHasher {
 /// Builds the fast deterministic hasher of identity tables.
 pub type FastBuildHasher = BuildHasherDefault<IdentityHasher>;
 
+/// Hash a string key directly with [`IdentityHasher`].
+#[inline]
+pub(crate) fn hash_str(key: &str) -> u64 {
+    let mut hasher = IdentityHasher::default();
+    hasher.write(key.as_bytes());
+    hasher.finish()
+}
+
+struct FlatStrSlot<'a, V> {
+    hash: u64,
+    key: &'a str,
+    value: V,
+}
+
+/// Append-only open-addressing map keyed by borrowed `&'a str`.
+pub(crate) struct FlatStrMap<'a, V> {
+    slots: Vec<Option<FlatStrSlot<'a, V>>>,
+    len: usize,
+}
+
+impl<V> Default for FlatStrMap<'_, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<'a, V> FlatStrMap<'a, V> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        if capacity == 0 {
+            return Self::new();
+        }
+        let target = capacity
+            .checked_add(capacity / 3)
+            .and_then(|n| n.checked_add(1))
+            .map_or(8, |n| n.max(8));
+        let cap = target.checked_next_power_of_two().unwrap_or(8);
+        let mut slots = Vec::with_capacity(cap);
+        slots.resize_with(cap, || None);
+        Self { slots, len: 0 }
+    }
+
+    #[inline]
+    fn slot_index(hash: u64, mask: usize) -> usize {
+        let mask_u64 = cadmpeg_core::decode::u64_from_index(mask);
+        usize::try_from(hash & mask_u64).unwrap_or(0)
+    }
+
+    fn grow(&mut self) {
+        let new_cap = if self.slots.is_empty() {
+            8
+        } else if let Some(cap) = self.slots.len().checked_mul(2) {
+            cap
+        } else {
+            return;
+        };
+        let mut new_slots = Vec::with_capacity(new_cap);
+        new_slots.resize_with(new_cap, || None);
+        let mask = new_cap - 1;
+        for slot in self.slots.drain(..).flatten() {
+            let mut idx = Self::slot_index(slot.hash, mask);
+            while new_slots[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            new_slots[idx] = Some(slot);
+        }
+        self.slots = new_slots;
+    }
+
+    #[inline]
+    fn ensure_space(&mut self) {
+        let cap = self.slots.len();
+        if cap == 0 || self.len >= (cap / 4) * 3 {
+            self.grow();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, key: &str) -> Option<&V> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        self.get_with_hash(key, hash_str(key))
+    }
+
+    #[inline]
+    pub(crate) fn get_with_hash(&self, key: &str, hash: u64) -> Option<&V> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::slot_index(hash, mask);
+        loop {
+            let slot = self.slots[idx].as_ref()?;
+            if slot.hash == hash
+                && slot.key.len() == key.len()
+                && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key)
+            {
+                return Some(&slot.value);
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    pub(crate) fn insert(&mut self, key: &'a str, value: V) -> Option<V> {
+        let hash = hash_str(key);
+        self.insert_with_hash(key, hash, value)
+    }
+
+    pub(crate) fn insert_with_hash(&mut self, key: &'a str, hash: u64, value: V) -> Option<V> {
+        self.ensure_space();
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::slot_index(hash, mask);
+        loop {
+            match &mut self.slots[idx] {
+                Some(slot)
+                    if slot.hash == hash
+                        && slot.key.len() == key.len()
+                        && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key) =>
+                {
+                    return Some(std::mem::replace(&mut slot.value, value));
+                }
+                Some(_) => idx = (idx + 1) & mask,
+                empty @ None => {
+                    *empty = Some(FlatStrSlot { hash, key, value });
+                    self.len += 1;
+                    return None;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn entry_or_insert_with(
+        &mut self,
+        key: &'a str,
+        value: impl FnOnce() -> V,
+    ) -> &mut V {
+        let hash = hash_str(key);
+        self.entry_or_insert_with_hash(key, hash, value)
+    }
+
+    pub(crate) fn entry_or_insert_with_hash(
+        &mut self,
+        key: &'a str,
+        hash: u64,
+        value: impl FnOnce() -> V,
+    ) -> &mut V {
+        self.ensure_space();
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::slot_index(hash, mask);
+        let target_idx = loop {
+            match &self.slots[idx] {
+                Some(slot)
+                    if slot.hash == hash
+                        && slot.key.len() == key.len()
+                        && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key) =>
+                {
+                    break idx;
+                }
+                Some(_) => idx = (idx + 1) & mask,
+                None => break idx,
+            }
+        };
+        let slot = &mut self.slots[target_idx];
+        if slot.is_none() {
+            self.len += 1;
+        }
+        &mut slot
+            .get_or_insert_with(|| FlatStrSlot {
+                hash,
+                key,
+                value: value(),
+            })
+            .value
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.slots
+            .iter()
+            .filter_map(|slot| slot.as_ref().map(|entry| entry.key))
+    }
+}
+
 /// Membership query over a set of identities.
 pub(crate) trait IdentitySet {
     fn contains(&self, id: &str) -> bool;
@@ -187,16 +382,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         }
     }
 
-    /// Remove the last matching slot, removing the identity when no slots remain.
-    pub(crate) fn remove(&mut self, id: &str) -> Option<T> {
-        let slots = self.slots.get_mut(id)?;
-        self.len -= 1;
-        match slots.later.pop() {
-            Some(value) => Some(value),
-            None => self.slots.remove(id).map(|slots| slots.first),
-        }
-    }
-
     pub(crate) fn get_mut(&mut self, id: &str) -> Option<&mut T> {
         self.slots.get_mut(id).map(Slots::last_mut)
     }
@@ -207,21 +392,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
 
     pub(crate) fn len(&self) -> usize {
         self.len
-    }
-
-    /// Yield one identity per slot, including duplicates, in unspecified iteration order.
-    pub(crate) fn identities(&self) -> impl Iterator<Item = &'ir str> + '_ {
-        self.slots
-            .iter()
-            .flat_map(|(id, slots)| std::iter::repeat_n(*id, slots.count()))
-    }
-}
-
-impl<'ir> BorrowedIdentities<'ir> {
-    pub(crate) fn extend_unique(&mut self, identities: impl IntoIterator<Item = &'ir str>) {
-        for identity in identities {
-            self.insert_unique(identity, ());
-        }
     }
 }
 
@@ -285,27 +455,15 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_identity_remove_keeps_last_duplicate_and_absence_semantics() {
-        let id = "test:model:point#same";
-        let mut index = super::BorrowedIdentities::build(|add| {
-            add(id, 1);
-            add(id, 2);
-        });
-        assert_eq!(index.remove(id), Some(2));
-        assert_eq!(index.get(id), Some(&1));
-        assert_eq!(index.remove(id), Some(1));
-        assert_eq!(index.remove(id), None);
-        assert_eq!(index.len(), 0);
-    }
-
-    #[test]
     fn borrowed_identity_set_keeps_one_slot_per_identity() {
         let mut index = super::BorrowedIdentities::new();
-        index.extend_unique([
+        for identity in [
             "test:model:point#first",
             "test:model:point#second",
             "test:model:point#first",
-        ]);
+        ] {
+            index.insert_unique(identity, ());
+        }
         assert_eq!(index.len(), 2);
         assert!(!index.insert_unique("test:model:point#second", ()));
         assert!(index.contains("test:model:point#first"));
@@ -331,9 +489,6 @@ mod tests {
         }
         assert!(!index.insert_unique(&ids[42], COUNT));
         assert_eq!(index.len(), COUNT);
-        assert_eq!(index.remove(&ids[42]), Some(42));
-        assert_eq!(index.match_count(&ids[42]), 0);
-        assert_eq!(index.len(), COUNT - 1);
 
         let duplicates = [0, 42, COUNT - 1];
         let mut index = super::BorrowedIdentities::build(|add| {
@@ -346,7 +501,6 @@ mod tests {
             }
         });
         assert_eq!(index.len(), COUNT + 6);
-        assert_eq!(index.identities().count(), COUNT + 6);
         assert_eq!(index.get_unique(&ids[1]), Some(&1));
         for value in duplicates {
             let id = ids[value].as_str();
@@ -355,18 +509,50 @@ mod tests {
             assert_eq!(index.get_unique(id), None);
             assert!(!index.insert_unique(id, COUNT));
             assert_eq!(index.insert(id, 3 * COUNT + value), Some(2 * COUNT + value));
-            assert_eq!(index.remove(id), Some(3 * COUNT + value));
-            assert_eq!(index.match_count(id), 2);
-            assert_eq!(index.get(id), Some(&(COUNT + value)));
-            assert_eq!(index.remove(id), Some(COUNT + value));
-            assert_eq!(index.match_count(id), 1);
-            assert_eq!(index.get_unique(id), Some(&value));
-            assert_eq!(index.remove(id), Some(value));
-            assert_eq!(index.remove(id), None);
-            assert_eq!(index.match_count(id), 0);
-            assert_eq!(index.get(id), None);
-            assert_eq!(index.get_unique(id), None);
+            assert_eq!(index.match_count(id), 3);
+            assert_eq!(index.get(id), Some(&(3 * COUNT + value)));
         }
-        assert_eq!(index.len(), COUNT - 3);
+        assert_eq!(index.len(), COUNT + 6);
+    }
+
+    #[test]
+    fn flat_str_map_handles_pointer_hits_misses_collisions_and_resize() {
+        let mut map = super::FlatStrMap::new();
+        assert_eq!(map.get("missing"), None);
+        assert_eq!(map.len(), 0);
+
+        let shared = String::from("test:model:face#42");
+        let distinct_same = shared.clone();
+        assert_eq!(map.insert(&shared, 10_u32), None);
+        assert_eq!(map.get(&shared), Some(&10));
+        assert_eq!(map.get(&distinct_same), Some(&10));
+        assert_eq!(map.insert(&distinct_same, 20_u32), Some(10));
+        assert_eq!(map.get(&shared), Some(&20));
+        assert_eq!(map.len(), 1);
+
+        let keys: Vec<String> = (0..128).map(|i| format!("test:model:edge#{i}")).collect();
+        let forced_hash = 0x1234_5678_9abc_def0_u64;
+        assert_eq!(map.insert_with_hash(&keys[0], forced_hash, 100), None);
+        assert_eq!(map.insert_with_hash(&keys[1], forced_hash, 101), None);
+        assert_eq!(map.insert_with_hash(&keys[2], forced_hash, 102), None);
+        assert_eq!(map.get_with_hash(&keys[0], forced_hash), Some(&100));
+        assert_eq!(map.get_with_hash(&keys[1], forced_hash), Some(&101));
+        assert_eq!(map.get_with_hash(&keys[2], forced_hash), Some(&102));
+        let keys_0_copy = keys[0].clone();
+        assert_eq!(map.get_with_hash(&keys_0_copy, forced_hash), Some(&100));
+        assert_eq!(map.get_with_hash("absent", forced_hash), None);
+
+        for (i, key) in keys.iter().enumerate().skip(3) {
+            let value = u32::try_from(i).unwrap();
+            assert_eq!(map.entry_or_insert_with(key, || value), &value);
+        }
+        assert_eq!(map.len(), 129);
+        for (i, key) in keys.iter().enumerate().skip(3) {
+            let value = u32::try_from(i).unwrap();
+            assert_eq!(map.get(key), Some(&value));
+            let copy = key.clone();
+            assert_eq!(map.get(&copy), Some(&value));
+        }
+        assert_eq!(map.keys().count(), 129);
     }
 }

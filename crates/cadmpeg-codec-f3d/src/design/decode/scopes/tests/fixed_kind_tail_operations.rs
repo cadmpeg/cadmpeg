@@ -28,7 +28,6 @@ use crate::records::topology::{
     construction::DesignConstructionOperandGroupFrame, extrude_selection::DesignOperandRole,
 };
 use crate::test_support::operand_group_frame;
-use std::collections::HashMap;
 
 fn tested_surface_extend_operation(
     bytes: &[u8],
@@ -247,7 +246,7 @@ pub(super) fn fixed_kind_tail_operations(
             &bytes,
             &scale_records,
             &scale_scope,
-            &HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
             &mut Vec::new()
         ),
         Some(DesignScaleOperation {
@@ -330,9 +329,11 @@ pub(super) fn fixed_kind_tail_operations(
     torus[30] = 1;
     torus[31..35].copy_from_slice(&71u32.to_le_bytes());
     torus[41] = 1;
+    torus[42..46].copy_from_slice(&70u32.to_le_bytes());
     torus[52] = 1;
     torus[53..57].copy_from_slice(&72u32.to_le_bytes());
     torus[63] = 1;
+    torus[64..68].copy_from_slice(&73u32.to_le_bytes());
     for (ordinal, value) in transform.into_iter().flatten().enumerate() {
         let at = 75 + ordinal * 8;
         torus[at..at + 8].copy_from_slice(&value.to_le_bytes());
@@ -357,6 +358,8 @@ pub(super) fn fixed_kind_tail_operations(
                 .try_into()
                 .unwrap();
             draft.frame_length = 486;
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![70, 72, 71, 73]);
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.layout_fixture_references();
@@ -412,7 +415,7 @@ pub(super) fn fixed_kind_tail_operations(
         })
         .unwrap();
     assert!(matches!(
-        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope, &mut Vec::new()),
+        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope),
         Some(DesignDirectFaceOperation::OffsetFaces(
             crate::records::feature::direct_face::DesignOffsetFacesOperation {
                 distance,
@@ -433,7 +436,6 @@ pub(super) fn fixed_kind_tail_operations(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &distance_first_scope,
-        &mut Vec::new()
     )
     .is_none());
 
@@ -466,7 +468,7 @@ pub(super) fn fixed_kind_tail_operations(
         })
         .unwrap();
     assert!(matches!(
-        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope, &mut Vec::new()),
+        exact_direct_face_operation(&bytes, &crate::design::test_support::indexed_record_offsets_for_test(&bytes), &offset_scope),
         Some(DesignDirectFaceOperation::OffsetFaces(
             crate::records::feature::direct_face::DesignOffsetFacesOperation {
                 distance,
@@ -510,7 +512,6 @@ pub(super) fn fixed_kind_tail_operations(
                     bytes,
                     &crate::design::test_support::indexed_record_offsets_for_test(bytes),
                     scope,
-                    &mut Vec::new(),
                 )
             };
         assert!(matches!(
@@ -625,8 +626,9 @@ pub(super) fn fixed_kind_tail_operations(
             thickness_offset: 0,
             outward: true,
             outward_offset: 0,
-            wall_slots: None,
-            prefix_flag: None,
+            tangent_chain: false,
+            rounded_corners: None,
+            outside: None,
             group_record_index: None,
             auxiliary_references: Vec::new(),
         });
@@ -656,8 +658,9 @@ pub(super) fn fixed_kind_tail_operations(
             thickness_offset: 0,
             outward: true,
             outward_offset: 0,
-            wall_slots: None,
-            prefix_flag: None,
+            tangent_chain: false,
+            rounded_corners: None,
+            outside: None,
             group_record_index: None,
             auxiliary_references: Vec::new(),
         });
@@ -671,7 +674,6 @@ pub(super) fn fixed_kind_tail_operations(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &offset_scope,
-            &mut Vec::new(),
         );
         match (offset_scope.payload_mut(), construction) {
             (

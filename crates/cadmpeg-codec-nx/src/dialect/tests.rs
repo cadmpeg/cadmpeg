@@ -32,7 +32,10 @@ fn container(legacy_cfb: bool, version: u8) -> Container<'static> {
     Container {
         data: empty.into(),
         layout: if legacy_cfb {
-            crate::container::ContainerLayout::LegacyCfb { version }
+            crate::container::ContainerLayout::LegacyCfb {
+                version,
+                deviations: Vec::new(),
+            }
         } else {
             crate::container::test_modern_layout(version)
         },

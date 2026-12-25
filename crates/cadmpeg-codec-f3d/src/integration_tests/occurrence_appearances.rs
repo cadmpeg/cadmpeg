@@ -6,6 +6,7 @@
 
 use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
 use cadmpeg_ir::design::selection::StepRef;
+use cadmpeg_test_support::appearance::shown_color;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
@@ -265,7 +266,7 @@ fn a_body_with_one_appearance_in_every_instance_states_it_without_a_path() {
     let ir = result.ir();
     let color = ir.model.appearances[0].base_color;
     assert!(color.is_some());
-    assert_eq!(ir.geometry.bodies[0].color, color);
+    assert_eq!(shown_color(ir, &ir.geometry.bodies[0].id), color);
 }
 
 #[test]

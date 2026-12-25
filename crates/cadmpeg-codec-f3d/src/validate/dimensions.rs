@@ -242,6 +242,11 @@ pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec
             let (start, end) = bounds.after_record(stream, parameter.byte_offset())?;
             Some((stream, u64_from_index(start), u64_from_index(end)))
         })
+        .chain(
+            bounds
+                .before_unscoped_owners(&native.design_parameter_owners)
+                .map(|(stream, (start, end))| (stream, u64_from_index(start), u64_from_index(end))),
+        )
         .collect();
     let mut annotation_frame_indices = HashSet::new();
     for frame in &native.design_dimension_annotation_frames {

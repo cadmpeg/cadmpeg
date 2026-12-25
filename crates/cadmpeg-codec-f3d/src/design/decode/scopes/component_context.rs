@@ -10,18 +10,17 @@ use cadmpeg_core::CodecError;
 
 use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     indexed_design_record_header as indexed_header, paste_context_owner_tail as context_tail,
     paste_typed_context_owner_tail as typed_context_tail,
 };
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::occurrence_transfer::{
     DesignPasteOwner, COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-
-type Types<'a> = HashMap<u64, (&'a str, u32)>;
 
 /// The type versions whose layouts [`owners`] reads.
 const CONTEXT_VERSION: u32 = 2;
@@ -47,20 +46,17 @@ pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u6
 
 /// The owner collection and the component that the frame of `context` names:
 /// its two last references and its paired record, with the collection directly
-/// after them.
+/// after them. The frame can hold other records.
 pub(super) fn context_owner(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     context: u32,
     (context_at, paired): (usize, usize),
 ) -> Option<DesignPasteOwner> {
-    if next_indexed_record_offset(bytes, context_at.checked_add(1)?) != Some(paired) {
-        return None;
-    }
     let is = |record: u32, guid: &str| {
         types
-            .get(&u64::from(record))
+            .get(u64::from(record))
             .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(guid))
     };
     let (collection, tail) = [
@@ -95,9 +91,13 @@ pub(super) fn context_owner(
 
 /// The component of each owner collection of a stream. One context at most
 /// stands directly before a collection.
-fn owners(bytes: &[u8], records: &IndexedRecordOffsets, types: &Types<'_>) -> HashMap<u64, u32> {
+fn owners(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    types: &StreamTypes<'_>,
+) -> HashMap<u64, u32> {
     let mut owners = HashMap::new();
-    for (&context, &(kind, version)) in types {
+    for (context, (kind, version)) in types {
         if !kind.eq_ignore_ascii_case(CONTEXT_TYPE) || version != CONTEXT_VERSION {
             continue;
         }
@@ -109,12 +109,52 @@ fn owners(bytes: &[u8], records: &IndexedRecordOffsets, types: &Types<'_>) -> Ha
                 continue;
             };
             let collection = u64::from(owner.collection);
-            if types.get(&collection).map(|(_, version)| *version) == Some(COLLECTION_VERSION) {
+            if types.get(collection).map(|(_, version)| version) == Some(COLLECTION_VERSION) {
                 owners.insert(collection, owner.component);
             }
         }
     }
     owners
+}
+
+/// Whether Fusion lists the features of the kind of `scope` under the component
+/// of their owner collection.
+pub(crate) fn owner_is_settled(scope: &DesignParameterScope) -> bool {
+    matches!(
+        scope.kind_name(),
+        "Arrange"
+            | "As-built"
+            | "Assemble"
+            | "Base Feature"
+            | "C-Pattern"
+            | "Chamfer"
+            | "CoilPrimitive"
+            | "Combine"
+            | "CopyPaste"
+            | "CopyPasteBodies"
+            | "CutPaste"
+            | "CutPasteBodies"
+            | "DeleteFace"
+            | "Draft"
+            | "Extrude"
+            | "Fillet"
+            | "GeometricRelationship"
+            | "JointOrigin"
+            | "Loft"
+            | "Mirror"
+            | "MotionLink"
+            | "Move"
+            | "OffsetFaces"
+            | "Pipe"
+            | "R-Pattern"
+            | "RemoveBody"
+            | "Revolve"
+            | "Sketch"
+            | "Split"
+            | "Sweep"
+            | "Thread"
+            | "WorkPlane"
+    )
 }
 
 /// Whether `scope` is a joint or a rigid group.
@@ -125,10 +165,10 @@ pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     )
 }
 
-/// The record index of the component that owns each joint and rigid group of
-/// `scopes`, by scope id; `None` where the paired record of the scope names no
-/// owner collection of one component.
-pub(crate) fn joint_components(
+/// The record index of the component that owns each of `scopes`, by scope id;
+/// `None` where the paired record of the scope names no owner collection of one
+/// component.
+pub(crate) fn scope_components(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
     types: &[SegmentType],
@@ -140,20 +180,18 @@ pub(crate) fn joint_components(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let stream = crate::ids::native_scope(&entry.name);
-        let mut joints = scopes
+        let mut scopes = scopes
             .iter()
-            .filter(|scope| {
-                is_joint(scope) && crate::ids::native_stream(&scope.id) == Some(stream.as_str())
-            })
+            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
             .peekable();
-        if joints.peek().is_none() {
+        if scopes.peek().is_none() {
             continue;
         }
         let bytes = scan.entry_bytes(&entry.name)?;
         let records = scan.design_record_offsets(&entry.name)?;
         let types = crate::design::decode::meta::stream_types_by_entity(types, &entry.name);
         let owners = owners(bytes, &records, &types);
-        components.extend(joints.map(|scope| {
+        components.extend(scopes.map(|scope| {
             let component = usize::try_from(scope.paired_byte_offset())
                 .ok()
                 .and_then(|paired| paired_owner(bytes, paired, scope.record_index))

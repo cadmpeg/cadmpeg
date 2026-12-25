@@ -24,8 +24,16 @@ const REGION_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-fn relation(rows: &[AsmHistoricalRelation], owner: i64) -> Option<&[i64]> {
-    Some(&rows.iter().find(|row| row.owner_ref == owner)?.member_refs)
+fn relation(
+    rows: &crate::history_records::SharedVec<AsmHistoricalRelation>,
+    owner: i64,
+) -> Option<&[i64]> {
+    Some(
+        rows.iter()
+            .find(|row| row.owner_ref == owner)?
+            .member_refs
+            .as_slice(),
+    )
 }
 fn rotate_sides(after: &mut AsmHistoricalTopology, sides: &[(i64, bool, f64)]) {
     for (face, fixed_x, offset) in sides {

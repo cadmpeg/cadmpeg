@@ -97,6 +97,7 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
         selector: 1,
         token: cadmpeg_core::text::NonBlankString::new("0").unwrap(),
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![40],
         ordinal,
     };
@@ -121,6 +122,14 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
         tag(2, "f3d:brep/second.smbh/brep:entity#7"),
     ];
     assert_eq!(bind(&second)[&scope.id], histories[1].id);
+    // A face outside the current model counts where no current face does.
+    let mut past = tag(2, "f3d:brep/first.smbh/brep:entity#7");
+    past.set_past();
+    assert_eq!(
+        bind(&[tag(1, "f3d:brep/second.smbh/brep:entity#4"), past.clone()])[&scope.id],
+        histories[1].id
+    );
+    assert_eq!(bind(&[past])[&scope.id], histories[0].id);
     // Faces of two blobs, or faces with no blob, select no history.
     let mixed = [
         tag(1, "f3d:brep/second.smbh/brep:entity#4"),
@@ -130,4 +139,14 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
     let unqualified = [tag(1, "f3d:brep:entity#4")];
     assert!(!bind(&unqualified).contains_key(&scope.id));
     assert!(!bind(&[]).contains_key(&scope.id));
+    // A face whose attribute holds a nonzero discriminator selects a history
+    // where the recipe has no other face, and disputes none.
+    let mut discriminated = tag(2, "f3d:brep/first.smbh/brep:entity#7");
+    discriminated.discriminator = 0x0400_0200;
+    let [plain, _] = second;
+    assert_eq!(
+        bind(&[plain, discriminated.clone()])[&scope.id],
+        histories[1].id
+    );
+    assert_eq!(bind(&[discriminated])[&scope.id], histories[0].id);
 }

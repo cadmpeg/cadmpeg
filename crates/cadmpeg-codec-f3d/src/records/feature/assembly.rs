@@ -311,6 +311,10 @@ pub(crate) struct DesignAssemblyAlignment {
     /// The kind code in the joint record of an `As-built` scope without
     /// freedoms.
     pub(crate) joint_code: Option<Located<u32>>,
+    /// Whether the fixed layout of the span of a version-3 `Assemble` scope
+    /// also reads its operand paths. The first occurrence key of each path of
+    /// such a scope places its occurrence.
+    pub(crate) paths_place_occurrences: bool,
     /// Members of a rigid group after the two in `form`, in scope order.
     pub(crate) additional_members: Vec<DesignQualifiedAssemblyOperand>,
 }
@@ -410,6 +414,7 @@ impl DesignAssemblyAlignment {
             tail_links: None,
             joint_reference: None,
             joint_code: None,
+            paths_place_occurrences: false,
             additional_members: Vec::new(),
         })
     }
@@ -595,6 +600,8 @@ struct DesignAssemblyAlignmentSerde {
         deserialize_with = "deserialize_joint_code"
     )]
     joint_code: Option<Located<u32>>,
+    #[serde(default)]
+    paths_place_occurrences: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     additional_operand_frames: Vec<DesignAssemblyOperandFrame>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -692,13 +699,14 @@ impl TryFrom<DesignAssemblyAlignmentSerde> for DesignAssemblyAlignment {
         alignment.tail_links = wire.tail_links;
         alignment.joint_reference = wire.joint_reference;
         alignment.joint_code = wire.joint_code;
+        alignment.paths_place_occurrences = wire.paths_place_occurrences;
         Ok(alignment)
     }
 }
 
 impl Serialize for DesignAssemblyAlignment {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 18)?;
+        let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 19)?;
         record.serialize_field("angle", &self.angle.get())?;
         record.serialize_field("offset", &self.offset.map(FiniteReal::get))?;
         record.serialize_field("owner_record_indices", &OwnerRecordIndices(&self.owners))?;
@@ -792,6 +800,9 @@ impl Serialize for DesignAssemblyAlignment {
         }
         if let Some(code) = &self.joint_code {
             record.serialize_field("joint_code", code)?;
+        }
+        if self.paths_place_occurrences {
+            record.serialize_field("paths_place_occurrences", &true)?;
         }
         if let Some(sense) = &self.frame_sense {
             record.serialize_field("frame_sense", sense)?;
@@ -1564,8 +1575,10 @@ impl DesignAssemblyOperandPath {
             Some(_) => return Err("type_guid names no occurrence-path record type".into()),
             None => false,
         };
-        let legacy_pair =
-            class_tag.as_str() == "386" && matches!(link.locator_class_tag.as_str(), "363" | "378");
+        let legacy_pair = matches!(
+            (link.locator_class_tag.as_str(), class_tag.as_str()),
+            ("363", "386") | ("378", "359")
+        );
         if occurrence_guids.is_empty() || (legacy_pair && occurrence_guids.len() != 1) {
             return Err("occurrence_guids has invalid assembly path arity".into());
         }

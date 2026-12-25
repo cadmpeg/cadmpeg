@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Link, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::Extract;
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::Length;
@@ -17,6 +17,7 @@ use crate::design::binder::{
     ReadBinderTarget, ReadCopyOnChange,
 };
 use crate::design::body::{ReadImport, ReadImportFormat};
+use crate::design::clone::ReadCopy;
 
 use super::super::sketches;
 use super::{
@@ -129,11 +130,7 @@ pub(super) fn import(read: &ReadImport, feature: &ReadFeature) -> (FeatureOperat
         ),
         (cadmpeg_ir::codec_name!("fcstd:format"), format),
     ] {
-        let value = match NonBlankString::new(value.to_owned()) {
-            Some(value) => Some(NativeOption::Text(Dimension::Literal(value))),
-            None => BlankText::new(value.to_owned()).map(NativeOption::Blank),
-        };
-        native_options.extend(value.map(|value| (key, value)));
+        native_options.insert(key, NativeOption::text(value));
     }
     let operation = stored(
         feature,
@@ -202,6 +199,35 @@ pub(super) fn binder(
         omit(&omitted, stating, losses);
     }
     let operation = stored(feature, origin, native_options, controls.source_settings);
+    (operation, unstated)
+}
+
+/// The design link that the clone `feature` holds to its source, and whether
+/// the source is not in it.
+pub(super) fn clone(
+    read: &ReadCopy,
+    feature: &ReadFeature,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) -> (FeatureOperation, bool) {
+    let source = stating.result(&read.source).and_then(|target| {
+        let at = anchor(&[&read.source], stating)?;
+        Selection::named(at, vec![pick(target, None)]).ok()
+    });
+    let unstated = source.is_none();
+    if unstated {
+        stating.note(&["clone source"], losses);
+    }
+    let origin = StoredOrigin::Linked(Box::new(Link {
+        source,
+        document: None,
+        transform: Some(read.moved).filter(|moved| *moved != Transform::identity()),
+        scale: None,
+        associative: None,
+        state: None,
+        native_ref: native_record_id(stating.object.to_owned()),
+    }));
+    let operation = stored(feature, origin, NativeOptions::new(), NativeOptions::new());
     (operation, unstated)
 }
 

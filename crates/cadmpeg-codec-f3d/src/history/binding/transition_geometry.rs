@@ -2,8 +2,8 @@
 use super::{Record, Token};
 use crate::history_records::archive::HistoricalRecordArchive;
 use crate::history_records::fast_map::FastMap;
-use crate::history_records::tail::same_content;
 use crate::history_records::AsmHistoricalTransition;
+use cadmpeg_asm::history::content::{changes_attributes_only, same_content};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Slot-to-revision lookup abstraction so both `BTreeMap` (tests) and
@@ -72,22 +72,18 @@ pub(crate) fn unchanged<V: SlotVersions>(
                 && family.deleted.is_empty()
                 && family.updated.iter().all(same)
         })
-        && transition
-            .records
-            .inserted
-            .iter()
-            .all(|slot| free_edges.contains(slot) || record(newer, slot).is_some_and(attribute))
+        && transition.records.inserted.iter().all(|slot| {
+            free_edges.contains(slot) || record(newer, slot).is_some_and(Record::is_attribute)
+        })
         && transition
             .records
             .deleted
             .iter()
-            .all(|slot| record(older, slot).is_some_and(attribute))
+            .all(|slot| record(older, slot).is_some_and(Record::is_attribute))
         && transition.records.updated.iter().all(|slot| {
             record(older, slot)
                 .zip(record(newer, slot))
-                .is_some_and(|(before, after)| {
-                    (attribute(before) && attribute(after)) || same_content(before, after)
-                })
+                .is_some_and(|(before, after)| changes_attributes_only(Some(before), Some(after)))
         })
 }
 
@@ -154,10 +150,6 @@ fn inserted_saved_free_edges<V: SlotVersions>(
             .copied()
             .collect()
     })
-}
-
-pub(crate) fn attribute(record: &Record) -> bool {
-    record.name.ends_with("-attrib")
 }
 
 #[cfg(test)]

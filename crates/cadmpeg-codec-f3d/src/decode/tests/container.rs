@@ -157,7 +157,7 @@ fn a_text_carrier_with_geometry_decodes_through_the_shared_brep_path() {
 
     let base = f3d_without_brep("part-design", "part.f3d", &[]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut source = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     for i in 0..source.len() {
         let mut entry = source.by_index(i).unwrap();
@@ -245,7 +245,7 @@ fn ambiguous_brep_selection_reports_the_streams_that_are_present() {
 fn corrupt_kernel_carrier_is_reported_beside_valid_kernel_layer() {
     let base = f3d_without_brep("part-design", "part.f3d", &[]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut source = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
@@ -352,7 +352,7 @@ fn docstruct_metadata_distinguishes_absent_and_empty_subtype() {
         ),
     ] {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file("Properties.dat", stored).unwrap();
         zip.write_all(&u32::try_from(properties.len()).unwrap().to_le_bytes())
@@ -415,9 +415,9 @@ fn decoded_text_brep_facts_keep_text_dialects_and_exclude_binary_routes() {
         let mut scan = crate::container::scan(&ctx, root).unwrap();
         assert_eq!(scan.text_breps.len(), 1);
         let expected_terminator = if terminator == "End-of-ASM-data" {
-            cadmpeg_asm::sat::Terminator::Asm
+            cadmpeg_asm::kernel_header::KernelFamily::Asm
         } else {
-            cadmpeg_asm::sat::Terminator::Acis
+            cadmpeg_asm::kernel_header::KernelFamily::Acis
         };
         assert!(matches!(
             scan.text_breps.get("FusionAssetName[Active]/Breps.BlobParts/BREP0.sat"),
@@ -443,7 +443,7 @@ fn decoded_text_brep_facts_keep_text_dialects_and_exclude_binary_routes() {
         assert!(crate::decode::try_decode_brep(&ctx, &scan, &facts, None)
             .unwrap()
             .0
-            .is_none());
+            .is_err_and(|failure| matches!(failure, crate::decode::BrepFailure::Text)));
         scan.breps.push(facts);
         assert_eq!(crate::container::history_breps(&scan).count(), 0);
     }

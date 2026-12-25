@@ -8,11 +8,13 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::records::{
     FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
 };
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::records::{Feature, FeatureHistory, ObjectId};
+use crate::sole::unanimous;
 
 /// Recognize the source-less legacy plane/origin/sketch/extrusion prefix.
 ///
@@ -101,12 +103,6 @@ pub(super) fn declared_objects<'a>(
         .collect()
 }
 
-/// The class that every one of `classes` is.
-fn agreed_class<'a>(classes: &[&'a str]) -> Option<&'a str> {
-    let (&first, rest) = classes.split_first()?;
-    rest.iter().all(|class| *class == first).then_some(first)
-}
-
 /// The class of each named object of `lanes`, by object identifier, from the archive walks:
 /// the class that the walk of the object's lane gives the class tag before the object's name.
 /// A name at or after the stop of a walk, and an identifier that two objects give different
@@ -129,10 +125,7 @@ pub(crate) fn walked_object_classes(
             else {
                 continue;
             };
-            classes
-                .entry(object)
-                .and_modify(|held| *held = held.filter(|held| *held == class))
-                .or_insert(Some(class));
+            insert_consistent(&mut classes, object, class);
         }
     }
     classes
@@ -158,7 +151,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
     for (feature, bound) in features.iter().zip(&mut bound) {
         *bound = feature
             .source_value()
-            .and_then(|object| agreed_class(classes_by_object.get(&object)?));
+            .and_then(|object| unanimous(classes_by_object.get(&object)?).copied());
     }
 
     let mut direct_classes_by_name = HashMap::<&str, Vec<&str>>::new();
@@ -838,6 +831,17 @@ mod idless_history_binding_tests {
     }
 
     #[test]
+    fn a_surface_extrusion_takes_the_profile_before_it() {
+        let (mut history, lane) = extrusion_profile_pair(true, 200);
+        let extrusion = history.features.last_mut().unwrap();
+        extrusion.xml_tag = "Feature".into();
+        extrusion.input_class = Some("moExtruRefSurface_c".into());
+        let histories = [history];
+        let profiles = adjacent_extrusion_profiles(&histories, &[lane]);
+        assert_eq!(profiles.get("extrusion-native"), Some(&"profile-native"));
+    }
+
+    #[test]
     fn tied_object_names_pair_the_profile_with_the_later_history_extrusion() {
         let (history, lane) = extrusion_profile_pair(false, 100);
         let histories = [history];
@@ -886,6 +890,9 @@ mod idless_history_binding_tests {
         let mut cut = feature(1, "localized cut");
         cut.xml_tag = "Feature".into();
         cut.input_class = Some("moCut_c".into());
+        assert!(is_extrusion_end_spec_owner(&cut));
+
+        cut.input_class = Some("moExtruRefSurface_c".into());
         assert!(is_extrusion_end_spec_owner(&cut));
 
         cut.input_class = Some("moRefPlane_c".into());

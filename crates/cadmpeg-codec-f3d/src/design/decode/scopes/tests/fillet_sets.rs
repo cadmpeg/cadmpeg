@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::fillet_set::{
-    decoded_group_keys, fillet_set_conflict_loss, retain_consistent_fillet_sets, FilletSetNotes,
+    decoded_group_keys, fillet_set_conflict_loss, settle_fillet_sets, FilletSetNotes,
 };
 use crate::records::feature::fillet_set::{DesignFilletSetLaw, DesignFilletSetListForm};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -8,6 +8,7 @@ use crate::records::parameters::{
     DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
     DesignParameterSource,
 };
+use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadiusLaw};
 use cadmpeg_core::serde_erase::json;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -388,7 +389,7 @@ fn unset_compact_bytes_hold_any_value_without_an_assumption() {
 }
 
 #[test]
-fn current_padding_bytes_after_the_law_and_weight_owners_hold_any_value() {
+fn unset_fields_after_the_law_and_weight_owners_hold_any_value() {
     for (form, kind) in [(Form::Constant, "Radius"), (Form::Chordal, "ChordLen")] {
         let (bytes, scope) = stream(&Fixture {
             set_form: form,
@@ -396,18 +397,14 @@ fn current_padding_bytes_after_the_law_and_weight_owners_hold_any_value() {
         });
         let set_start =
             crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-        assert!(
-            !decode_bytes_as(&bytes, &scope, kind)
-                .unwrap()
-                .1
-                .padding_assumed
-        );
-        for (at, padding) in [(70, false), (74, true), (89, false), (93, true)] {
+        let zeroed = decode_bytes_as(&bytes, &scope, kind).unwrap();
+        assert_eq!(zeroed.1, notes(false));
+        for (at, unset) in [(70, false), (74, true), (89, false), (93, true)] {
             let mut bytes = bytes.clone();
             bytes[set_start + at] = 0x30;
             assert_eq!(
-                decode_bytes_as(&bytes, &scope, kind).map(|(_, notes)| notes.padding_assumed),
-                padding.then_some(true),
+                decode_bytes_as(&bytes, &scope, kind),
+                unset.then(|| zeroed.clone()),
                 "byte {at}"
             );
         }
@@ -418,7 +415,7 @@ fn current_padding_bytes_after_the_law_and_weight_owners_hold_any_value() {
 const CURRENT_RUN_AT: usize = 40;
 
 #[test]
-fn current_flag_run_padding_holds_any_value_under_an_assumption() {
+fn unset_current_flag_run_bytes_hold_any_value_without_an_assumption() {
     for corner in [0, 1] {
         let (mut bytes, scope) = stream(&Fixture::default());
         bytes[CURRENT_RUN_AT] = corner;
@@ -431,17 +428,17 @@ fn current_flag_run_padding_holds_any_value_under_an_assumption() {
         assert_eq!(zeroed.form, DesignFilletSetListForm::Current);
         assert_eq!(zeroed.rolling_ball_corner, corner == 1);
         assert_eq!(noted, notes(false));
-        for padding in [
-            [0, b'n', 0, b'o', 0, b't', 0, b'e', 0],
-            [0, 0x10, 0x77, 0x9f, 0xce, 0xb1, 0x02, 0, 0],
-            [0xff; 9],
+        for unset in [
+            [b'n', 0, b'o', 0, b't', 0, b'e', 0],
+            [0x10, 0x77, 0x9f, 0xce, 0xb1, 0x02, 0, 0],
+            [0xff; 8],
         ] {
             let mut bytes = bytes.clone();
-            bytes[CURRENT_RUN_AT + 3..CURRENT_RUN_AT + 12].copy_from_slice(&padding);
+            bytes[CURRENT_RUN_AT + 4..CURRENT_RUN_AT + 12].copy_from_slice(&unset);
             assert_eq!(
                 decode_bytes(&bytes, &scope),
-                Some((zeroed.clone(), notes(true))),
-                "corner {corner}, padding {padding:?}"
+                Some((zeroed.clone(), notes(false))),
+                "corner {corner}, unset {unset:?}"
             );
         }
         for at in CURRENT_RUN_AT + 3..CURRENT_RUN_AT + 12 {
@@ -449,7 +446,7 @@ fn current_flag_run_padding_holds_any_value_under_an_assumption() {
             bytes[at] = 0x30;
             assert_eq!(
                 decode_bytes(&bytes, &scope),
-                Some((zeroed.clone(), notes(true))),
+                Some((zeroed.clone(), notes(at == CURRENT_RUN_AT + 3))),
                 "byte {at}"
             );
         }
@@ -472,7 +469,7 @@ fn a_clear_flag_of_the_current_run_reads_the_same_list_and_is_noted() {
             }
         ))
     );
-    clear[CURRENT_RUN_AT + 11] = 0x30;
+    clear[CURRENT_RUN_AT + 3] = 0x30;
     assert_eq!(
         decode_bytes(&clear, &scope),
         Some((
@@ -486,7 +483,7 @@ fn a_clear_flag_of_the_current_run_reads_the_same_list_and_is_noted() {
 }
 
 #[test]
-fn a_padded_current_flag_run_keeps_each_refusal_of_the_prefix() {
+fn unset_current_flag_run_bytes_keep_each_refusal_of_the_prefix() {
     let (mut bytes, scope) = stream(&Fixture::default());
     bytes[CURRENT_RUN_AT + 4..CURRENT_RUN_AT + 12]
         .copy_from_slice(&[b'n', 0, b'o', 0, b't', 0, b'e', 0]);
@@ -602,26 +599,30 @@ fn group() -> crate::records::topology::construction::DesignConstructionOperandG
     .unwrap()
 }
 
-fn radius_group(
-    radius_parameter_record_index: u32,
-) -> crate::records::topology::fillet::DesignFilletRadiusGroup {
-    crate::records::topology::fillet::DesignFilletRadiusGroup {
+fn radius_group(radius_parameter_record_index: u32) -> DesignFilletRadiusGroup {
+    DesignFilletRadiusGroup {
         id: format!("{STREAM}:design-fillet-radius-group#{GROUP}"),
         scope_record_index: SCOPE,
         group_ordinal: 0,
         group_record_index: GROUP,
         edge_operand_record_indices: Vec::new(),
-        law: crate::records::topology::fillet::DesignFilletRadiusLaw::Constant {
+        law: DesignFilletRadiusLaw::Constant {
             radius_parameter_record_index,
         },
         tangency_weight_parameter_record_index: Some(TANGENCY_OWNER - 1),
     }
 }
 
-fn retained(
+/// The scope of the set list, `radius_group` and the scopes in conflict after
+/// the sets settle against `radius_group`.
+fn settled(
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    radius_groups: &[crate::records::topology::fillet::DesignFilletRadiusGroup],
-) -> (DesignParameterScope, Vec<String>) {
+    radius_group: Option<DesignFilletRadiusGroup>,
+) -> (
+    DesignParameterScope,
+    Option<DesignFilletRadiusGroup>,
+    Vec<String>,
+) {
     let (bytes, mut scope) = stream(&Fixture::default());
     let (law_parameter, law_owner) = owned(LAW_OWNER, "Radius");
     let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
@@ -638,46 +639,64 @@ fn retained(
     {
         slot.sets = list;
     }
+    settle(scope, groups, radius_group, &owners)
+}
+
+fn settle(
+    scope: DesignParameterScope,
+    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    radius_group: Option<DesignFilletRadiusGroup>,
+    owners: &[crate::records::parameters::DesignParameterOwner],
+) -> (
+    DesignParameterScope,
+    Option<DesignFilletRadiusGroup>,
+    Vec<String>,
+) {
     let mut scopes = vec![scope];
-    let conflicts = retain_consistent_fillet_sets(
+    let mut radius_groups = radius_group.into_iter().collect::<Vec<_>>();
+    let conflicts = settle_fillet_sets(
         &mut scopes,
         &decoded_group_keys(groups),
-        radius_groups,
-        &owners,
+        &mut radius_groups,
+        owners,
     );
-    (scopes.remove(0), conflicts)
+    (scopes.remove(0), radius_groups.pop(), conflicts)
 }
 
 #[test]
 fn a_set_list_that_agrees_with_its_radius_group_is_kept() {
-    let (scope, conflicts) = retained(&[group()], &[radius_group(LAW_OWNER - 1)]);
+    let assigned = radius_group(LAW_OWNER - 1);
+    let (scope, group_after, conflicts) = settled(&[group()], Some(assigned.clone()));
     assert!(scope.fillet_sets().is_some());
     assert!(!scope.payload().is_uninterpreted());
+    assert_eq!(group_after, Some(assigned));
     assert!(conflicts.is_empty());
-    let (ungrouped_radius, conflicts) = retained(&[group()], &[]);
+    let (ungrouped_radius, _, conflicts) = settled(&[group()], None);
     assert!(ungrouped_radius.fillet_sets().is_some());
     assert!(conflicts.is_empty());
 }
 
+/// The radius-law and `TangencyWeight` parameters of a set apply to its edge
+/// group, whatever the order of the owners gives.
 #[test]
-fn a_disagreeing_set_list_is_dropped_and_reported() {
+fn a_radius_group_that_differs_from_its_set_takes_the_parameters_of_the_set() {
     let mut chordal = radius_group(LAW_OWNER - 1);
-    chordal.law = crate::records::topology::fillet::DesignFilletRadiusLaw::Chordal {
+    chordal.law = DesignFilletRadiusLaw::Chordal {
         chord_length_parameter_record_index: LAW_OWNER - 1,
     };
     let mut other_tangency = radius_group(LAW_OWNER - 1);
     other_tangency.tangency_weight_parameter_record_index = Some(LAW_OWNER - 1);
     let mut no_tangency = radius_group(LAW_OWNER - 1);
     no_tangency.tangency_weight_parameter_record_index = None;
-    for radius_group in [
+    for differing in [
         radius_group(TANGENCY_OWNER - 1),
         chordal,
         other_tangency,
         no_tangency,
     ] {
-        let (scope, conflicts) = retained(&[group()], &[radius_group]);
-        assert!(scope.fillet_sets().is_none());
-        assert!(scope.payload().is_uninterpreted());
+        let (scope, group_after, conflicts) = settled(&[group()], Some(differing));
+        assert!(scope.fillet_sets().is_some());
+        assert_eq!(group_after, Some(radius_group(LAW_OWNER - 1)));
         assert_eq!(conflicts, [scope.id.clone()]);
         let loss = fillet_set_conflict_loss(&conflicts).unwrap();
         assert_eq!(
@@ -687,9 +706,113 @@ fn a_disagreeing_set_list_is_dropped_and_reported() {
     }
 }
 
+/// A set names its edge group alone, and its face group uses the radius and
+/// the weight of the set too.
+#[test]
+fn the_face_group_of_a_set_follows_the_edge_group() {
+    const WEIGHTS: [u32; 2] = [310, 320];
+    const RADII: [u32; 2] = [315, 325];
+    let set = |ordinal: u32, owners: usize| {
+        cadmpeg_core::json!({
+            "record_index": SET + ordinal,
+            "byte_offset": 100 * ordinal,
+            "frame_length": crate::layout::fillet_set_compact_constant::LEN,
+            "group_record_index": GROUP + 2 * ordinal,
+            "law": {"kind": "constant", "radius_owner_record_index": RADII[owners]},
+            "tangency_weight_owner_record_index": WEIGHTS[owners],
+            "tangent_chain": false
+        })
+    };
+    let (_, mut scope) = stream(&Fixture::default());
+    if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) = scope.payload_mut()
+    {
+        slot.sets = Some(
+            json::from_value(cadmpeg_core::json!({
+                "form": "compact",
+                "rolling_ball_corner": true,
+                "sets": [set(0, 1), set(1, 0)]
+            }))
+            .unwrap(),
+        );
+    }
+    // The edge group and the face group of each set, in reference order.
+    let assigned = |ordinal: u32, owners: usize| DesignFilletRadiusGroup {
+        id: format!("{STREAM}:design-fillet-radius-group#{}", GROUP + ordinal),
+        group_ordinal: ordinal,
+        group_record_index: GROUP + ordinal,
+        tangency_weight_parameter_record_index: Some(WEIGHTS[owners] - 1),
+        ..radius_group(RADII[owners] - 1)
+    };
+    let mut radius_groups = [
+        assigned(0, 0),
+        assigned(1, 0),
+        assigned(2, 1),
+        assigned(3, 1),
+    ];
+    let owners = [
+        owned(WEIGHTS[0], "TangencyWeight").1,
+        owned(WEIGHTS[1], "TangencyWeight").1,
+        owned(RADII[0], "Radius").1,
+        owned(RADII[1], "Radius").1,
+    ];
+    let edge_groups = [0, 2].map(|ordinal| (STREAM.to_owned(), SCOPE, GROUP + ordinal));
+    let mut scopes = vec![scope];
+    let conflicts = settle_fillet_sets(
+        &mut scopes,
+        &edge_groups.into_iter().collect(),
+        &mut radius_groups,
+        &owners,
+    );
+    assert_eq!(conflicts, [scopes[0].id.clone()]);
+    assert!(scopes[0].fillet_sets().is_some());
+    assert_eq!(
+        radius_groups,
+        [
+            assigned(0, 1),
+            assigned(1, 1),
+            assigned(2, 0),
+            assigned(3, 0),
+        ]
+    );
+}
+
+/// A short constant set names no weight, and the weights of its scope pair
+/// with the groups by order.
+#[test]
+fn a_set_that_names_no_weight_keeps_the_weight_of_its_radius_group() {
+    let (_, mut scope) = stream(&Fixture::default());
+    if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) = scope.payload_mut()
+    {
+        slot.sets = Some(
+            json::from_value(cadmpeg_core::json!({
+                "form": "compact",
+                "rolling_ball_corner": true,
+                "sets": [{
+                    "record_index": SET,
+                    "byte_offset": 0,
+                    "frame_length": crate::layout::fillet_set_short_constant::LEN,
+                    "group_record_index": GROUP,
+                    "law": {"kind": "constant", "radius_owner_record_index": LAW_OWNER}
+                }]
+            }))
+            .unwrap(),
+        );
+    }
+    let owners = [
+        owned(LAW_OWNER, "Radius").1,
+        owned(TANGENCY_OWNER, "TangencyWeight").1,
+    ];
+    let assigned = radius_group(LAW_OWNER - 1);
+    let (scope, group_after, conflicts) =
+        settle(scope, &[group()], Some(assigned.clone()), &owners);
+    assert!(scope.fillet_sets().is_some());
+    assert_eq!(group_after, Some(assigned));
+    assert!(conflicts.is_empty());
+}
+
 #[test]
 fn an_ungrouped_set_list_is_dropped_without_a_conflict() {
-    let (scope, conflicts) = retained(&[], &[]);
+    let (scope, _, conflicts) = settled(&[], None);
     assert!(scope.fillet_sets().is_none());
     assert!(scope.payload().is_uninterpreted());
     assert!(conflicts.is_empty());

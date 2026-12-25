@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::brep::attrib::NativeIdentity;
 use crate::test_support::tessellation::open_top_mesh;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -26,9 +27,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 
-use super::{
-    no_ids, noted, objects, part_with_history, timeline_feature, typed_timeline_with_read,
-};
+use super::{no_ids, noted, objects, part_with_history, timeline_feature, typed_timeline_with_ids};
 use crate::design_v11::parameters::Entries;
 use crate::design_v11::read::objects::Objects;
 use crate::design_v11::read::selections::Hops;
@@ -174,6 +173,17 @@ fn boss_with_read(
     solid: Option<Solid>,
     change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
 ) -> Boss {
+    boss_with_faces(dimensions, solid, change, |_| Vec::new())
+}
+
+/// [`boss_with_read`], where `name` changes the solid and gives the stored
+/// lists of its faces.
+fn boss_with_faces(
+    dimensions: &[(&'static str, &str)],
+    solid: Option<Solid>,
+    change: impl FnOnce(&mut Objects<'_>, &str, &mut DesignRead),
+    name: impl FnOnce(&mut Topology) -> Vec<NativeIdentity<cadmpeg_ir::ids::FaceId>>,
+) -> Boss {
     let mut listed = String::new();
     for (name, value) in dimensions {
         write!(listed, r#"<Dimension Name="{name}">{value}</Dimension>"#).unwrap();
@@ -196,7 +206,12 @@ fn boss_with_read(
     }
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     change(&mut objects, &record.id, &mut stated);
-    let (timeline, entries, typed) = typed_timeline_with_read(&ir, &native, None, objects, &stated);
+    let persistent = crate::design_v11::Persistent {
+        faces: Box::leak(name(&mut ir.geometry).into_boxed_slice()),
+        ..no_ids()
+    };
+    let (timeline, entries, typed) =
+        typed_timeline_with_ids(&ir, &native, None, objects, &stated, None, persistent);
     let feature = timeline_feature(&timeline, "Boss");
     let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
         panic!("expected typed extrude");
@@ -226,6 +241,7 @@ fn end_spec(
         termination,
         reversed,
         travel,
+        direction: None,
         start_offset: None,
         start_face: None,
         start_entity: None,
@@ -242,11 +258,107 @@ fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) 
     })
 }
 
+/// The direction of `Boss`, a blind extrude of a sketch in the plane `z = 0`
+/// whose end spec names the direction `named` and has the reversal word
+/// `reversed`, and whether its side is charged as an assumption.
+fn directed(named: [f64; 3], reversed: bool) -> (Option<[f64; 3]>, bool) {
+    let boss = boss_with_read(&[("D1", "10")], None, |objects, record, read| {
+        read.sketches[0].placement = SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let spec = EndSpec {
+            direction: Some(named),
+            ..end_spec(Some(Termination::ThroughAll), Some(reversed), None)
+        };
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let along = match &boss.extrude.direction {
+        Some(ExtrudeDirection::Along { direction, .. }) => {
+            let direction = cadmpeg_ir::math::Vector3::from(direction.resolved.unwrap());
+            Some([direction.x, direction.y, direction.z])
+        }
+        Some(ExtrudeDirection::ProfileNormal { .. }) => None,
+        None => panic!("a direction"),
+    };
+    let assumed = boss.noted(SldprtLossCode::DesignExtrudeDirectionSideAssumed);
+    (along, assumed)
+}
+
+/// A named direction has the side of the profile normal that the reversal
+/// word gives, whichever way its own vector points.
+#[test]
+fn an_extrude_along_a_named_direction_keeps_the_side_of_its_reversal_word() {
+    assert_eq!(
+        directed([0.0, 0.6, 0.8], false),
+        (Some([0.0, 0.6, 0.8]), false)
+    );
+    assert_eq!(
+        directed([0.0, -0.6, -0.8], false),
+        (Some([0.0, 0.6, 0.8]), false)
+    );
+    assert_eq!(
+        directed([0.0, 0.6, 0.8], true),
+        (Some([0.0, -0.6, -0.8]), false)
+    );
+    // On the line of the profile normal the direction is that normal.
+    assert_eq!(directed([0.0, 0.0, -1.0], false), (None, false));
+    // In the profile plane the normal gives no side.
+    assert_eq!(
+        directed([1.0, 0.0, 0.0], true),
+        (Some([-1.0, 0.0, 0.0]), true)
+    );
+}
+
 fn ends(boss: &Boss) -> (&Limit<Length>, &Limit<Length>) {
     let Some(Span::Between { start, end }) = &boss.extrude.span else {
         panic!("a span between two limits: {:?}", boss.extrude.span);
     };
     (start, end)
+}
+
+/// An end at a body picks the body of the feature that its list names. A body
+/// of an unknown feature leaves the end unread.
+#[test]
+fn an_extrude_ends_at_the_body_that_its_end_names() {
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+
+    for (producer, known) in [(8, true), (999, false)] {
+        let body = Termination::Body {
+            condition: FaceCondition::ToFace,
+            list: vec![74, producer, 7, 0, 1],
+        };
+        let boss = ended(&[], Some(body));
+        let (_, Limit::ToGeometry { target, .. }) = ends(&boss) else {
+            panic!("the extrude ends at geometry");
+        };
+        let named = matches!(&target.picks, Picks::Named(picks) if matches!(
+            &picks.as_slice()[0].target,
+            PickTarget::Entity(TopoName::Generated { kind: NameKind::Body, .. })
+        ));
+        assert_eq!(named, known);
+        assert_eq!(boss.unread("the face an extrude ends at"), !known);
+    }
+}
+
+/// The end spec of an end at a body can hold a depth dimension, which the end
+/// does not use: a native option keeps it.
+#[test]
+fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
+    let body = Termination::Body {
+        condition: FaceCondition::ToFace,
+        list: vec![74, 8, 7, 0, 1],
+    };
+    let boss = ended(&[("D1", "10")], Some(body));
+    let (_, Limit::ToGeometry { offset: None, .. }) = ends(&boss) else {
+        panic!("the extrude ends at geometry");
+    };
+    let depth = Dimension::Parameter(boss.dimensions["D1"].clone());
+    let options = boss.extrude.native_options.values().collect::<Vec<_>>();
+    assert_eq!(options, [&NativeOption::Length(depth)]);
+    assert!(!boss.unread("a dimension that no operand holds"));
 }
 
 #[test]
@@ -364,29 +476,82 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
     }
 }
 
+/// An offset start of an extrude along a named direction takes its side from
+/// the profile normal, along which its dimension is measured, and is charged
+/// for it.
+#[test]
+fn an_offset_start_along_a_named_direction_takes_the_side_of_the_normal() {
+    let start = |span: [f64; 3], named: Option<[f64; 3]>| {
+        boss_with_read(
+            &[("D1", "10"), ("D19", "5")],
+            None,
+            |objects, record, read| {
+                read.sketches[0].placement = SketchPlacement::try_resolved(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap();
+                let spec = EndSpec {
+                    direction: named,
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span: Some(span),
+                    }),
+                    ..end_spec(Some(Termination::ThroughAll), Some(false), None)
+                };
+                objects.end_specs.insert(record.to_owned(), spec);
+            },
+        )
+    };
+    let charged = |boss: &Boss| boss.noted(SldprtLossCode::DesignExtrudeStartOffsetNormal);
+    let named = Some([0.0, 0.6, 0.8]);
+    for (span, along) in [([0.0, 0.0, 0.005], true), ([0.0, 0.0, -0.005], false)] {
+        let boss = start(span, named);
+        let parameter = boss.dimensions["D19"].clone();
+        let distance = if along {
+            Dimension::Parameter(parameter)
+        } else {
+            Dimension::Negated(parameter)
+        };
+        assert_eq!(boss.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
+        assert!(charged(&boss));
+    }
+    assert!(!charged(&start([0.0, 0.0, 0.005], None)));
+}
+
 /// An offset start whose dimension writes no span states no side, and so no
-/// origin.
+/// origin, unless the offset is zero.
 #[test]
 fn an_offset_start_without_a_span_states_no_origin() {
-    let boss = boss(&[("D1", "10"), ("D19", "5")], None, |objects, record| {
-        objects.end_specs.insert(
-            record.to_owned(),
-            EndSpec {
-                start: Some(StartCondition::Offset),
-                start_offset: Some(StartOffset {
-                    dimension: "D19".to_owned(),
-                    span: None,
-                }),
-                ..end_spec(
-                    Some(Termination::Blind { depth_m: None }),
-                    Some(false),
-                    Some([0.0, 0.0, 1.0]),
-                )
-            },
-        );
-    });
-    assert_eq!(boss.extrude.origin, None);
-    assert!(boss.unread("the side of the profile plane where an extrude starts"));
+    let start = |size: &str| {
+        boss(&[("D1", "10"), ("D19", size)], None, |objects, record| {
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span: None,
+                    }),
+                    ..end_spec(
+                        Some(Termination::Blind { depth_m: None }),
+                        Some(false),
+                        Some([0.0, 0.0, 1.0]),
+                    )
+                },
+            );
+        })
+    };
+    let side = "the side of the profile plane where an extrude starts";
+    let offset = start("5");
+    assert_eq!(offset.extrude.origin, None);
+    assert!(offset.unread(side));
+    let zero = start("0");
+    let distance = Dimension::Parameter(zero.dimensions["D19"].clone());
+    assert_eq!(zero.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
+    assert!(!zero.unread(side));
 }
 
 /// A start of type 1 takes the face that its reference names as the origin,
@@ -417,6 +582,7 @@ fn a_face_start_takes_its_face_as_the_origin() {
                     termination: Some(Termination::Blind { depth_m: None }),
                     reversed: Some(false),
                     travel: Some([0.0, 0.0, 1.0]),
+                    direction: None,
                     start_offset: None,
                     start_face: face,
                     start_entity: None,
@@ -467,6 +633,7 @@ fn a_blind_second_direction_without_a_dimension_ends_on_the_start_plane() {
                     termination: Some(first),
                     reversed: Some(false),
                     travel: None,
+                    direction: None,
                     start_offset: None,
                     start_face: None,
                     start_entity: None,
@@ -635,6 +802,26 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
     assert!(boss.unread("the offset of an extrude from its face"));
 }
 
+/// The lanes of an extrude can agree on its second end alone.
+#[test]
+fn a_second_end_without_a_first_one_charges_its_unread_offset_sense() {
+    let boss = boss(&[("D2", "3mm")], None, |objects, record| {
+        let mut spec = end_spec(None, Some(false), None);
+        spec.second = Some(SecondEnd::Read(Termination::Face {
+            condition: FaceCondition::OffsetFromFace,
+            reference: FaceReference::Canonical("face".into()),
+            selection: None,
+            walked: None,
+            identity: "face".into(),
+        }));
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let options = &boss.extrude.native_options;
+    assert!(options.contains_key(&cadmpeg_ir::codec_name!("sldprt:second_face_offset")));
+    assert!(boss.noted(SldprtLossCode::DesignExtrudeOffsetSenseUnread));
+    assert!(boss.unread("the sense of an extrude's offset from its face"));
+}
+
 /// A face of another document of the assembly is a pick in the context of that assembly, by the
 /// identity that the document gives it. It is not looked up in this part.
 #[test]
@@ -782,6 +969,83 @@ fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
 
     let boss = ended(&[("D3", "10")], Some(Termination::ThroughAll));
     assert!(boss.unread("the draft of an extrude"));
+}
+
+/// The solid can show the draft of the second direction where the text of the
+/// first one is no angle. That one stays unread.
+#[test]
+fn a_first_draft_that_is_no_angle_is_unread_beside_a_second_one() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    // The cube lies below the profile, on the side of the second direction.
+    let solid = Solid {
+        start: 10.0,
+        faces: Faces::Whole,
+    };
+    let dimensions = [("D1", "10"), ("D2", "10"), ("D3", "slope"), ("D4", "10deg")];
+    let blind = || Termination::Blind { depth_m: None };
+    let boss = boss_with_faces(
+        &dimensions,
+        Some(solid),
+        |objects, record, _| {
+            let mut spec = end_spec(Some(blind()), Some(false), None);
+            spec.second = Some(SecondEnd::Read(blind()));
+            objects.end_specs.insert(record.to_owned(), spec);
+        },
+        |geometry| {
+            let (sine, cosine) = 10.0_f64.to_radians().sin_cos();
+            let mut named = Vec::new();
+            for face in &geometry.faces {
+                let mut surfaces = geometry.surfaces.iter_mut();
+                let surface = surfaces.find(|row| row.id == face.surface).unwrap();
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
+                    &mut surface.geometry
+                else {
+                    panic!("a cube has planes")
+                };
+                let normal = *plane.frame().axis().as_raw();
+                if normal.z.abs() > 0.5 {
+                    continue;
+                }
+                let tilted = Vector3::new(cosine * normal.x, cosine * normal.y, -sine);
+                let along = Vector3::new(-normal.y, normal.x, 0.0);
+                *plane = PlaneSurface::try_new(plane.origin().get(), tilted, along).unwrap();
+                let local = u32::try_from(named.len()).unwrap();
+                named.push(NativeIdentity {
+                    target: face.id.clone(),
+                    values: vec![74, 7, 100, 0, local],
+                });
+            }
+            named
+        },
+    );
+    let draft = boss.extrude.draft.as_ref().expect("the second draft");
+    assert!(draft.start.is_some() && draft.end.is_none(), "{draft:?}");
+    assert!(boss.unread("the draft of an extrude"));
+}
+
+/// A cut whose sketch is unread takes its side from its reversal flag.
+#[test]
+fn a_cut_without_a_sketch_keeps_the_side_of_its_flag() {
+    let boss = boss_with_read(&[("D1", "10")], None, |objects, record, stated| {
+        objects.profiles.remove(record);
+        let mut nodes = stated.nodes.iter_mut();
+        let node = nodes.find(|node| node.name.as_deref() == Some("Boss"));
+        node.unwrap().role =
+            crate::design_read::nodes::Role::Extrude(crate::design_read::nodes::Profile::Unread);
+        objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+        let blind = Termination::Blind { depth_m: None };
+        let spec = end_spec(Some(blind), Some(false), None);
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    assert_eq!(boss.extrude.profile.picks, Picks::Unread);
+    assert_eq!(
+        boss.extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        })
+    );
 }
 
 /// The solid takes a reversal back where it contradicts it, the end caps of
@@ -1339,6 +1603,35 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
     assert!(!boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed));
 }
 
+/// The `Profile` of an extrude names a feature object. The index of a layer
+/// is no such name; the same id on a second object leaves it unresolved.
+#[test]
+fn a_layer_index_does_not_hide_the_profile_that_an_extrude_names() {
+    let profile = |beside: &str| {
+        let (ir, native, _) = fixture(
+            format!(
+                r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><{beside} Name="Beside" id="8"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Profile="8"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#
+            )
+            .as_bytes(),
+        );
+        let datums = Datums::default();
+        let read = Read::new(
+            &native.feature_histories,
+            &native.feature_input_lanes,
+            &datums,
+            &datums,
+            Hops::default(),
+            objects(&native.feature_histories, &native.feature_input_lanes),
+            ir.tolerances,
+        );
+        let named = |name| read.record_of_name(name).unwrap();
+        read.profile(named("Boss"))
+            .map(|profile| profile == named("Sketch1").id)
+    };
+    assert_eq!(profile("Layer"), Some(true));
+    assert_eq!(profile("Feature"), None);
+}
+
 /// The solid is the active configuration's: the direction of an extrude in
 /// another is the one that its lane states.
 #[test]
@@ -1375,7 +1668,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
             &datums,
             Hops::default(),
             objects,
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         )
     };
     let id =

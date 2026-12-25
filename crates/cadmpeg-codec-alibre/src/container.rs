@@ -24,7 +24,7 @@ pub(crate) const CONSTITUENTS_STREAM: &str = "CONSTITUENTS";
 pub(crate) const AUTOGRAPH_STREAM: &str = "AUTOGRAPH_DATA";
 const GLOBAL_CACHE_STREAM: &str = "GLOBAL_PARAMETER_DATA_CACHE";
 const PROPERTIES_STREAM: &str = "PROP_DATA";
-const VERSION_STREAM: &str = "VERSION";
+pub(crate) const VERSION_STREAM: &str = "VERSION";
 
 /// `head` followed by zero bytes up to `N` bytes.
 const fn padded<const N: usize>(head: &[u8]) -> [u8; N] {
@@ -67,27 +67,24 @@ pub(crate) enum DocumentKind {
     Assembly,
 }
 
-fn has_stream(paths: &[String], name: &str) -> bool {
-    paths.iter().any(|path| path.eq_ignore_ascii_case(name))
-}
-
-/// The document kind that directory paths carry the streams of.
-pub(crate) fn document_kind(paths: &[String]) -> Option<DocumentKind> {
-    if !has_stream(paths, STEP_STREAM) {
+/// The document kind that a directory carries the streams of; `has` states
+/// whether it holds a path.
+pub(crate) fn document_kind(has: impl Fn(&str) -> bool) -> Option<DocumentKind> {
+    if !has(STEP_STREAM) {
         return None;
     }
-    if has_stream(paths, SAB_STREAM) {
+    if has(SAB_STREAM) {
         Some(DocumentKind::Part)
-    } else if has_stream(paths, CONSTITUENTS_STREAM) {
+    } else if has(CONSTITUENTS_STREAM) {
         Some(DocumentKind::Assembly)
     } else {
         None
     }
 }
 
-/// Whether directory paths carry the streams of a part or of an assembly.
-pub(crate) fn has_alibre_evidence(paths: &[String]) -> bool {
-    document_kind(paths).is_some()
+/// Whether a directory carries the streams of a part or of an assembly.
+pub(crate) fn has_alibre_evidence(has: impl Fn(&str) -> bool) -> bool {
+    document_kind(has).is_some()
 }
 
 /// One parsed Alibre compound container.
@@ -99,12 +96,13 @@ pub(crate) struct AlibreContainer<'a> {
 impl<'a> AlibreContainer<'a> {
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
         let snapshot = CompoundSnapshot::new(ctx, root)?;
-        let paths: Vec<String> = snapshot
-            .entries()
-            .iter()
-            .map(|entry| entry.path().to_owned())
-            .collect();
-        let Some(kind) = document_kind(&paths) else {
+        let has = |path: &str| {
+            snapshot
+                .entries()
+                .iter()
+                .any(|entry| entry.path().eq_ignore_ascii_case(path))
+        };
+        let Some(kind) = document_kind(has) else {
             return Err(CodecError::WrongFormat(
                 "not an Alibre document: the compound file lacks the SAB_DATA and STEP_DATA streams of a part and the CONSTITUENTS and STEP_DATA streams of an assembly"
                     .into(),
@@ -141,8 +139,8 @@ impl<'a> AlibreContainer<'a> {
     /// One loss per noncanonical encoding the compound reader admitted.
     pub(crate) fn deviation_losses(&self) -> Vec<LossNote> {
         self.snapshot
-            .deviations()
-            .map(|deviation| AlibreLossCode::ContainerNoncanonical.note(deviation.description()))
+            .deviation_notes(|_| false)
+            .map(|note| AlibreLossCode::ContainerNoncanonical.note(note))
             .collect()
     }
 
@@ -190,17 +188,20 @@ impl<'a> AlibreContainer<'a> {
 
     /// The loss naming the streams of an assembly whose content the IR does
     /// not carry: every stream but `STEP_DATA`, which the assembly reader
-    /// decodes, and the streams in a known empty form.
+    /// decodes, `CONSTITUENTS` where `constituents_read` states that it reads,
+    /// and the streams in a known empty form.
     pub(crate) fn undecoded_assembly_streams_loss(
         &self,
         ctx: &DecodeContext<'a>,
+        constituents_read: bool,
     ) -> Option<LossNote> {
-        let names = self.unread_streams(ctx, |name| name.eq_ignore_ascii_case(STEP_STREAM));
+        let names = self.unread_streams(ctx, |name| {
+            name.eq_ignore_ascii_case(STEP_STREAM)
+                || (constituents_read && name.eq_ignore_ascii_case(CONSTITUENTS_STREAM))
+        });
         (!names.is_empty()).then(|| {
-            AlibreLossCode::SourceStreamsUndecoded.note(format!(
-                "streams without a decoder: {}; the component references of CONSTITUENTS repeat those of STEP_DATA",
-                names.join(", ")
-            ))
+            AlibreLossCode::SourceStreamsUndecoded
+                .note(format!("streams without a decoder: {}", names.join(", ")))
         })
     }
 
@@ -331,45 +332,45 @@ mod tests {
         assert!(!is_empty_form("PROP_DATA", &[0; 20]));
     }
 
-    fn paths(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| (*name).to_owned()).collect()
+    fn paths<'a>(names: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        |path| names.iter().any(|name| name.eq_ignore_ascii_case(path))
     }
 
     #[test]
     fn a_part_has_both_body_streams() {
-        assert!(has_alibre_evidence(&paths(&[
+        assert!(has_alibre_evidence(paths(&[
             "PROP_DATA",
             "SAB_DATA",
             "STEP_DATA"
         ])));
-        assert!(has_alibre_evidence(&paths(&["sab_data", "step_data"])));
+        assert!(has_alibre_evidence(paths(&["sab_data", "step_data"])));
     }
 
     #[test]
     fn an_assembly_has_the_component_stream_and_no_body_stream() {
-        assert!(has_alibre_evidence(&paths(&[
+        assert!(has_alibre_evidence(paths(&[
             "CONSTITUENTS",
             "PROP_DATA",
             "STEP_DATA"
         ])));
         assert_eq!(
-            super::document_kind(&paths(&["constituents", "step_data"])),
+            super::document_kind(paths(&["constituents", "step_data"])),
             Some(super::DocumentKind::Assembly)
         );
         assert_eq!(
-            super::document_kind(&paths(&["CONSTITUENTS", "SAB_DATA", "STEP_DATA"])),
+            super::document_kind(paths(&["CONSTITUENTS", "SAB_DATA", "STEP_DATA"])),
             Some(super::DocumentKind::Part)
         );
     }
 
     #[test]
     fn other_compound_files_are_not_claimed() {
-        assert!(!has_alibre_evidence(&paths(&["CONSTITUENTS", "PROP_DATA"])));
-        assert!(!has_alibre_evidence(&paths(&["STEP_DATA", "PROP_DATA"])));
-        assert!(!has_alibre_evidence(&paths(&[
+        assert!(!has_alibre_evidence(paths(&["CONSTITUENTS", "PROP_DATA"])));
+        assert!(!has_alibre_evidence(paths(&["STEP_DATA", "PROP_DATA"])));
+        assert!(!has_alibre_evidence(paths(&[
             "RSeStorage",
             "RSeStorage/RSeSegInfo"
         ])));
-        assert!(!has_alibre_evidence(&paths(&["SAB_DATA"])));
+        assert!(!has_alibre_evidence(paths(&["SAB_DATA"])));
     }
 }

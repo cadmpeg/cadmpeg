@@ -8,33 +8,13 @@ use crate::design::container::{Container, OrderedKind};
 use crate::design::names::NameKind;
 use crate::design::ops::shared::{Limit, Span};
 use crate::design::options::{
-    BodyForm, Boolean, BooleanOp, LimitOffset, NativeOptions, PathRef, ProfileRef, SheetOutput,
-    SolidOutput, Solidify, SymmetricMeasure, Targets, Thickness,
+    BodyForm, Boolean, BooleanOp, LimitOffset, PathRef, ProfileRef, SheetOutput, SolidOutput,
+    Solidify, SymmetricMeasure, Targets, Thickness,
 };
 use crate::report::check::Finding;
 use crate::scalar::{Angle, Length};
 
 use super::super::records::{DesignRecords, MemberKey};
-
-/// No key is in both `native_options` and `source_settings` of one record.
-pub(super) fn check_native_keys(
-    native_keys: &[(&str, &NativeOptions, &NativeOptions)],
-    findings: &mut Vec<Finding>,
-) {
-    for &(owner, native, settings) in native_keys {
-        for key in native.keys().filter(|key| settings.contains_key(*key)) {
-            let key = key.as_str();
-            error(
-                findings,
-                owner,
-                crate::rule!(
-                    "design.key-both-native-options-source-settings",
-                    "key {key:?} is in both native_options and source_settings of one record"
-                ),
-            );
-        }
-    }
-}
 
 /// A profile holds at least one pick or is `Unread`, and its picks target
 /// what a profile can be made of.
@@ -461,7 +441,7 @@ fn check_between<Q>(
     }
 }
 
-/// `ToGeometry` targets faces, surfaces, or bodies, and `far` only bodies;
+/// `ToGeometry` targets faces, surfaces, or bodies;
 /// `LimitOffset::Angle` occurs only in an angular limit and `Translated`
 /// only in a length limit.
 pub(super) fn check_limit<Q>(
@@ -471,13 +451,7 @@ pub(super) fn check_limit<Q>(
     angular: bool,
     findings: &mut Vec<Finding>,
 ) {
-    let Limit::ToGeometry {
-        target,
-        offset,
-        far,
-        ..
-    } = limit
-    else {
+    let Limit::ToGeometry { target, offset, .. } = limit else {
         return;
     };
     let allowed = |class: Class| {
@@ -495,16 +469,6 @@ pub(super) fn check_limit<Q>(
             crate::rule!(
                 "design.togeometry-target-picks-picks-faces-surfaces",
                 "{field} ToGeometry.target picks {class}; it picks faces, surfaces, or bodies"
-            ),
-        );
-    }
-    if far.is_some() && picks::refused(target, picks::is_body).is_some() {
-        error(
-            findings,
-            site.entity,
-            crate::rule!(
-                "design.togeometry-far-occurs-only-where-target",
-                "{field} ToGeometry.far occurs only where target picks bodies"
             ),
         );
     }

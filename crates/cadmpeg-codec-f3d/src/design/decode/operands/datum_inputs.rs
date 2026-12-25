@@ -156,7 +156,7 @@ struct Reader<'a, 'c> {
     bytes: &'a [u8],
     records: &'a IndexedRecordOffsets,
     stream: &'a str,
-    types: HashMap<u64, (&'a str, u32)>,
+    types: crate::design::decode::meta::StreamTypes<'a>,
     headers: &'a HashMap<(&'a str, u32), &'a DesignRecordHeader>,
     recipes: &'a [ConstructionRecipe],
     sketch_points: &'a [SketchPoint],
@@ -308,9 +308,9 @@ impl Reader<'_, '_> {
         }
         let version = self
             .types
-            .get(&u64::from(record))
+            .get(u64::from(record))
             .filter(|(guid, _)| guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
-            .map(|(_, version)| *version);
+            .map(|(_, version)| version);
         let mut frames = self.records.frames(record);
         let (Some(version), Some((start, end)), None) = (version, frames.next(), frames.next())
         else {
@@ -394,7 +394,7 @@ impl Reader<'_, '_> {
 
     fn registered(&self, record: u32, type_guid: &str) -> bool {
         self.types
-            .get(&u64::from(record))
+            .get(u64::from(record))
             .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(type_guid))
     }
 }

@@ -11,7 +11,7 @@ use crate::records::topology::construction::{
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -19,15 +19,8 @@ const MM_PER_CM: f64 = 10.0;
 
 /// Millimetres between a wall offset and the offset that the thickness states.
 const SHELL_WALL_POSITION_TOLERANCE: f64 = 1.0e-6;
-/// Cross product of two unit directions that a wall keeps parallel.
+/// Sine of the angle between two directions that a wall keeps parallel.
 const SHELL_WALL_DIRECTION_TOLERANCE: f64 = 1.0e-9;
-
-fn parallel(left: Vector3, right: Vector3) -> bool {
-    match (left.unit(), right.unit()) {
-        (Some(left), Some(right)) => left.cross(right).norm() <= SHELL_WALL_DIRECTION_TOLERANCE,
-        _ => false,
-    }
-}
 
 /// Whether `wall` is the wall of `face` at `offset`: a parallel plane at that
 /// distance along the normal, or a cylinder on the same axis line whose radius
@@ -36,20 +29,21 @@ fn walls(face: Carrier<'_>, wall: Carrier<'_>, offset: f64) -> bool {
     let close = |value: f64| value.abs() <= SHELL_WALL_POSITION_TOLERANCE;
     match (face, wall) {
         (Carrier::Plane(face), Carrier::Plane(wall)) => {
-            let Some(normal) = face.normal.unit() else {
-                return false;
-            };
-            parallel(face.normal, wall.normal)
-                && close(wall.origin.vector_from(face.origin).dot(normal).abs() - offset)
+            let planes = face.point_normal().zip(wall.point_normal());
+            planes
+                .and_then(|(face, wall)| {
+                    parallel::planes(face, wall, SHELL_WALL_DIRECTION_TOLERANCE)
+                })
+                .is_some_and(|(_, distance)| close(distance.abs() - offset))
         }
         (Carrier::Cylinder(face), Carrier::Cylinder(wall)) => {
-            let Some(axis) = face.axis.unit() else {
-                return false;
-            };
-            parallel(face.axis, wall.axis)
-                && wall.origin.vector_from(face.origin).cross(axis).norm()
-                    <= SHELL_WALL_POSITION_TOLERANCE
-                && close((wall.radius - face.radius).abs() - offset)
+            let axes = face.axis_line().zip(wall.axis_line());
+            close((wall.radius - face.radius).abs() - offset)
+                && axes
+                    .and_then(|(face, wall)| {
+                        parallel::lines(face, wall, SHELL_WALL_DIRECTION_TOLERANCE)
+                    })
+                    .is_some_and(|(_, distance)| close(distance))
         }
         _ => false,
     }
@@ -111,61 +105,182 @@ pub(crate) struct ShellWallSelection {
     faces: Vec<i64>,
 }
 
+pub(super) struct ShellWallJob {
+    pub(super) entry_index: usize,
+    pub(super) state_index: usize,
+    scope_id: String,
+    group_index: usize,
+    previous_state_id: i64,
+    members: Vec<u32>,
+    offset: f64,
+}
+
+pub(super) struct ShellWallPlan {
+    count: usize,
+}
+
+pub(super) fn prepare_shell_wall_selections(
+    scopes: &[DesignParameterScope],
+    groups: &[DesignConstructionOperandGroup],
+    scope_histories: &HashMap<String, String>,
+    histories: &[AsmHistory],
+) -> (ShellWallPlan, Vec<(usize, usize, ShellWallJob)>) {
+    let mut jobs = Vec::new();
+    let mut entry_index = 0usize;
+    for scope in scopes {
+        let DesignScopePayload::Shell(Some(stored)) = scope.payload() else {
+            continue;
+        };
+        let inside = stored.thickness.get();
+        if stored
+            .outside
+            .as_ref()
+            .is_some_and(|outside| outside.thickness.get().to_bits() != inside.to_bits())
+        {
+            continue;
+        }
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let held = |id: &str, record: u32| {
+            native_stream(id) == Some(stream) && record == scope.record_index
+        };
+        let mut matching = groups.iter().enumerate().filter(|(_, group)| {
+            group.role() == DesignOperandRole::ROLE_0X10
+                && !group.members().is_empty()
+                && held(&group.id, group.scope_record_index)
+        });
+        let (Some((group_index, group)), None) = (matching.next(), matching.next()) else {
+            continue;
+        };
+        let Some(found) = super::face_selections::scope_selection_state(
+            scope,
+            scope_histories,
+            histories,
+            |_, _| false,
+        ) else {
+            continue;
+        };
+        let history = &histories[found.history];
+        let previous = &history.states()[found.previous];
+        let state = &history.states()[found.state];
+        if state.transition.is_none() {
+            continue;
+        }
+        let members = group
+            .members()
+            .iter()
+            .map(|member| member.value)
+            .collect::<Vec<_>>();
+        jobs.push((
+            found.history,
+            found.previous,
+            ShellWallJob {
+                entry_index,
+                state_index: found.state,
+                scope_id: scope.id.clone(),
+                group_index,
+                previous_state_id: previous.state_id,
+                members,
+                offset: inside * MM_PER_CM,
+            },
+        ));
+        entry_index += 1;
+    }
+    (ShellWallPlan { count: entry_index }, jobs)
+}
+
+pub(super) fn visit_shell_wall_job(
+    history: &AsmHistory,
+    previous_topology: &AsmHistoricalTopology,
+    output_topology: Option<&AsmHistoricalTopology>,
+    job: &ShellWallJob,
+) -> Option<(usize, ShellWallSelection)> {
+    let state = history.states().get(job.state_index)?;
+    let transition = state.transition.as_ref()?;
+    let owned;
+    let output = match output_topology {
+        Some(topo) => topo,
+        None => {
+            owned = history.topology(state)?;
+            &owned
+        }
+    };
+    let faces = removed_face_selection(
+        &job.members,
+        job.offset,
+        transition,
+        previous_topology,
+        output,
+    )?;
+    Some((
+        job.entry_index,
+        ShellWallSelection {
+            scope_id: job.scope_id.clone(),
+            group_index: job.group_index,
+            previous_state_id: job.previous_state_id,
+            faces,
+        },
+    ))
+}
+
+pub(super) fn finish_shell_wall_selections(
+    plan: &ShellWallPlan,
+    outcomes: impl IntoIterator<Item = (usize, ShellWallSelection)>,
+    groups: &mut [DesignConstructionOperandGroup],
+    operands: &[DesignFaceOperand],
+) -> Vec<ShellWallSelection> {
+    let mut slots: Vec<Option<ShellWallSelection>> = (0..plan.count).map(|_| None).collect();
+    for (entry_index, selection) in outcomes {
+        if let Some(slot) = slots.get_mut(entry_index) {
+            *slot = Some(selection);
+        }
+    }
+    let mut selections = Vec::new();
+    for selection in slots.into_iter().flatten() {
+        let group = &mut groups[selection.group_index];
+        if group.selected.is_none() && !all_members_have_unique_resolved_face(group, operands) {
+            let filled = match selection.faces.as_slice() {
+                [slot] => Some(*slot),
+                _ => None,
+            };
+            let member_slots = group.members().iter().map(|_| filled).collect();
+            group.selected = Some(DesignGroupSelection {
+                entity: DesignGroupEntity::Face,
+                state_id: selection.previous_state_id,
+                slots: selection.faces.clone(),
+                member_slots,
+                inferred: false,
+                member_evidence: Vec::new(),
+            });
+        }
+        selections.push(selection);
+    }
+    selections
+}
+
+#[cfg(test)]
 fn find_shell_wall_selection(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
 ) -> Option<ShellWallSelection> {
-    let DesignScopePayload::Shell(Some(stored)) = scope.payload() else {
-        return None;
-    };
-    let inside = stored.thickness.get();
-    let outside = stored
-        .wall_slots
-        .as_ref()
-        .and_then(|slots| slots.outside.as_ref());
-    if outside.is_some_and(|outside| outside.thickness.get().to_bits() != inside.to_bits()) {
-        return None;
-    }
-    let stream = native_stream(&scope.id)?;
-    let held =
-        |id: &str, record: u32| native_stream(id) == Some(stream) && record == scope.record_index;
-    let mut matching = groups.iter().enumerate().filter(|(_, group)| {
-        group.role() == DesignOperandRole::ROLE_0X10
-            && !group.members().is_empty()
-            && held(&group.id, group.scope_record_index)
-    });
-    let ((group_index, group), None) = (matching.next()?, matching.next()) else {
-        return None;
-    };
-    let members = group
-        .members()
-        .iter()
-        .map(|member| member.value)
-        .collect::<Vec<_>>();
-    let found = super::face_selections::scope_selection_state(
-        scope,
+    let (plan, jobs) = prepare_shell_wall_selections(
+        std::slice::from_ref(scope),
+        groups,
         scope_histories,
         histories,
-        |_, _| false,
-    )?;
-    let history = &histories[found.history];
-    let previous = &history.states()[found.previous];
-    let state = &history.states()[found.state];
-    let faces = removed_face_selection(
-        &members,
-        inside * MM_PER_CM,
-        state.transition.as_ref()?,
-        &*history.topology(previous)?,
-        &*history.topology(state)?,
-    )?;
-    Some(ShellWallSelection {
-        scope_id: scope.id.clone(),
-        group_index,
-        previous_state_id: previous.state_id,
-        faces,
-    })
+    );
+    let (history_index, previous_index, job) = jobs.into_iter().next()?;
+    let history = &histories[history_index];
+    let previous = history.topology(&history.states()[previous_index])?;
+    let mut out = Vec::new();
+    if let Some(found) = visit_shell_wall_job(history, &previous, None, &job) {
+        out.push(found);
+    }
+    let _ = plan;
+    out.into_iter().next().map(|(_, s)| s)
 }
 
 fn all_members_have_unique_resolved_face(
@@ -196,6 +311,7 @@ fn all_members_have_unique_resolved_face(
 /// Bind each `Shell` removed-face group whose recipes do not resolve to the
 /// removed faces proven by wall comparison across its input-to-output transition,
 /// returning the computed selections for reuse when reporting wall-vs-recipe losses.
+#[cfg(test)]
 pub(crate) fn bind_shell_wall_selections(
     scopes: &[DesignParameterScope],
     groups: &mut [DesignConstructionOperandGroup],
@@ -203,35 +319,32 @@ pub(crate) fn bind_shell_wall_selections(
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
 ) -> Vec<ShellWallSelection> {
-    let mut selections = Vec::new();
-    for scope in scopes {
-        let Some(selection) = find_shell_wall_selection(scope, groups, scope_histories, histories)
-        else {
-            continue;
-        };
-        let group = &mut groups[selection.group_index];
-        if group.selected.is_none() && !all_members_have_unique_resolved_face(group, operands) {
-            let filled = match selection.faces.as_slice() {
-                [slot] => Some(*slot),
-                _ => None,
+    let (plan, jobs) = prepare_shell_wall_selections(scopes, groups, scope_histories, histories);
+    let batches = super::binding_histories::visit_histories_with_topology(
+        super::binding_histories::BindingHistories::Shared(histories),
+        jobs,
+        true,
+        |all,
+         history_index,
+         _previous_index,
+         topology,
+         group,
+         out: &mut Vec<(usize, ShellWallSelection)>| {
+            let Some(history) = all.get(history_index) else {
+                return;
             };
-            let member_slots = group.members().iter().map(|_| filled).collect();
-            group.selected = Some(DesignGroupSelection {
-                entity: DesignGroupEntity::Face,
-                state_id: selection.previous_state_id,
-                slots: selection.faces.clone(),
-                member_slots,
-                inferred: false,
-                member_evidence: Vec::new(),
-            });
-        }
-        selections.push(selection);
-    }
-    selections
+            for job in group {
+                if let Some(found) = visit_shell_wall_job(history, topology, None, &job) {
+                    out.push(found);
+                }
+            }
+        },
+    );
+    finish_shell_wall_selections(&plan, batches.into_iter().flatten(), groups, operands)
 }
 
 /// A loss for each Shell scope whose face recipes and whose walls select
-/// different removed faces, reusing selections from [`bind_shell_wall_selections`].
+/// different removed faces, reusing selections from `bind_shell_wall_selections`.
 pub(crate) fn losses_from_selections(
     selections: &[ShellWallSelection],
     groups: &[DesignConstructionOperandGroup],

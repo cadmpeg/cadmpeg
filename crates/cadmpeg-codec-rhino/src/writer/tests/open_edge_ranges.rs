@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! An open edge that states no parameter range is written over the range
-//! that its vertices fix on its curve (`rhino_3dm.md` §15.2).
+//! An edge that states no parameter range is written over the range that its
+//! vertices fix on its curve (`rhino_3dm.md` §15.2).
 
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -45,6 +45,31 @@ fn unranged_first_edge_along(origin: Point3, direction: Vector3) -> (CadIr, CadI
     ir.geometry.edges[0].carrier =
         EdgeCarrier::new(Some(ir.geometry.curves[0].id.clone()), None).expect("no range");
     (ranged, ir)
+}
+
+#[test]
+fn a_face_edge_on_an_arc_keeps_its_arc() {
+    for arc in cadmpeg_test_support::arcs::Arc::all() {
+        let (decoded, losses) = written(&arc.segment());
+        assert_eq!(decoded.geometry.faces.len(), 1, "{arc:?}: {losses:?}");
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            &format!("{arc:?}"),
+            &arc.ranged().segment(),
+            &decoded,
+        )
+        .expect("the written face lies between the arc and its chord");
+    }
+}
+
+/// The two caps and the side of the cylinder have their circles at the vertex
+/// at the angle 0, with no range on them.
+#[test]
+fn a_closed_circle_edge_at_the_angle_zero_keeps_its_faces() {
+    let ir = cadmpeg_test_support::solids::solid_cylinder();
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 3, "{losses:?}");
+    cadmpeg_measure::test_support::round_trip::measures_agree("cylinder", &ir, &decoded)
+        .expect("each circle edge is one full turn");
 }
 
 #[test]
@@ -192,22 +217,20 @@ fn leaves_out_for_trim(losses: &[String], edge: &str) -> bool {
     losses.iter().any(|loss| {
         loss.contains("writer.record-omitted")
             && loss.contains(&format!("edge {edge}: pcurve"))
-            && loss.contains("does not lie within the trim tolerance")
+            && loss.contains("misses edge curve")
     })
 }
 
 /// A face that only the open-edge plan makes writable is written where its
-/// pcurve lies within the trim tolerance of its edge, with the finding that
-/// the pcurve is not the exact projection of the edge.
+/// pcurve lies within the trim tolerance of its edge, and a pcurve that is not
+/// the exact projection of the edge is no finding there.
 #[test]
 fn a_ranged_face_with_a_pcurve_within_the_trim_tolerance_is_written() {
     let ir = unranged_with_first_pcurve(SHEET_TOLERANCE / 2.0);
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("does not exactly match its directed planar C3 projection")),
+        !losses.iter().any(|loss| loss.contains("record.invalid")),
         "{losses:?}"
     );
 }
@@ -268,7 +291,7 @@ fn a_stated_range_face_with_a_pcurve_far_off_its_edge_is_written() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.contains("does not exactly match its directed planar C3 projection")),
+            .any(|loss| loss.contains("record.invalid") && loss.contains("misses edge curve")),
         "{losses:?}"
     );
 }

@@ -2,7 +2,7 @@
 //! Conical display support and trim bounds.
 
 use super::{add_face, model_with_body, set_shell_faces};
-use crate::tessellation::{analytic_surface_normal, ConicalTrim, MeshSamples};
+use crate::tessellation::{ConicalTrim, MeshSamples};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -95,7 +95,8 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
         vertices
             .iter()
             .map(|point| {
-                analytic_surface_normal(cone.solved().expect("solved cone"), *point).unwrap()
+                let normal = cone.solved().expect("solved cone").normal_at(*point);
+                *normal.expect("normal").as_raw()
             })
             .collect(),
     );
@@ -125,9 +126,12 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
         ir.model.tessellations[0].of.body().cloned(),
         Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
     );
+    // The rulings through the major axis are at 45 degrees, so a gap of 0.1
+    // across the axis is `0.1 * cos(45 degrees)` along the normal.
+    let deflection = 0.1 * std::f64::consts::FRAC_1_SQRT_2;
     assert!(ir.model.tessellations[0]
         .chordal_deflection()
-        .is_some_and(|deflection| deflection.get() > 0.09 && deflection.get() < 0.11));
+        .is_some_and(|measured| (measured.get() - deflection).abs() <= 1e-9));
 }
 
 #[test]

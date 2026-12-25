@@ -1,5 +1,5 @@
 use super::{dynamic_relation, length_parameter, marked_definition, marker};
-use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperandKind, FeatureInputRelationFamily, SketchInputKind, SketchInputLink,
@@ -7,6 +7,7 @@ use crate::records::{
 use crate::test_support::design::{line_entity, point_entity};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use std::collections::HashMap;
 

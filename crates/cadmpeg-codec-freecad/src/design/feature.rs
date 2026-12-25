@@ -51,12 +51,22 @@ impl ReadFeature {
     /// The loss of a feature kept native, or in a cycle of dependencies.
     pub(super) fn native_loss(&self, cyclic: bool) -> Option<LossNote> {
         if !cyclic {
-            if let ReadOperation::BendWall(read) = &self.operation {
-                let reason = *read.wall.as_ref().err()?;
+            if let Some((code, what, reason)) = self.operation.refusal() {
                 return Some(super::document_loss(
-                    FreecadLossCode::FeatureSheetMetalWallNotTransferred,
+                    code,
                     format!(
-                        "FCStd design object {:?} is a sheet metal wall that remains native: {reason}",
+                        "FCStd design object {:?} is a sheet metal {what} that remains native: {reason}",
+                        self.object
+                    ),
+                    Some(&self.object),
+                ));
+            }
+            if let ReadOperation::Clone(read) = &self.operation {
+                let reason = *read.copy.as_ref().err()?;
+                return Some(super::document_loss(
+                    FreecadLossCode::FeatureCloneNotTransferred,
+                    format!(
+                        "FCStd design object {:?} is a Draft clone that remains native: {reason}",
                         self.object
                     ),
                     Some(&self.object),

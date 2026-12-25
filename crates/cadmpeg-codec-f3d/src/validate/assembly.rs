@@ -123,7 +123,7 @@ pub(super) fn rigid_group_members_link(
     scope: &records::feature::scope::DesignParameterScope,
     alignment: &records::feature::assembly::DesignAssemblyAlignment,
     rigid_as_built: bool,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     if rigid_as_built && alignment.form.is_some() {
         let Some(layout) = records::feature::scope_layout::RigidGroupLayout::for_scope(scope)
@@ -152,7 +152,7 @@ pub(super) fn as_built_operand_frame_link(
     scope: &records::feature::scope::DesignParameterScope,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
     frame: &records::feature::assembly::DesignAssemblyOperandFrame,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     use crate::layout::assembly_wide_operand_path_locator as wide_locator;
     let locator = path.link().locator_byte_offset;
@@ -216,12 +216,10 @@ pub(super) fn as_built_operand_frame_link(
 pub(super) fn as_built_locator_layout(
     scope: &records::feature::scope::DesignParameterScope,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<design::assembly::RigidGroupLocatorLayout> {
     let link = path.link();
-    let registered = stream_types
-        .get(&u64::from(link.locator_record_index))
-        .copied();
+    let registered = stream_types.get(u64::from(link.locator_record_index));
     let length = usize::try_from(path.byte_offset().checked_sub(link.locator_byte_offset)?).ok()?;
     if design::assembly::wide_as_built_scope(scope)
         || design::decode::scopes::assembly_v3::registered(scope, stream_types)
@@ -238,7 +236,7 @@ pub(super) fn valid_assembly_operand_path_link(
     scope: &records::feature::scope::DesignParameterScope,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
     locator_marker_offset: usize,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     let link = &path.link();
     let Ok(locator_marker_offset) = u64::try_from(locator_marker_offset) else {
@@ -361,7 +359,7 @@ pub(super) fn valid_assembly_operand_path_link(
 /// record is a version-4 typed path record.
 fn typed_path_record_count(
     path: &records::feature::assembly::DesignAssemblyOperandPath,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<u32> {
     let identities = path.identity_guids().len();
     if identities <= 4 {
@@ -373,9 +371,9 @@ fn typed_path_record_count(
             path.link()
                 .locator_record_index
                 .checked_add(ordinal)
-                .and_then(|index| stream_types.get(&u64::from(index)))
+                .and_then(|index| stream_types.get(u64::from(index)))
                 .is_some_and(|(guid, version)| {
-                    *version == 4
+                    version == 4
                         && guid.eq_ignore_ascii_case(
                             records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
                         )
@@ -818,16 +816,26 @@ pub(super) fn valid_component_pattern_occurrences(
 
 /// A joint motion's activation bytes sit where its layout places them: the
 /// lock byte before the first freedom code, and the suppression and light-bulb
-/// bytes after the last entry. A motion without freedoms stores no lock.
+/// bytes after the last entry, or before the first one in a version-2 record.
+/// A motion without freedoms stores no lock.
 pub(super) fn joint_activation_offsets_hold(
     motion: &records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
-    use crate::layout::{assembly_freedom_entry as entry, assembly_motion_suffix as suffix};
+    use crate::layout::{
+        assembly_freedom_entry as entry, assembly_motion_suffix as suffix,
+        assembly_motion_v2_state as v2_state,
+    };
     let Some(activation) = motion.activation else {
         return true;
     };
     let lock_to_code = u64_from_index(entry::CODE - entry::LOCKED);
-    let suppressed_to_light_bulb = u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED);
+    let [suppressed, light_bulb] = [activation.suppressed.offset, activation.light_bulb.offset];
+    let after_slots = suppressed
+        .checked_add(u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED))
+        == Some(light_bulb);
+    let before_slots = light_bulb
+        .checked_add(u64_from_index(v2_state::SUPPRESSED - v2_state::LIGHT_BULB))
+        == Some(suppressed);
     let code_to_entry_end = u64_from_index(entry::LEN - entry::CODE);
     let entries_hold = match (
         activation.locked,
@@ -842,20 +850,19 @@ pub(super) fn joint_activation_offsets_hold(
                 .offset
                 .checked_add(lock_to_code)
                 .is_some_and(|code| code <= first.offset)
-                && last
-                    .offset
-                    .checked_add(code_to_entry_end)
-                    .is_some_and(|entries_end| entries_end <= activation.suppressed.offset)
+                && if after_slots {
+                    last.offset
+                        .checked_add(code_to_entry_end)
+                        .is_some_and(|entries_end| entries_end <= suppressed)
+                } else {
+                    light_bulb
+                        .checked_add(u64_from_index(v2_state::LEN))
+                        .is_some_and(|slots| slots < locked.offset)
+                }
         }
         _ => false,
     };
-    entries_hold
-        && motion.freedoms.len() <= 3
-        && activation
-            .suppressed
-            .offset
-            .checked_add(suppressed_to_light_bulb)
-            == Some(activation.light_bulb.offset)
+    entries_hold && motion.freedoms.len() <= 3 && (after_slots || before_slots)
 }
 
 /// A joint motion holds one entry word, and one lane, for each freedom, or

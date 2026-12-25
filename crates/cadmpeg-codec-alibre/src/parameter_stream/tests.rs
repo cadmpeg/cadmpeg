@@ -6,9 +6,10 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::parameter::DesignParameter;
 
-use super::{is_carried, parse, Stored};
-use crate::container::{AlibreContainer, DocumentKind, PARAMETER_STREAM};
+use super::{is_carried, parse, Entry, Stored};
+use crate::container::{AlibreContainer, DocumentKind, PARAMETER_STREAM, STEP_STREAM};
 use crate::loss::AlibreLossCode;
+use crate::part21::Value;
 use crate::AlibreCodec;
 
 /// Calls `check` with the parameter stream of each part under `corpus/alibre`
@@ -109,4 +110,118 @@ fn a_stream_that_differs_from_the_model_is_not_carried() {
         }
     });
     assert_eq!(parts, 1);
+}
+
+/// The entries of `smp_box`, which holds a length, an integer, and a unitless
+/// real, and of `varfillet_revolve`, which holds an angle, in stream order.
+#[test]
+fn the_entries_keep_the_stream_order_and_the_type_of_each_unit_code() {
+    let length = |name, value| Entry {
+        name,
+        value: Stored::Length(value),
+    };
+    let parts = each_part(Some("smp_box.AD_SMP"), |_, stream, _, _| {
+        assert_eq!(
+            parse(View::over_retained(stream)).unwrap(),
+            [
+                length("AD_MINIMUM_RIP_WIDTH", 0.1),
+                length("AD_BENDRELIEFDEPTH", 1.0),
+                length("AD_BENDRELIEFWIDTH", 0.5),
+                length("AD_GLOBALBENDRADIUS", 0.5),
+                length("AD_MINIMUMBENDRADIUS", 0.5),
+                length("AD_THICKNESS", 1.0),
+                Entry {
+                    name: "AD_BENDRELIEFTYPE",
+                    value: Stored::Integer(1)
+                },
+                length("D1", 1.5),
+                Entry {
+                    name: "AD_KFACTOR",
+                    value: Stored::Real(0.33)
+                },
+            ]
+        );
+    });
+    assert_eq!(parts, 1);
+    let parts = each_part(Some("varfillet_revolve.AD_PRT"), |_, stream, _, _| {
+        assert_eq!(
+            parse(View::over_retained(stream)).unwrap(),
+            [
+                length("D2", 2.0),
+                length("D1", 1.0),
+                Entry {
+                    name: "A1",
+                    value: Stored::Angle(std::f64::consts::FRAC_PI_2)
+                },
+            ]
+        );
+    });
+    assert_eq!(parts, 1);
+}
+
+/// `P10a` and `P10b` hold no parameter: a count of 0 and the two integers.
+#[test]
+fn a_part_without_parameters_holds_the_two_integers_alone() {
+    for file in ["P10a.AD_PRT", "P10b.AD_PRT"] {
+        let parts = each_part(Some(file), |name, stream, parameters, listed| {
+            assert_eq!(stream, [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], "{name}");
+            assert!(parameters.is_empty(), "{name}");
+            assert!(
+                is_carried(View::over_retained(stream), parameters),
+                "{name}"
+            );
+            assert!(!listed, "{name}");
+        });
+        assert_eq!(parts, 1, "{file}");
+    }
+}
+
+/// The unit code of an entry is attribute 5 of the parameter record with the
+/// same name.
+#[test]
+fn a_unit_code_is_the_one_of_the_parameter_record() {
+    let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/alibre");
+    let mut codes = std::collections::BTreeMap::new();
+    for file in ["box.AD_PRT", "smp_box.AD_SMP", "varfillet_revolve.AD_PRT"] {
+        let bytes = std::fs::read(format!("{corpus}/{file}")).unwrap();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let container = AlibreContainer::open(&ctx, root).unwrap();
+        let step = container.stream(&ctx, STEP_STREAM).unwrap();
+        let part = crate::part21::parse(&ctx, step.window()).unwrap();
+        let entries = parse(container.stream(&ctx, PARAMETER_STREAM).unwrap()).unwrap();
+        for entry in entries {
+            let code = match entry.value {
+                Stored::Length(_) => 0,
+                Stored::Angle(_) => 1,
+                Stored::Integer(_) => 2,
+                Stored::Real(_) => 3,
+            };
+            let record = part
+                .instances
+                .values()
+                .find(|instance| {
+                    matches!(
+                        instance.name.as_str(),
+                        "DOUBLEPARAMETER" | "ANGLEPARAMETER" | "INTEGERPARAMETER"
+                    ) && instance
+                        .arg(0)
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| name.eq_ignore_ascii_case(entry.name))
+                })
+                .unwrap_or_else(|| panic!("{file}: {}", entry.name));
+            assert_eq!(
+                record.arg(5).and_then(Value::as_int),
+                Some(code),
+                "{file}: {}",
+                entry.name
+            );
+            *codes.entry(code).or_insert(0) += 1;
+        }
+    }
+    assert_eq!(
+        codes,
+        std::collections::BTreeMap::from([(0, 10), (1, 1), (2, 1), (3, 1)])
+    );
 }

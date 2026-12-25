@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::{picks, Assumption, Context};
+use super::{Assumption, Context};
 use crate::loss::OnshapeLossCode;
 use crate::reader::design::Source;
 use crate::reader::features;
@@ -12,12 +12,11 @@ use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
-use cadmpeg_ir::design::ops::swept::{
-    HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart,
-};
-use cadmpeg_ir::design::options::Hand;
-use cadmpeg_ir::design::options::{BodyForm, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart};
+use cadmpeg_ir::design::options::{Hand, NativeOptions};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
@@ -130,17 +129,17 @@ pub(super) fn decode(
         std::array::from_fn(|i| frame.origin[i] + point.u * frame.u_axis[i] + point.v * v[i]);
     source.usage.account(&["startPoint"]);
     let reverse = source.flag("oppositeDirection")?;
-    let z = crate::reader::topology::unit(axis.direction)?.map(|n| if reverse { -n } else { n });
-    let delta = crate::reader::topology::sub(start, axis.origin);
-    let axial: f64 = delta.iter().zip(z).map(|(a, b)| a * b).sum();
-    let origin = std::array::from_fn(|i| axis.origin[i] + axial * z[i]);
-    let radial = crate::reader::topology::sub(start, origin);
-    let x = crate::reader::topology::unit(radial)?;
-    let unit = |v: [f64; 3]| {
-        FiniteVector3::new(v.into())
-            .and_then(UnitVector3::normalized_nonzero)
-            .ok_or("helix frame is degenerate")
+    let unit = |v: Vector3| UnitVector3::normalized(v).ok_or("geometry has no finite direction");
+    let direction = unit(axis.direction.into())?;
+    let z = if reverse {
+        direction.negated()
+    } else {
+        direction
     };
+    let (start, foot) = (Point3::from(start), Point3::from(axis.origin));
+    let delta = start.vector_from(foot);
+    let origin = foot + z.as_raw().scale(delta.dot(*z.as_raw()));
+    let x = unit(z.perpendicular_part(delta))?;
     let hand = hand(source)?;
     Ok((
         Helix {
@@ -149,12 +148,14 @@ pub(super) fn decode(
                 after: Vec::new(),
                 solution: None,
                 mode: None,
-                resolved: Some(FrameValue {
-                    origin: FinitePoint3::new(origin.into()).ok_or("helix origin is not finite")?,
-                    x_axis: unit(x)?,
-                    y_axis: unit(crate::reader::topology::cross(z, x))?,
-                    z_axis: unit(z)?,
-                }),
+                resolved: Some(
+                    FrameValue::from_axes(
+                        FinitePoint3::new(origin).ok_or("helix origin is not finite")?,
+                        z,
+                        x,
+                    )
+                    .ok_or("helix frame is degenerate")?,
+                ),
                 resolved_in: BTreeMap::new(),
             },
             start: Some(HelixStart::Point(Construction {
@@ -162,7 +163,7 @@ pub(super) fn decode(
                 after: Vec::new(),
                 solution: None,
                 mode: None,
-                resolved: Some(FinitePoint3::new(start.into()).ok_or("helix start is not finite")?),
+                resolved: Some(FinitePoint3::new(start).ok_or("helix start is not finite")?),
                 resolved_in: BTreeMap::new(),
             })),
             shape: HelixShape::Helix {
@@ -213,25 +214,21 @@ fn on_face(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Helix> {
     );
     let turns = source.quantity("revolutions", PositiveReal::new)?;
     let height = PositiveLength::new(face.height).ok_or("helix face height is not positive")?;
-    let unit = |v: [f64; 3]| {
-        FiniteVector3::new(v.into())
-            .and_then(UnitVector3::normalized_nonzero)
-            .ok_or("helix frame is degenerate")
-    };
-    let y = crate::reader::topology::cross(face.z, face.x);
+    let direction = |v: [f64; 3]| FiniteVector3::new(v.into()).ok_or("helix frame is degenerate");
     Ok(Helix {
         placement: Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
             mode: None,
-            resolved: Some(FrameValue {
-                origin: FinitePoint3::new(face.origin.into())
-                    .ok_or("helix origin is not finite")?,
-                x_axis: unit(face.x)?,
-                y_axis: unit(y)?,
-                z_axis: unit(face.z)?,
-            }),
+            resolved: Some(
+                FrameValue::from_normal_and_u_axis(
+                    FinitePoint3::new(face.origin.into()).ok_or("helix origin is not finite")?,
+                    direction(face.z)?,
+                    direction(face.x)?,
+                )
+                .ok_or("helix frame is degenerate")?,
+            ),
             resolved_in: BTreeMap::new(),
         },
         start: Some(HelixStart::Point(Construction {
@@ -255,10 +252,11 @@ fn on_face(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Helix> {
     })
 }
 
-pub(super) fn sweep(
+/// The helix feature whose edge is the whole path of the sweep `source`.
+pub(super) fn swept_path(
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> Reading<Option<(FeatureOperation, Option<Assumption>)>> {
+) -> Reading<Option<FeatureId>> {
     let Some(owners) = source.dependencies.get("path") else {
         return Ok(None);
     };
@@ -298,28 +296,9 @@ pub(super) fn sweep(
             }
         }
     }
-    if source.flag("pathOppositeDirection")?
-        || source.flag("hasTwist")?
-        || source.flag("hasScale")?
-        || source.flag("keepProfileOrientation")?
-        || !matches!(source.tag("profileControl"), None | Some("NONE"))
-    {
-        return Ok(None);
+    if source.flag("pathOppositeDirection")? {
+        return Err("pathOppositeDirection is not supported on a helix path".into());
     }
-    let (helix, assumed) = decode(helix, context)?;
-    let profile = features::profile(source.record, "profiles", context.topology)?;
-    source.usage.account(&["profiles", "path"]);
-    Ok(Some((
-        FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-            section: HelicalSection::Profile(picks::profile(&profile, context)?),
-            helix,
-            output: SolidOutput {
-                body: Some(BodyForm::Solid),
-                boolean: Some(super::boolean(source)?),
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
-        assumed,
-    )))
+    let helix = FeatureId::mint(helix.id.clone()).map_err(|_| "invalid helix feature")?;
+    Ok(Some(helix))
 }
