@@ -678,6 +678,43 @@ fn a_binary_record_refuses_a_reversed_range_and_a_zero_direction() {
 }
 
 #[test]
+fn a_falling_edge_range_is_refused_in_both_forms() {
+    for (range, admitted) in [([0.0, 1.0], true), ([1.0, 1.0], true), ([1.0, 0.0], false)] {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&1_i32.to_le_bytes());
+        bytes.extend_from_slice(&0_i32.to_le_bytes());
+        for value in range {
+            bytes.extend_from_slice(&f64::to_le_bytes(value));
+        }
+        let binary = parse_binary_edge_representation(
+            &mut BinaryCursor::new(&bytes),
+            1,
+            1,
+            super::BinaryGeometryCounts {
+                curves: 1,
+                curves2d: 0,
+                surfaces: 0,
+                locations: 0,
+                polygons3d: 0,
+                indexed_polygons: 0,
+                triangulations: 0,
+            },
+        );
+        let text = parse_edge_representation(
+            1,
+            &mut TextLexer::new(&format!("1 0 {} {}", range[0], range[1])),
+            &super::SectionCounts {
+                curves: 1,
+                ..Default::default()
+            },
+            1,
+        );
+        assert_eq!(text.is_ok(), admitted, "{range:?}");
+        assert_eq!(binary.is_ok(), admitted, "{range:?}");
+    }
+}
+
+#[test]
 fn a_binary_shape_of_version_1_states_no_checked_flag() {
     let mut bytes = vec![7];
     bytes.extend_from_slice(&[0; 32]);

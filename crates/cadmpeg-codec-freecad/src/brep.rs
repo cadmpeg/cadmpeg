@@ -3140,10 +3140,13 @@ fn parse_binary_edge_representation(
                 true,
                 "edge curve location",
             )?;
-            let parameter_range = [
-                cursor.finite_f64("binary edge curve start")?,
-                cursor.finite_f64("binary edge curve end")?,
-            ];
+            let parameter_range = increasing_range(
+                "edge curve",
+                [
+                    cursor.finite_f64("binary edge curve start")?,
+                    cursor.finite_f64("binary edge curve end")?,
+                ],
+            )?;
             Ok(TextEdgeRepresentation::Curve3d {
                 curve,
                 location,
@@ -3182,10 +3185,13 @@ fn parse_binary_edge_representation(
                 true,
                 "edge surface location",
             )?;
-            let parameter_range = [
-                cursor.finite_f64("binary edge pcurve start")?,
-                cursor.finite_f64("binary edge pcurve end")?,
-            ];
+            let parameter_range = increasing_range(
+                "edge parameter curve",
+                [
+                    cursor.finite_f64("binary edge pcurve start")?,
+                    cursor.finite_f64("binary edge pcurve end")?,
+                ],
+            )?;
             let uv_endpoints = if matches!(version, 2 | 3) {
                 Some([
                     cursor.finite_point2("binary edge first UV endpoint")?,
