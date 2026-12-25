@@ -65,6 +65,9 @@ impl LimitPlaces {
 pub(crate) struct GroupPlaces {
     pub(crate) limits: HashMap<String, LimitPlaces>,
     pub(crate) profiles: Vec<(String, DesignProfilePlaces)>,
+    /// The places of each profile group of an Extrude whose members all select
+    /// in the component that its second locator names.
+    pub(crate) recipe_profiles: HashMap<String, LimitPlaces>,
 }
 
 pub(crate) fn read(
@@ -205,6 +208,11 @@ impl<'a> Reader<'a> {
             if found.same_component() {
                 return;
             }
+            if !operand && self.selects_in(group, &found.target) {
+                places
+                    .recipe_profiles
+                    .insert(group.id.clone(), found.clone());
+            }
             let LimitPlaces { own, target } = found;
             places.profiles.push((
                 group.id.clone(),
@@ -216,15 +224,18 @@ impl<'a> Reader<'a> {
             ));
             return;
         }
-        let [member] = group.members() else {
-            return;
-        };
-        if self
-            .member_context(member.value)
-            .is_some_and(|context| same(&context, &found.target.context))
-        {
+        if matches!(group.members(), [_]) && self.selects_in(group, &found.target) {
             places.limits.insert(group.id.clone(), found);
         }
+    }
+
+    /// Whether each member of `group` is a recipe selection in the component of
+    /// `place`.
+    fn selects_in(&self, group: &DesignConstructionOperandGroup, place: &LimitPlace) -> bool {
+        group.members().iter().all(|member| {
+            self.member_context(member.value)
+                .is_some_and(|context| same(&context, &place.context))
+        })
     }
 
     fn frame(

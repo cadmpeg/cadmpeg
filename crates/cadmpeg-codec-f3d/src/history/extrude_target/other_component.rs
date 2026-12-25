@@ -37,6 +37,8 @@ use crate::records::recipes::DesignComponentNamingSpace;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
 
+pub(crate) mod profile;
+
 pub(crate) struct Inputs<'a> {
     pub(crate) sketches: &'a [Sketch],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
@@ -185,19 +187,7 @@ impl Inputs<'_> {
                 }
             }
         }
-        let entered = component_of_context(
-            native_stream(&group.id),
-            places.target.context.as_str(),
-            self.naming_spaces,
-        )
-        .and_then(|component| component.history(document_prefix(&group.id), self.histories))
-        .and_then(|position| {
-            let history = &self.histories[position];
-            Some((
-                history,
-                self.entered_state(extrusion.scope, history, ordinals)?,
-            ))
-        });
+        let entered = self.entered(extrusion.scope, places, ordinals);
         match entered {
             Some(entered) => {
                 self.face_in(entered, extrusion, (group, places, offset), (operand, None))
@@ -290,6 +280,24 @@ impl Inputs<'_> {
             face: crate::history::input_states::face(sample),
             by_own_name: confirmed.is_none(),
         }))
+    }
+
+    /// The history of the component that `places` names second, and its state
+    /// before `scope`.
+    fn entered(
+        &self,
+        scope: &DesignParameterScope,
+        places: &LimitPlaces,
+        ordinals: &ScopeOrder<'_>,
+    ) -> Option<(&AsmHistory, &AsmDeltaState)> {
+        let component = component_of_context(
+            native_stream(&scope.id),
+            places.target.context.as_str(),
+            self.naming_spaces,
+        )?;
+        let position = component.history(document_prefix(&scope.id), self.histories)?;
+        let history = &self.histories[position];
+        Some((history, self.entered_state(scope, history, ordinals)?))
     }
 
     fn entered_state<'h>(

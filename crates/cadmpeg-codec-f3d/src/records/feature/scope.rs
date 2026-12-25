@@ -2278,6 +2278,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_limit_faces.is_empty()
                 && extrude.extrude_opposed_normal.is_none()
                 && extrude.extrude_profile_places.is_empty()
+                && extrude.extrude_profile_faces.is_empty()
         }
     }
 }
@@ -2383,6 +2384,10 @@ pub(crate) struct DesignExtrudeScope {
     /// The components of each profile group that selects in another component.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) extrude_profile_places: Vec<DesignProfilePlaces>,
+    /// The faces of a body in another component that the members of the profile
+    /// group select, in member order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extrude_profile_faces: Vec<DesignExtrudeLimitFace>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -5168,6 +5173,11 @@ impl DesignParameterScope {
     pub(crate) fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_profile_places.as_slice())
+    }
+
+    pub(crate) fn extrude_profile_faces(&self) -> &[DesignExtrudeLimitFace] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_profile_faces.as_slice())
     }
 
     pub(crate) fn assumes_symmetric_distance_each_side(&self, indexed_along: bool) -> bool {

@@ -65,6 +65,39 @@ pub(super) fn extrude_profile_places_hold<'a>(
     places_hold(scope.extrude_profile_places(), groups, selects)
 }
 
+/// Whether the profile faces of `scope` are one face for each member of one
+/// profile group, in member order and in one component.
+pub(super) fn extrude_profile_faces_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let faces = scope.extrude_profile_faces();
+    let Some(first) = faces.first() else {
+        return true;
+    };
+    let mut named = groups
+        .clone()
+        .filter(|group| group.record_index == first.group_record_index);
+    let (Some(group), None) = (named.next(), named.next()) else {
+        return false;
+    };
+    let mut slots = HashSet::new();
+    design::decode::operands::limit_places::selects_profile(group)
+        && group.frame.auxiliary_records.len() == 2
+        && !first.own.is_same_occurrence(&first.target)
+        && faces
+            .iter()
+            .map(|face| face.record_index)
+            .eq(group.members().iter().map(|member| member.value))
+        && faces.iter().all(|face| {
+            face.group_record_index == first.group_record_index
+                && (&face.own, &face.target) == (&first.own, &first.target)
+                && (&face.brep_source, face.state_id) == (&first.brep_source, first.state_id)
+                && face.face.entity == DesignGroupEntity::Face
+                && slots.insert(face.face.slot)
+        })
+}
+
 pub(super) fn operand_places_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
@@ -2029,6 +2062,7 @@ pub(super) fn validate_parameter_scopes(
                     .is_some_and(|prologue| opposed_normal_admitted(opposed, prologue))
             })
             && extrude_profile_places_hold(scope, &scope_groups)
+            && extrude_profile_faces_hold(scope, &scope_groups)
             && operand_places_hold(scope, &scope_groups)
             && unique_index;
         if !valid {

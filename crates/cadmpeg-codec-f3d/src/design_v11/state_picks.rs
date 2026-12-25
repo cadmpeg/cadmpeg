@@ -1456,12 +1456,15 @@ impl<'a> OperandSlots<'a> {
             .iter()
             .filter_map(|scope| Some((native_stream(&scope.id)?, scope)))
             .flat_map(|(stream, scope)| {
-                scope.extrude_limit_faces().iter().map(move |limit| {
-                    (
-                        (stream, scope.record_index, limit.record_index),
-                        (limit.brep_source.as_str(), limit.face.slot),
-                    )
-                })
+                let faces = scope.extrude_limit_faces().iter();
+                faces
+                    .chain(scope.extrude_profile_faces())
+                    .map(move |limit| {
+                        (
+                            (stream, scope.record_index, limit.record_index),
+                            (limit.brep_source.as_str(), limit.face.slot),
+                        )
+                    })
             })
             .collect();
 

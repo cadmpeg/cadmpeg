@@ -1933,22 +1933,30 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
+    let other_components = crate::history::extrude_target::other_component::Inputs {
+        sketches: &sketches.planar,
+        groups: &design.design_construction_operand_groups,
+        places: &group_places.limits,
+        withdrawn: &withdrawn,
+        naming_spaces: &prereqs.design_component_naming_spaces,
+        scopes: &design.design_parameter_scopes,
+        timelines,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
+        linear_tolerance: geometry.tolerances.linear.get(),
+        angular_tolerance: geometry.tolerances.angular.get(),
+    };
     let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
-        &crate::history::extrude_target::other_component::Inputs {
-            sketches: &sketches.planar,
-            groups: &design.design_construction_operand_groups,
-            places: &group_places.limits,
-            withdrawn: &withdrawn,
-            naming_spaces: &prereqs.design_component_naming_spaces,
-            scopes: &design.design_parameter_scopes,
-            timelines,
-            histories: &design.asm_histories,
-            scope_histories: &scope_histories,
-            linear_tolerance: geometry.tolerances.linear.get(),
-            angular_tolerance: geometry.tolerances.angular.get(),
-        },
+        &other_components,
+    )?;
+    let profile_faces = crate::history::extrude_target::other_component::profile::bind(
+        &extrusions,
+        &design.design_face_operands,
+        &group_places.recipe_profiles,
+        &other_components,
+        &mut losses,
     )?;
     let opposed_normals = crate::history::extrude_target::opposed_normal::read(
         scan,
@@ -2002,7 +2010,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         placements: &design.design_sketch_placements,
     };
     crate::design::decode::operands::native_profiles::charge_native_profiles(
-        &extrusions,
+        extrusions.iter().filter(|extrusion| {
+            !profile_faces
+                .iter()
+                .any(|(id, _)| *id == extrusion.scope.id)
+        }),
         &member_records,
         &mut losses,
     );
@@ -2033,6 +2045,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::history::extrude_target::other_component::state(
         &mut design.design_parameter_scopes,
         limit_faces,
+    );
+    crate::history::extrude_target::other_component::profile::state(
+        &mut design.design_parameter_scopes,
+        profile_faces,
     );
     crate::history::extrude_target::opposed_normal::state(
         &mut design.design_parameter_scopes,

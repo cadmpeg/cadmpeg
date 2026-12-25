@@ -45,13 +45,14 @@ impl DesignOccurrencePlace {
 }
 
 /// The face of a body in another occurrence that a termination group selects, of
-/// another component or of the same one.
+/// another component or of the same one, or that a member of a profile group
+/// selects in another component.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignExtrudeLimitFace {
-    /// The termination group.
+    /// The termination or profile group.
     pub(crate) group_record_index: u32,
-    /// The sole member of the group.
+    /// The member of the group.
     pub(crate) record_index: u32,
     /// The component that the Extrude works in.
     pub(crate) own: DesignOccurrencePlace,

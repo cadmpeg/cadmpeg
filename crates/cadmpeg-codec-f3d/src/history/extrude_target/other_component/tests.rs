@@ -24,14 +24,14 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;
 
-const STREAM: &str = "f3d:Design/BulkStream.dat";
-const GROUP: &str = "f3d:Design/BulkStream.dat:design-construction-operand-group#100";
-const OWN: &str = "11111111-1111-1111-1111-111111111111";
-const TARGET: &str = "22222222-2222-2222-2222-222222222222";
-const SOURCE_RECORD: u32 = 10;
-const EXTRUDE_RECORD: u32 = 42;
+pub(super) const STREAM: &str = "f3d:Design/BulkStream.dat";
+pub(super) const GROUP: &str = "f3d:Design/BulkStream.dat:design-construction-operand-group#100";
+pub(super) const OWN: &str = "11111111-1111-1111-1111-111111111111";
+pub(super) const TARGET: &str = "22222222-2222-2222-2222-222222222222";
+pub(super) const SOURCE_RECORD: u32 = 10;
+pub(super) const EXTRUDE_RECORD: u32 = 42;
 
-fn history_id(source: &str) -> String {
+pub(super) fn history_id(source: &str) -> String {
     format!("f3d:Design/Breps.BlobParts/BREP.{source}.smbh:asm-history#0")
 }
 
@@ -39,7 +39,7 @@ fn history(source: &str, states: Vec<crate::test_support::history::State>) -> As
     crate::test_support::history::history(history_id(source), 0, None, false, states)
 }
 
-fn other_component() -> AsmHistory {
+pub(super) fn other_component() -> AsmHistory {
     other_component_with(None)
 }
 
@@ -79,7 +79,7 @@ fn other_component_with(twin: Option<f64>) -> AsmHistory {
     )
 }
 
-fn own_component(cap: f64) -> AsmHistory {
+pub(super) fn own_component(cap: f64) -> AsmHistory {
     let mut after = AsmHistoricalTopology::default();
     add_plane(&mut after, 500, 0.0);
     add_plane(&mut after, 501, cap);
@@ -89,7 +89,7 @@ fn own_component(cap: f64) -> AsmHistory {
     )
 }
 
-fn naming_space(record: u64, context: &str, source: &str) -> DesignComponentNamingSpace {
+pub(super) fn naming_space(record: u64, context: &str, source: &str) -> DesignComponentNamingSpace {
     DesignComponentNamingSpace {
         id: format!("{STREAM}:component-naming-space#{record}"),
         byte_offset: 0,
@@ -108,7 +108,7 @@ fn naming_space(record: u64, context: &str, source: &str) -> DesignComponentNami
     }
 }
 
-fn place(context: &str, z: f64) -> LimitPlace {
+pub(super) fn place(context: &str, z: f64) -> LimitPlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
     rows[2][3] = z;
     LimitPlace {
@@ -120,7 +120,7 @@ fn place(context: &str, z: f64) -> LimitPlace {
     }
 }
 
-fn operand() -> DesignFaceOperand {
+pub(super) fn operand() -> DesignFaceOperand {
     let recipe = changed_boundary_operand();
     let mut operand = bounded_face_member(100, 110, 0);
     operand.recipe_prefix_bytes = recipe.recipe_prefix_bytes;
@@ -174,7 +174,7 @@ fn run_withdrawn(
     run_scopes(own, sources, histories, operand, (offset, order), withdrawn)
 }
 
-fn source_scope(record: u32, state: i64) -> DesignParameterScope {
+pub(super) fn source_scope(record: u32, state: i64) -> DesignParameterScope {
     let id = format!("{STREAM}:scope#{record}");
     let kind = DesignFeatureKind::Extrude;
     history_scope(&id, kind, record, Some(state), Some(state - 1))
@@ -233,7 +233,7 @@ fn run_scopes(
     .unwrap()
 }
 
-const AUTHORED: [u32; 2] = [SOURCE_RECORD, EXTRUDE_RECORD];
+pub(super) const AUTHORED: [u32; 2] = [SOURCE_RECORD, EXTRUDE_RECORD];
 
 #[test]
 fn a_cap_in_the_plane_of_the_named_face_at_its_stored_placement_confirms_it() {
