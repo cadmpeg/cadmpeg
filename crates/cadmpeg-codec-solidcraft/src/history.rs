@@ -67,6 +67,7 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
 
+use crate::document::{is_list, list};
 use crate::loss::SolidcraftLossCode;
 use constraints::DimensionParameter;
 use expr::{Kind, Scope};
@@ -162,9 +163,16 @@ pub(crate) fn decode(
     let migrated = crate::migrate::upgrade(version, document);
     let document = migrated.as_ref().unwrap_or(document);
     let mut history = History::default();
-    let Some(features) = document.get("features").and_then(Value::as_array) else {
-        return Ok(history);
-    };
+    let features = list(document, "features");
+    let params = list(document, "params");
+    for (names, class) in [
+        (["features", "params"], ArenaClass::Design),
+        (["components", "occurrences"], ArenaClass::Model),
+    ] {
+        if !names.iter().all(|name| is_list(document, name)) {
+            history.unread.insert(class);
+        }
+    }
     ctx.charge_entities(u64_from_index(features.len()), "solidcraft feature history")?;
     let mut assembled = assembly::Assembly { ctx, ir }.decode(document, components)?;
     losses.append(&mut assembled.losses);
@@ -172,10 +180,6 @@ pub(crate) fn decode(
     if assembled.unread_occurrences {
         history.unread.insert(ArenaClass::Model);
     }
-    let params = document
-        .get("params")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
     if ctx.depth() < DecodeDepth::Design {
         history.unread_joints |= !assembled.joints.is_empty();
         if !(features.is_empty() && params.is_empty()) {

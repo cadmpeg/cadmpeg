@@ -48,6 +48,7 @@ use serde_json::{Map, Value};
 
 use super::make;
 use super::sketch::{self, V3};
+use crate::document::list;
 use crate::loss::SolidcraftLossCode;
 
 const AXIS_EPSILON: f64 = 1.0e-12;
@@ -263,13 +264,6 @@ fn bounds<Q: PartialOrd>(
     Bounds::literal(Some(minimum), Some(maximum)).ok()?
 }
 
-fn array<'a>(document: &'a Map<String, Value>, key: &str) -> &'a [Value] {
-    document
-        .get(key)
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
-}
-
 /// The decode of the product structure into `ir`.
 pub(super) struct Assembly<'w, 'c> {
     pub(super) ctx: &'w DecodeContext<'c>,
@@ -283,8 +277,8 @@ impl Assembly<'_, '_> {
         bodies: &BTreeMap<u64, Vec<BodyId>>,
     ) -> Result<Outcome, CodecError> {
         let mut outcome = Outcome::default();
-        let components = array(document, "components");
-        let occurrences = array(document, "occurrences");
+        let components = list(document, "components");
+        let occurrences = list(document, "occurrences");
         let mut known = BTreeSet::from([0_u64]);
         known.extend(components.iter().filter_map(|c| c.get("id")?.as_u64()));
         self.ctx.charge_entities(
@@ -409,11 +403,13 @@ impl Assembly<'_, '_> {
         let mut placed = BTreeSet::new();
         let mut owner: BTreeMap<u64, Vec<OccurrenceId>> = BTreeMap::new();
         let mut places: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+        let mut nameless = 0_usize;
         let mut unplaced = 0_usize;
         let mut repeated = 0_usize;
         let mut unread = 0_usize;
         for occurrence in occurrences {
             let Some(occurrence_id) = occurrence.get("id").and_then(Value::as_u64) else {
+                nameless += 1;
                 continue;
             };
             let parent = occurrence
@@ -485,7 +481,14 @@ impl Assembly<'_, '_> {
                 definition.occurrences.clone_from(ids);
             }
         }
-        outcome.unread_occurrences = unplaced + repeated + unread > 0;
+        outcome.unread_occurrences = nameless + unplaced + repeated + unread > 0;
+        if nameless > 0 {
+            outcome
+                .losses
+                .push(SolidcraftLossCode::AssemblyOccurrenceUnplaced.note(format!(
+                    "{nameless} placements have no id that reads, so they are not placed"
+                )));
+        }
         if unplaced > 0 {
             outcome
                 .losses
@@ -610,7 +613,7 @@ impl Assembly<'_, '_> {
                 native_ref: None,
             });
         }
-        for occurrence in array(document, "occurrences") {
+        for occurrence in list(document, "occurrences") {
             if occurrence.get("grounded").and_then(Value::as_bool) != Some(true) {
                 continue;
             }

@@ -93,6 +93,7 @@ impl NamedCount {
                 })?;
                 match list.count - list.named.len() {
                     0 => Ok(()),
+                    rest if list.named.is_empty() => write!(formatter, "{rest}"),
                     rest => write!(formatter, "{separator}and {rest} more"),
                 }
             }
@@ -806,6 +807,7 @@ mod tests {
         all.append(&mut more);
         assert_eq!(all.to_string(), "0, 1, 2, 3, 4, 5, 6, 7, and 2 more");
         assert!(more.is_empty());
+        assert_eq!(NamedCount::showing(0).with(["a", "b"]).to_string(), "2");
         assert!(NamedCount::default().is_empty());
         assert_eq!(NamedCount::default().to_string(), "");
     }

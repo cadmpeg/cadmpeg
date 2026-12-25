@@ -796,6 +796,21 @@ impl WorkBudget {
         true
     }
 
+    /// Whether this counter, each counter it was drawn from and their pool can
+    /// pay a charge of `work` units now. It charges nothing.
+    pub(super) fn affords(&self, work: usize) -> bool {
+        self.chain().all(|account| {
+            account
+                .remaining
+                .get()
+                .is_some_and(|remaining| work <= remaining)
+                && account
+                    .pool
+                    .as_ref()
+                    .is_none_or(|pool| work <= pool.available())
+        })
+    }
+
     /// Returns whether this counter has refused a charge.
     pub fn exhausted(&self) -> bool {
         self.account.remaining.get().is_none()

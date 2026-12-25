@@ -424,7 +424,8 @@ fn losses<'a>(
 }
 
 /// Keeps the source `records` that a kernel decode of a `format` document did
-/// not type, and marks each one whose content no typed arena states.
+/// not type. A record that states no class of its content yet, and whose content
+/// no typed arena states, is marked to hold model content.
 ///
 /// # Errors
 ///
@@ -440,7 +441,7 @@ pub fn retain_records(
     let records = records
         .into_iter()
         .map(|record| {
-            if RetainedKind::of(&record).is_untyped() {
+            if record.untyped().is_empty() && RetainedKind::of(&record).is_untyped() {
                 record.with_untyped([ArenaClass::Model])
             } else {
                 record

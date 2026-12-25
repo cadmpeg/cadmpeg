@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{ArenaClass, DecodeDepth};
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
-use crate::test_support::{box_document, container};
+use crate::test_support::{blob_name, box_document, container};
 use crate::SolidcraftCodec;
 
 fn decoded(bytes: &[u8], depth: DecodeDepth) -> DecodeResult {
@@ -61,6 +61,73 @@ fn each_undecoded_member_and_section_is_marked_and_a_read_document_is_not() {
         both
     );
     assert_eq!(result.source_fidelity().unrepresented(), both);
+}
+
+#[test]
+fn content_that_a_decoded_section_leaves_out_is_marked() {
+    let decoded = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut document = box_document("solidcraft/57");
+        edit(&mut document);
+        decoded(&serde_json::to_vec(&document).unwrap(), DecodeDepth::Design)
+    };
+    let image = json!({"id": 1, "format": "png", "data": "iVBORw0KGgo="});
+    let note = json!({"id": 1, "text": "M6", "anchor": [0.0, 0.0, 0.0]});
+    let model: BTreeSet<_> = [ArenaClass::Model].into();
+    for (section, read, field) in [("canvases", image, "opacity"), ("notes", note, "leader")] {
+        let whole = decoded(&|document| document[section] = json!([read]));
+        assert_eq!(marks(&whole, section), BTreeSet::new(), "{section}");
+        assert_eq!(whole.source_fidelity().unrepresented(), BTreeSet::new());
+        let mut partly = read.clone();
+        partly[field] = json!(0.5);
+        for unread in [json!([partly]), json!([{"id": 2}]), json!({"id": 3})] {
+            let result = decoded(&|document| document[section] = unread.clone());
+            assert_eq!(marks(&result, section), model, "{section}: {unread}");
+        }
+    }
+    let clouds = decoded(&|document| document["point_clouds"] = json!([{"id": 1}]));
+    assert_eq!(marks(&clouds, "point_clouds"), model);
+
+    let pending = decoded(&|document| document["format_pending"] = json!(["later-change"]));
+    assert_eq!(
+        marks(&pending, crate::inspect::JSON_DOCUMENT_ENTRY),
+        [ArenaClass::Model, ArenaClass::Design].into()
+    );
+}
+
+#[test]
+fn only_a_blob_that_a_neutral_record_states_is_not_marked() {
+    let png: &[u8] = b"\x89PNG image";
+    let [used, unused] = [png, b"\x89PNG other"].map(|bytes| blob_name(bytes, "png"));
+    let mut document = box_document("solidcraft/57");
+    document["canvases"] = json!([{"id": 1, "format": "png", "image_blob": used}]);
+    let bytes = container(&document, &[(&used, png), (&unused, b"\x89PNG other")]);
+    let result = decoded(&bytes, DecodeDepth::Design);
+    let marks = |name: &str| {
+        marks(
+            &result,
+            cadmpeg_ir::ids::IdentityKey::encode_segment(name).as_str(),
+        )
+    };
+    assert_eq!(marks(&used), BTreeSet::new());
+    assert_eq!(marks(&unused), [ArenaClass::Model].into());
+}
+
+#[test]
+fn a_document_without_features_keeps_its_components_and_parameters() {
+    let mut document = box_document("solidcraft/57");
+    document.as_object_mut().unwrap().remove("features");
+    document["components"] = json!([{"id": 1, "name": "Leg"}]);
+    let result = decoded(&serde_json::to_vec(&document).unwrap(), DecodeDepth::Design);
+    assert_eq!(result.ir().model.product_definitions.len(), 2);
+    assert_eq!(result.ir().design.parameters.len(), 1);
+    assert_eq!(result.source_fidelity().unrepresented(), BTreeSet::new());
+
+    document["features"] = json!({"id": 1});
+    let result = decoded(&serde_json::to_vec(&document).unwrap(), DecodeDepth::Design);
+    assert_eq!(
+        result.source_fidelity().unrepresented(),
+        [ArenaClass::Design].into()
+    );
 }
 
 #[test]

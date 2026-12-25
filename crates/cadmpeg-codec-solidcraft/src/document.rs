@@ -189,6 +189,21 @@ impl Header {
     }
 }
 
+/// The records of the list `name` of `document`.
+pub(crate) fn list<'d>(document: &'d Map<String, Value>, name: &str) -> &'d [Value] {
+    document
+        .get(name)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Whether `name` of `document` is a list, or is not stated.
+pub(crate) fn is_list(document: &Map<String, Value>, name: &str) -> bool {
+    document
+        .get(name)
+        .is_none_or(|value| value.is_array() || value.is_null())
+}
+
 fn blob_references(object: &Map<String, Value>) -> Vec<BlobReference> {
     let mut references = Vec::new();
     for (key, value) in object {

@@ -260,9 +260,14 @@ impl DecodeContext<'_> {
         })
         .into_iter()
         .map_while(|forked| {
-            let cost = forked.value.0;
-            let fits = !work.exhausted() && cost <= work.remaining();
-            (fits && self.commit_fork(&forked) && work.charge_by(cost)).then_some(forked.value.1)
+            if !work.affords(forked.value.0) || !self.commit_fork(&forked) {
+                return None;
+            }
+            // Another thread that empties the pool of `work` meanwhile exhausts
+            // `work` here. The item is on the session, so its value stands.
+            let (cost, value) = forked.value;
+            work.charge_by(cost);
+            Some(value)
         })
         .collect()
     }

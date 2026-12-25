@@ -49,15 +49,17 @@ fn drops(row: &Value) -> bool {
     if let Some(queries) = row.get("queries").and_then(Value::as_array) {
         return queries.iter().any(|row| {
             let ids = row.get("deterministicIds").and_then(Value::as_array);
-            query(row).is_none() && ids.is_some_and(|ids| !ids.is_empty())
+            ids.is_some_and(|ids| {
+                ids.iter().any(|id| !id.is_string()) || (!ids.is_empty() && query(row).is_none())
+            })
         });
     }
     if let Some(items) = row.get("items").and_then(Value::as_array) {
-        return items
-            .iter()
-            .filter_map(|item| item.get("parameters")?.as_array())
-            .flatten()
-            .any(drops);
+        return items.iter().any(|item| {
+            item.get("parameters")
+                .and_then(Value::as_array)
+                .is_none_or(|rows| rows.iter().any(drops))
+        });
     }
     value(row).is_none() && row.get("value").is_some_and(|value| !value.is_null())
 }

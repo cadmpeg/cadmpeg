@@ -273,6 +273,22 @@ fn forks_with_work_charge_the_budget_for_the_prefix_only() {
 }
 
 #[test]
+fn a_budget_whose_parent_is_exhausted_commits_no_fork() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let parent = WorkBudget::new(8);
+    let work = parent.charging_slice(8);
+    parent.exhaust();
+    let committed = ctx.fork_prefix_with_work(4, &[1, 2, 3], &work, |ctx, _, &item| {
+        ctx.charge_entities(1, "item entity").ok()?;
+        Some(item)
+    });
+    assert_eq!(committed, [0; 0]);
+    assert_eq!(ctx.budget.state().entities, 0);
+    assert!(!work.exhausted());
+}
+
+#[test]
 fn a_fork_inside_a_fork_draws_from_the_outer_pool() {
     let limits = policy(64, 1 << 20, 1 << 20, 8);
     let items: Vec<Vec<u64>> = (0..6).map(|outer| (0..outer + 3).collect()).collect();

@@ -23,9 +23,10 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
+use serde_json::{Map, Value};
 
 use crate::dialect::FORMAT;
-use crate::document::Header;
+use crate::document::{is_list, list, Header};
 use crate::inspect::JSON_DOCUMENT_ENTRY;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{BlobKind, Marker, MemberRole, Package, DOCUMENT_MEMBER};
@@ -119,30 +120,43 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             )?;
             annotations.append(history.annotations.build())?;
             unread.document = history.unread;
-            unread.joints = history.unread_joints;
+            if history.unread_joints {
+                unread.sections.insert("assembly", ArenaClass::Design);
+            }
             // A section with a record of its own is marked there.
-            if document
-                .header
-                .sections
-                .iter()
-                .map(String::as_str)
-                .any(|name| !DECODED_SECTIONS.contains(&name) && !SECTION_RECORDS.contains(&name))
+            if !unread_changes(&document.header).is_empty()
+                || document
+                    .header
+                    .sections
+                    .iter()
+                    .map(String::as_str)
+                    .any(|name| {
+                        !DECODED_SECTIONS.contains(&name) && !SECTION_RECORDS.contains(&name)
+                    })
             {
                 unread.document.extend(UNKNOWN_CONTENT);
             }
-            losses.extend(crate::canvas::canvases(
-                ctx,
-                source.package.as_ref(),
-                &document.object,
-                &mut ir,
-            )?);
-            losses.extend(crate::notes::notes(ctx, &document.object, &mut ir)?);
-            losses.extend(crate::points::clouds(
-                ctx,
-                source.package.as_ref(),
-                &document.object,
-                &mut ir,
-            )?);
+            let package = source.package.as_ref();
+            for (name, section) in [
+                (
+                    "canvases",
+                    crate::canvas::canvases(ctx, package, &document.object, &mut ir)?,
+                ),
+                (
+                    "notes",
+                    crate::notes::notes(ctx, &document.object, &mut ir)?,
+                ),
+                (
+                    "point_clouds",
+                    crate::points::clouds(ctx, package, &document.object, &mut ir)?,
+                ),
+            ] {
+                losses.extend(section.losses);
+                unread.read_blobs.extend(section.read_blobs);
+                if section.unread {
+                    unread.sections.insert(name, ArenaClass::Model);
+                }
+            }
         }
     }
     ir.finalize();
@@ -152,17 +166,13 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         let records = retained_records(ctx, &source, decodes_model.then_some(&unread))?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
         if ctx.depth() == DecodeDepth::Design {
-            let bytes = root.window();
-            ctx.retain_bytes(
-                u64_from_index(bytes.len()),
-                "retain SolidCraft source image",
-            )?;
+            let bytes = ctx.retained_copy(root.window(), "retain SolidCraft source image")?;
             source_fidelity.retain_unknown_records(
                 FORMAT,
                 [UnknownRecord::retained(
                     crate::writer::source_image_id(),
                     0,
-                    bytes.to_vec(),
+                    bytes,
                     Vec::new(),
                 )],
             )?;
@@ -219,14 +229,19 @@ const SECTION_RECORDS: &[&str] = &[
     "named_views",
 ];
 
-fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) -> Vec<LossNote> {
-    let mut losses = Vec::new();
-    let unread: Vec<&str> = header
+/// The pending changes of `header` that this decoder does not read.
+fn unread_changes(header: &Header) -> Vec<&str> {
+    header
         .pending
         .iter()
         .map(String::as_str)
         .filter(|change| *change != "joint-lateral-offsets")
-        .collect();
+        .collect()
+}
+
+fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    let unread = unread_changes(header);
     if !unread.is_empty() {
         losses.push(SolidcraftLossCode::PendingChangeUnread.note(format!(
             "the design lists pending changes this decoder does not read, which stay in the \
@@ -312,6 +327,45 @@ fn package_losses(package: &Package<'_>, has_document: bool) -> Vec<LossNote> {
 /// The classes content of an unknown kind can hold.
 const UNKNOWN_CONTENT: [ArenaClass; 2] = [ArenaClass::Model, ArenaClass::Design];
 
+/// What reading one document section into neutral records gave.
+#[derive(Debug, Default)]
+pub(crate) struct SectionOutcome {
+    pub(crate) losses: Vec<LossNote>,
+    /// Whether the section holds content that no neutral record states.
+    pub(crate) unread: bool,
+    /// The blob members that neutral records state.
+    read_blobs: BTreeSet<String>,
+}
+
+impl SectionOutcome {
+    /// The outcome of the section `name` before any of its records is read,
+    /// and those records.
+    pub(crate) fn of<'d>(document: &'d Map<String, Value>, name: &str) -> (Self, &'d [Value]) {
+        let outcome = Self {
+            unread: !is_list(document, name),
+            ..Self::default()
+        };
+        (outcome, list(document, name))
+    }
+
+    /// Marks the section unread where `record` states a field that is not in
+    /// `read`.
+    pub(crate) fn expect_fields(&mut self, record: &Value, read: &[&str]) {
+        self.unread |= record.as_object().is_some_and(|record| {
+            record
+                .iter()
+                .any(|(field, value)| !value.is_null() && !read.contains(&field.as_str()))
+        });
+    }
+
+    /// Notes that a neutral record states the blob that `record` names in
+    /// `field`.
+    pub(crate) fn read_blob(&mut self, record: &Value, field: &str) {
+        self.read_blobs
+            .extend(record.get(field).and_then(Value::as_str).map(str::to_owned));
+    }
+}
+
 /// The classes of the content that no neutral record states, for the parts of
 /// a design that the decoder reads.
 struct Unread {
@@ -320,8 +374,10 @@ struct Unread {
     document: BTreeSet<ArenaClass>,
     /// The model cache.
     cache: BTreeSet<ArenaClass>,
-    /// Whether the `assembly` section holds unread joints.
-    joints: bool,
+    /// The decoded sections that hold unread content, with its class.
+    sections: BTreeMap<&'static str, ArenaClass>,
+    /// The blob members that neutral records state.
+    read_blobs: BTreeSet<String>,
 }
 
 impl Unread {
@@ -329,26 +385,22 @@ impl Unread {
         Self {
             document: UNKNOWN_CONTENT.into(),
             cache: UNKNOWN_CONTENT.into(),
-            joints: true,
+            sections: BTreeMap::new(),
+            read_blobs: BTreeSet::new(),
         }
     }
 
-    /// The classes that the member with `role` holds undecoded.
-    fn of_member(&self, role: &MemberRole) -> BTreeSet<ArenaClass> {
+    /// The classes that the member `name` with `role` holds undecoded.
+    fn of_member(&self, name: &str, role: &MemberRole) -> BTreeSet<ArenaClass> {
         match role {
             MemberRole::Marker | MemberRole::ThumbnailKey => BTreeSet::new(),
             MemberRole::Document => self.document.clone(),
             MemberRole::ModelManifest | MemberRole::ModelBodies => self.cache.clone(),
-            // The canvases and the point clouds decode with the model.
-            MemberRole::Blob(blob) => match blob.kind {
-                BlobKind::Png | BlobKind::Jpeg | BlobKind::Points => BTreeSet::new(),
-                BlobKind::Step | BlobKind::Mesh | BlobKind::Hdr | BlobKind::Texture => {
-                    [ArenaClass::Model].into()
-                }
-            },
-            MemberRole::Drawing | MemberRole::Preview | MemberRole::Thumbnail => {
-                [ArenaClass::Model].into()
-            }
+            MemberRole::Blob(_) if self.read_blobs.contains(name) => BTreeSet::new(),
+            MemberRole::Blob(_)
+            | MemberRole::Drawing
+            | MemberRole::Preview
+            | MemberRole::Thumbnail => [ArenaClass::Model].into(),
             MemberRole::Cache | MemberRole::Plugin | MemberRole::Provenance | MemberRole::Other => {
                 UNKNOWN_CONTENT.into()
             }
@@ -358,12 +410,10 @@ impl Unread {
     /// The classes that the record of the document section `name` holds
     /// undecoded.
     fn of_section(&self, name: &str) -> BTreeSet<ArenaClass> {
-        if !DECODED_SECTIONS.contains(&name) {
-            UNKNOWN_CONTENT.into()
-        } else if name == "assembly" && self.joints {
-            [ArenaClass::Design].into()
+        if DECODED_SECTIONS.contains(&name) {
+            self.sections.get(name).copied().into_iter().collect()
         } else {
-            BTreeSet::new()
+            UNKNOWN_CONTENT.into()
         }
     }
 }
@@ -389,7 +439,7 @@ fn retained_records(
                     None => package.stored(name)?,
                 };
                 let untyped = match unread {
-                    Some(unread) => unread.of_member(role),
+                    Some(unread) => unread.of_member(name, role),
                     None if *role == MemberRole::Marker => BTreeSet::new(),
                     None => UNKNOWN_CONTENT.into(),
                 };
