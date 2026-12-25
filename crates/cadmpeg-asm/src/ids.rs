@@ -3,6 +3,42 @@
 
 use cadmpeg_ir::codec::FormatId;
 use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace};
+use std::cell::RefCell;
+
+thread_local! {
+    static ACTIVE_BREP_SCOPE: RefCell<Option<IdentityComponent>> = const { RefCell::new(None) };
+}
+
+/// Whether `namespace` forms a valid `brep/<namespace>/brep` identity scope.
+#[must_use]
+pub fn is_valid_brep_namespace(namespace: &str) -> bool {
+    IdentityComponent::try_new(format!("brep/{namespace}/brep")).is_ok()
+}
+
+/// Run `f` with ASM BREP identities minted directly under
+/// `<format>:brep/<namespace>/brep:<kind>#<key>`.
+pub fn with_brep_namespace<R>(namespace: Option<&str>, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<IdentityComponent>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ACTIVE_BREP_SCOPE.with(|slot| {
+                slot.replace(self.0.take());
+            });
+        }
+    }
+    let Some(scope) =
+        namespace.and_then(|ns| IdentityComponent::try_new(format!("brep/{ns}/brep")).ok())
+    else {
+        return f();
+    };
+    let prev = ACTIVE_BREP_SCOPE.with(|slot| slot.replace(Some(scope)));
+    let _guard = Guard(prev);
+    f()
+}
+
+pub(crate) fn active_brep_scope() -> Option<IdentityComponent> {
+    ACTIVE_BREP_SCOPE.with(|slot| slot.borrow().clone())
+}
 
 /// A validated static format component of an ASM entity identity.
 ///
@@ -28,8 +64,30 @@ impl IdFormat {
     #[must_use]
     #[inline]
     pub(crate) fn brep_namespace(self, kind: &IdentityComponent) -> IdentityNamespace {
-        let scope = cadmpeg_ir::identity_component!("brep");
-        IdentityNamespace::from_components(self.format, &scope, kind)
+        ACTIVE_BREP_SCOPE.with(|slot| {
+            let borrowed = slot.borrow();
+            if let Some(scope) = borrowed.as_ref() {
+                IdentityNamespace::from_components(self.format, scope, kind)
+            } else {
+                let scope = cadmpeg_ir::identity_component!("brep");
+                IdentityNamespace::from_components(self.format, &scope, kind)
+            }
+        })
+    }
+
+    /// Construct the entity namespace with an optional explicit blob qualifier.
+    #[must_use]
+    pub(crate) fn qualified_brep_namespace(
+        self,
+        namespace: Option<&str>,
+        kind: &IdentityComponent,
+    ) -> IdentityNamespace {
+        if let Some(scope) =
+            namespace.and_then(|ns| IdentityComponent::try_new(format!("brep/{ns}/brep")).ok())
+        {
+            return IdentityNamespace::from_components(self.format, &scope, kind);
+        }
+        self.brep_namespace(kind)
     }
 
     /// Compose an identity under a static BREP namespace.
@@ -49,7 +107,15 @@ impl IdFormat {
         kind: &IdentityComponent,
         record_index: usize,
     ) -> Result<Identity, cadmpeg_core::CodecError> {
-        let text = format!("{}:brep:{}#{record_index}", self.format, kind.as_str());
+        let text = match active_brep_scope() {
+            Some(scope) => format!(
+                "{}:{}:{}#{record_index}",
+                self.format,
+                scope.as_str(),
+                kind.as_str()
+            ),
+            None => format!("{}:brep:{}#{record_index}", self.format, kind.as_str()),
+        };
         Identity::new(text).map_err(cadmpeg_core::CodecError::malformed)
     }
 }

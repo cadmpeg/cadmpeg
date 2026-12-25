@@ -936,7 +936,7 @@ fn decode_graph_with_workers(
     let mut reach_bits = dense::ReachableBits::new(&view, matches!(purpose, Purpose::Neutral(_)));
     let mut carriers = decode_analytic_carriers_dense(records, &view, &mut reach_bits);
     let mut visited = dense::VisitedMarks::new(&view);
-    let mut id_cache = dense::IdCache::new(format, &view);
+    let mut id_cache = dense::IdCache::new_qualified(format, None, &view);
 
     let keep = !matches!(purpose, Purpose::State(_) | Purpose::Unit(_));
     let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {
