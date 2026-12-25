@@ -77,6 +77,53 @@ fn a_hole_lies_in_its_outer_loop() {
     assert_eq!(found[0].holes.len(), 1);
 }
 
+/// A hole in an island inside a hole belongs to the island, wherever the
+/// island stands in the list of loops.
+#[test]
+fn a_hole_belongs_to_the_innermost_outer_loop() {
+    let square = |low: f64, high: f64, outer: bool| {
+        let mut points = vec![[low, low], [high, low], [high, high], [low, high]];
+        if !outer {
+            points.reverse();
+        }
+        Ring {
+            nodes: nodes(&points),
+            closure: [0.0, 0.0],
+        }
+    };
+    let rings = [
+        (0.0, 10.0, true),
+        (2.0, 8.0, false),
+        (3.0, 7.0, true),
+        (4.0, 6.0, false),
+    ];
+    for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 3, 0, 1]] {
+        let loops = order
+            .iter()
+            .map(|at: &usize| {
+                let (low, high, outer) = rings[*at];
+                square(low, high, outer)
+            })
+            .collect();
+        let mut found: Vec<(f64, Vec<f64>)> = regions(loops, &plane(0.0))
+            .unwrap()
+            .iter()
+            .map(|region| {
+                let low = |nodes: &[Node]| {
+                    nodes
+                        .iter()
+                        .map(|node| node.uv[0])
+                        .fold(f64::INFINITY, f64::min)
+                };
+                let holes = region.holes.iter().map(|hole| low(hole)).collect();
+                (low(&region.outer), holes)
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(found, [(0.0, vec![2.0]), (3.0, vec![4.0])]);
+    }
+}
+
 #[test]
 fn a_clockwise_ring_around_a_whole_torus_cell_is_the_outer_loop() {
     let corners = [[0.0, 0.0], [-TAU, 0.0], [-TAU, TAU], [0.0, TAU]];

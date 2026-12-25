@@ -3,14 +3,13 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, SheetMetalKind, SheetMetalRule};
-use cadmpeg_ir::design::options::{BlankText, BodyForm, NativeOption, Thickness, ThinWall};
+use cadmpeg_ir::design::options::{state_option, BodyForm, NativeOption, Thickness, ThinWall};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
@@ -132,27 +131,22 @@ pub(super) fn project(
                 | FeatureOperation::Curve(_)
                 | FeatureOperation::Mesh(_)
         );
-        let native_options = match &mut feature.definition.operation {
-            FeatureOperation::Native { native_options, .. }
-            | FeatureOperation::Stored { native_options, .. } => native_options,
-            FeatureOperation::SheetMetal(sheet)
-                if matches!(
-                    sheet.kind,
-                    SheetMetalKind::ApplyRule { .. }
-                        | SheetMetalKind::FlatPattern { .. }
-                        | SheetMetalKind::Native(_)
-                ) =>
-            {
-                &mut sheet.native_options
-            }
-            FeatureOperation::Loft(loft) => &mut loft.native_options,
-            FeatureOperation::Revolve(revolve) => &mut revolve.native_options,
-            FeatureOperation::ImplicitSweep(sweep) => &mut sweep.native_options,
-            FeatureOperation::BoundaryFill(fill) => &mut fill.native_options,
-            FeatureOperation::MoveFaces(moved) => &mut moved.native_options,
-            FeatureOperation::Curve(curve) => &mut curve.native_options,
-            FeatureOperation::Mesh(mesh) => &mut mesh.native_options,
-            _ => continue,
+        let operation = &mut feature.definition.operation;
+        let holds = match operation {
+            FeatureOperation::SheetMetal(sheet) => matches!(
+                sheet.kind,
+                SheetMetalKind::ApplyRule { .. }
+                    | SheetMetalKind::FlatPattern { .. }
+                    | SheetMetalKind::Native(_)
+            ),
+            FeatureOperation::Native { .. }
+            | FeatureOperation::Stored { .. }
+            | FeatureOperation::Loft(_)
+            | FeatureOperation::Revolve(_) => true,
+            _ => open_form,
+        };
+        let Some(native_options) = operation.native_options_mut().filter(|_| holds) else {
+            continue;
         };
         let record = feature
             .native_ref
@@ -228,14 +222,14 @@ pub(super) fn project(
                 .and_then(|id| parameters.get(id).copied())
                 .and_then(NativeOption::of_parameter);
             let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str());
-            match (key, option) {
-                (Some(key), Some(option)) => {
-                    native_options.insert(key, option);
-                }
-                _ => losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
+            if !key
+                .zip(option)
+                .is_some_and(|(key, option)| state_option(native_options, key, option))
+            {
+                losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
                     "feature {}: native parameter {} is not stated in the design operation.",
                     feature.id, name
-                ))),
+                )));
             }
         }
         let missing = match classify(record) {
@@ -262,22 +256,14 @@ pub(super) fn project(
             )));
         }
         for (name, value) in &record.properties {
-            let option = match NonBlankString::new(value.clone()) {
-                Some(value) => Some(NativeOption::Text(Dimension::Literal(value))),
-                None => BlankText::new(value.clone()).map(NativeOption::Blank),
-            };
-            let Some((key, option)) =
-                CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str()).zip(option)
-            else {
+            let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str()) else {
                 losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
                     "feature {}: source property {} cannot be stated.",
                     feature.id, name
                 )));
                 continue;
             };
-            if let std::collections::btree_map::Entry::Vacant(entry) = native_options.entry(key) {
-                entry.insert(option);
-            } else {
+            if !state_option(native_options, key, NativeOption::text(value.as_str())) {
                 losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
                     "feature {}: source property {} conflicts with a native parameter.",
                     feature.id, name

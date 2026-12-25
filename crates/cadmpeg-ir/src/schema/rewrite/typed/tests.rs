@@ -376,6 +376,38 @@ fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
 }
 
 #[test]
+fn a_key_tail_reaches_every_identity_and_no_text() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let tail = crate::ids::IdentityKeyTail::try_new("@site/1").unwrap();
+    let mut map = IdentityMap::key_tail(&tail);
+    let ids = vec![
+        PointId::mint("test:model:point#a").unwrap(),
+        PointId::mint("other:model:point#b").unwrap(),
+        PointId::mint("test:model:point#a").unwrap(),
+    ];
+
+    let rewritten = ids.rewrite_identities(&ctx, &mut map).unwrap();
+
+    assert_eq!(
+        rewritten.iter().map(PointId::as_str).collect::<Vec<_>>(),
+        [
+            "test:model:point#a@site/1",
+            "other:model:point#b@site/1",
+            "test:model:point#a@site/1",
+        ]
+    );
+    assert_eq!(
+        "test:model:point#a"
+            .to_owned()
+            .rewrite_identities(&ctx, &mut map)
+            .unwrap(),
+        "test:model:point#a"
+    );
+    map.finish().unwrap();
+}
+
+#[test]
 fn bijective_prefix_apply_identity_matches_admit_text_for_short_and_long_ids() {
     let ctx_arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -420,5 +452,42 @@ fn bijective_prefix_apply_identity_matches_admit_text_for_short_and_long_ids() {
     let rewritten_other = other.rewrite_identities(&ctx, &mut map).unwrap();
     assert_eq!(rewritten_other.as_str(), "f3d:fallback:other_model_edge#9");
     assert_eq!(fallback_calls.get(), 1);
+    assert_eq!(
+        map.rewrite_namespace_prefix("f3d:asm"),
+        Some("f3d:brep/ns/asm".to_owned())
+    );
+    assert_eq!(map.rewrite_namespace_prefix("other:asm"), None);
+    let plain = IdentityMap::new(|source: &str| Ok(source.to_owned()));
+    assert_eq!(plain.rewrite_namespace_prefix("f3d:asm"), None);
     map.finish().unwrap();
+}
+
+#[test]
+fn bijective_cache_handles_same_arc_and_distinct_arc_identical_text() {
+    let mut map = IdentityMap::bijective_prefix("test:", "p_", |s| Ok(s.to_owned()))
+        .expect("valid bijective prefix");
+    let first = crate::ids::Identity::admit_text("test:model:face#1".to_owned()).expect("valid id");
+    let same_arc = first.clone();
+    let distinct_arc =
+        crate::ids::Identity::admit_text("test:model:face#1".to_owned()).expect("valid id");
+    assert!(!std::ptr::eq(first.as_str(), distinct_arc.as_str()));
+
+    let out1 = map.rewrite_known_identity(&first).expect("first rewrite");
+    let out2 = map
+        .rewrite_known_identity(&same_arc)
+        .expect("cached same-arc rewrite");
+    let out3 = map
+        .rewrite_known_identity(&distinct_arc)
+        .expect("distinct-arc rewrite");
+    let out4 = map
+        .rewrite_known_identity(&distinct_arc)
+        .expect("cached distinct-arc rewrite");
+
+    assert_eq!(out1.as_str(), "test:p_model:face#1");
+    assert_eq!(out1, out2);
+    assert_eq!(out1, out3);
+    assert_eq!(out3, out4);
+    assert!(std::ptr::eq(out1.as_str(), out2.as_str()));
+    assert!(std::ptr::eq(out3.as_str(), out4.as_str()));
+    assert_eq!(map.bijective_cache.len(), 2);
 }

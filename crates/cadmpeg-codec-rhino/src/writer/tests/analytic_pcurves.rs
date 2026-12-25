@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Faces on cylinders and cones whose coedges carry no pcurve, written with
+//! Faces on cylinders and cones with a coedge that carries no pcurve, written with
 //! the parameter lines of their line and circle edges and the patch pcurves
 //! of their NURBS edges on a cylinder or a cone of circular section.
 
@@ -462,6 +462,45 @@ fn a_cone_tip_keeps_its_loss() {
     ];
     close_band_loop(&mut ir, "tip", uses);
     assert_kept_out("cone tip", &ir, UNCOVERED);
+}
+
+/// The point of a loop at one vertex belongs to its face, as the curves of
+/// its edges do. The losses name the face and the vertex, and no point object
+/// takes their place.
+#[test]
+fn the_apex_of_a_cone_face_that_is_not_written_is_no_point_object() {
+    let support = Support::cone();
+    let mut ir = sheet(support, Sense::Forward);
+    vertex(&mut ir, "base", support.at(0.0, 0.0));
+    let apex = Point3::new(0.0, 0.0, -RADIUS / support.slope);
+    vertex(&mut ir, "apex", apex);
+    edge(
+        &mut ir,
+        "base",
+        arc(support, 0.0),
+        [0.0, TAU],
+        ("base", "base"),
+    );
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "apex"),
+        face: id("face", "band"),
+        boundary: LoopBoundary::Vertex {
+            vertex: id("vertex", "apex"),
+            pcurves: Vec::new(),
+        },
+    });
+    close_band_loop(&mut ir, "base", [("base", "base", Sense::Reversed, "base")]);
+    ir.geometry.faces[0].loops =
+        FaceLoops::unspecified(vec![id("loop", "base"), id("loop", "apex")]);
+    assert_kept_out("apex", &ir, UNCOVERED);
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.points, [], "{losses:#?}");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("test:band:vertex#apex")),
+        "{losses:#?}"
+    );
 }
 
 /// A bore through a block, as a STEP file states it: a reversed cylinder
@@ -937,6 +976,41 @@ fn a_fillet_whose_nurbs_edge_bounds_its_height_is_written() {
         "{losses:#?}"
     );
     assert_round_trip("fillet", &ir);
+}
+
+/// A face with a pcurve on one of its coedges only is written with the pcurves
+/// of its edges.
+#[test]
+fn a_half_cylinder_with_a_pcurve_on_one_coedge_is_written() {
+    let mut ir = half_cylinder_under_a_cut(1.0);
+    let line = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+        cadmpeg_ir::math::Point2::new(0.0, 0.0),
+        cadmpeg_ir::math::Point2::new(1.0, 0.0),
+    );
+    let pcurve = id::<cadmpeg_ir::ids::PcurveId>("pcurve", "low");
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: pcurve.clone(),
+            geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
+                line.expect("a parameter line"),
+            ),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, None),
+        });
+    let low = id::<CoedgeId>("coedge", "low");
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.id == low)
+        .expect("the bottom coedge");
+    coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
+        pcurve,
+        isoparametric: None,
+        parameter_range: None,
+    }];
+    ir.finalize();
+    assert_round_trip("one stated pcurve", &ir);
 }
 
 /// A face whose patch pcurve would take the identity of a pcurve record

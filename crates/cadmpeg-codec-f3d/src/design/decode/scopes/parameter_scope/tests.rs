@@ -1042,13 +1042,30 @@ fn named_reciprocal_hole_retains_its_label_preceding_state_and_suppression() {
 /// The named form of `reciprocal`, a two-member reciprocal Hole tail: the
 /// label follows the four zero bytes, and a zero byte follows the second
 /// suppression flag.
-fn named_reciprocal_hole_tail(mut reciprocal: Vec<u8>) -> Vec<u8> {
+fn named_reciprocal_hole_tail(mut reciprocal: Vec<u8>, label: &str) -> Vec<u8> {
     let closing_references_width = 2 * 11 + 1;
     reciprocal.insert(reciprocal.len() - closing_references_width, 0);
     let mut tail = reciprocal[..8].to_vec();
-    lp_utf16(&mut tail, "Tapped Hole");
+    lp_utf16(&mut tail, label);
     tail.extend_from_slice(&reciprocal[12..]);
     tail
+}
+
+#[test]
+fn a_named_reciprocal_hole_reads_a_label_of_256_code_units() {
+    let label = "x".repeat(256);
+    for (length, further) in [(110, false), (120, true)] {
+        let tail =
+            named_reciprocal_hole_tail(reciprocal_hole_tail(&[12, 100], further, true), &label);
+        assert_eq!(tail.len(), length + 512);
+        let scope = parse_hole_scope(&tail).expect("named reciprocal Hole");
+        assert_eq!(
+            scope.label.as_ref().map(|label| label.value.as_str()),
+            Some(label.as_str())
+        );
+        assert_eq!(scope.previous_history_state_id(), Some(8));
+        assert_eq!(scope.stored_suppression(), Some(true));
+    }
 }
 
 /// With a Thread member, the first flag is the Hole state and the second flag
@@ -1066,7 +1083,7 @@ fn a_threaded_reciprocal_hole_reads_only_its_first_flag() {
         for (first, second) in [(0, 0), (1, 1), (1, 0), (0, 1)] {
             let tail = reciprocal_hole_tail_with_flags(&[12, 100], further, [first, second]);
             let tail = if named {
-                named_reciprocal_hole_tail(tail)
+                named_reciprocal_hole_tail(tail, "Tapped Hole")
             } else {
                 tail
             };
@@ -1331,7 +1348,7 @@ fn scope_class_type_selects_hole_and_preserves_the_display_name() {
     bytes.extend_from_slice(&tail);
     indexed_header(&mut bytes, *b"257", 1);
 
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -1586,6 +1603,19 @@ fn a_mesh_operation_class_guid_selects_its_family() {
         super::family::from_type_guid("68691143-5ee3-428e-9cd3-f728e4718559"),
         Some(DesignFeatureKind::native("MeshRepair"))
     );
+    for (guid, family) in [
+        ("62B85DC3-27B5-47BA-9F13-B2527B72EE49", "Convert Mesh"),
+        ("EE0E56E8-5894-4D65-BAF4-9DAAF811307F", "MeshCombine"),
+        ("E3EB3760-4362-48D6-ABF3-698B0C12C5A9", "MeshPlaneCut"),
+        ("57A2E341-A23A-469D-B41D-59B57A9AD8B8", "MeshRemove"),
+        ("6B6FDE2E-D9B9-4866-9D07-3123C919B0D2", "MeshSeparate"),
+        ("86133A9B-B604-4283-B9BA-C5D365F72763", "MeshTessellate"),
+    ] {
+        assert_eq!(
+            super::scope_feature_kind("NomTraduit", super::family::from_type_guid(guid).as_ref()),
+            Some(DesignFeatureKind::native(family))
+        );
+    }
 }
 
 #[test]
@@ -1852,7 +1882,7 @@ fn parameter_scope_chunked_parallel_matches_single_stream_parse() {
         frame[tail..].copy_from_slice(&rec);
         bytes.extend_from_slice(&frame);
     }
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)

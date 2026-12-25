@@ -6,7 +6,6 @@ use crate::records::feature::assembly::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 use crate::validate::assembly::valid_assembly_operand_path_link;
-use std::collections::HashMap;
 
 const LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 const WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
@@ -124,8 +123,8 @@ fn path_of_class(
 
 /// The registered scope, its locator, `typed_paths` typed path records after
 /// the locator, and the wrapper at record index `wrapper`.
-fn types(typed_paths: u32, wrapper: u32) -> HashMap<u64, (&'static str, u32)> {
-    let mut types = HashMap::from([
+fn types(typed_paths: u32, wrapper: u32) -> crate::design::decode::meta::StreamTypes<'static> {
+    let mut types = crate::design::decode::meta::StreamTypes::from_iter([
         (
             3,
             (crate::design::decode::scopes::assembly_v3::TYPE_GUID, 3),
@@ -142,7 +141,8 @@ fn types(typed_paths: u32, wrapper: u32) -> HashMap<u64, (&'static str, u32)> {
 #[test]
 fn a_registered_assemble_path_has_its_wrapper_after_its_last_path_record() {
     let scope = registered_scope();
-    let link = |path: &DesignAssemblyOperandPath, types: &HashMap<u64, (&str, u32)>| {
+    let link = |path: &DesignAssemblyOperandPath,
+                types: &crate::design::decode::meta::StreamTypes<'_>| {
         valid_assembly_operand_path_link(&scope, path, LOCATOR_MARKER, types)
     };
 
@@ -161,7 +161,7 @@ fn a_registered_assemble_path_has_its_wrapper_after_its_last_path_record() {
 
     let two_records = path(&scope, 2, 67);
     let mut continuation_untyped = types(2, 67);
-    continuation_untyped.remove(&66);
+    continuation_untyped.remove(66);
     assert!(!link(&two_records, &continuation_untyped));
     for record in [65, 66] {
         let mut wrong_version = types(2, 67);
@@ -169,7 +169,7 @@ fn a_registered_assemble_path_has_its_wrapper_after_its_last_path_record() {
         assert!(!link(&two_records, &wrong_version), "record {record}");
     }
     let mut first_unregistered = types(1, 66);
-    first_unregistered.remove(&65);
+    first_unregistered.remove(65);
     assert!(link(&path(&scope, 1, 66), &first_unregistered));
 }
 
@@ -189,7 +189,7 @@ fn an_unregistered_assemble_path_keeps_its_wrapper_after_one_path_record() {
     let scope = registered_scope();
     let link = |path: &DesignAssemblyOperandPath, records: u32, wrapper: u32| {
         let mut types = types(records, wrapper);
-        types.remove(&3);
+        types.remove(3);
         valid_assembly_operand_path_link(&scope, path, LOCATOR_MARKER, &types)
     };
     assert!(link(&path(&scope, 1, 66), 1, 66));
@@ -248,7 +248,8 @@ fn a_registered_assemble_wrapper_can_skip_an_index_after_one_path_record() {
     for (class, paired) in [("499", "498"), ("283", "264")] {
         scope.class_tag = class.to_owned().try_into().unwrap();
         scope.paired_class_tag = paired.to_owned().try_into().unwrap();
-        let link = |path: &DesignAssemblyOperandPath, types: &HashMap<u64, (&str, u32)>| {
+        let link = |path: &DesignAssemblyOperandPath,
+                    types: &crate::design::decode::meta::StreamTypes<'_>| {
             valid_assembly_operand_path_link(&scope, path, LOCATOR_MARKER, types)
         };
         for keys in [2, 3, 4] {
@@ -262,11 +263,11 @@ fn a_registered_assemble_wrapper_can_skip_an_index_after_one_path_record() {
         assert!(!link(&two_keys, &types(2, 67)), "a registered record");
         for version in [4, 5] {
             let mut later = types(1, 67);
-            later.get_mut(&3).unwrap().1 = version;
+            later.get_mut(3).unwrap().1 = version;
             assert!(!link(&two_keys, &later), "scope version {version}");
         }
         let mut other_wrapper = types(1, 67);
-        other_wrapper.remove(&67);
+        other_wrapper.remove(67);
         assert!(!link(&two_keys, &other_wrapper));
     }
 }
@@ -479,6 +480,14 @@ fn a_wrapper_that_skips_an_index_ends_before_the_adjacent_locator() {
         let mut native = scope_with_adjacent_envelopes();
         let accepted = findings(&native);
         assert!(accepted.is_empty(), "{accepted:?}");
+
+        // Only an alignment with a facing states what places its occurrences.
+        let mut placing = scope_with_adjacent_envelopes();
+        placing.design_parameter_scopes[0]
+            .assembly_alignment_mut()
+            .unwrap()
+            .paths_place_occurrences = true;
+        assert_eq!(findings(&placing).len(), 1);
 
         native.design_types[2].set_entities(ReferenceRun::unlocated(vec![65, 66, 69]));
         let rejected = findings(&native);

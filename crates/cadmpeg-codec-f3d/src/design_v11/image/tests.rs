@@ -15,7 +15,8 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\xc8\0\0\0\x64";
 
 /// A JPEG image of 200 by 100 pixels, with an application segment and a table
 /// before its frame header.
-const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03c\xff\xc0\0\x08\x08\0\x64\0\xc8";
+const JPEG: &[u8] =
+    b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03c\xff\xc0\0\x0b\x08\0\x64\0\xc8\x01\x01\x11\0";
 
 /// `document` with the embedded image `name`, whose bytes are `data`.
 fn with_image(mut document: Document, name: &str, data: &[u8]) -> Document {
@@ -129,6 +130,24 @@ fn edited_decal(
     data: &[u8],
     edit: impl FnOnce(&mut serde_json::Value),
 ) -> Stated {
+    let mut document = Document::new([scope(DesignFeatureKind::Decal)]).groups([group(
+        0,
+        24,
+        &[11],
+        DesignOperandRole::BODIES_A,
+    )]);
+    let image = decal_image(flags, normal, gap, edit);
+    document.records.design_decal_images.push(image);
+    with_image(document, "mark.png", data).stated()
+}
+
+/// The image record of the decal.
+fn decal_image(
+    flags: [u8; 3],
+    normal: [f64; 3],
+    gap: u8,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> DesignDecalImage {
     let mut wire = cadmpeg_core::json!({
         "id": format!("{STREAM}:decal#0"), "scope_record_index": SCOPE,
         "scope_layout": "compact", "asset_reference_offset": 222,
@@ -139,23 +158,15 @@ fn edited_decal(
         "name_class_tag": "279", "name_record_index": 18, "name_byte_offset": 130,
         "name_frame_length": 41, "asset_name": "mark.png", "asset_name_offset": 155,
         "placement": {
-            "byte_offset": 0, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
+            "byte_offset": 0, "class_tag": "267", "type_version": 7, "vertex_count": 3, "ordinal": 1,
             "u_axis": [2.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0],
             "flag_bytes": cadmpeg_ir::native::bytes::NativeBytes::from(flags),
-            "reference_separator": 1, "normal_gap": gap, "normal": normal,
+            "scalar_separator": 1, "reference_separator": 1, "normal_gap": gap, "normal": normal,
             "origin": [1.0, 2.0, 3.0], "image_name": "mark", "triangle_index_count": 3
         }
     });
     edit(&mut wire);
-    let image = json::from_value(wire).unwrap();
-    let mut document = Document::new([scope(DesignFeatureKind::Decal)]).groups([group(
-        0,
-        24,
-        &[11],
-        DesignOperandRole::BODIES_A,
-    )]);
-    document.records.design_decal_images.push(image);
-    with_image(document, "mark.png", data).stated()
+    json::from_value(wire).unwrap()
 }
 
 fn placement(stated: &Stated) -> &DecalPlacement {
@@ -247,6 +258,11 @@ fn a_decal_notes_a_frame_that_its_layout_does_not_settle() {
     ] {
         assert!(!settled.noted(code) && tilted.noted(code));
     }
+    assert!(settled.inexact().is_empty());
+    let [(placement, Exactness::Inferred)] = &tilted.inexact()[..] else {
+        panic!("one inferred field")
+    };
+    assert!(placement["frame"]["resolved"].is_object());
 }
 
 #[test]
@@ -299,4 +315,41 @@ fn a_decal_frame_follows_its_stored_axes_for_every_scope_code() {
             }
         }
     }
+}
+
+/// f3d.md "**Names of timeline items.**"
+#[test]
+fn a_canvas_and_a_decal_take_the_names_of_their_image_records() {
+    let mut wire = crate::test_support::canvas::canvas_wire_fixture();
+    wire["id"] = cadmpeg_core::json!(format!("{STREAM}:canvas#0"));
+    let canvas = json::from_value::<DesignCanvasImage>(wire).unwrap();
+    let decal = decal_image([1, 0, 0], [0.0, 0.0, 1.0], 4, |_| {});
+    let mut unplaced = decal.clone();
+    unplaced.placement = None;
+    let scopes = [
+        scope_at(DesignFeatureKind::Canvas, 103),
+        scope(DesignFeatureKind::Decal),
+    ];
+    let named = |canvases: &[DesignCanvasImage], decals: &[DesignDecalImage]| {
+        let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
+        let ordinals = crate::design::features::ordinals(&scopes, &timelines);
+        let mut losses = Vec::new();
+        let mut features = crate::design::features::read(&scopes, &ordinals, &[], &mut losses);
+        super::names(&mut features, canvases, decals, &mut losses);
+        let names = features
+            .into_iter()
+            .map(|feature| feature.name)
+            .collect::<Vec<_>>();
+        let composed = losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureConstructionNameComposed.kind())
+            .count();
+        (names, composed)
+    };
+    let expected = |names: [&str; 2], composed| (names.map(str::to_owned).to_vec(), composed);
+    assert_eq!(
+        named(std::slice::from_ref(&canvas), &[decal]),
+        expected([canvas.label(), "mark"], 0)
+    );
+    assert_eq!(named(&[], &[unplaced]), expected(["Canvas1", "Decal1"], 2));
 }

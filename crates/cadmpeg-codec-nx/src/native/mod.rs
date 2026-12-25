@@ -21,6 +21,7 @@ pub(crate) mod display_jt;
 pub(crate) mod features;
 pub(crate) mod hex;
 pub(crate) mod history;
+pub(crate) mod main_line;
 pub(crate) mod model;
 pub(crate) mod om;
 pub(crate) mod operation;

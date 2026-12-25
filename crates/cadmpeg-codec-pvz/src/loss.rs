@@ -10,12 +10,10 @@
 //! [`LossNote`] in this crate: it fixes the loss category and severity from
 //! the code, and it leaves only the per-instance message to the caller.
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::{
     LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
 };
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::unknown::part::Cause;
 
 use crate::brep::resolve::ENDPOINT_TOLERANCE;
 
@@ -47,14 +45,12 @@ pub(crate) enum PvzLossCode {
     StructureBoundsNotTransferred,
     /// Bytes after a typed property's value (PVZ-09) were not transferred.
     StructurePropertyAttributes,
-    /// A property with a blank or repeated name was not transferred.
-    StructurePropertyKeyDropped,
     /// The definitions do not have exactly one root.
     StructureRootAmbiguous,
     /// A placement basis is not a uniformly scaled rotation; the placement
     /// was kept as a general affine transform.
     StructurePlacementNotSimilarity,
-    /// A placement with non-finite values was replaced by the identity.
+    /// A placement holds non-finite values, so its occurrence states none.
     StructurePlacementInvalid,
     /// A geometry element names a member that the package does not hold.
     GeometryMemberMissing,
@@ -133,7 +129,6 @@ impl PvzLossCode {
             Self::StructureOccurrenceUndecoded => "structure.occurrence-undecoded",
             Self::StructureBoundsNotTransferred => "structure.bounds-not-transferred",
             Self::StructurePropertyAttributes => "structure.property-attributes-undecoded",
-            Self::StructurePropertyKeyDropped => "structure.property-key-dropped",
             Self::StructureRootAmbiguous => "structure.root-ambiguous",
             Self::StructurePlacementNotSimilarity => "structure.placement-not-similarity",
             Self::StructurePlacementInvalid => "structure.placement-invalid",
@@ -183,7 +178,6 @@ impl PvzLossCode {
             | Self::ContainerDirectoryRecovered
             | Self::StructureStreamUndecoded
             | Self::StructureOccurrenceUndecoded
-            | Self::StructurePropertyKeyDropped
             | Self::StructureRootAmbiguous
             | Self::StructurePlacementNotSimilarity
             | Self::StructurePlacementInvalid
@@ -225,9 +219,7 @@ impl PvzLossCode {
             | Self::GeometryPreambleUndecoded
             | Self::TessellationPatchFields
             | Self::TessellationRecordsUndecoded => LossTaxonomy::RecordNotTyped,
-            Self::StructureBoundsNotTransferred | Self::StructurePropertyKeyDropped => {
-                LossTaxonomy::MetadataNotTransferred
-            }
+            Self::StructureBoundsNotTransferred => LossTaxonomy::MetadataNotTransferred,
             Self::StructureOccurrenceUndecoded
             | Self::StructureRootAmbiguous
             | Self::StructurePlacementInvalid => LossTaxonomy::AssemblyPlacementsNotTransferred,
@@ -338,16 +330,6 @@ impl PvzLossCode {
     }
 }
 
-/// How the unit that a decode stops on with `error` is given up: a form,
-/// version, or bound the decoder has no reading for is
-/// [`Cause::Undecoded`], and broken bytes are [`Cause::Unreadable`].
-pub(crate) const fn give_up_cause(error: &CodecError) -> Cause {
-    match error {
-        CodecError::NotImplemented(_) => Cause::Undecoded,
-        _ => Cause::Unreadable.of(error),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::PvzLossCode;
@@ -368,7 +350,6 @@ mod tests {
                 "structure.occurrence-undecoded",
                 "structure.bounds-not-transferred",
                 "structure.property-attributes-undecoded",
-                "structure.property-key-dropped",
                 "structure.root-ambiguous",
                 "structure.placement-not-similarity",
                 "structure.placement-invalid",

@@ -18,10 +18,7 @@ fn listed_point_follows(r: &mut Reader<'_>) -> Res<bool> {
     if r.eq(r.p + RECORD_OBJECT_AT, &[0, 0]) {
         return Ok(false);
     }
-    let snapshot = r.snapshot();
-    let found = point_mask_after_head(r);
-    r.restore(snapshot);
-    found
+    r.look_ahead(point_mask_after_head)
 }
 
 /// Skips the gap between two counted records that holds a u32 other than zero: eight zero
@@ -285,12 +282,11 @@ mod face_support;
 mod tests;
 
 use super::feature::dimension::tail_displays;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::reader::{
-    bad, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedCharacter,
-    WalkedText, V,
+    bad, ClassTable, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat,
+    WalkedCharacter, WalkedText, V,
 };
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
 use super::feature::ref_plane::bare_face_context_at;
@@ -2375,26 +2371,19 @@ fn slot_map_follows(reader: &Reader<'_>) -> bool {
 /// position does not read as the tail.
 fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
     if !block_map_follows(reader)? {
-        let saved = reader.snapshot();
-        let with_pointer = (|| -> Res<V> {
+        let with_pointer = reader.attempt(|reader| {
             reader.ptr(None)?;
             sktail(reader)
-        })();
-        match with_pointer {
+        })?;
+        let first = match with_pointer {
             Ok(kind) => return Ok(kind),
-            Err(Stop::Refused(limit)) => return Err(Stop::Refused(limit)),
-            Err(first) => {
-                reader.restore(saved);
-                if let Ok(kind) = sktail(reader) {
-                    reader.layout_assumptions.push(
-                        "sketch tail: assume the slot map follows the null region-list pointer"
-                            .to_owned(),
-                    );
-                    return Ok(kind);
-                }
-                return Err(first);
-            }
-        }
+            Err(first) => first,
+        };
+        let kind = sktail(reader).map_err(|_| first)?;
+        reader.layout_assumptions.push(
+            "sketch tail: assume the slot map follows the null region-list pointer".to_owned(),
+        );
+        return Ok(kind);
     }
     sktail(reader)
 }
@@ -4065,7 +4054,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         }) {
             // Words, the handle block, the line's range and geometry and its direction block.
             let words = reader.slice(at, run.max(at) - at).to_vec();
-            let snapshot = reader.snapshot();
+            let from = reader.p;
             reader.p = run + PLANE_LINE_HANDLE;
             let range = f64s(reader, 2)?;
             let geometry = f64s(reader, 6)?;
@@ -4086,7 +4075,12 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     ]));
                 }
             }
-            match line_direction(reader) {
+            let direction = if entity_line {
+                reader.attempt(line_direction)?
+            } else {
+                Ok(line_direction(reader)?)
+            };
+            match direction {
                 Ok(direction) => {
                     return Ok(V::map([
                         ("entry", V::from(entry)),
@@ -4097,8 +4091,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     ]));
                 }
                 // A sketch entity's line can have another tail; its other forms follow.
-                Err(_) if entity_line => reader.restore(snapshot),
-                Err(error) => return Err(error),
+                Err(_) => reader.p = from,
             }
         }
     }
@@ -5870,8 +5863,14 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
-    if handle.class() == Some("sgPointHandle") {
-        r.note_sketch_point(id);
+    match (handle.class(), handle.value()) {
+        (Some("sgPointHandle"), _) => r.note_sketch_point(id),
+        (Some("sgLineHandle"), Some(slot)) => {
+            if let Some(slot) = slot.as_int().and_then(|slot| u16::try_from(slot).ok()) {
+                r.note_sketch_line(id, slot);
+            }
+        }
+        _ => {}
     }
     if r.st.sk.handle_units() {
         // An entry of a dimension handle's entity list ends with a u32.
@@ -6097,7 +6096,7 @@ fn handles_before_short_tail(r: &Reader<'_>) -> Option<(usize, usize)> {
     let mut counter = r.counter;
     let mut classes: Vec<(u32, String)> = Vec::new();
     let mut objects: Vec<(u32, String)> = Vec::new();
-    let named = |list: &[(u32, String)], map: &HashMap<u32, Arc<str>>, index: u32| {
+    let named = |list: &[(u32, String)], map: &ClassTable, index: u32| {
         list.iter()
             .find(|(at, _)| *at == index)
             .map(|(_, class)| class.clone())
@@ -6514,6 +6513,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         if r.st.sk.end_direction() && r.zeros(r.p, END_DIRECTION_PLANE_TAIL) {
             // An end specification's direction plane: its zero bytes, then the end
             // specification's own bytes.
+            r.end_direction = frame_vector(&pn);
             r.skip(END_DIRECTION_PLANE_TAIL);
             return Ok(V::map([
                 ("fid", V::from(fid)),
@@ -6828,6 +6828,44 @@ pub(crate) fn box_plane(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(pn)
 }
+
+/// The vector of `frame`, a point and a unit vector.
+pub(crate) fn frame_vector(frame: &V) -> Option<[f64; 3]> {
+    let V::List(values) = frame else {
+        return None;
+    };
+    let [_, _, _, V::F(x), V::F(y), V::F(z)] = values.as_slice() else {
+        return None;
+    };
+    Some([*x, *y, *z])
+}
+
+/// The unit direction of the line whose handle block starts within
+/// [`PLANE_LINE_REACH`] bytes, before any object, and where the line's
+/// range, point and direction end.
+pub(crate) fn line_after_handle(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
+    let run = (r.p..r.p + PLANE_LINE_REACH).find(|&q| {
+        r.eq(q, &M12345)
+            && r.zeros(q + 12, 4)
+            && isver(r, q + 16)
+            && r.zeros(q + 20, 12)
+            && r.ffs(q + 32, 4)
+    })?;
+    let at = run + PLANE_LINE_HANDLE;
+    let value = |index: usize| {
+        r.pf64(at + 8 * index)
+            .ok()
+            .filter(|value| value.is_finite())
+    };
+    let line = [value(5)?, value(6)?, value(7)?];
+    let length = line.iter().map(|value| value * value).sum::<f64>();
+    ((length - 1.0).abs() <= EPS_UNIT_LINE).then_some((line, at + LINE_RANGE_AND_FRAME))
+}
+
+/// The bytes of a line's range (two f64), point and direction.
+const LINE_RANGE_AND_FRAME: usize = 64;
+/// The largest departure of a line direction's squared length from `1`.
+const EPS_UNIT_LINE: f64 = 1.0e-9;
 
 /// Where a box-form plane starts when its handle block holds three values in
 /// place of the i32 `-12345` run.

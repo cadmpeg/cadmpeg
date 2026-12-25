@@ -179,6 +179,22 @@ fn face_operand_for_borrowed(grouped: bool) -> super::DesignFaceOperand {
 }
 
 #[test]
+fn a_face_operand_keeps_the_distance_to_its_recipe_record() {
+    let base = json::to_value(face_operand_for_borrowed(true)).unwrap();
+    for recipe_record_index in [4_u32, 5, 6, 40] {
+        let mut wire = base.clone();
+        wire["recipe_record_index"] = recipe_record_index.into();
+        wire["next_record_index"] = (recipe_record_index + 1).into();
+        let operand: super::DesignFaceOperand = json::from_value(wire.clone()).unwrap();
+        assert_eq!(operand.recipe_record_index(), recipe_record_index);
+        assert_eq!(json::to_value(&operand).unwrap(), wire);
+    }
+    let mut wire = base;
+    wire["recipe_record_index"] = 3.into();
+    assert!(json::from_value::<super::DesignFaceOperand>(wire).is_err());
+}
+
+#[test]
 fn face_operand_borrowed_wire_matches_owned_wire_bytes() {
     for grouped in [false, true] {
         let operand = face_operand_for_borrowed(grouped);
@@ -441,22 +457,29 @@ fn a_face_recipe_node_has_two_side_clauses_only_with_a_two_side_structure() {
 }
 
 #[test]
-fn hole_placement_face_slot_survives_native_record_serialization() {
+fn hole_placement_face_survives_native_record_serialization() {
     let mut operand = crate::test_support::history::bounded_face_operand(Vec::new());
     assert!(json::to_value(&operand)
         .unwrap()
-        .get("placement_face_slot")
+        .get("placement_face")
         .is_none());
-    operand.placement_face_slot = Some(3);
+    let placed = crate::records::feature::hole::DesignPlacementFace {
+        slot: 3,
+        drilled: true,
+    };
+    operand.placement_face = Some(placed);
     let cloned = operand.clone();
-    assert_eq!(cloned.placement_face_slot, Some(3));
+    assert_eq!(cloned.placement_face, Some(placed));
     let wire = super::DesignFaceOperandWire::from(cloned);
     assert_eq!(
         json::to_vec(&operand).unwrap(),
         json::to_vec(&wire).unwrap()
     );
     let value = json::to_value(&operand).unwrap();
-    assert_eq!(value["placement_face_slot"], cadmpeg_core::json!(3));
+    assert_eq!(
+        value["placement_face"],
+        cadmpeg_core::json!({"slot": 3, "drilled": true})
+    );
     let restored: super::DesignFaceOperand = json::from_value(value).unwrap();
-    assert_eq!(restored.placement_face_slot, Some(3));
+    assert_eq!(restored.placement_face, Some(placed));
 }

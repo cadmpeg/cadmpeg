@@ -10,6 +10,7 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
 mod feature_side;
+mod own_name;
 mod profile_cap;
 
 #[test]
@@ -610,7 +611,7 @@ fn bounded_face_nodes_select_by_incidence_across_both_pair_lanes() {
 /// Three faces of two edges each between two vertices.
 fn two_edge_loops() -> AsmHistoricalTopology {
     let mut topology = tetrahedron_topology();
-    topology.faces = vec![100, 101, 102];
+    topology.faces = vec![100, 101, 102].into();
     topology.edge_vertices.truncate(3);
     for edge in &mut topology.edge_vertices {
         edge.start_vertex = 1;
@@ -910,32 +911,6 @@ fn counted_shell_program_reports_work_exhaustion() {
 }
 
 #[test]
-fn complete_assignment_reassigns_an_earlier_node() {
-    assert!(super::complete_assignment(
-        &[vec![10, 11], vec![10]],
-        &cadmpeg_core::decode::WorkBudget::new(100),
-    )
-    .unwrap());
-}
-
-#[test]
-fn complete_assignment_rejects_a_shared_single_edge() {
-    assert!(!super::complete_assignment(
-        &[vec![10], vec![10]],
-        &cadmpeg_core::decode::WorkBudget::new(100),
-    )
-    .unwrap());
-}
-
-#[test]
-fn complete_assignment_reports_work_exhaustion() {
-    assert!(
-        super::complete_assignment(&[vec![10]], &cadmpeg_core::decode::WorkBudget::new(0),)
-            .is_err()
-    );
-}
-
-#[test]
 fn a_complete_profile_boundary_can_name_one_prior_feature() {
     let topology = tetrahedron_topology();
     let mut operand = four_face_bounded_operand();
@@ -1166,6 +1141,7 @@ fn edge_ref(ordinal: u64, edge: i64) -> crate::records::dimensions::DesignRecipe
         selector_offset: ordinal,
         token: format!("edge{ordinal}"),
         token_integer: 0,
+        discriminator: 0,
         token_offset: ordinal,
         design_reference: i64::try_from(ordinal).unwrap(),
         design_reference_offset: ordinal,
@@ -1261,6 +1237,78 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
     );
 }
 
+#[test]
+fn zero_delimits_the_fields_of_a_node_with_an_edge_reference() {
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
+    // The words after the two faces and the clause count of the first node.
+    for delimiters in [&[7][..], &[9], &[11], &[7, 9, 11]] {
+        let mut operand = mixed_edge_pair_operand(10, 12);
+        for &at in delimiters {
+            assert_eq!(operand.recipe_program[at], -1);
+            operand.recipe_program[at] = 0;
+        }
+        assert_eq!(
+            index
+                .resolve_boundary_program(
+                    &operand,
+                    &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+                )
+                .unwrap(),
+            Some(100),
+            "{delimiters:?}"
+        );
+    }
+}
+
+/// The face that `operand` selects on `index` with `word` at each of `offsets`.
+fn mixed_face_with(
+    index: &FaceRecipeIndex,
+    operand: &DesignFaceOperand,
+    offsets: &[usize],
+    word: i32,
+) -> Option<i64> {
+    let mut operand = operand.clone();
+    for &at in offsets {
+        assert_eq!(operand.recipe_program[at], -1, "{at}");
+        operand.recipe_program[at] = word;
+    }
+    index
+        .resolve_boundary_program(
+            &operand,
+            &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_node_with_an_edge_reference_reads_each_tag_after_a_face_ordinal() {
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
+    let operand = mixed_edge_pair_operand(10, 12);
+    // The tags after the two faces of each pair, and after the header and the
+    // scalars of each side.
+    let tags = [7, 9, 14, 16, 18, 37, 39, 41, 62, 64, 69, 71, 73, 79, 81, 83];
+    for tag in [0, 1] {
+        assert_eq!(mixed_face_with(&index, &operand, &tags, tag), Some(100));
+    }
+    for at in tags {
+        assert_eq!(
+            mixed_face_with(&index, &operand, &[at], 1),
+            Some(100),
+            "{at}"
+        );
+        assert_eq!(mixed_face_with(&index, &operand, &[at], 2), None, "{at}");
+    }
+    // The delimiters after each clause count and after each side.
+    for at in [11, 34, 57, 66, 76, 86] {
+        assert_eq!(
+            mixed_face_with(&index, &operand, &[at], 0),
+            Some(100),
+            "{at}"
+        );
+        assert_eq!(mixed_face_with(&index, &operand, &[at], 1), None, "{at}");
+    }
+}
+
 fn open_two_face_sheet() -> AsmHistoricalTopology {
     crate::test_support::history::triangle_face_topology(
         &[(10, 1, 2), (11, 2, 3), (12, 3, 1), (13, 1, 4), (14, 4, 2)],
@@ -1288,6 +1336,7 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
                 selector_offset: ordinal,
                 token: format!("face{ordinal}"),
                 token_integer: 0,
+                discriminator: 0,
                 token_offset: ordinal,
                 design_reference: i64::try_from(ordinal).unwrap(),
                 design_reference_offset: ordinal,
@@ -1339,6 +1388,32 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
         Some(100)
     );
 
+    // Zero delimits the face and the clause count of the EdgeFace node.
+    let mut zero = build(11, 12);
+    for at in [7, 9] {
+        assert_eq!(zero.recipe_program[at], -1);
+        zero.recipe_program[at] = 0;
+    }
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &zero,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        Some(100)
+    );
+
+    // The tags after the face of the EdgeFace node and after the header and the
+    // scalar of its sides.
+    for tag in [0, 1] {
+        assert_eq!(
+            mixed_face_with(&index, &valid, &[7, 12, 14, 33], tag),
+            Some(100)
+        );
+    }
+    assert_eq!(mixed_face_with(&index, &valid, &[9], 1), None);
+
     // Swapping edge back-ref 11 with edge 14 (which belongs to face 101, not face 100) must reject.
     let wrong = build(14, 12);
     assert_eq!(
@@ -1361,4 +1436,36 @@ fn mixed_nodes_side_candidates_is_linear_in_prefix_not_remaining_len() {
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].0 .1, Vec::<i32>::new());
     assert!(!budget.exhausted());
+}
+
+#[test]
+fn loop_corner_vertices_and_vertex_edges_handle_two_coedge_loops_and_dedup() {
+    let mut endpoints = super::FastMap::default();
+    endpoints.insert(1, Some([5, 2]));
+    endpoints.insert(2, Some([2, 5]));
+    endpoints.insert(3, Some([5, 7]));
+    endpoints.insert(4, Some([7, 2]));
+    endpoints.insert(5, Some([5, 5]));
+    endpoints.insert(6, Some([2, 2]));
+    assert_eq!(
+        super::loop_corner_vertices(&[1, 2], &endpoints),
+        Some(vec![vec![2, 5], Vec::new()])
+    );
+    assert_eq!(
+        super::loop_corner_vertices(&[1, 3, 4], &endpoints),
+        Some(vec![vec![5], vec![7], vec![2]])
+    );
+    assert_eq!(super::loop_corner_vertices(&[5, 6], &endpoints), None);
+
+    let mut topology = tetrahedron_topology();
+    // Duplicate an edge_vertices row to verify vertex_edges keeps unique edge slots.
+    let dup = topology.edge_vertices[0].clone();
+    topology.edge_vertices.push(dup);
+    let index = FaceRecipeIndex::new(&topology);
+    for edges in index.vertex_edges.values() {
+        let mut sorted = edges.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(edges.len(), sorted.len());
+    }
 }

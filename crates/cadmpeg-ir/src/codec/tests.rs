@@ -341,8 +341,7 @@ fn sealed_decode_keeps_a_cyclic_model_and_validation_reports_the_cycle() {
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
     let report =
         crate::validate::validate_neutral(result.ir()).expect("validate the decoded model");
-    let expected =
-        format!("malformed curve/surface reference cycle: {curve} -> {surface} -> {curve}");
+    let expected = format!("malformed curve/surface reference cycle: {curve}, {surface}");
     assert!(report
         .findings
         .iter()
@@ -382,7 +381,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
         ));
         crate::design::projection::project_layer(
             ctx,
-            "test",
+            &cadmpeg_core::codec_id!("test"),
             &mut decoded.ir,
             &mut decoded.body.losses,
             |ir, _| {
@@ -399,7 +398,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
                     unproduced: std::collections::BTreeSet::new(),
                     unstated: None,
                 });
-                Err(CodecError::malformed("design record has no frame"))
+                Err::<(), _>(CodecError::malformed("design record has no frame"))
             },
         )?;
         Ok(decoded)
@@ -1546,10 +1545,10 @@ fn curve<'a>(result: &'a DecodeResult, id: &str) -> &'a crate::geometry::Curve {
 }
 
 /// The carrier of the construction `id` whose solved curve is not stated.
-fn unknown_on(id: &str) -> crate::geometry::CurveGeometry {
+fn uncached_on(id: &str) -> crate::geometry::CurveGeometry {
     crate::geometry::CurveGeometry::Procedural {
         construction: crate::ids::ProceduralCurveId::mint(id.to_owned()).unwrap(),
-        cache: Some(crate::geometry::SolvedCurveGeometry::Unknown { record: None }),
+        cache: None,
     }
 }
 
@@ -1574,7 +1573,7 @@ fn a_carrier_past_the_document_bound_keeps_its_construction() {
     let result = give_up_one(ir, "geometry.curves", "test:model:curve#deep", &[]);
     assert_eq!(
         curve(&result, "test:model:curve#deep").geometry,
-        unknown_on("test:model:construction#deep")
+        uncached_on("test:model:construction#deep")
     );
     assert!(curve_ids(&result).contains(&"test:model:curve#kept"));
     assert_resolves(&result);
@@ -1645,7 +1644,7 @@ fn an_edge_on_a_carrier_past_the_document_bound_keeps_it_as_unknown() {
     );
     assert_eq!(
         curve(&result, deep.as_str()).geometry,
-        unknown_on("test:model:construction#deep")
+        uncached_on("test:model:construction#deep")
     );
     assert_eq!(result.ir().geometry.edges, edges);
     assert_resolves(&result);

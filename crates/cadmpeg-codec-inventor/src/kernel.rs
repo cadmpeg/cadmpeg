@@ -4,14 +4,12 @@
 use cadmpeg_core::decode::{DecodeContext, ScratchContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
-use serde::{Deserialize, Serialize};
 
 use cadmpeg_asm::brep::given_up::WithheldRecord;
 use cadmpeg_asm::brep::{decode_with_header, inspect_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::history::FramedSpan;
-use cadmpeg_asm::kernel_header::BinaryHeader;
-use cadmpeg_asm::sab;
-use cadmpeg_asm::{acis_header, asm_header};
+use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily};
+use cadmpeg_asm::sab::{self, PartitionEnd, SolvedPartition};
 
 use crate::layout::kernel_carrier_footer_class_offsets as carrier_footer_class_offsets;
 use crate::layout::kernel_carrier_header as carrier_header;
@@ -24,22 +22,6 @@ use crate::rse::{
 pub(crate) const KERNEL_RECORD_TYPE_ID: [u8; 16] = [
     0x5c, 0x59, 0x45, 0xf6, 0xd5, 0x11, 0x33, 0x13, 0x10, 0x00, 0x60, 0xa6, 0xbb, 0xa6, 0x47, 0xb5,
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum KernelFamily {
-    Asm,
-    Acis,
-}
-
-impl KernelFamily {
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Asm => "asm",
-            Self::Acis => "acis",
-        }
-    }
-}
 
 #[derive(Debug)]
 pub(crate) struct ActiveCarrier<'a> {
@@ -121,22 +103,14 @@ pub(crate) struct DecodedKernelCarrier {
     pub(crate) withheld: Vec<(u64, WithheldRecord)>,
     /// Framed records other than the `asmheader` record.
     pub(crate) model_records: usize,
-    /// The framed active records, when the solved-record limit bounded them.
+    /// The framed active records, when a construction history follows them.
     pub(crate) active: Option<FramedSpan>,
 }
 
 fn parse_kernel_header(family: KernelFamily, bytes: &[u8]) -> Result<BinaryHeader, String> {
-    let (parsed, absent) = match family {
-        KernelFamily::Asm => (
-            asm_header::parse(bytes),
-            "Inventor ASM carrier has no parseable header",
-        ),
-        KernelFamily::Acis => (
-            acis_header::parse(bytes),
-            "Inventor ACIS carrier has no parseable header",
-        ),
-    };
-    parsed.ok_or_else(|| absent.to_owned())
+    BinaryHeader::parse(bytes)
+        .filter(|header| header.family == family)
+        .ok_or_else(|| format!("Inventor {} carrier has no parseable header", family.name()))
 }
 
 pub(crate) fn decode_kernel_carrier(
@@ -148,11 +122,10 @@ pub(crate) fn decode_kernel_carrier(
         cause: Cause::Unreadable,
         error,
     };
-    let framed = frame_kernel_records(ctx, carrier, header).map_err(unreadable)?;
-    let records = framed.records();
+    let solved = frame_kernel_records(ctx, carrier, header).map_err(unreadable)?;
     let mut brep = decode_with_header(
         ctx,
-        records,
+        &solved.records,
         carrier.bytes.window(),
         Some(&header.metadata),
         &carrier.record_stream(),
@@ -178,14 +151,17 @@ pub(crate) fn decode_kernel_carrier(
         header: header.clone(),
         brep,
         withheld,
-        model_records: records
+        model_records: solved
+            .records
             .iter()
             .filter(|record| record.head() != "asmheader")
             .count(),
-        active: match framed {
-            KernelFrames::Solved(span) => Some(span),
-            KernelFrames::Whole(_) => None,
-        },
+        active: (solved.end == PartitionEnd::History).then_some(FramedSpan {
+            start: solved.start,
+            limit: solved.limit,
+            width: header.width,
+            records: solved.records,
+        }),
     })
 }
 
@@ -195,81 +171,42 @@ pub(crate) fn inspect_kernel_carrier(
     carrier: &ActiveCarrier<'_>,
     header: &BinaryHeader,
 ) -> Result<AsmBrep, CodecError> {
-    let framed = frame_kernel_records(scratch, carrier, header)?;
+    let solved = frame_kernel_records(scratch, carrier, header)?;
     inspect_with_header(
         scratch,
-        framed.records(),
+        &solved.records,
         Some(&header.metadata),
         &carrier.record_stream(),
         cadmpeg_asm::asm_format!("inventor"),
     )
 }
 
-/// The framed records of a carrier.
-enum KernelFrames {
-    /// The records up to the solved-record limit.
-    Solved(FramedSpan),
-    /// The records of the whole stream.
-    Whole(Vec<sab::Record>),
-}
-
-impl KernelFrames {
-    fn records(&self) -> &[sab::Record] {
-        match self {
-            Self::Solved(span) => &span.records,
-            Self::Whole(records) => records,
-        }
-    }
-}
-
+/// The solved records of a carrier. Every save-format band frames and decodes
+/// the same way: the band moves the carrier's `acis:` admission and its
+/// source.kernel-dialect-unverified mark ([`crate::dialect`]), never whether the
+/// records are read.
 fn frame_kernel_records(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
     header: &BinaryHeader,
-) -> Result<KernelFrames, CodecError> {
+) -> Result<SolvedPartition, CodecError> {
     let bytes = carrier.bytes.window();
-    let (start, solved_limit) = match carrier.family {
-        KernelFamily::Asm => (
-            asm_header::record_stream_start_with_header(bytes, header).ok_or_else(|| {
-                CodecError::Malformed("Inventor ASM carrier has no record stream".into())
-            })?,
-            asm_header::solved_record_limit_with_header(bytes, header),
-        ),
-        KernelFamily::Acis => {
-            // Every save-format band frames and decodes the same way. The band
-            // moves the carrier's `acis:` admission and its
-            // source.kernel-dialect-unverified mark (`dialect::kernel_layer`), never
-            // whether the records are read.
-            (
-                acis_header::record_stream_start_with_header(bytes, header).ok_or_else(|| {
-                    CodecError::Malformed("Inventor ACIS carrier has no record stream".into())
-                })?,
-                acis_header::solved_record_limit_with_header(bytes, header),
-            )
-        }
-    };
-    let width = header.width;
-    match solved_limit {
-        Some(limit) => sab::frame(ctx, bytes, start, limit, width, None).map(|records| {
-            KernelFrames::Solved(FramedSpan {
-                start,
-                limit,
-                width,
-                records,
+    let start = header.record_stream_start(bytes).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "Inventor {} carrier has no record stream",
+            carrier.family.name()
+        ))
+    })?;
+    sab::frame_solved(ctx, bytes, start, header)
+        .and_then(|solved| Ok(solved.refuse_trailing(bytes, header.width)?))
+        .map_err(|failure| {
+            failure.into_codec_error(ctx, |error| {
+                CodecError::malformed(format_args!(
+                    "Inventor {} SAB framing failed: {error}",
+                    carrier.family.token()
+                ))
             })
-        }),
-        None => {
-            sab::frame_history(ctx, bytes, start, bytes.len(), width, None).map(KernelFrames::Whole)
-        }
-    }
-    .map_err(|failure| {
-        failure.into_codec_error(ctx, |error| {
-            CodecError::malformed(format_args!(
-                "Inventor {} SAB framing failed: {error}",
-                carrier.family.label()
-            ))
         })
-    })
 }
 
 /// Selects the kernel carrier of an assembly document's `AmBRep` segment.
@@ -632,6 +569,7 @@ fn read_i32(bytes: &[u8], offset: usize, name: &str) -> Result<i32, CodecError> 
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_container::compound::ledger::StreamLedger;
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -668,12 +606,8 @@ mod tests {
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
                 .expect("carrier fixture context");
         let snapshot = CompoundSnapshot::new(&setup_ctx, root).expect("compound fixture");
-        let inventory = RseInventory::build(
-            &setup_ctx,
-            &snapshot,
-            &mut crate::container::streams::Streams::default(),
-        )
-        .expect("RSe fixture");
+        let inventory = RseInventory::build(&setup_ctx, &snapshot, &mut StreamLedger::default())
+            .expect("RSe fixture");
         assert!(matches!(
             select_active_carrier(&inventory.segments, &DocumentKind::Part),
             ActiveCarrierState::Selected(_)

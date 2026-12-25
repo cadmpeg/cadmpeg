@@ -2,6 +2,7 @@
 //! Directory display attributes and color definitions.
 
 use super::geometry::ProjectionOutcome;
+use super::properties::{attached_properties, attached_property, PropertyRead, PropertyValue};
 use super::{mirror_flag_valid, push_attributed_loss, vertical_text_flag_valid};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -10,8 +11,10 @@ use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TokenValue, TrailingPointerAnalysis};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
@@ -159,15 +162,15 @@ fn directory_line_weight_is_semantic(entry: &DirectoryEntry, global_table: Globa
 }
 
 fn appearance(
-    ir: &mut CadIr,
+    model: &mut Model,
     id: AppearanceId,
     name: Option<String>,
     color: Color,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
-    if ir.model.appearances.iter().all(|item| item.id != id) {
+    if model.appearances.iter().all(|item| item.id != id) {
         ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.appearances.push(Appearance {
+        model.appearances.push(Appearance {
             id,
             name,
             asset_guid: None,
@@ -287,23 +290,20 @@ pub(super) fn project(
             text_fonts.insert(entry.sequence, font);
         }
     }
-    let mut visited_fonts = BTreeSet::new();
+    let superseded = text_fonts
+        .iter()
+        .map(|(&sequence, font)| (sequence, font.supersedes));
+    let cyclic: BTreeSet<u32> = keyed_cycles(superseded).unordered().collect();
 
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 310 && entry.form == 0)
     {
-        let cyclic = super::directed_cycle(entry.sequence, &mut visited_fonts, |sequence| {
-            text_fonts
-                .get(&sequence)
-                .and_then(|font| font.supersedes)
-                .into_iter()
-        });
         let target_valid = text_fonts.get(&entry.sequence).is_some_and(|font| {
             font.supersedes
                 .is_none_or(|target| text_fonts.contains_key(&target))
         });
-        if target_valid && !cyclic {
+        if target_valid && !cyclic.contains(&entry.sequence) {
             decoded.insert(entry.sequence);
         } else {
             push_retained_presentation_loss(&mut losses, entry, "font header, superseded-font chain, character grammar, pen motions, or Directory fields are invalid");
@@ -520,7 +520,7 @@ pub(super) fn project(
         };
         defined.insert(entry.sequence, color);
         appearance(
-            ir,
+            &mut ir.model,
             crate::ids::appearance_color(&crate::ids::Stem::directory(entry.sequence)),
             name,
             color,
@@ -613,22 +613,17 @@ pub(super) fn project(
     }
 
     for index in 0..ir.geometry.bodies.len() {
-        let Some((sequence, color_number, visible)) = (|| {
-            let body = &ir.geometry.bodies[index];
-            let sequence = sequences.body(&body.id)?;
-            let entry = entries.get(&sequence)?;
-            Some((sequence, entry.color?, entry.status.is_visible()))
-        })() else {
+        let body_id = ir.geometry.bodies[index].id.clone();
+        let Some((sequence, color_number)) = sequences
+            .body(&body_id)
+            .and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
+        else {
             continue;
         };
         let Some((appearance_id, color)) = resolve(color_number)? else {
             continue;
         };
-        let body = &mut ir.geometry.bodies[index];
-        let body_id = body.id.clone();
-        body.color = Some(color);
-        body.visible = Some(visible);
-        appearance(ir, appearance_id.clone(), None, color, ctx)?;
+        appearance(&mut ir.model, appearance_id.clone(), None, color, ctx)?;
 
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.appearance_bindings.push(AppearanceBinding {
@@ -646,17 +641,19 @@ pub(super) fn project(
         });
     }
     for body in &mut ir.geometry.bodies {
-        if body.visible.is_none() {
-            body.visible = sequences
-                .body(&body.id)
-                .and_then(|sequence| entries.get(&sequence))
-                .map(|entry| entry.status.is_visible());
-        }
         let Some(sequence) = sequences.body(&body.id) else {
             continue;
         };
-        match name_property(sequence, &entries, &records, trailing_pointer_analysis) {
-            NameProperty::Conflicting => {
+        body.visible = entries
+            .get(&sequence)
+            .map(|entry| entry.status.is_visible());
+        match attached_property(
+            attached_properties(trailing_pointer_analysis, sequence),
+            15,
+            &entries,
+            &records,
+        ) {
+            PropertyRead::Conflicting => {
                 if let Some(entry) = entries.get(&sequence) {
                     push_attributed_loss(
                         &mut losses,
@@ -668,8 +665,11 @@ pub(super) fn project(
                     );
                 }
             }
-            NameProperty::Name(name) => body.name = Some(name.to_owned()),
-            NameProperty::None => {}
+            PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            } => body.name = Some(String::from_utf8_lossy(name).into_owned()),
+            _ => {}
         }
     }
     for face in &mut ir.geometry.faces {
@@ -680,34 +680,38 @@ pub(super) fn project(
         else {
             continue;
         };
-        match name_property(sequence, &entries, &records, trailing_pointer_analysis) {
-            NameProperty::Conflicting => push_attributed_loss(
+        match attached_property(
+            attached_properties(trailing_pointer_analysis, sequence),
+            15,
+            &entries,
+            &records,
+        ) {
+            PropertyRead::Conflicting => push_attributed_loss(
                 &mut losses,
                 entry,
                 IgesLossCode::FaceNameAmbiguous,
                 format_args!("IGES face D{sequence} has conflicting valid Type 406 Form 15 names"),
             ),
-            NameProperty::Name(name) => face.name = Some(name.to_owned()),
-            NameProperty::None => {}
+            PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            } => face.name = Some(String::from_utf8_lossy(name).into_owned()),
+            _ => {}
         }
     }
 
     for index in 0..ir.geometry.faces.len() {
-        let Some((sequence, color_number)) = (|| {
-            let face = &ir.geometry.faces[index];
-            let sequence = sequences.face(&face.id)?;
-            let entry = entries.get(&sequence)?;
-            Some((sequence, entry.color?))
-        })() else {
+        let face_id = ir.geometry.faces[index].id.clone();
+        let Some((sequence, color_number)) = sequences
+            .face(&face_id)
+            .and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
+        else {
             continue;
         };
         let Some((appearance_id, color)) = resolve(color_number)? else {
             continue;
         };
-        let face = &mut ir.geometry.faces[index];
-        let face_id = face.id.clone();
-        face.color = Some(color);
-        appearance(ir, appearance_id.clone(), None, color, ctx)?;
+        appearance(&mut ir.model, appearance_id.clone(), None, color, ctx)?;
 
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.appearance_bindings.push(AppearanceBinding {
@@ -739,48 +743,6 @@ pub(super) fn project(
     )?;
 
     Ok(ProjectionOutcome { decoded, losses })
-}
-
-/// What the Type 406 Form 15 Name properties of one entity state.
-enum NameProperty<'a> {
-    None,
-    Name(&'a str),
-    Conflicting,
-}
-
-/// The name that the valid Name properties (Type 406 Form 15) in the
-/// property group of the entity of Directory sequence `sequence` state.
-fn name_property<'a>(
-    sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &'a ParameterRecord>,
-    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
-) -> NameProperty<'a> {
-    let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
-        trailing_pointer_analysis.get(&sequence)
-    else {
-        return NameProperty::None;
-    };
-    let mut names = groups.properties().iter().filter_map(|pointer| {
-        entries
-            .get(pointer)
-            .filter(|entry| entry.entity_type == 406 && entry.form == 15)?;
-        let record = records.get(pointer)?;
-        (record.integer(1) == Some(1))
-            .then(|| record.string(2))
-            .flatten()
-            .filter(|name| !name.is_empty())
-            .filter(|name| {
-                name.iter()
-                    .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-            })
-            .and_then(|name| std::str::from_utf8(name).ok())
-    });
-    match names.next() {
-        None => NameProperty::None,
-        Some(first) if names.any(|name| name != first) => NameProperty::Conflicting,
-        Some(first) => NameProperty::Name(first),
-    }
 }
 
 mod carriers;

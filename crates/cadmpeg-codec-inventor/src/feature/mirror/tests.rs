@@ -37,13 +37,14 @@ fn mirrors_keep_ordered_feature_seeds_and_reflect_about_the_offset_plane() {
             matches!(&seeds[..], [Seed::Feature(first), Seed::Feature(second)]
             if *first == seed(4).expect("seed") && *second == seed(2).expect("seed"))
         );
-        let PatternLaw::Mirror { origin, normal } = law else {
+        let PatternLaw::Mirror(plane) = law else {
             panic!("reflection")
         };
-        assert_eq!(origin.get(), Point3::new(20.0, 0.0, 0.0));
-        assert_eq!(normal.get(), Vector3::new(1.0, 0.0, 0.0));
+        assert_eq!(plane.origin.get(), Point3::new(20.0, 0.0, 0.0));
+        assert_eq!(plane.normal.as_raw(), &Vector3::new(1.0, 0.0, 0.0));
+        assert_eq!(plane.record, fixture.planes[0].id());
         assert_eq!(
-            resolved.bodies,
+            resolved.result.expect("result").bodies,
             vec![NonBlankString::new(fixture.properties[3].id()).expect("body id")]
         );
     }
@@ -65,7 +66,66 @@ fn body_mirrors_select_the_listed_body_wrappers_under_the_input_collection() {
         BodyDecision::Local { native, names } if *native == fixture.properties[2].id()
             && *names == vec![fixture.properties[3].id()]))
     );
-    assert_eq!(resolved.result_native, fixture.properties[2].id());
+    assert_eq!(
+        resolved.result.expect("result").native,
+        fixture.properties[2].id()
+    );
+}
+
+/// Labels that name the seeds at ordinals 2 and 4 with `classes`.
+fn seed_labels(classes: [ClassId; 2]) -> Vec<PmDcFeatureLabel> {
+    [2, 4]
+        .into_iter()
+        .zip(classes)
+        .map(|(ordinal, class)| crate::feature::tests::test_label(ordinal, 0, class, &[]))
+        .collect()
+}
+
+#[test]
+fn a_mirror_of_fillets_without_a_result_slot_keeps_its_seeds_and_names_no_body() {
+    let mut fixture = Fixture::new(false);
+    fixture.generated_labels = seed_labels([crate::feature::FILLET_CLASS_ID; 2]);
+    let source = pattern(19, false, &[5, 3], &[(9, 0)]);
+    let resolved = fixture
+        .index()
+        .resolve(&source, &fixture.label, seed)
+        .expect("fillet mirror");
+    assert!(resolved.result.is_none());
+    let Operation::Pattern {
+        seeds,
+        law: PatternLaw::Mirror(plane),
+    } = resolved.operation
+    else {
+        panic!("reflection")
+    };
+    assert!(
+        matches!(&seeds[..], [Seed::Feature(first), Seed::Feature(second)]
+        if *first == seed(4).expect("seed") && *second == seed(2).expect("seed"))
+    );
+    assert_eq!(plane.origin.get(), Point3::new(20.0, 0.0, 0.0));
+}
+
+#[test]
+fn a_mirror_without_a_result_slot_refuses_a_seed_that_is_no_fillet() {
+    use crate::feature::{EXTRUSION_CLASS_ID, FILLET_CLASS_ID};
+    let source = pattern(19, false, &[5, 3], &[(9, 0)]);
+    let mut fixture = Fixture::new(false);
+    for labels in [
+        Vec::new(),
+        seed_labels([FILLET_CLASS_ID, EXTRUSION_CLASS_ID]),
+        seed_labels([EXTRUSION_CLASS_ID, FILLET_CLASS_ID]),
+    ] {
+        fixture.generated_labels = labels;
+        assert!(fixture
+            .index()
+            .resolve(&source, &fixture.label, seed)
+            .is_none());
+    }
+    fixture.generated_labels = seed_labels([FILLET_CLASS_ID; 2]);
+    assert!(fixture
+        .index()
+        .resolve(&pattern(19, false, &[], &[(9, 0)]), &fixture.label, seed)
+        .is_none());
 }
 
 #[test]
@@ -132,6 +192,16 @@ fn mirror_seeds_precede_the_mirror_under_the_same_model_root() {
         history.placements.insert(2, invalid);
         assert!(seed_feature_id(&history, 20, &source.identity).is_none());
     }
+    history.placements.insert(
+        2,
+        HistoryPlacement {
+            kind: HistoryNodeKind::Pattern,
+            ..before
+        },
+    );
+    let mut circular = source.identity.clone();
+    circular.type_id = RecordTypeId::from_bytes(crate::feature::CIRCULAR_PATTERN_FEATURE_TYPE);
+    assert!(seed_feature_id(&history, 20, &circular).is_some());
     history.placements.insert(2, before);
     let mut wrong_type = source.identity.clone();
     wrong_type.type_id = RecordTypeId::from_bytes(WORK_PLANE_TYPE);
@@ -765,7 +835,7 @@ fn multi_operation_sheet_metal_parent_seeds_keep_the_pinned_native_loss() {
     }
 }
 
-fn mirror_plane_reference(fixture: &Fixture, source: &PmDcPatternFeature) -> Option<String> {
+fn mirror_plane_reference(fixture: &Fixture, source: &PmDcPatternFeature) -> String {
     let resolved = fixture
         .index()
         .resolve(source, &fixture.label, |_| None)
@@ -773,13 +843,13 @@ fn mirror_plane_reference(fixture: &Fixture, source: &PmDcPatternFeature) -> Opt
     let Operation::MirrorBodies { plane, .. } = resolved.operation else {
         panic!("mirror shape")
     };
-    plane
+    plane.record
 }
 
 #[test]
 fn a_plane_supplied_by_a_work_plane_keeps_the_native_reference() {
     let (plain, source) = crate::test_support::mirror::replacement_form();
-    let native = Some(plain.planes[0].id());
+    let native = plain.planes[0].id();
     assert_eq!(mirror_plane_reference(&plain, &source), native);
     let (fixture, source) = supplied_form();
     assert_eq!(mirror_plane_reference(&fixture, &source), native);
@@ -794,10 +864,10 @@ fn a_plane_supplied_by_a_work_plane_keeps_the_stored_reflection() {
             .index()
             .resolve(&source, &fixture.label, |_| None)
             .expect("body mirror");
-        let Operation::MirrorBodies { origin, normal, .. } = resolved.operation else {
+        let Operation::MirrorBodies { plane, .. } = resolved.operation else {
             panic!("mirror shape")
         };
-        (origin, normal)
+        (plane.origin, plane.normal)
     };
     assert_eq!(frame(&plain), frame(&supplied));
 }
@@ -862,7 +932,7 @@ fn a_plane_reference_that_does_not_prove_the_plane_stays_native() {
     for (name, (fixture, source)) in cases {
         assert_eq!(
             mirror_plane_reference(&fixture, &source),
-            Some(fixture.planes[0].id()),
+            fixture.planes[0].id(),
             "{name}"
         );
     }

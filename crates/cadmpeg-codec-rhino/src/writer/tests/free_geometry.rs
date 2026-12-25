@@ -388,7 +388,19 @@ fn standalone_mesh_round_trips_across_archive_versions() {
                 vec![0],
             ),
         ])
-        .expect("valid triangle group partition");
+        .expect("valid triangle group partition")
+        .with_texture_coordinates(vec![cadmpeg_ir::tessellation::TextureCoordinates {
+            name: cadmpeg_core::text::NonBlankString::new("st").expect("a name"),
+            addressing: cadmpeg_ir::tessellation::TextureCoordinateAddressing::Vertex,
+            values: vec![
+                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                    0.0, 0.5
+                ))
+                .expect("finite coordinates");
+                3
+            ],
+        }])
+        .expect("one coordinate pair per vertex");
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.model.tessellations.len(), 1);
     assert_eq!(
@@ -400,7 +412,7 @@ fn standalone_mesh_round_trips_across_archive_versions() {
             &crate::loss::RhinoLossCode::WriterMeshDataOmitted
                 .kind()
                 .to_string()
-        ) && loss.contains("triangle groups")),
+        ) && loss.contains("its triangle groups, texture coordinates,")),
         "{losses:?}"
     );
 }
@@ -609,8 +621,8 @@ fn mesh_channel_bytes_cannot_impersonate_nested_chunk_framing() {
     );
 }
 
-#[test]
-fn free_vertex_body_preserves_point_cloud_grouping() {
+/// A hidden body with a name and a color that holds two points and no more.
+fn point_cloud_body(kind: cadmpeg_ir::topology::BodyKind) -> CadIr {
     let mut ir = CadIr::empty();
     let body_id: cadmpeg_ir::ids::BodyId =
         "cadir:model:body#cloud".try_into().expect("valid identity");
@@ -630,7 +642,7 @@ fn free_vertex_body_preserves_point_cloud_grouping() {
     ];
     ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
         id: body_id.clone(),
-        kind: cadmpeg_ir::topology::BodyKind::General,
+        kind,
         transform: None,
         name: Some("survey points".into()),
         color: Some(
@@ -672,30 +684,106 @@ fn free_vertex_body_preserves_point_cloud_grouping() {
             None,
         ));
     }
-    let mut bytes = Vec::new();
-    RhinoCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("required invariant");
-    let decoded = RhinoCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("required invariant");
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.vertices.len(), 2);
-    assert_eq!(decoded.ir().geometry.points.len(), 2);
+    ir
+}
+
+#[test]
+fn a_body_of_points_is_written_as_one_point_cloud() {
+    for kind in [
+        cadmpeg_ir::topology::BodyKind::General,
+        cadmpeg_ir::topology::BodyKind::Wire,
+    ] {
+        let ir = point_cloud_body(kind);
+        let (decoded, losses) = super::written(&ir);
+        assert!(losses.is_empty(), "{kind:?}: {losses:?}");
+        let [body] = decoded.geometry.bodies.as_slice() else {
+            panic!("{kind:?}: one body is written");
+        };
+        assert_eq!(body.kind, cadmpeg_ir::topology::BodyKind::Wire);
+        assert_eq!(body.name.as_deref(), Some("survey points"));
+        assert_eq!(body.color, ir.geometry.bodies[0].color);
+        assert_eq!(body.visible, Some(false));
+        assert_eq!(decoded.geometry.vertices.len(), 2);
+        assert_eq!(decoded.geometry.points.len(), 2);
+    }
+}
+
+/// The writer writes no layer, so the flag of the object states what a hidden
+/// layer hides.
+#[test]
+fn the_object_of_a_body_on_a_hidden_layer_is_written_hidden() {
+    let mut ir = point_cloud_body(cadmpeg_ir::topology::BodyKind::Wire);
+    ir.geometry.bodies[0].visible = Some(true);
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model
+        .presentation_layers
+        .push(cadmpeg_ir::presentation::PresentationLayer {
+            id: cadmpeg_ir::ids::LayerId::mint("cadir:model:layer#off").expect("identity grammar"),
+            name: "off".to_owned(),
+            parent: None,
+            description: None,
+            visible: Some(false),
+            items: [cadmpeg_ir::presentation::PresentationItem::Body { body }.into()].into(),
+            native_ref: None,
+        });
+    let (decoded, _) = super::written(&ir);
+    assert_eq!(decoded.geometry.bodies[0].visible, Some(false));
+}
+
+#[test]
+fn a_point_with_an_appearance_of_its_own_is_written_as_its_own_object() {
+    let mut ir = point_cloud_body(cadmpeg_ir::topology::BodyKind::Wire);
+    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("valid color");
+    let appearance = cadmpeg_ir::ids::AppearanceId::mint("cadir:model:appearance#red")
+        .expect("identity grammar");
+    ir.model
+        .appearances
+        .push(cadmpeg_ir::appearance::Appearance {
+            id: appearance.clone(),
+            name: Some("Red".to_owned()),
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: Some(red),
+            properties: std::collections::BTreeMap::new(),
+            textures: Vec::new(),
+        });
+    ir.model
+        .appearance_bindings
+        .push(cadmpeg_ir::appearance::AppearanceBinding {
+            id: cadmpeg_ir::ids::AppearanceBindingId::mint("cadir:model:appearance-binding#point")
+                .expect("identity grammar"),
+            target: cadmpeg_ir::references::InstanceTarget {
+                entity: cadmpeg_ir::appearance::AppearanceTarget::Point(
+                    ir.geometry.points[0].id.clone(),
+                ),
+                path: None,
+                state: None,
+            },
+            appearance,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: std::collections::BTreeMap::new(),
+            native_ref: None,
+        });
+    let (decoded, losses) = super::written(&ir);
+    let colors = decoded
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.color)
+        .collect::<Vec<_>>();
+    let of_the_default_layer =
+        cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.0, 1.0).expect("valid color");
     assert_eq!(
-        decoded.ir().geometry.bodies[0].name.as_deref(),
-        Some("survey points")
+        colors,
+        [Some(red), Some(of_the_default_layer)],
+        "{losses:?}"
     );
-    assert_eq!(
-        decoded.ir().geometry.bodies[0].color,
-        ir.geometry.bodies[0].color
-    );
-    assert_eq!(decoded.ir().geometry.bodies[0].visible, Some(false));
 }
 
 #[test]
@@ -854,7 +942,7 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
         .expect("synthetic support fixture is admitted");
     assert!(loss
         .message
-        .starts_with("1 support point record(s) and 1 support curve record(s)"));
+        .starts_with("1 support point record(s), 1 support curve record(s) and 0 support surface"));
     let mut output = Vec::new();
     plan.write_to(&mut output)
         .expect("synthetic support fixture is admitted");
@@ -1191,7 +1279,7 @@ fn composite_breaks_off_by_rounding_take_the_stored_parameters() {
 
 #[test]
 fn composite_whose_pieces_do_not_join_is_written_as_its_pieces() {
-    let ir = free_composite_of_lines(
+    let mut ir = free_composite_of_lines(
         &[
             (
                 "first",
@@ -1208,6 +1296,13 @@ fn composite_whose_pieces_do_not_join_is_written_as_its_pieces() {
         ],
         [0.0, 2.0],
     );
+    // The source can state a piece as a support of the whole curve.
+    ir.geometry.curves[1].source_object = Some(cadmpeg_ir::SourceObjectAssociation {
+        format: cadmpeg_ir::codec_id!("iges"),
+        object_id: cadmpeg_core::nonblank_literal!("D1"),
+        geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Support),
+        instance_path: Vec::new(),
+    });
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.geometry.curves.len(), 2, "{losses:?}");
     let split = crate::loss::RhinoLossCode::WriterCurveSplit
@@ -1223,6 +1318,30 @@ fn composite_whose_pieces_do_not_join_is_written_as_its_pieces() {
         losses
             .iter()
             .all(|loss| !loss.contains("writer.record-omitted")),
+        "{losses:?}"
+    );
+}
+
+#[test]
+fn the_curve_of_a_coedge_is_named_and_is_no_curve_object() {
+    let cube = cadmpeg_ir::examples::unit_cube().expect("the example builds");
+    let mut ir = cube.clone();
+    let mut beside = ir.geometry.curves[0].clone();
+    beside.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#beside").expect("an identity");
+    ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
+        curve: beside.id.clone(),
+        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0])
+            .expect("an interval"),
+    });
+    let coedge = ir.geometry.coedges[0].id.to_string();
+    ir.geometry.curves.push(beside);
+    let (decoded, losses) = super::written(&ir);
+    let (plain, _) = super::written(&cube);
+    assert_eq!(decoded.geometry.curves, plain.geometry.curves);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.starts_with("rhino/writer.value-omitted") && loss.contains(&coedge)),
         "{losses:?}"
     );
 }

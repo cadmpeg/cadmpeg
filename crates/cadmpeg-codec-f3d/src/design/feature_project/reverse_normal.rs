@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::native_stream;
-use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
+use crate::records::entity_header::SegmentType;
 use crate::records::feature::path_features::pipe::BODY_GUID;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -15,32 +15,46 @@ pub(crate) fn unverified_bodies(
     group: &DesignConstructionOperandGroup,
     design_types: &[SegmentType],
 ) -> Vec<u32> {
-    member_types(scope, group, design_types)
+    record_types(scope, group_members(group), design_types)
         .into_iter()
         .filter(|(_, whole_body)| *whole_body != Some(true))
         .map(|(member, _)| member)
         .collect()
 }
 
-/// The members of `group` that the type table registers under a type other
-/// than the whole-body record.
+/// The members of `group` that the type table registers under a type or a
+/// version other than those of the whole-body record.
 pub(crate) fn foreign_bodies(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
     design_types: &[SegmentType],
 ) -> Vec<u32> {
-    member_types(scope, group, design_types)
+    foreign_records(scope, group_members(group), design_types)
+}
+
+/// The records of `members` that the type table registers under a type or a
+/// version other than those of the whole-body record.
+pub(crate) fn foreign_records(
+    scope: &DesignParameterScope,
+    members: impl IntoIterator<Item = u32>,
+    design_types: &[SegmentType],
+) -> Vec<u32> {
+    record_types(scope, members, design_types)
         .into_iter()
         .filter(|(_, whole_body)| *whole_body == Some(false))
         .map(|(member, _)| member)
         .collect()
 }
 
-/// Each member of `group` with whether the type table registers it as a
+fn group_members(group: &DesignConstructionOperandGroup) -> impl Iterator<Item = u32> + '_ {
+    group.members().iter().map(|member| member.value)
+}
+
+/// Each record of `members` with whether the type table registers it as a
 /// whole-body record, or `None` where the table does not register it.
-fn member_types(
+fn record_types(
     scope: &DesignParameterScope,
-    group: &DesignConstructionOperandGroup,
+    members: impl IntoIterator<Item = u32>,
     design_types: &[SegmentType],
 ) -> Vec<(u32, Option<bool>)> {
     let types = native_stream(&scope.id)
@@ -48,14 +62,13 @@ fn member_types(
         .and_then(crate::ids::decode_identity_key_component)
         .map(|entry| crate::design::decode::meta::stream_types_by_entity(design_types, &entry))
         .unwrap_or_default();
-    group
-        .members()
-        .iter()
+    members
+        .into_iter()
         .map(|member| {
-            let whole_body = types.get(&u64::from(member.value)).map(|(guid, version)| {
-                guid.eq_ignore_ascii_case(BODY_GUID) && *version == WHOLE_BODY_VERSION
+            let whole_body = types.get(u64::from(member)).map(|(guid, version)| {
+                guid.eq_ignore_ascii_case(BODY_GUID) && version == WHOLE_BODY_VERSION
             });
-            (member.value, whole_body)
+            (member, whole_body)
         })
         .collect()
 }
@@ -149,67 +162,6 @@ pub(crate) fn unplaced_linked_scopes<'a>(
                 scope_id: scope.id.clone(),
                 link: link.to_owned(),
                 shared: placed_links.contains(&(stream_of(scope), link)),
-            })
-        })
-        .collect()
-}
-
-/// A placed linked Reverse Normal scope that the timeline does not name and
-/// that shares its timeline item with another such scope.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RecordOrderedLinkedScope {
-    pub(crate) scope_id: String,
-    pub(crate) link: String,
-}
-
-/// The linked scopes that take their timeline position by record order, in
-/// scope order: the placed linked scopes that are not timeline items, where
-/// a timeline item carries their link and two or more of them share it.
-pub(crate) fn record_ordered_linked_scopes<'a>(
-    scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
-    ordinals: &std::collections::HashMap<(&'a str, u32), u64>,
-) -> Vec<RecordOrderedLinkedScope> {
-    let stream_of = |id: &'a str| native_stream(id).unwrap_or(crate::ids::DEFAULT_STREAM);
-    let items = timelines
-        .iter()
-        .flat_map(|timeline| {
-            let stream = native_stream(timeline.id()).unwrap_or(crate::ids::DEFAULT_STREAM);
-            timeline
-                .frame()
-                .items()
-                .iter()
-                .map(move |item| (stream, item.value))
-        })
-        .collect::<std::collections::HashSet<_>>();
-    let is_item = |scope: &'a DesignParameterScope| {
-        items.contains(&(stream_of(&scope.id), u64::from(scope.record_index)))
-    };
-    let item_links = scopes
-        .iter()
-        .filter(|scope| is_item(scope))
-        .filter_map(|scope| Some((stream_of(&scope.id), timeline_link(scope)?)))
-        .collect::<std::collections::HashSet<_>>();
-    let follower = |scope: &'a DesignParameterScope| {
-        let key = (stream_of(&scope.id), timeline_link(scope)?);
-        (ordinals.contains_key(&(key.0, scope.record_index))
-            && !is_item(scope)
-            && item_links.contains(&key))
-        .then_some(key)
-    };
-    let mut followers = std::collections::HashMap::<_, usize>::new();
-    for key in scopes.iter().filter_map(follower) {
-        *followers.entry(key).or_default() += 1;
-    }
-    scopes
-        .iter()
-        .filter_map(|scope| {
-            let key = follower(scope)?;
-            (followers.get(&key).copied().unwrap_or_default() > 1).then(|| {
-                RecordOrderedLinkedScope {
-                    scope_id: scope.id.clone(),
-                    link: key.1.to_owned(),
-                }
             })
         })
         .collect()

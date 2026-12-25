@@ -147,13 +147,7 @@ fn edge_recipe_candidate_intersection_must_be_uniquely_corroborated() {
         .unwrap(),
     ];
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_bipartite_assignment(
-                &assignment_candidates,
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_edges(&assignment_candidates,),
         Some(vec![17, 18])
     );
     let triplet = DesignTopologyRecipeTriplet {

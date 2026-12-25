@@ -82,3 +82,46 @@ fn a_set_header_flag_closes_no_compact_form() {
     frame[21] = 1;
     assert!(parse_design_parameter_record(&frame).is_none());
 }
+
+/// The header flag of a parameter is set where a sheet-metal rule holds it.
+#[test]
+fn a_thickness_parameter_that_a_rule_holds_has_no_uninterpreted_header_flag() {
+    use crate::test_support::sheet_metal_rule::{Rule, ALLOWANCE_GUID, RULE_GUID};
+
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    for (record, version, charged) in [(62_u32, 0, false), (62, 1, false), (63, 1, true)] {
+        for mut bulk in [thickness(1), wide_thickness(1)] {
+            bulk[7..11].copy_from_slice(&record.to_le_bytes());
+            Rule::new(version).write(&mut bulk);
+            let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+                &[
+                    (
+                        "B0556F58-EE09-46A7-B18F-E296F48E5B13",
+                        "",
+                        3,
+                        "CommonData",
+                        &[19],
+                    ),
+                    (RULE_GUID, "", version, "Fusion", &[60]),
+                    (ALLOWANCE_GUID, "", 0, "Fusion", &[61]),
+                ],
+                &[],
+            );
+            let archive = design_stream_archive(stream, &bulk, &metadata);
+            let decoded = with_scan(&archive, decode_parameters).unwrap();
+            let [parameter] = decoded.parameters.as_slice() else {
+                panic!("one parameter");
+            };
+            assert_eq!(parameter.record_index, record);
+            assert_eq!(
+                decoded
+                    .header_flags
+                    .iter()
+                    .map(|flags| flags.count)
+                    .sum::<usize>(),
+                usize::from(charged),
+                "record {record}, version {version}"
+            );
+        }
+    }
+}

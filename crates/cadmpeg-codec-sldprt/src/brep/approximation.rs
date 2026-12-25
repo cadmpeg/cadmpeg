@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::report::loss::LossNote;
 
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -9,6 +10,19 @@ use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, SupportStamp};
 use crate::loss::SldprtLossCode;
 
 const SUPPORT_PROJECTION_WORK: usize = 1_000_000;
+
+/// The schedule of `checks` support checks on up to `workers` threads: 16 or
+/// more take their workers at once.
+fn check_schedule(checks: usize, workers: usize) -> Schedule {
+    if checks >= 16 {
+        Schedule::at_once(workers)
+    } else {
+        Schedule {
+            workers,
+            ..Schedule::default()
+        }
+    }
+}
 
 /// Steps across a support pcurve's parameter domain. The measurement samples
 /// the 31 interior parameters between the domain ends.
@@ -174,7 +188,6 @@ impl ApproximationCounts {
         solves: Option<&ReplaySolves>,
         lookups: &mut ModelLookups<'a>,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        use cadmpeg_core::parallelism::Schedule;
         use cadmpeg_ir::geometry::{procedural_curves::ProceduralCurveDefinition, CurveGeometry};
 
         type SupportCheck<'a> = (
@@ -254,23 +267,10 @@ impl ApproximationCounts {
                 cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers::count,
             )
             .max(1);
-        let default_schedule = Schedule::default();
-        let ordered = Schedule {
-            serial_span: if checks.len() >= 16 && workers > 1 {
-                std::time::Duration::ZERO
-            } else {
-                default_schedule.serial_span
-            },
-            workers,
-        }
-        .ordered(
-            checks.len(),
-            |index| check_one(checks[index]),
-            || Some(()),
-            |(), index| check_one(checks[index]),
-        );
+        let schedule = check_schedule(checks.len(), workers);
+        let checked = schedule.map(checks.len(), |index| check_one(checks[index]));
         drop(permit);
-        for outcome in ordered.serial.into_iter().chain(ordered.parallel) {
+        for outcome in checked {
             let (maximum, complete, stated) = outcome?;
             if maximum > sampled_threshold(stated) {
                 self.support_deviation
@@ -331,7 +331,6 @@ impl ApproximationCounts {
     ) -> Result<(), cadmpeg_core::CodecError> {
         use std::collections::HashMap;
 
-        use cadmpeg_core::parallelism::Schedule;
         use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
         use cadmpeg_ir::geometry::nurbs::NurbsCurve;
         use cadmpeg_ir::geometry::procedural_curves::{
@@ -454,27 +453,11 @@ impl ApproximationCounts {
             };
             Ok::<_, cadmpeg_core::decode::ResourceLimit>(measured)
         };
-        let default_schedule = Schedule::default();
-        let ordered = Schedule {
-            serial_span: if checks.len() >= 16 && workers > 1 {
-                std::time::Duration::ZERO
-            } else {
-                default_schedule.serial_span
-            },
-            workers,
-        }
-        .ordered(
-            checks.len(),
-            |index| check_one(&checks[index]),
-            || Some(()),
-            |(), index| check_one(&checks[index]),
-        );
+        let schedule = check_schedule(checks.len(), workers);
+        let checked = schedule.map(checks.len(), |index| check_one(&checks[index]));
         drop(permit);
         let mut lanes: HashMap<(&str, usize), Lane, FastBuildHasher> = HashMap::default();
-        for (check, outcome) in checks
-            .iter()
-            .zip(ordered.serial.into_iter().chain(ordered.parallel))
-        {
+        for (check, outcome) in checks.iter().zip(checked) {
             let (maximum, complete) = outcome?;
             let lane = lanes.entry((check.construction, check.side)).or_default();
             lane.largest = lane.largest.max(maximum);

@@ -30,8 +30,11 @@ fn place_without_members(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         ir,
-        &[],
-        crate::xref_compose::operation_pose::Projection::default(),
+        &mut [],
+        (
+            crate::xref_compose::operation_pose::Projection::default(),
+            &std::collections::BTreeSet::new(),
+        ),
         losses,
     )
     .unwrap();
@@ -399,6 +402,9 @@ fn a_chained_pose_is_placed_below_the_operation_pose_of_its_owner() {
             path_record_indices: vec![9222],
             path_ordinal: None,
             table_version: Some(1),
+            record: None,
+            overruled: false,
+            container_unconfirmed: false,
         },
     )]);
     let mut ir = placed_reference_edit(with_owned(Vec::new(), Vec::new()), 10.0, |_, _| {}).0;

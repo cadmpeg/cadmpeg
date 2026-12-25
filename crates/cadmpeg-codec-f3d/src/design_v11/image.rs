@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Canvases and decals in the v11 design layer (§6.4).
 
-use cadmpeg_core::decode::View;
+use std::collections::HashMap;
+
+use cadmpeg_core::image::{png_size, JpegFrame};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::design::construction::Construction;
@@ -12,13 +14,67 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{Decal, DecalPlacement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
+use crate::design::features::{composed_name_loss, stored_name};
+use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::decal::DesignDecalPlacement;
+use crate::records::canvas::DesignCanvasImage;
+use crate::records::decal::{DesignDecalImage, DesignDecalPlacement};
+use crate::records::feature::scope::DesignFeatureKind;
+
+/// Give the canvases and decals of `features` the names that their image
+/// records store, and charge each of them that keeps a composed name.
+pub(super) fn names(
+    features: &mut [crate::design::features::Feature<'_>],
+    canvases: &[DesignCanvasImage],
+    decals: &[DesignDecalImage],
+    losses: &mut Vec<LossNote>,
+) {
+    let mut stored = HashMap::<(&str, u32), Option<&str>>::new();
+    let mut state = |id, record: u32, name| {
+        if let Some(stream) = native_stream(id) {
+            stored
+                .entry((stream, record))
+                .and_modify(|known| *known = known.filter(|known| Some(*known) == name))
+                .or_insert(name);
+        }
+    };
+    for image in canvases {
+        state(&image.id, image.scope_record_index, Some(image.label()));
+    }
+    for image in decals {
+        state(
+            &image.id,
+            image.scope_record_index(),
+            image
+                .placement
+                .as_ref()
+                .map(|placement| placement.image_name.as_str()),
+        );
+    }
+    for feature in features {
+        let scope = feature.scope;
+        if !matches!(
+            scope.kind(),
+            DesignFeatureKind::Canvas | DesignFeatureKind::Decal
+        ) || stored_name(scope).is_some()
+        {
+            continue;
+        }
+        let name = native_stream(&scope.id)
+            .and_then(|stream| *stored.get(&(stream, scope.record_index))?);
+        match name {
+            Some(name) => name.clone_into(&mut feature.name),
+            None => losses.push(composed_name_loss(scope, &feature.name)),
+        }
+    }
+}
 
 /// A canvas states its image, its frame and its opacity as options.
 pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
@@ -125,10 +181,17 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
             AssetContent::Embedded { data } => pixel_size(data.as_bytes()),
             AssetContent::External { .. } => None,
         };
-        place(placement, pixels, source)
+        place(
+            placement,
+            stored.placement_layout_is_assumed(),
+            pixels,
+            source,
+        )
     });
     if placement.is_none() {
         source.unstated("the placement");
+    } else if stored.placement_layout_is_assumed() {
+        source.mark("value.placement", Exactness::Inferred);
     }
     Some(FeatureOperation::Decal(Box::new(Decal {
         image: image.id.clone(),
@@ -143,14 +206,15 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
 
 fn place(
     stored: &DesignDecalPlacement,
+    layout_is_assumed: bool,
     pixels: Option<[u32; 2]>,
     source: &mut Source<'_>,
 ) -> Option<DecalPlacement> {
     let [u, v, normal] = [stored.u_axis, stored.v_axis, stored.normal].map(Vector3::from);
-    if !stored.has_stated_layout() {
+    if layout_is_assumed {
         source.assume(
             F3dLossCode::DecalPlacementLayoutAssumed,
-            "the frame is read at the one position that closes the placement record (DR-484)",
+            "the record does not state type version 7 with its stored layout, and the frame is read in the first known layout that closes the record (DR-484)",
         );
     }
     if !stored.normal_is_parallel_to_axes() {
@@ -233,41 +297,10 @@ fn place(
 
 /// The width and the height of a PNG or JPEG image, in pixels.
 fn pixel_size(image: &[u8]) -> Option<[u32; 2]> {
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
-    const JPEG: [u8; 2] = [0xff, 0xd8];
-    let size = match image.strip_prefix(PNG) {
-        Some(header) => {
-            let mut view = View::over_retained(header);
-            [view.u32_be()?, view.u32_be()?]
-        }
-        None => jpeg_size(image.strip_prefix(&JPEG)?)?,
-    };
+    let size = png_size(image).or_else(|| {
+        JpegFrame::read(image).map(|frame| [frame.width.into(), frame.height.into()])
+    })?;
     (size[0] != 0 && size[1] != 0).then_some(size)
-}
-
-/// The size that the frame header of a JPEG image states.
-fn jpeg_size(segments: &[u8]) -> Option<[u32; 2]> {
-    let mut view = View::over_retained(segments);
-    loop {
-        if view.u8()? != 0xff {
-            return None;
-        }
-        let mut marker = view.u8()?;
-        while marker == 0xff {
-            marker = view.u8()?;
-        }
-        if matches!(marker, 0x01 | 0xd0..=0xd7) {
-            continue;
-        }
-        let length = usize::from(view.u16_be()?);
-        // 0xc4, 0xc8 and 0xcc are the tables between the frame headers.
-        if matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
-            view.skip(1)?;
-            let height = view.u16_be()?;
-            return Some([u32::from(view.u16_be()?), u32::from(height)]);
-        }
-        view.skip(length.checked_sub(2)?)?;
-    }
 }
 
 #[cfg(test)]

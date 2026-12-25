@@ -138,7 +138,8 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
             selector: 1,
             token: "7".into(),
             token_integer: 0,
-            design_references: vec![113],
+            discriminator: 0,
+            design_references: vec![113].into(),
             ordinal: 0,
         });
     let history = crate::test_support::history::history(
@@ -195,7 +196,7 @@ fn bounded_shell_input() -> (
     use crate::test_support::history::recipe_operand_reference;
 
     let mut input = AsmHistoricalTopology {
-        faces: vec![100, 101, 102, 103],
+        faces: vec![100, 101, 102, 103].into(),
         edges: (10..16).collect(),
         vertices: (1..5).collect(),
         edge_vertices: [
@@ -225,7 +226,7 @@ fn bounded_shell_input() -> (
         let loop_ = face + 100;
         let coedges: Vec<_> = (face * 10..face * 10 + 3).collect();
         input.loops.push(loop_);
-        input.coedges.extend(&coedges);
+        input.coedges.extend(coedges.iter().copied());
         input.face_loops.push(AsmHistoricalRelation {
             owner_ref: face,
             member_refs: vec![loop_],
@@ -257,9 +258,10 @@ fn bounded_shell_input() -> (
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: face,
                 selector: 1,
-                token,
+                token: token.into(),
                 token_integer: 0,
-                design_references: vec![10 + ordinal],
+                discriminator: 0,
+                design_references: vec![10 + ordinal].into(),
                 ordinal: 0,
             });
     }
@@ -504,8 +506,10 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
         thickness_offset: 0,
         outward: false,
         outward_offset: 0,
-        wall_slots: None,
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: None,
+        outside: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let group = group(42, &[110, 111]);
@@ -565,8 +569,10 @@ fn shell_wall_selection_binds_only_unresolved_groups() {
         thickness_offset: 0,
         outward: false,
         outward_offset: 0,
-        wall_slots: None,
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: None,
+        outside: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let mut output = topology(true);

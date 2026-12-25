@@ -1,30 +1,5 @@
 //! Tests for the `relation_records` module.
 
-#[test]
-fn line_angles_retain_shallow_and_near_opposite_angles() {
-    const ANGLE: f64 = 1e-8;
-    let first = [[0.0, 0.0], [1.0, 0.0]];
-    let second = [[0.0, 0.0], [ANGLE.cos(), ANGLE.sin()]];
-    assert!((super::line_line_angle(first, second).unwrap() - ANGLE).abs() <= f64::EPSILON * ANGLE);
-    let opposite = [[0.0, 0.0], [-ANGLE.cos(), ANGLE.sin()]];
-    assert!(
-        (super::line_line_angle(first, opposite).unwrap() - (std::f64::consts::PI - ANGLE)).abs()
-            <= f64::EPSILON * std::f64::consts::PI
-    );
-}
-
-#[test]
-fn numerical_audit_line_angles_are_finite_for_large_directions() {
-    let x = [[0.0, 0.0], [1.0e200, 0.0]];
-    let y = [[0.0, 0.0], [0.0, 1.0e200]];
-    assert_eq!(super::line_line_angle(x, x), Some(0.0));
-    assert_eq!(
-        super::line_line_angle(x, y),
-        Some(std::f64::consts::FRAC_PI_2)
-    );
-    assert_eq!(super::dynamic_line_line_angle(x, x), Some(0.0));
-}
-
 use super::{
     feature_intervals, is_solver_point_operand, relation_declaration_candidates,
     relation_instances, relation_signature, relation_uses_dynamic_operands, CircleHandleDrivers,
@@ -992,6 +967,20 @@ fn a_class_inside_an_interval_takes_the_interval_end_not_the_unknown_span() {
     assert_eq!(
         relation_declaration_candidates(&lane.classes, &lane.scalars, &intervals).len(),
         1
+    );
+}
+
+/// Where two features name one object, the later one owns its relations, as it
+/// owns its scalars.
+#[test]
+fn an_object_of_two_features_belongs_to_the_later_one() {
+    let mut history = first_and_second_sketch_history();
+    history[0].features[1].name = "First".into();
+    let mut lane = lane(Vec::new(), Vec::new());
+    lane.names = vec![input_name("name", "lane", 40, "First")];
+    assert_eq!(
+        feature_intervals(&history, &lane),
+        [(40, None, "second".to_owned())]
     );
 }
 

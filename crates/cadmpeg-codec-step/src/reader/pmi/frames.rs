@@ -15,6 +15,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 
 use super::super::geometry::GeometryData;
+use super::super::placement2::{placement2, placement2_references, Placement2};
 use super::super::{named_parameter, representation, step_instance_id, RecordExt, ValueExt};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord};
@@ -40,34 +41,18 @@ pub(super) fn flat_placement(
     geometry: &GeometryData,
     id: u64,
 ) -> Option<(Transform, bool)> {
-    let record = exchange.records().get(id)?;
-    let point = named_parameter(record, "AXIS2_PLACEMENT_2D", 1)?.reference()?;
-    let [x, y] = pair(exchange, point, "CARTESIAN_POINT")?;
+    let (point, direction) = placement2_references(exchange.records().get(id)?)?;
     let scale = geometry.units.length([id, point]).get();
-    let direction = named_parameter(record, "AXIS2_PLACEMENT_2D", 2).and_then(ValueExt::reference);
-    let [cos, sin] = match direction {
-        Some(direction) => {
-            let [x, y] = pair(exchange, direction, "DIRECTION")?;
-            let length = x.hypot(y);
-            [x / length, y / length]
-        }
-        None => [1.0, 0.0],
-    };
+    let Placement2 {
+        origin: [x, y],
+        x_axis: [cos, sin],
+    } = placement2(exchange, id, scale)?;
     let transform = Transform::affine([
-        [cos, -sin, 0.0, x * scale],
-        [sin, cos, 0.0, y * scale],
+        [cos, -sin, 0.0, x],
+        [sin, cos, 0.0, y],
         [0.0, 0.0, 1.0, 0.0],
     ])?;
     Some((transform, direction.is_some()))
-}
-
-fn pair(exchange: &Exchange, id: u64, entity: &str) -> Option<[f64; 2]> {
-    let record = exchange.records().get(id)?;
-    let values = named_parameter(record, entity, 1)?.list()?;
-    match values {
-        [x, y] => Some([x.number()?, y.number()?]),
-        _ => None,
-    }
 }
 
 fn column(transform: Transform, index: usize) -> [f64; 3] {

@@ -35,14 +35,50 @@ pub(super) fn check_rules(index: &DesignRecords<'_>, findings: &mut Vec<Finding>
                 ),
             );
         }
-        match &rule.allowance {
-            Some(BendAllowance::KFactorTable(table)) => check_k_factor_table(id, table, findings),
-            Some(BendAllowance::Table(table)) => check_bend_table(id, table, findings),
-            Some(BendAllowance::Equations(equations)) => {
-                check_equations(id, equations, findings);
-            }
-            Some(BendAllowance::KFactor(_)) | None => {}
+        if let Some(allowance) = &rule.allowance {
+            check_allowance(id, allowance, findings);
         }
+    }
+}
+
+/// The tables and equations of the allowance of rule or feature `id` are
+/// ordered.
+fn check_allowance(id: &str, allowance: &BendAllowance, findings: &mut Vec<Finding>) {
+    match allowance {
+        BendAllowance::KFactorTable(table) => check_k_factor_table(id, table, findings),
+        BendAllowance::Table(table) => check_bend_table(id, table, findings),
+        BendAllowance::Equations(equations) => check_equations(id, equations, findings),
+        BendAllowance::KFactor(_) => {}
+    }
+}
+
+/// Whether a feature of `kind` makes, flattens, or cuts a bend. A native kind
+/// can.
+fn has_bend(kind: &SheetMetalKind) -> bool {
+    match kind {
+        SheetMetalKind::AttachedBend { .. }
+        | SheetMetalKind::ContourFlange { .. }
+        | SheetMetalKind::Flange(_)
+        | SheetMetalKind::Hem(_)
+        | SheetMetalKind::Bend { .. }
+        | SheetMetalKind::Connect { .. }
+        | SheetMetalKind::Convert(_)
+        | SheetMetalKind::CornerSeam { .. }
+        | SheetMetalKind::CornerRelief { .. }
+        | SheetMetalKind::Unfold { .. }
+        | SheetMetalKind::Refold { .. }
+        | SheetMetalKind::FlatPattern { .. }
+        | SheetMetalKind::Native(_) => true,
+        SheetMetalKind::AttachedPlate { .. }
+        | SheetMetalKind::UnchangedCorner { .. }
+        | SheetMetalKind::ApplyRule { .. }
+        | SheetMetalKind::Wall { .. }
+        | SheetMetalKind::Rip(_)
+        | SheetMetalKind::BreakCorner { .. }
+        | SheetMetalKind::ExtendWall { .. }
+        | SheetMetalKind::ExtrudedHole { .. }
+        | SheetMetalKind::Stamp { .. }
+        | SheetMetalKind::ToolForm { .. } => false,
     }
 }
 
@@ -189,6 +225,19 @@ pub(super) fn check_sheet_metal(
                     "design.sheet-metal-rule-no-rule-feature",
                     "sheet-metal rule {} is no rule of the feature's scope",
                     rule.as_str()
+                ),
+            );
+        }
+    }
+    if let Some(allowance) = &sheet.allowance {
+        check_allowance(site.entity, allowance, findings);
+        if !has_bend(&sheet.kind) {
+            error(
+                findings,
+                site.entity,
+                crate::rule!(
+                    "design.sheet-metal-allowance-kind-no-bend",
+                    "a SheetMetal of a kind that has no bend states an allowance"
                 ),
             );
         }
@@ -534,6 +583,40 @@ pub(super) fn check_sheet_metal(
                 }
             }
         }
+        SheetMetalKind::CornerRelief { corners, .. } => {
+            if corners.is_empty() {
+                error(
+                    findings,
+                    site.entity,
+                    crate::rule!(
+                        "design.cornerrelief-corners-empty",
+                        "CornerRelief.corners is empty"
+                    ),
+                );
+            }
+            for [first, second] in corners {
+                for selection in [first, second] {
+                    check_one(
+                        site,
+                        "CornerRelief.corners",
+                        "edge",
+                        selection,
+                        picks::is_edge,
+                        findings,
+                    );
+                }
+                if picks::named(first).is_some() && picks::named(first) == picks::named(second) {
+                    error(
+                        findings,
+                        site.entity,
+                        crate::rule!(
+                            "design.cornerrelief-corner-two-selections-one",
+                            "a CornerRelief corner's two selections are one"
+                        ),
+                    );
+                }
+            }
+        }
         SheetMetalKind::ExtendWall { edge, .. } => {
             check_one(
                 site,
@@ -803,6 +886,16 @@ fn check_flange(site: Site<'_, '_>, flange: &Flange, findings: &mut Vec<Finding>
         }
     }
     let edges = picks::count(&flange.edges);
+    if flange.corner.is_some() && edges.is_some_and(|count| count < 2) {
+        error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.flange-corner-fewer-two-edges",
+                "a Flange states a corner on fewer than two edges"
+            ),
+        );
+    }
     match (&flange.width, edges) {
         (Some(FlangeWidth::PerEdge(pairs)), Some(edges)) if pairs.len() != edges => error(
             findings,

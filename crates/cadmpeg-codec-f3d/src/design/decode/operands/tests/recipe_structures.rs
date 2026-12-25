@@ -144,24 +144,32 @@ fn edge_recipe_requires_valid_prelude_ordinals_tags_and_complete_terminal() {
 }
 
 #[test]
-fn face_recipe_retains_its_delimiter_and_header_count_domain() {
+fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let program = [
         0, -1, 2, -1, 2, -1, 2, 0, -1, 1, -1, 0, 0, -1, 2, 0, -1, 1, -1, 0, 0, -1,
     ];
-    assert!(
-        super::super::recipe_structure::face_recipe_structure(&ctx, &program)
-            .unwrap()
-            .is_some()
-    );
-    for offset in [8, 10, 13, 16, 18] {
-        let mut invalid = program;
-        invalid[offset] = 1;
-        assert!(
-            super::super::recipe_structure::face_recipe_structure(&ctx, &invalid)
-                .unwrap()
-                .is_none()
-        );
+    let with = |offset: usize, word: i32| {
+        let mut program = program;
+        program[offset] = word;
+        super::super::recipe_structure::face_recipe_structure(&ctx, &program).unwrap()
+    };
+    let structure = with(1, -1);
+    assert!(structure.is_some());
+    // The tags after the root, the first prelude word, and the header and the
+    // scalar of each side.
+    for offset in [1, 3, 8, 10, 16, 18] {
+        for tag in [-1, 0, 1] {
+            assert_eq!(with(offset, tag), structure, "{offset} {tag}");
+        }
+        for word in [-2, 2] {
+            assert!(with(offset, word).is_none(), "{offset} {word}");
+        }
+    }
+    // The delimiters after the second prelude word and after each side.
+    for offset in [5, 13, 21] {
+        assert_eq!(with(offset, 0), structure, "{offset}");
+        assert!(with(offset, 1).is_none(), "{offset}");
     }
     let mut single_header = program.to_vec();
     single_header[6] = 1;

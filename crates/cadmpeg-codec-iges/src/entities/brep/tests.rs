@@ -9,11 +9,10 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
-use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, VertexId};
+use cadmpeg_ir::ids::{CoedgeId, CurveId, LoopId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Coedge, Sense};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::test_drawing_and_trimming::{
@@ -29,27 +28,6 @@ use crate::test_support::test_solids_and_structure::{
 use crate::IgesCodec;
 
 const EPS_EDGE_ENDPOINT_MATCH: f64 = 1.0e-9;
-
-#[test]
-fn brep_surface_endpoint_keeps_evaluator_resource_refusal() {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 1;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let error = ctx
-        .retain_bytes(2, "iges B-rep surface evaluation")
-        .unwrap_err();
-    let CodecError::ResourceLimit(limit) = error else {
-        panic!("expected retained limit refusal");
-    };
-    let result = super::surface_point_or_refusal(Err(EvaluationFailure::ResourceLimit(limit)));
-    assert!(matches!(
-        result,
-        Err(super::super::composite::CompositeCurveError::Resource(
-            CodecError::ResourceLimit(actual)
-        )) if actual == limit && actual.dimension == ResourceDimension::RetainedBytes
-    ));
-}
 
 #[test]
 fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
@@ -678,84 +656,23 @@ fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
     assert_eq!(use_pcurves(&shared), vec![expected[0].clone(); uses]);
 }
 
-fn test_coedge(id: &str, sense: Sense) -> Coedge {
-    Coedge {
-        id: CoedgeId::mint(id).unwrap(),
-        owner_loop: LoopId::mint("test:model:loop#loop").unwrap(),
-        edge: EdgeId::mint("test:model:edge#edge").unwrap(),
-        radial_next: CoedgeId::mint(id).unwrap(),
-        sense,
-        pcurves: Vec::new(),
-        use_curve: None,
-    }
-}
-
-fn scan_coedge<'a>(coedges: &'a [Coedge], id: &CoedgeId) -> Option<&'a Coedge> {
-    coedges.iter().find(|coedge| coedge.id == *id)
-}
-
 #[test]
-fn coedge_index_lookups_match_the_unindexed_scan() {
-    let first = "test:model:coedge#first";
-    let second = "test:model:coedge#second";
-    let missing = "test:model:coedge#missing";
-    let coedges = vec![
-        test_coedge(first, Sense::Forward),
-        test_coedge(first, Sense::Reversed),
-        test_coedge(second, Sense::Reversed),
-    ];
-    let positions = super::first_coedge_positions(&coedges);
-    for id in [first, second, missing] {
-        let id = CoedgeId::mint(id).unwrap();
+fn a_closed_shell_has_two_opposite_uses_of_each_edge() {
+    use Sense::{Forward, Reversed};
+    for (uses, inconsistent) in [
+        (vec![Forward, Reversed], false),
+        (vec![Reversed, Forward], false),
+        (vec![Forward, Forward], true),
+        (vec![Forward], true),
+        (vec![Forward, Reversed, Forward], true),
+    ] {
+        let edges = BTreeMap::from([((1, 1, 0), vec![Forward, Reversed]), ((1, 1, 1), uses)]);
         assert_eq!(
-            positions
-                .get(&id)
-                .and_then(|position| coedges.get(*position))
-                .map(|coedge| (&coedge.id, coedge.sense)),
-            scan_coedge(&coedges, &id).map(|coedge| (&coedge.id, coedge.sense)),
-            "{}",
-            id.as_str()
+            super::closed_shell_radial_is_inconsistent(&edges),
+            inconsistent,
+            "{edges:?}"
         );
     }
-
-    let first_id = CoedgeId::mint(first).unwrap();
-    let second_id = CoedgeId::mint(second).unwrap();
-    let radial = BTreeMap::from([((1, 1, 0), vec![first_id.clone(), second_id.clone()])]);
-    assert_eq!(
-        super::closed_shell_radial_is_inconsistent(&coedges, &positions, &radial),
-        {
-            let mut senses = radial[&(1, 1, 0)]
-                .iter()
-                .filter_map(|id| scan_coedge(&coedges, id).map(|coedge| coedge.sense));
-            match (senses.next(), senses.next()) {
-                (Some(left), Some(right)) => left == right,
-                _ => true,
-            }
-        }
-    );
-
-    let mut indexed = coedges.clone();
-    let mut scanned = coedges;
-    super::assign_radial_next(&mut indexed, &positions, &radial);
-    for ring in radial.values() {
-        for (index, id) in ring.iter().enumerate() {
-            if let Some(coedge) = scanned.iter_mut().find(|coedge| coedge.id == *id) {
-                coedge.radial_next = ring[(index + 1) % ring.len()].clone();
-            }
-        }
-    }
-    assert_eq!(
-        indexed
-            .iter()
-            .map(|coedge| (coedge.id.as_str(), coedge.radial_next.as_str()))
-            .collect::<Vec<_>>(),
-        scanned
-            .iter()
-            .map(|coedge| (coedge.id.as_str(), coedge.radial_next.as_str()))
-            .collect::<Vec<_>>(),
-    );
-    assert_eq!(indexed[0].radial_next.as_str(), second);
-    assert_eq!(indexed[1].radial_next.as_str(), first);
 }
 
 /// The area of the face loop `loop_id` about `normal`, from the start vertex

@@ -122,6 +122,8 @@ fn registered_prefixes_preserve_methods_nullable_owners_and_ordered_groups() {
                 construction.method_code.as_ref().map(|field| field.value),
                 (!combine).then_some(1)
             );
+            let owners: &[Option<u32>] = if combine { &[] } else { &[Some(91), Some(94)] };
+            assert_eq!(construction.bound_owners, owners);
             assert_eq!(construction.source_mesh.as_ref().unwrap().value, 89);
             assert_eq!(construction.related_mesh.as_ref().unwrap().value, 88);
             assert_eq!(

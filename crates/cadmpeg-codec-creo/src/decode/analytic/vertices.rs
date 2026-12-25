@@ -3,12 +3,12 @@
 
 use crate::vecmath::points_agree_within;
 use crate::vecmath::unit_length;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::container::ContainerScan;
@@ -20,8 +20,7 @@ use super::super::surfaces::intersection_resolve::{
 
 use super::edges::{nonperiodic_nurbs_endpoint_points, planar_conic_equation, PlanarConicEquation};
 use super::equations::{
-    common_plane_conic_parameters, plane_intersection_line, CarrierEquation, PlaneConicEquation,
-    PlaneEquation,
+    common_plane_conic_parameters, CarrierEquation, PlaneConicEquation, PlaneEquation,
 };
 use super::pcurves::{
     cap_ruling_zero_stations, directed_pcurve_points, pcurve_edge_endpoint_evidence_with_carriers,
@@ -29,11 +28,11 @@ use super::pcurves::{
     PcurveEndpointEvidence,
 };
 use super::planes::{solve_carriers_with_diagnostics, CarrierSolveDiagnostics};
+use super::stored_samples::EPS_STORED_SAMPLE;
 use crate::vecmath::dot;
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
-const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 
@@ -45,22 +44,24 @@ const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 /// Lookups take the curve slice the index was built from.
 pub(super) struct VisibleModelCurves {
     /// `None` marks an identity that two or more curves carry.
-    indices: BTreeMap<u32, Option<usize>>,
+    indices: HashMap<u32, Option<usize>>,
 }
 
 impl VisibleModelCurves {
     pub(super) fn new(curves: &[Curve]) -> Self {
-        let mut indices = BTreeMap::new();
-        for (index, curve) in curves.iter().enumerate() {
-            let Some(curve_id) = ["creo:visibgeom:curve#", "creo:novisgeom:curve#"]
-                .into_iter()
-                .find_map(|prefix| crate::identity::numbered_identity(curve.id.as_str(), prefix))
-            else {
-                continue;
-            };
-            crate::insert_unique(&mut indices, curve_id, index);
+        let prefixes = ["creo:visibgeom:curve#", "creo:novisgeom:curve#"];
+        Self {
+            indices: cadmpeg_core::decode::unique_index(curves.iter().enumerate().filter_map(
+                |(index, curve)| {
+                    prefixes
+                        .into_iter()
+                        .find_map(|prefix| {
+                            crate::identity::numbered_identity(curve.id.as_str(), prefix)
+                        })
+                        .map(|curve_id| (curve_id, index))
+                },
+            )),
         }
-        Self { indices }
     }
 
     pub(super) fn unique<'a>(&self, curves: &'a [Curve], curve_id: u32) -> Option<&'a Curve> {
@@ -349,29 +350,12 @@ fn conic_conic_intersections(
     let Some(second_equation) = planar_conic_equation(second) else {
         return Ok(Vec::new());
     };
-    let normal_cross = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first_equation.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(second_equation.normal)),
-    );
-    if dot(normal_cross, normal_cross) > 1e-18 {
-        let Some((origin, direction)) = plane_intersection_line(
-            PlaneEquation {
-                origin: first_equation.origin,
-                normal: first_equation.normal,
-            },
-            PlaneEquation {
-                origin: second_equation.origin,
-                normal: second_equation.normal,
-            },
-        ) else {
-            return Ok(Vec::new());
-        };
-        let Ok(line) = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::from(origin),
-            Vector3::from(direction),
-        ) else {
-            return Ok(Vec::new());
-        };
+    let [first_plane, second_plane] =
+        [&first_equation, &second_equation].map(|equation| PlaneEquation {
+            origin: equation.origin,
+            normal: equation.normal,
+        });
+    if let Some(line) = first_plane.line_with(second_plane) {
         let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(line));
         let mut points = line_conic_intersections(&line, first);
         points.retain(|point| curve_contains_points(second, [*point, *point]));
@@ -641,7 +625,7 @@ pub(in crate::decode) fn solve_topological_vertices(
         }
         pcurve_constraints.push((vertices, points, ordered, complete, authoritative));
     }
-    let zero_stations = cap_ruling_zero_stations(ctx, scan, ir, source_carriers)?;
+    let zero_stations = cap_ruling_zero_stations(scan, ir, source_carriers);
     let mut partial_points = Vec::new();
     if !zero_stations.is_empty() {
         for row in &topology_rows {

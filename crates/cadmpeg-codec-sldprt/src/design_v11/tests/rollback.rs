@@ -134,31 +134,6 @@ fn stored_marks_state_how_many_members_are_built() {
     );
 }
 
-#[test]
-fn a_rolled_back_timeline_states_the_member_after_its_bar() {
-    let id = super::super::container_id(cadmpeg_ir::identity_key!("timeline"));
-    let members = ["Sketch1", "Boss-Extrude1", "Sketch2"]
-        .map(|name| Member::Feature(marked_feature(name, false).id));
-    assert_eq!(
-        super::super::built_through(&id, &members, 2),
-        (
-            Rollback::Before(members[2].clone()),
-            Position::After(members[1].clone())
-        )
-    );
-    assert_eq!(
-        super::super::built_through(&id, &members, 3),
-        (Rollback::End, Position::After(members[2].clone()))
-    );
-    assert_eq!(
-        super::super::built_through(&id, &members, 0),
-        (
-            Rollback::Before(members[0].clone()),
-            Position::Start(id.clone())
-        )
-    );
-}
-
 const MARKED_KEYWORDS: &[u8] = br#"<Keywords Name="Marked">
     <Extrusion Name="Boss" Type="BossExtrude" id="7">
         <Sketch Name="Sketch1" Type="ProfileFeature" id="8"/>
@@ -790,4 +765,30 @@ fn an_imported_current_body_is_outside_the_empty_partitions_index_space() {
     assert_eq!(content.base, StateBase::Empty);
     assert_eq!(content.delta.records.bodies.len(), 1);
     assert_ne!(current.bodies[0], content.delta.records.bodies[0].id);
+}
+
+/// The session admits the records that an evaluation keeps of a stored state, and refuses the
+/// decode where they do not fit.
+#[test]
+fn the_kept_records_of_a_stored_state_are_admitted() {
+    use cadmpeg_core::decode::test_support::charged_at;
+    use cadmpeg_core::decode::ResourceDimension;
+
+    let bytes = earlier_sphere_fixture(SphereTip::Changed);
+    let (result, admitted) = charged_at(
+        ResourceDimension::Entities,
+        "admit SLDPRT stored state records",
+        || {
+            SldprtCodec
+                .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+                .unwrap()
+        },
+    );
+    let [state] = result.ir().design.evaluations.as_slice() else {
+        panic!("one stored state")
+    };
+    let delta = &state.content.as_ref().unwrap().delta;
+    let records = delta.records.entity_count() + delta.removed.len();
+    assert!(records > 0);
+    assert_eq!(admitted, u64::try_from(records).unwrap());
 }

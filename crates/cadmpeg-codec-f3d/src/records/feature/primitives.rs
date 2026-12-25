@@ -35,6 +35,8 @@ cadmpeg_core::named_optional_field!(
     Located<SketchPlacementMatrix>,
     "local_frame"
 );
+cadmpeg_core::named_optional_field!(deserialize_cylinder_target_group, u32, "target_group");
+cadmpeg_core::named_optional_field!(deserialize_cylinder_bodies, DesignCylinderBodies, "bodies");
 /// Exact construction data of a solid primitive scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(rename_all = "snake_case", tag = "primitive")]
@@ -104,7 +106,7 @@ pub(crate) struct DesignBoxPrimitive {
 }
 
 /// Exact `Cylinder` primitive construction.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     try_from = "DesignCylinderPrimitiveWire",
     into = "DesignCylinderPrimitiveWire"
@@ -132,16 +134,42 @@ pub(crate) struct DesignCylinderPrimitive {
     pub(crate) operation_offset: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignCylinderConstruction {
     pub(crate) placement_record_index: u32,
-    pub(crate) reference: Located<u32>,
+    /// The bodies that the scope names after its placement; `None` when its
+    /// body runs do not read.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cylinder_bodies"
+    )]
+    pub(crate) bodies: Option<DesignCylinderBodies>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_cylinder_local_frame"
     )]
     pub(crate) local_frame: Option<Located<SketchPlacementMatrix>>,
+}
+
+/// The bodies that a `Cylinder` primitive creates, consumes and acts on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignCylinderBodies {
+    /// Browser nodes of the bodies that a new-body cylinder creates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) created: Vec<u32>,
+    /// Browser nodes of the bodies that a join merges into its target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) consumed: Vec<u32>,
+    /// Construction group of the target bodies.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cylinder_target_group"
+    )]
+    pub(crate) target_group: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -273,14 +301,50 @@ pub(crate) struct DesignSpherePrimitive {
     pub(crate) operation_offset: u64,
 }
 
+/// The circle of a torus that its major-diameter owner measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignTorusPosition {
+    /// The circle through the centres of the tube sections.
+    OnCenter,
+    /// The inner circle: the tube lies outside it.
+    Outside,
+    /// The outer circle: the tube lies inside it.
+    Inside,
+    /// A word with no known position.
+    Unknown(u32),
+}
+
+impl DesignTorusPosition {
+    pub(crate) fn from_code(code: u32) -> Self {
+        match code {
+            0 => Self::OnCenter,
+            1 => Self::Outside,
+            2 => Self::Inside,
+            code => Self::Unknown(code),
+        }
+    }
+}
+
 /// Exact `Torus` primitive construction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignTorusPrimitive {
-    /// Row-major local-to-model placement frame.
+    /// The placement construction of the support frame.
+    pub(crate) placement_record_index: u32,
+    /// Whether the byte before the local matrix is neither zero nor one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) local_frame_assumed: bool,
+    pub(crate) position: DesignTorusPosition,
+    /// Row-major frame of the torus in its support frame.
     pub(crate) transform: SketchPlacementMatrix,
-    /// Byte offset of the placement matrix.
-    pub(crate) transform_offset: u64,
-    /// Major diameter in source centimetres.
+    /// Byte offset of the stored matrix; `None` for an identity marker.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_transform_offset"
+    )]
+    pub(crate) transform_offset: Option<u64>,
+    /// Diameter in source centimetres of the circle that `position` names.
     pub(crate) major_diameter: PositiveReal,
     /// Referenced major-diameter record.
     pub(crate) major_diameter_record_index: u32,
@@ -452,6 +516,7 @@ mod tests {
     #[test]
     fn native_torus_refuses_nonpositive_diameter() {
         let mut wire = cadmpeg_core::json!({
+            "placement_record_index": 8, "position": "on_center",
             "transform": [[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]],
             "transform_offset": 1,
             "major_diameter": 2.0, "major_diameter_record_index": 3, "major_diameter_offset": 4,

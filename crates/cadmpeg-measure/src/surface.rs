@@ -29,7 +29,7 @@ use crate::select::SurfaceKind;
 
 /// What a surface row reads.
 pub(crate) struct SurfaceInput<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) fidelity: Option<&'a SourceFidelity>,
 
     /// The bodies of the occurrence space; absent in model space.

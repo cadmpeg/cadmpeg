@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_test_support::appearance::{bind_color, in_one_instance};
+
 use super::merged_api_schemas;
 use crate::loss::UsdLossCode;
 use crate::test_support::{decode, encode};
@@ -75,6 +78,20 @@ fn suppressed_occurrence_is_an_inactive_prim() {
         "{:?}",
         report.losses
     );
+}
+
+#[test]
+fn an_occurrence_placed_after_the_rollback_is_an_inactive_prim() {
+    for built in [false, true] {
+        let mut ir = decode_two_meshes().ir().clone();
+        let first = ir.model.occurrences[0].id.clone();
+        cadmpeg_test_support::assembly::push_placing_timeline(&mut ir, &first, built);
+        let (text, _) = encode(&ir);
+        let inactive = text.contains("def Mesh \"A\" (\n    active = false\n)");
+        assert_eq!(inactive, !built, "{text}");
+        let count = text.matches("active = false").count();
+        assert_eq!(count, usize::from(!built), "{text}");
+    }
 }
 
 #[test]
@@ -536,6 +553,234 @@ fn a_solid_with_no_tessellation_is_written_as_a_brep_array_and_a_mesh() {
     assert_eq!(mesh.of.body(), Some(&geometry.bodies[0].id));
 }
 
+/// Appends the free curve `key` of `shape` over the unit interval.
+fn push_curve(
+    ir: &mut cadmpeg_ir::CadIr,
+    key: &str,
+    shape: cadmpeg_ir::geometry::SolvedCurveGeometry,
+) -> cadmpeg_ir::ids::CurveId {
+    let id: cadmpeg_ir::ids::CurveId = format!("test:model:curve#{key}").try_into().unwrap();
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
+        id: id.clone(),
+        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(shape),
+        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
+        source_object: None,
+    });
+    id
+}
+
+fn unit_line(start: f64) -> cadmpeg_ir::geometry::SolvedCurveGeometry {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+            Point3::new(start, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn the_curve_of_a_coedge_is_a_loss_and_no_free_curve() {
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap();
+    let mut ir = cube.clone();
+    let curve = push_curve(&mut ir, "beside", unit_line(0.0));
+    ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
+        curve,
+        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+    });
+    let (plain, _) = encode(&cube);
+    let (text, report) = encode(&ir);
+    assert_eq!(text, plain);
+    assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+}
+
+#[test]
+fn a_free_composite_curve_is_written_as_its_pieces() {
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let pieces = [0.0, 1.0].map(|start| CompositeCurveSegment {
+        curve: push_curve(&mut ir, &format!("piece-{start}"), unit_line(start)),
+        same_sense: true,
+        transition: CompositeCurveTransition::Continuous,
+    });
+    push_curve(
+        &mut ir,
+        "whole",
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Composite {
+            segments: Vec::from(pieces).try_into().unwrap(),
+            self_intersect: None,
+        },
+    );
+    let mut over = |end: f64| {
+        let whole = ir.geometry.curves.last_mut().unwrap();
+        whole.parameter_range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, end]);
+        encode(&ir)
+    };
+    let (text, report) = over(2.0);
+    assert!(text.contains("int[] curveVertexCounts = [2, 2]"), "{text}");
+    assert!(!has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+
+    // A range that ends within a piece cuts it.
+    let (text, report) = over(1.5);
+    assert!(!text.contains("curveVertexCounts"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+}
+
+/// The two curves of the sum surface have no use of their own.
+#[test]
+fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
+    let mut ir = cadmpeg_ir::examples::directed_subd_sum().unwrap();
+    let count = |ir: &cadmpeg_ir::CadIr| {
+        let (text, report) = encode(ir);
+        assert!(!text.contains("curveVertexCounts"), "{text}");
+        (report.losses.iter())
+            .find_map(|loss| {
+                loss.message
+                    .split_once(" curves, surfaces and points only support")
+            })
+            .map(|(count, _)| count.to_owned())
+    };
+    assert_eq!(count(&ir).as_deref(), Some("2"));
+
+    push_curve(&mut ir, "support", unit_line(0.0));
+    ir.geometry.curves.last_mut().unwrap().source_object =
+        Some(cadmpeg_ir::SourceObjectAssociation {
+            geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Support),
+            format: cadmpeg_ir::codec_id!("step"),
+            object_id: cadmpeg_core::text::NonBlankString::new("#1").unwrap(),
+            instance_path: Vec::new(),
+        });
+    assert_eq!(count(&ir).as_deref(), Some("3"));
+}
+
+/// A cube whose body a red appearance is bound to, by a binding that `state`
+/// changes.
+fn bound_cube(
+    state: impl FnOnce(&mut cadmpeg_ir::appearance::AppearanceBinding),
+) -> cadmpeg_ir::CadIr {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let body = AppearanceTarget::Body(ir.geometry.bodies[0].id.clone());
+    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
+    state(bind_color(&mut ir, body, "red", red));
+    ir
+}
+
+/// The faces that show another colour than their body colour their triangles.
+#[test]
+fn a_face_colour_colours_the_triangles_of_the_face() {
+    use cadmpeg_ir::topology::Color;
+    let mut ir = bound_cube(|_| {});
+    ir.geometry.faces[0].color = Color::new(0.0, 1.0, 0.0, 0.5);
+    let (text, report) = encode(&ir);
+    assert!(
+        text.contains("color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] ("),
+        "{text}"
+    );
+    assert!(
+        text.contains("float[] primvars:displayOpacity = [1, 0.5] ("),
+        "{text}"
+    );
+    assert!(!has_loss(&report, UsdLossCode::ExportAppearanceReduced));
+    let round = decode(&text);
+    let [mesh] = round.ir().model.tessellations.as_slice() else {
+        panic!("one mesh\n{text}");
+    };
+    let colors = mesh.colors().expect("one colour per triangle");
+    let of = |shown: Option<Color>| {
+        colors
+            .values
+            .iter()
+            .filter(|color| Some(**color) == shown)
+            .count()
+    };
+    assert_eq!(colors.values.len(), 12);
+    assert_eq!(of(Color::new(0.0, 1.0, 0.0, 0.5)), 2);
+    assert_eq!(of(Color::new(1.0, 0.0, 0.0, 1.0)), 10);
+}
+
+#[test]
+fn a_binding_that_hides_its_body_hides_the_prim() {
+    let shown = encode(&bound_cube(|_| {})).0;
+    assert!(
+        !shown.contains("token visibility = \"invisible\""),
+        "{shown}"
+    );
+    let hidden = encode(&bound_cube(|binding| binding.visible = Some(false))).0;
+    assert!(
+        hidden.contains("token visibility = \"invisible\""),
+        "{hidden}"
+    );
+}
+
+/// A mesh that the layer itself holds, of the root definition or of none, is
+/// hidden by its layer as a mesh in the prim of a definition is.
+#[test]
+fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
+    use cadmpeg_ir::tessellation::Meshed;
+    let root: ProductDefinitionId = "test:model:product-definition#root".try_into().unwrap();
+    let read = decode_two_meshes();
+    let [first, second] = read.ir().model.tessellations.as_slice() else {
+        panic!("two meshes");
+    };
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.state_root_definition(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        root.clone(),
+        cadmpeg_ir::products::ExternalDocument::default(),
+    )
+    .unwrap();
+    ir.model.tessellations = vec![
+        first.clone().with_of(Meshed::Definition {
+            definition: root,
+            name: None,
+            color: None,
+            visible: None,
+        }),
+        second.clone().with_of(Meshed::Unresolved),
+    ];
+    let hidden_prims = |ir: &cadmpeg_ir::CadIr| {
+        encode(ir)
+            .0
+            .matches("token visibility = \"invisible\"")
+            .count()
+    };
+    assert_eq!(hidden_prims(&ir), 0);
+    ir.model.presentation_layers = vec![PresentationLayer {
+        id: "test:model:layer#off".try_into().unwrap(),
+        name: "off".to_owned(),
+        parent: None,
+        description: None,
+        visible: Some(false),
+        items: ir
+            .model
+            .tessellations
+            .iter()
+            .map(|mesh| {
+                PresentationItem::Tessellation {
+                    tessellation: mesh.id.clone(),
+                }
+                .into()
+            })
+            .collect(),
+        native_ref: None,
+    }];
+    assert_eq!(hidden_prims(&ir), 2);
+}
+
+/// An appearance of one placed instance is no appearance of the body.
+#[test]
+fn a_binding_on_one_instance_is_a_loss_and_not_the_material_of_the_body() {
+    let (text, report) = encode(&bound_cube(|binding| {
+        binding.target = in_one_instance(binding.target.entity.clone());
+    }));
+    assert!(!text.contains("rel material:binding"), "{text}");
+    assert!(!text.contains("primvars:displayColor"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportAppearanceReduced));
+}
+
 #[test]
 fn a_document_root_is_the_layer_and_no_prim() {
     let bare = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -724,7 +969,7 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
 
 #[test]
 fn occurrence_material_and_strength_round_trip() {
-    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearancePrecedence;
     let source = decode(&format!(
         r#"#usda 1.0
 def Mesh "Part" {{

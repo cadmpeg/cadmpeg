@@ -5,7 +5,6 @@ use crate::feature::definitions::definitions;
 use crate::feature::definitions::definitions_in_ranges;
 use crate::feature::definitions::depdb_definitions;
 use crate::feature::definitions::dimension_table;
-use crate::feature::definitions::entity_intersection;
 use crate::feature::definitions::equation_table;
 use crate::feature::definitions::feature_relation_triples;
 use crate::feature::definitions::feature_skamps;
@@ -18,6 +17,7 @@ use crate::feature::definitions::positional_feature_skamps;
 use crate::feature::definitions::positional_relation_table;
 use crate::feature::definitions::positional_relation_triples;
 use crate::feature::definitions::positional_section_3d;
+use crate::feature::definitions::trim_vertex_corner;
 
 use crate::feature::definitions::positional_variable_table;
 use crate::feature::definitions::relation_table;

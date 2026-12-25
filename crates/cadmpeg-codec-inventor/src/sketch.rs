@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use serde::ser::SerializeMap;
@@ -21,7 +22,7 @@ use crate::pmdc::{
 };
 use crate::record_identity::{push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 
 pub(crate) mod box_member;
 pub(crate) mod circle_parameter;
@@ -873,24 +874,10 @@ pub(crate) fn inventory(
         if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version) {
-            continue;
-        }
-        // The class-offset words of segment major versions 10 through 13 are
-        // removed from `PmDc` records only; an `AmDc` segment of those
-        // versions keeps its stored bytes and is not read.
-        if segment.kind == SegmentKind::AmDc
-            && crate::pmdc::class_offsets::stores_class_offsets(version)
-        {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         for record in &table.records {
@@ -904,35 +891,44 @@ pub(crate) fn inventory(
                 });
                 continue;
             }
-            if box_member::is_box_member_type(record.type_id) {
-                match box_member::admit(record.type_id, record.payload, version) {
-                    Ok(member) => {
-                        ctx.charge_entities(1, "admit Inventor PmDc sketch box member")?;
+            let is_box = box_member::is_box_member_type(record.type_id);
+            if is_box || group_member::is_group_member_type(record.type_id) {
+                let admitted = if is_box {
+                    box_member::admit(record.type_id, record.payload, version).map(Some)
+                } else {
+                    group_member::admit(record.type_id, record.payload, version).map(|()| None)
+                };
+                match admitted {
+                    Ok(box_member) => {
+                        ctx.charge_entities(
+                            1,
+                            if is_box {
+                                "admit Inventor PmDc sketch box member"
+                            } else {
+                                "admit Inventor PmDc sketch group member"
+                            },
+                        )?;
                         inventory.text_members.push(text::TextMember {
                             segment_token: segment.pair.token.key().clone(),
                             record_ordinal: record.ordinal,
-                            box_member: Some(member),
+                            box_member,
                             role_failures: Vec::new(),
                         });
                     }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => {}
-                }
-                continue;
-            }
-            if group_member::is_group_member_type(record.type_id) {
-                match group_member::admit(record.type_id, record.payload, version) {
-                    Ok(()) => {
-                        ctx.charge_entities(1, "admit Inventor PmDc sketch group member")?;
-                        inventory.text_members.push(text::TextMember {
-                            segment_token: segment.pair.token.key().clone(),
-                            record_ordinal: record.ordinal,
-                            box_member: None,
-                            role_failures: Vec::new(),
-                        });
-                    }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => {}
+                    Err(CodecError::NotImplemented(_)) => {}
+                    Err(error) => RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        RecordIssueFamily::Sketch {
+                            type_id: crate::record_identity::RecordTypeId::from_bytes(
+                                record.type_id,
+                            ),
+                        },
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc sketch issue",
+                        error,
+                    )?,
                 }
                 continue;
             }
@@ -1079,18 +1075,17 @@ pub(crate) fn inventory(
                 }
             };
             if let Err(error) = result {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor PmDc sketch issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Sketch {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Sketch {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc sketch issue",
+                    error,
+                )?;
             }
         }
     }
@@ -4275,7 +4270,8 @@ fn placed_endpoint_refs(
         PmDcSketchEntityKind::Line { points, .. } => {
             points.references().get(..2).unwrap_or(&[]).to_vec()
         }
-        PmDcSketchEntityKind::Circle { points, .. } => match curve_ends(points) {
+        PmDcSketchEntityKind::Circle { points, .. }
+        | PmDcSketchEntityKind::Ellipse { points, .. } => match curve_ends(points) {
             Some(CurveEnds::Bounded(..)) => points.references()[..2].to_vec(),
             _ => return Vec::new(),
         },
@@ -4291,7 +4287,11 @@ fn placed_endpoint_refs(
             endpoint_refs.push(value.id());
         }
     }
-    if placement.mirrored() && matches!(entity.kind, PmDcSketchEntityKind::Circle { .. }) {
+    let round = matches!(
+        entity.kind,
+        PmDcSketchEntityKind::Circle { .. } | PmDcSketchEntityKind::Ellipse { .. }
+    );
+    if placement.mirrored() && round {
         endpoint_refs.reverse();
     }
     endpoint_refs
@@ -4320,37 +4320,25 @@ fn placement_axes(
             sketch.direction.index().checked_sub(1)?,
         ))
         .and_then(Option::as_ref)?;
-    let matrix = transform.matrix.rows();
-    if matrix[3]
-        .iter()
-        .zip([0.0, 0.0, 0.0, 1.0])
-        .any(|(actual, expected)| (actual - expected).abs() > EPS_SKETCH_PROJECT_PLACEMENT_E10)
-    {
-        return None;
-    }
-    let u_axis = Vector3::new(matrix[0][0], matrix[1][0], matrix[2][0]).unit()?;
-    let v_axis = Vector3::new(matrix[0][1], matrix[1][1], matrix[2][1]).unit()?;
-    let normal = Vector3::new(matrix[0][2], matrix[1][2], matrix[2][2]).unit()?;
+    let (placement, _) = transform
+        .matrix
+        .placement()?
+        .scaled_rigid(EPS_SKETCH_PROJECT_PLACEMENT_E10)?;
+    let [u_axis, _, normal] = placement.linear_columns();
+    let u_axis = u_axis.get().unit()?;
+    let normal = normal.get().unit()?;
     let stored_direction = Vector3::new(
         direction.direction[0].get(),
         direction.direction[1].get(),
         direction.direction[2].get(),
     )
     .unit()?;
-    if u_axis.dot(v_axis).abs() > EPS_SKETCH_PROJECT_PLACEMENT_E10
-        || u_axis.dot(normal).abs() > EPS_SKETCH_PROJECT_PLACEMENT_E10
-        || v_axis.dot(normal).abs() > EPS_SKETCH_PROJECT_PLACEMENT_E10
-        || u_axis.cross(v_axis).dot(normal) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10
-        || normal.dot(stored_direction) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10
-    {
+    if normal.dot(stored_direction) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10 {
         return None;
     }
+    let origin = placement.translation().get();
     Some(PlacementAxes {
-        origin: Point3::new(
-            matrix[0][3] * 10.0,
-            matrix[1][3] * 10.0,
-            matrix[2][3] * 10.0,
-        ),
+        origin: Point3::new(origin.x, origin.y, origin.z),
         normal,
         u_axis,
     })
@@ -4365,153 +4353,51 @@ pub(crate) fn project_placement(
     read::SketchAxes::new(axes.origin, axes.normal, axes.u_axis)
 }
 
+/// The closed profiles of the curves of one sketch, by their first curve: each
+/// closed curve, and each loop of curves that share end records. A curve with a
+/// free end does not take the loop that it hangs on.
 fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
-    let source_positions = entities
-        .iter()
-        .enumerate()
-        .map(|(index, entity)| (entity.id.as_str(), index))
-        .collect::<HashMap<_, _>>();
     let mut profiles = Vec::new();
-    for entity in entities
-        .iter()
-        .filter(|entity| !entity.construction)
-        .filter(|entity| {
-            matches!(
-                entity.curve.planar,
-                Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. })
-            ) || spline::is_closed(&entity.curve)
-        })
-    {
-        profiles.push(vec![read::CurveUse {
-            entity: entity.id.clone(),
-            reversed: false,
-        }]);
-    }
-    let lines = entities
-        .iter()
-        .copied()
-        .filter(|entity| !entity.construction)
-        .filter(|entity| {
-            matches!(
-                entity.curve.planar,
-                Some(
-                    PlanarCurve::Line { .. }
-                        | PlanarCurve::Arc { .. }
-                        | PlanarCurve::Ellipse { range: Some(_), .. },
-                )
-            )
-        })
-        .filter(|entity| entity.endpoint_refs.len() == 2)
-        .collect::<Vec<_>>();
-    let mut adjacency = HashMap::<&str, Vec<usize>>::new();
-    for (index, line) in lines.iter().enumerate() {
-        for endpoint in &line.endpoint_refs {
-            adjacency.entry(endpoint.as_str()).or_default().push(index);
-        }
-    }
-    let mut visited = HashSet::new();
-    for start_index in 0..lines.len() {
-        if visited.contains(&start_index) {
+    let mut curves = Vec::new();
+    let mut ends = Vec::new();
+    for (position, entity) in entities.iter().enumerate() {
+        if entity.construction || entity.is_point() {
             continue;
         }
-        let component = line_component(start_index, &lines, &adjacency);
-        if component.iter().any(|index| {
-            lines[*index]
-                .endpoint_refs
-                .iter()
-                .any(|point| adjacency.get(point.as_str()).map_or(0, Vec::len) != 2)
-        }) {
-            for index in component {
-                visited.insert(index);
-            }
-            continue;
+        let closed = matches!(
+            entity.curve.planar,
+            Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. })
+        ) || spline::is_closed(&entity.curve);
+        if closed {
+            let whole = read::CurveUse {
+                entity: entity.id.clone(),
+                reversed: false,
+            };
+            profiles.push((position, vec![whole]));
+        } else if let (Some(_), [start, end]) =
+            (&entity.curve.planar, entity.endpoint_refs.as_slice())
+        {
+            curves.push(position);
+            ends.push([start.as_str(), end.as_str()]);
         }
-        let first = lines[start_index];
-        let start_point = first.endpoint_refs[0].as_str();
-        let mut point = first.endpoint_refs[1].as_str();
-        let mut current = start_index;
-        let mut loop_uses = vec![read::CurveUse {
-            entity: first.id.clone(),
-            reversed: false,
-        }];
-        visited.insert(current);
-        while point != start_point {
-            let Some(next) = adjacency
-                .get(point)
-                .and_then(|indices| indices.iter().copied().find(|index| *index != current))
-            else {
-                loop_uses.clear();
-                break;
-            };
-            if visited.contains(&next) {
-                loop_uses.clear();
-                break;
-            }
-            let line = lines[next];
-            let reversed = line.endpoint_refs[1] == point;
-            point = if reversed {
-                line.endpoint_refs[0].as_str()
-            } else {
-                line.endpoint_refs[1].as_str()
-            };
-            current = next;
-            visited.insert(next);
-            loop_uses.push(read::CurveUse {
-                entity: line.id.clone(),
-                reversed,
+    }
+    let is_line = |curve: usize| {
+        matches!(
+            entities[curves[curve]].curve.planar,
+            Some(PlanarCurve::Line { .. })
+        )
+    };
+    for links in loops(&ends).closed {
+        if links.len() > 1 && bounds_area(&links, is_line) {
+            let uses = links.iter().map(|link| read::CurveUse {
+                entity: entities[curves[link.curve]].id.clone(),
+                reversed: link.reversed,
             });
-        }
-        // Two lines between the same two points bound no area; an arc with
-        // one other curve does.
-        let encloses = loop_uses.len() >= 3
-            || (loop_uses.len() == 2
-                && component.iter().any(|index| {
-                    matches!(lines[*index].curve.planar, Some(PlanarCurve::Arc { .. }))
-                }));
-        for index in component {
-            visited.insert(index);
-        }
-        if encloses && point == start_point {
-            profiles.push(loop_uses);
+            profiles.push((curves[links[0].curve], uses.collect()));
         }
     }
-    profiles.sort_unstable_by(|left, right| {
-        let key = |profile: &Vec<read::CurveUse>| {
-            let first = profile
-                .iter()
-                .filter_map(|entity| source_positions.get(entity.entity.as_str()))
-                .copied()
-                .min();
-            // A profile whose entities state no source position sorts after every
-            // profile that states one.
-            (first.is_none(), first)
-        };
-        key(left).cmp(&key(right))
-    });
-    profiles
-}
-
-fn line_component(
-    start: usize,
-    lines: &[&read::ReadEntity],
-    adjacency: &HashMap<&str, Vec<usize>>,
-) -> HashSet<usize> {
-    let mut component = HashSet::from([start]);
-    let mut expanded = HashSet::new();
-    let mut pending = vec![start];
-    while let Some(index) = pending.pop() {
-        for point in &lines[index].endpoint_refs {
-            if !expanded.insert(point.as_str()) {
-                continue;
-            }
-            for &neighbour in adjacency.get(point.as_str()).into_iter().flatten() {
-                if component.insert(neighbour) {
-                    pending.push(neighbour);
-                }
-            }
-        }
-    }
-    component
+    profiles.sort_by_key(|(first, _)| *first);
+    profiles.into_iter().map(|(_, uses)| uses).collect()
 }
 
 /// A rigid placement of block-definition geometry in its consuming sketch,
@@ -4803,6 +4689,7 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod profile_loops;
     pub(crate) mod repeated_blocks;
     use super::{
         block_curve_offsets, block_definition_curves, distinct_operand_keys, entity_endpoint_refs,
@@ -4852,47 +4739,6 @@ pub(crate) mod tests {
 
     fn circle_profile_entity() -> super::read::ReadEntity {
         test_entity(1, test_circle())
-    }
-
-    #[test]
-    fn line_component_collects_a_single_line() {
-        let mut entity = test_entity(2, test_line());
-        entity.endpoint_refs = vec!["point-a".into(), "point-b".into()];
-        let adjacency = std::collections::HashMap::from([
-            ("point-a", vec![0_usize]),
-            ("point-b", vec![0_usize]),
-        ]);
-        assert_eq!(super::line_component(0, &[&entity], &adjacency).len(), 1);
-    }
-
-    #[test]
-    fn lines_sharing_one_endpoint_form_one_component_and_no_profile() {
-        const LINES: u32 = 1 << 14;
-        let lines = (0..LINES)
-            .map(|ordinal| {
-                let mut line = test_entity(
-                    ordinal,
-                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
-                        start: finite_point(0.0, 0.0),
-                        end: finite_point(1.0, f64::from(ordinal)),
-                    },
-                );
-                line.endpoint_refs = vec!["hub".to_owned(), format!("tip-{ordinal}")];
-                line
-            })
-            .collect::<Vec<_>>();
-        let entities = lines.iter().collect::<Vec<_>>();
-        let mut adjacency = std::collections::HashMap::<&str, Vec<usize>>::new();
-        for (index, line) in lines.iter().enumerate() {
-            for endpoint in &line.endpoint_refs {
-                adjacency.entry(endpoint.as_str()).or_default().push(index);
-            }
-        }
-
-        let component = super::line_component(0, &entities, &adjacency);
-
-        assert_eq!(component, (0..entities.len()).collect());
-        assert!(super::build_profiles(&entities).is_empty());
     }
 
     #[test]

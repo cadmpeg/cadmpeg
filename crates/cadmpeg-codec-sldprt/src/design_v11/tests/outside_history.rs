@@ -119,7 +119,10 @@ pub(in crate::design_v11) fn project_from_read(
     .unwrap();
     ir.design = projection.design;
     ir.model.product_definitions.extend(projection.root);
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    cadmpeg_ir::design::projection::name_sketch_owners(
+        &mut ir.design,
+        &cadmpeg_ir::codec_id!("sldprt"),
+    );
     losses
 }
 

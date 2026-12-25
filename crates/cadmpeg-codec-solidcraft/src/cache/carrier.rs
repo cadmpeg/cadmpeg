@@ -17,8 +17,9 @@
 //! omitted, and its sense compares the form's normal with the carrier's.
 
 use cadmpeg_ir::math::array::cross;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
+use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
     SphereSurface, TorusSurface,
@@ -36,9 +37,6 @@ use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
 /// A 3-vector.
 pub(super) type V3 = [f64; 3];
 
-/// Highest spline degree the evaluator takes, the record schema's own cap.
-// resource-cap: MAX_DEGREE = 1
-const MAX_DEGREE: usize = 16;
 /// Relative step of a finite-difference partial on a NURBS form.
 const DIFFERENCE_STEP: f64 = 1.0e-6;
 
@@ -91,149 +89,63 @@ fn angle(offset: V3, reference: V3, transverse: V3, radii: [f64; 2]) -> f64 {
 // ---------------------------------------------------------------------------
 // NURBS evaluation.
 
-/// The knot span that holds `t` for `count` control points of `degree`.
-fn span(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<usize> {
-    if degree > MAX_DEGREE || count <= degree || knots.len() != count + degree + 1 {
-        return None;
-    }
-    let last = count - 1;
-    if t >= knots[last + 1] {
-        return Some(last);
-    }
-    if t <= knots[degree] {
-        return Some(degree);
-    }
-    let offset = knots[degree..=last].partition_point(|&knot| knot <= t);
-    let index = degree + offset.checked_sub(1)?;
-    (t < knots[index + 1]).then_some(index)
+/// The point of a homogeneous row.
+fn projected([x, y, z, weight]: [f64; 4]) -> Option<V3> {
+    (weight != 0.0).then(|| [x / weight, y / weight, z / weight])
 }
 
-/// The nonzero basis functions of `degree`, at most [`MAX_DEGREE`], at `t`
-/// on `span`: the first `degree + 1` entries.
-fn basis(knots: &[f64], degree: usize, span: usize, t: f64) -> [f64; MAX_DEGREE + 1] {
-    let mut values = [0.0; MAX_DEGREE + 1];
-    let mut left = [0.0; MAX_DEGREE + 1];
-    let mut right = [0.0; MAX_DEGREE + 1];
-    values[0] = 1.0;
-    for order in 1..=degree {
-        left[order] = t - knots[span + 1 - order];
-        right[order] = knots[span + order] - t;
-        let mut saved = 0.0;
-        for index in 0..order {
-            let denominator = right[index + 1] + left[order - index];
-            let term = if denominator == 0.0 {
-                0.0
-            } else {
-                values[index] / denominator
-            };
-            values[index] = saved + right[index + 1] * term;
-            saved = left[order - index] * term;
+/// The point of a spline or rational spline curve at `t`.
+fn curve_point(curve: &Curve, t: f64) -> Option<V3> {
+    match curve {
+        Curve::Spline { knots, points } => {
+            SpanBasis::at(knots, points.len(), t)?.blend(|pole| points.get(pole).copied())
         }
-        values[order] = saved;
-    }
-    values
-}
-
-/// A homogeneous B-spline curve: knots and `[x w, y w, z w, w]` rows.
-pub(super) struct Homogeneous3 {
-    knots: Vec<f64>,
-    rows: Vec<[f64; 4]>,
-}
-
-impl Homogeneous3 {
-    /// The form of a spline or rational spline curve.
-    pub(super) fn of(curve: &Curve) -> Option<Self> {
-        match curve {
-            Curve::Spline { knots, points } => Some(Self {
-                knots: knots.clone(),
-                rows: points.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect(),
-            }),
-            Curve::RationalSpline { knots, homogeneous } => Some(Self {
-                knots: knots.clone(),
-                rows: homogeneous.clone(),
-            }),
-            _ => None,
-        }
-    }
-
-    /// The point at `t`.
-    pub(super) fn at(&self, t: f64) -> Option<V3> {
-        let degree = self.knots.len().checked_sub(self.rows.len() + 1)?;
-        let span = span(&self.knots, degree, self.rows.len(), t)?;
-        let values = basis(&self.knots, degree, span, t);
-        let mut sum = [0.0; 4];
-        for (offset, weight) in values.iter().take(degree + 1).enumerate() {
-            let row = self.rows.get(span + offset - degree)?;
-            for (slot, value) in sum.iter_mut().zip(row) {
-                *slot += weight * value;
-            }
-        }
-        (sum[3] != 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]])
+        Curve::RationalSpline { knots, homogeneous } => projected(
+            SpanBasis::at(knots, homogeneous.len(), t)?
+                .blend(|pole| homogeneous.get(pole).copied())?,
+        ),
+        _ => None,
     }
 }
 
-/// A homogeneous tensor-product B-spline surface.
-struct HomogeneousNet {
-    u_knots: Vec<f64>,
-    v_knots: Vec<f64>,
-    rows: Vec<Vec<[f64; 4]>>,
+/// The rows of a net blended along both axes at `(u, v)`.
+fn blended<const D: usize>(
+    [u_knots, v_knots]: [&[f64]; 2],
+    rows: &[Vec<[f64; D]>],
+    [u, v]: [f64; 2],
+) -> Option<[f64; D]> {
+    let u_basis = SpanBasis::at(u_knots, rows.len(), u)?;
+    let v_basis = SpanBasis::at(v_knots, rows.first()?.len(), v)?;
+    u_basis.blend(|row| {
+        let row = rows.get(row)?;
+        v_basis.blend(|pole| row.get(pole).copied())
+    })
 }
 
-impl HomogeneousNet {
-    fn of(surface: &Surface) -> Option<Self> {
-        match surface {
-            Surface::Spline {
-                u_knots,
-                v_knots,
-                points,
-            } => Some(Self {
-                u_knots: u_knots.clone(),
-                v_knots: v_knots.clone(),
-                rows: points
-                    .iter()
-                    .map(|row| row.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect())
-                    .collect(),
-            }),
-            Surface::RationalSpline {
-                u_knots,
-                v_knots,
-                homogeneous,
-            } => Some(Self {
-                u_knots: u_knots.clone(),
-                v_knots: v_knots.clone(),
-                rows: homogeneous.clone(),
-            }),
-            _ => None,
-        }
+/// The point of a spline or rational spline surface at `(u, v)`.
+fn surface_point(surface: &Surface, u: f64, v: f64) -> Option<V3> {
+    match surface {
+        Surface::Spline {
+            u_knots,
+            v_knots,
+            points,
+        } => blended([u_knots, v_knots], points, [u, v]),
+        Surface::RationalSpline {
+            u_knots,
+            v_knots,
+            homogeneous,
+        } => projected(blended([u_knots, v_knots], homogeneous, [u, v])?),
+        _ => None,
     }
+}
 
-    fn at(&self, u: f64, v: f64) -> Option<V3> {
-        let columns = self.rows.first()?.len();
-        let u_degree = self.u_knots.len().checked_sub(self.rows.len() + 1)?;
-        let v_degree = self.v_knots.len().checked_sub(columns + 1)?;
-        let u_span = span(&self.u_knots, u_degree, self.rows.len(), u)?;
-        let v_span = span(&self.v_knots, v_degree, columns, v)?;
-        let u_values = basis(&self.u_knots, u_degree, u_span, u);
-        let v_values = basis(&self.v_knots, v_degree, v_span, v);
-        let mut sum = [0.0; 4];
-        for (i, u_weight) in u_values.iter().take(u_degree + 1).enumerate() {
-            let row = self.rows.get(u_span + i - u_degree)?;
-            for (j, v_weight) in v_values.iter().take(v_degree + 1).enumerate() {
-                let pole = row.get(v_span + j - v_degree)?;
-                for (slot, value) in sum.iter_mut().zip(pole) {
-                    *slot += u_weight * v_weight * value;
-                }
-            }
-        }
-        (sum[3] != 0.0).then(|| [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]])
-    }
-
-    /// The point and natural normal at `(u, v)`, by central differences.
-    fn normal(&self, u: f64, v: f64, steps: [f64; 2]) -> Option<(V3, V3)> {
-        let du = sub(self.at(u + steps[0], v)?, self.at(u - steps[0], v)?);
-        let dv = sub(self.at(u, v + steps[1])?, self.at(u, v - steps[1])?);
-        Some((self.at(u, v)?, cross(du, dv)))
-    }
+/// The point and natural normal of a spline or rational spline surface at
+/// `(u, v)`, by central differences.
+fn surface_normal(surface: &Surface, [u, v]: [f64; 2], steps: [f64; 2]) -> Option<(V3, V3)> {
+    let at = |u, v| surface_point(surface, u, v);
+    let du = sub(at(u + steps[0], v)?, at(u - steps[0], v)?);
+    let dv = sub(at(u, v + steps[1])?, at(u, v - steps[1])?);
+    Some((at(u, v)?, cross(du, dv)))
 }
 
 // ---------------------------------------------------------------------------
@@ -313,11 +225,12 @@ pub(super) fn edge_carrier(
     ends: [V3; 2],
     closed: bool,
 ) -> Result<CurveCarrier, Refusal> {
-    let form = edge.nurbs.as_ref().and_then(Homogeneous3::of);
-    let middle = || {
-        form.as_ref()
-            .and_then(|form| form.at(0.5 * (edge.interval[0] + edge.interval[1])))
-    };
+    let form = edge
+        .nurbs
+        .as_ref()
+        .filter(|form| matches!(form, Curve::Spline { .. } | Curve::RationalSpline { .. }));
+    let middle =
+        || form.and_then(|form| curve_point(form, 0.5 * (edge.interval[0] + edge.interval[1])));
     let carrier = |geometry, interval| CurveCarrier {
         geometry,
         interval,
@@ -368,35 +281,22 @@ pub(super) fn edge_carrier(
         }
         Curve::Ellipse { frame, radii } => {
             let axis = frame_axis(frame);
-            // The neutral ellipse turns from its major direction.
-            let (major, minor_direction, major_radius, minor_radius, shift) =
-                if radii[0] >= radii[1] {
-                    (frame.x_axis, frame.y_axis, radii[0], radii[1], 0.0)
-                } else {
-                    (
-                        frame.y_axis,
-                        scale(frame.x_axis, -1.0),
-                        radii[1],
-                        radii[0],
-                        FRAC_PI_2,
-                    )
-                };
+            let (ellipse, shift) = EllipseCurve::try_from_semiaxes(
+                point(frame.origin),
+                vector(axis),
+                vector(frame.x_axis),
+                *radii,
+            )?;
             if form.is_none() {
-                let ellipse = EllipseCurve::try_new(
-                    point(frame.origin),
-                    vector(axis),
-                    vector(major),
-                    major_radius,
-                    minor_radius,
-                )?;
                 return Ok(carrier(
                     SolvedCurveGeometry::Ellipse(ellipse),
-                    [edge.interval[0] - shift, edge.interval[1] - shift],
+                    edge.interval.map(|end| end + shift),
                 ));
             }
             let middle = middle().ok_or("an ellipse's NURBS form does not evaluate")?;
-            let radii = [major_radius, minor_radius];
-            let start = angle(sub(ends[0], frame.origin), major, minor_direction, radii);
+            let major: V3 = (*ellipse.frame().reference().as_raw()).into();
+            let radii = [ellipse.major_radius().get(), ellipse.minor_radius().get()];
+            let start = angle(sub(ends[0], frame.origin), major, cross(axis, major), radii);
             let plane = Turn {
                 axis,
                 reference: major,
@@ -412,8 +312,8 @@ pub(super) fn edge_carrier(
                 point(frame.origin),
                 vector(axis),
                 vector(major),
-                major_radius,
-                minor_radius,
+                radii[0],
+                radii[1],
             )?;
             Ok(carrier(
                 SolvedCurveGeometry::Ellipse(ellipse),
@@ -604,7 +504,6 @@ fn analytic_normal(surface: &Surface, at: V3) -> Option<V3> {
 /// Whether the natural normal of `form` agrees with the analytic carrier's,
 /// voted at the centre and the quarter points of `domain`.
 fn form_agrees(surface: &Surface, form: &Surface, domain: [[f64; 2]; 2]) -> Option<bool> {
-    let net = HomogeneousNet::of(form)?;
     let steps = [
         DIFFERENCE_STEP * (domain[0][1] - domain[0][0]).abs().max(1.0),
         DIFFERENCE_STEP * (domain[1][1] - domain[1][0]).abs().max(1.0),
@@ -619,7 +518,7 @@ fn form_agrees(surface: &Surface, form: &Surface, domain: [[f64; 2]; 2]) -> Opti
     ] {
         let u = domain[0][0] + a * (domain[0][1] - domain[0][0]);
         let v = domain[1][0] + b * (domain[1][1] - domain[1][0]);
-        let Some((at, normal)) = net.normal(u, v, steps) else {
+        let Some((at, normal)) = surface_normal(form, [u, v], steps) else {
             continue;
         };
         let Some(analytic) = analytic_normal(surface, at) else {
@@ -838,11 +737,11 @@ mod tests {
     #[test]
     fn a_quarter_arc_form_evaluates_on_its_circle() {
         let s = std::f64::consts::FRAC_1_SQRT_2;
-        let form = Homogeneous3 {
+        let form = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            rows: vec![[1.0, 0.0, 0.0, 1.0], [s, s, 0.0, s], [0.0, 1.0, 0.0, 1.0]],
+            homogeneous: vec![[1.0, 0.0, 0.0, 1.0], [s, s, 0.0, s], [0.0, 1.0, 0.0, 1.0]],
         };
-        let middle = form.at(0.5).unwrap();
+        let middle = curve_point(&form, 0.5).unwrap();
         assert!((norm(middle) - 1.0).abs() < 1e-12);
         assert!((middle[0] - middle[1]).abs() < 1e-12);
     }

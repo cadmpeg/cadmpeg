@@ -1138,8 +1138,8 @@ fn techdraw_persisted_curves_and_native_losses() {
     assert_eq!(
         curves[0].geometry,
         cadmpeg_ir::drawings::DrawingCurveGeometry::Line {
-            start: cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]).unwrap(),
-            end: cadmpeg_ir::units::FiniteVector::new([3.0, 4.0]).unwrap(),
+            start: cadmpeg_ir::units::FiniteVector::new([1.0, -2.0]).unwrap(),
+            end: cadmpeg_ir::units::FiniteVector::new([3.0, -4.0]).unwrap(),
         }
     );
     let unsupported = document.replace("Z=\"0\"", "Z=\"1\"");
@@ -1201,7 +1201,7 @@ fn techdraw_dimension_custom_categories() {
 #[test]
 fn techdraw_circle_center_line_and_format_loss() {
     let circle = r##"<CosmeticEdge type="TechDraw::CosmeticEdge"><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/><GeometryType value="1"/><GeomType value="1"/><ExtractType value="0"/><EdgeClass value="5"/><HLRVisible value="1"/><Reversed value="0"/><Ref3D value="-1"/><Cosmetic value="1"/><Source value="1"/><SourceIndex value="-1"/><CosmeticTag value="test"/><Center X="2" Y="3" Z="0"/><Radius value="4"/></CosmeticEdge>"##;
-    let line = r##"<CenterLine type="TechDraw::CenterLine"><Start X="0" Y="1" Z="0"/><End X="0" Y="6" Z="0"/><Mode value="0"/><HShift value="0"/><VShift value="0"/><Rotate value="0"/><Extend value="0"/><Type value="1"/><Flip value="0"/><Faces FaceCount="0"/><Edges EdgeCount="0"/><CLPoints CLPointCount="0"/><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/><GeometryType value="7"/><GeomType value="7"/><ExtractType value="0"/><EdgeClass value="5"/><HLRVisible value="1"/><Reversed value="0"/><Ref3D value="-1"/><Cosmetic value="1"/><Source value="2"/><SourceIndex value="-1"/><CosmeticTag value="test"/><Points PointsCount="2"><Point X="0" Y="1" Z="0"/><Point X="0" Y="6" Z="0"/></Points></CenterLine>"##;
+    let line = r##"<CenterLine type="TechDraw::CenterLine"><Start X="0" Y="1" Z="0"/><End X="0" Y="6" Z="0"/><Mode value="0"/><HShift value="0"/><VShift value="0"/><Rotate value="0"/><Extend value="0"/><Type value="1"/><Flip value="0"/><Faces FaceCount="0"/><Edges EdgeCount="0"/><CLPoints CLPointCount="0"/><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/><GeometryType value="7"/><GeomType value="7"/><ExtractType value="0"/><EdgeClass value="5"/><HLRVisible value="1"/><Reversed value="0"/><Ref3D value="-1"/><Cosmetic value="1"/><Source value="2"/><SourceIndex value="-1"/><CosmeticTag value="test"/><Points PointsCount="2"><Point X="0" Y="-1" Z="0"/><Point X="0" Y="-6" Z="0"/></Points></CenterLine>"##;
     let document = format!(
         r##"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View"/></Objects><ObjectData Count="1"><Object name="View"><Properties Count="3"><Property name="CosmeticEdges" type="TechDraw::PropertyCosmeticEdgeList"><CosmeticEdgeList count="1">{circle}</CosmeticEdgeList></Property><Property name="CenterLines" type="TechDraw::PropertyCenterLineList"><CenterLineList count="1">{line}</CenterLineList></Property><Property name="GeomFormats" type="TechDraw::PropertyGeomFormatList"><GeomFormatList count="1"><GeomFormat type="TechDraw::GeomFormat"><GeomIndex value="1"/><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/></GeomFormat></GeomFormatList></Property></Properties></Object></ObjectData></Document>"##
     );
@@ -1220,8 +1220,9 @@ fn techdraw_circle_center_line_and_format_loss() {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "drawing.geometry-format-not-transferred"));
-    let adjusted = document.replace("HShift value=\"0\"", "HShift value=\"1\"");
-    let result = decode_document(&adjusted).unwrap();
+    // The view states no scale, so the length of an extension is not known.
+    let extended = document.replace("Extend value=\"0\"", "Extend value=\"1\"");
+    let result = decode_document(&extended).unwrap();
     assert_eq!(drawing(&result, "View").curves().len(), 1);
     assert!(result
         .report()
@@ -1297,4 +1298,27 @@ fn techdraw_cosmetic_vertex_and_blank_title_field_have_losses() {
             .iter()
             .any(|loss| loss.code.local_code() == code));
     }
+}
+
+#[test]
+fn a_title_block_keeps_the_first_text_of_a_repeated_name_and_names_the_repeat() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawSVGTemplate" name="Template"/></Objects><ObjectData Count="1"><Object name="Template"><Properties Count="2"><Property name="PageResult" type="App::PropertyFileIncluded"><FileIncluded file="sheet.svg"/></Property><Property name="EditableTexts" type="App::PropertyMap"><Map count="3"><Item key="Title" value="First"/><Item key="Title" value="Second"/><Item key="Author" value=""/></Map></Property></Properties></Object></ObjectData></Document>"#;
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("sheet.svg", br#"<svg width="20mm" height="30mm"/>"#),
+    ])
+    .expect("a template with a repeated text name");
+    assert_eq!(
+        definition(&result, "Template")["fields"],
+        cadmpeg_core::json!([
+            {"name": "Title", "value": "First"},
+            {"name": "Author", "value": ""}
+        ])
+    );
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::DrawingTitleBlockNotTransferred,
+        "\"Title\""
+    ));
+    assert_valid_document(result.ir());
 }

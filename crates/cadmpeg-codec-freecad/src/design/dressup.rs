@@ -42,6 +42,11 @@ pub(crate) struct ReadChamfer {
     pub(super) size: ReadChamferSize,
     /// Whether the two sides of the edge exchange their distances.
     pub(super) flip: bool,
+    /// Whether the first face of each edge, in the order of its shape, goes
+    /// along the edge against the edge's own direction. The first size is on
+    /// that face. `None` where the shape does not show it, or where the sizes
+    /// are equal.
+    pub(super) against: Option<Vec<bool>>,
 }
 
 /// The `Mode` of an offset or a thickness.
@@ -173,6 +178,7 @@ pub(super) fn read_chamfer(
             edges,
             size,
             flip: flip != legacy_flip,
+            against: None,
         }));
     }
     let (edges, values) = required!(part_edges(ctx, properties, entries, links)?);
@@ -194,6 +200,7 @@ pub(super) fn read_chamfer(
         edges,
         size,
         flip: false,
+        against: None,
     }))
 }
 
@@ -252,7 +259,7 @@ fn design_edges(
 
 /// The edges of a Part treatment, which `Edges` numbers, and the sizes it
 /// gives them.
-fn part_edges(
+pub(super) fn part_edges(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     entries: &std::collections::HashMap<&str, &[u8]>,
@@ -363,17 +370,26 @@ pub(super) fn read_draft(
         references.properties_by_owner,
     );
     let (pull_source, pull) = match linked {
-        Some(property) => (
-            ReadPullSource::Link(links.selection(property)),
-            axis_reference(
+        Some(property) => {
+            let selection = links.selection(property);
+            match axis_reference(
                 ctx,
                 properties,
                 "PullDirection",
-                references.objects,
-                references.properties_by_owner,
-            )?,
+                references,
+                super::axis_line::Edges::Lines,
+            )? {
+                Some(axis) => (
+                    ReadPullSource::Link(super::axis_line::picked(selection, axis.pick)),
+                    Some(axis.direction),
+                ),
+                None => (ReadPullSource::Link(selection), None),
+            }
+        }
+        None => (
+            ReadPullSource::NeutralPlane,
+            neutral_plane.map(|(_, direction)| direction),
         ),
-        None => (ReadPullSource::NeutralPlane, neutral_plane),
     };
     let angle = required!(scalar_named(ctx, properties, "Angle")?);
     Ok(Some(ReadDraft {
@@ -382,16 +398,16 @@ pub(super) fn read_draft(
         neutral_plane: neutral_plane
             .and_then(|(origin, normal)| Some((FinitePoint3::new(origin)?, normal))),
         pull_source,
-        pull: pull.map(|(_, direction)| direction),
+        pull,
         reversed: bool_property(ctx, properties, "Reversed")?.unwrap_or(false),
         angle: required!(SlopeAngle::new(angle.get().to_radians())),
     }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct PartFilletEdge {
-    index: i32,
-    values: [f64; 2],
+pub(super) struct PartFilletEdge {
+    pub(super) index: i32,
+    pub(super) values: [f64; 2],
 }
 
 fn part_fillet_edge_values(

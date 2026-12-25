@@ -42,8 +42,6 @@ pub(super) enum ParameterSource {
 pub(super) struct Parameter {
     pub(super) id: ParameterId,
     pub(super) owner: FeatureId,
-    /// The parameter's place in the dependency order of its record.
-    pub(super) ordinal: u32,
     pub(super) name: String,
     pub(super) reading: Option<ParameterReading>,
     pub(super) source: ParameterSource,
@@ -89,7 +87,6 @@ pub(super) mod test_support {
             id: ParameterId::mint(format!("creo:featdefs:parameter#917:{key}"))
                 .expect("identity grammar"),
             owner: FeatureId::mint("creo:model:feature#40").expect("identity grammar"),
-            ordinal: 0,
             name,
             reading,
             source,

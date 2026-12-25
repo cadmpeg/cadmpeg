@@ -18,6 +18,7 @@ pub(crate) mod delete_face;
 pub(crate) mod extrude;
 pub(crate) mod form_cages;
 pub(crate) mod hole;
+pub(crate) mod linked_items;
 pub(crate) mod move_owners;
 pub(crate) mod paste_copy;
 pub(crate) mod pattern_seeds;

@@ -86,6 +86,21 @@ fn tessellate_scope_reports_a_changed_tail_byte() {
 }
 
 #[test]
+fn tessellate_scope_reads_the_quad_flag() {
+    let mut bytes = scope([30, 31, 32, 33], &[40]);
+    assert_eq!(read(&bytes).unwrap().quads, Some(false));
+    bytes[prefix::LEN + 11] = 0;
+    let parsed = read(&bytes).unwrap();
+    assert_eq!(parsed.quads, Some(true));
+    assert_eq!(parsed.refinement, Some(1));
+    assert!(parsed.deviations.is_empty());
+    bytes[prefix::LEN + 11] = 2;
+    let parsed = read(&bytes).unwrap();
+    assert_eq!(parsed.quads, None);
+    assert_eq!(parsed.deviations, [("tessellate-tail-byte:0", 2)]);
+}
+
+#[test]
 fn tessellate_scope_rejects_a_set_flag_or_nonzero_prefix() {
     let mut flagged = scope([30, 31, 32, 33], &[40]);
     flagged[prefix::FLAG] = 1;

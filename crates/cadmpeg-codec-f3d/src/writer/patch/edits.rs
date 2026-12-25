@@ -5,14 +5,17 @@ use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_asm::brep::records::{EndpointSlot, EvaluatedToleranceSlot};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Display;
 
 use crate::history_records::{AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmHistory};
 use crate::records::{
-    act::{ActComponentLink, ActEntity, ActGuid, ActRegistryChannel},
+    act::{ActComponentLink, ActEntity},
+    identity::RecordedValue,
     references::{DesignMaterialAssignment, LostEdgeReference},
     sketch_geometry::SketchCurveGeometry,
 };
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::record_edits::{edited_records, EditedRecords, UnwritableEdit};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -25,10 +28,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Body, Coedge, Color, Edge, Face, Sense};
 use cadmpeg_ir::transform::Transform;
 
-use super::{
-    geometry::{unchanged_unique_knot_count, writable_nurbs_degree},
-    records::native_stream,
-};
+use super::records::native_stream;
 use crate::materials::appearance_index::AppearanceIndex;
 use crate::native::F3dNative;
 use crate::writer::generate::native_geometry::native_support_pcurve;
@@ -47,18 +47,11 @@ fn located_base_guid(guid: &crate::records::entity_header::BaseTypeGuid) -> Opti
     }
 }
 
-/// The before-value carried at the after-record's location, for comparing an
-/// edited record against the record it replaces.
-fn normalized_token<T: Clone>(
-    before: Option<&crate::records::identity::RecordedValue<T>>,
-    after: Option<&crate::records::identity::RecordedValue<T>>,
-) -> Option<crate::records::identity::RecordedValue<T>> {
-    match (before, after) {
-        (Some(before), Some(after)) => Some(crate::records::identity::RecordedValue {
-            value: before.value.clone(),
-            offset: after.offset,
-        }),
-        _ => after.cloned(),
+/// Puts the value of `before` back at the location that `rest` states, where
+/// both sides store the field.
+fn restore_value<T: Clone>(rest: Option<&mut RecordedValue<T>>, before: Option<&RecordedValue<T>>) {
+    if let (Some(rest), Some(before)) = (rest, before) {
+        rest.value.clone_from(&before.value);
     }
 }
 
@@ -105,31 +98,24 @@ fn paired_by_id<'a, T, K: Ord, V>(
         .map(|((id, before), after)| (id, before, after)))
 }
 
-/// Pairs each target record with its baseline record. The target must list the
-/// baseline ids in ascending order.
-fn paired_in_id_order<'a, T>(
-    baseline: &'a [T],
-    target: &'a [T],
-    id: impl Fn(&'a T) -> &'a str,
+/// The records that the edit changed, each with its key and its baseline
+/// record. `restore` puts the baseline's value back into each field that the
+/// patch writes; an edit of another field is refused with
+/// `changed_elsewhere`.
+fn edited<'a, T: Clone + PartialEq, K: Ord + Display>(
+    [baseline, target]: [&'a [T]; 2],
+    key: impl Fn(&'a T) -> K,
     changed_ids: &str,
-) -> Result<impl Iterator<Item = (&'a T, &'a T)>, CodecError> {
-    let by_id = baseline
-        .iter()
-        .map(|record| (id(record), record))
-        .collect::<BTreeMap<_, _>>();
-    if by_id.keys().copied().ne(target.iter().map(&id)) {
-        return Err(CodecError::NotImplemented(changed_ids.into()));
-    }
-    Ok(by_id.into_values().zip(target))
-}
-
-/// The stream part of a record id as the id spells it. Unlike
-/// [`native_stream`], this does not decode the identity key component.
-fn stored_stream(id: &str, delimiter: &str, noun: &str) -> Result<String, CodecError> {
-    id.strip_prefix(crate::ids::SCHEME_PREFIX)
-        .and_then(|id| id.rsplit_once(delimiter))
-        .map(|(stream, _)| stream.to_owned())
-        .ok_or_else(|| CodecError::malformed(format_args!("invalid {noun} id {id}")))
+    changed_elsewhere: &str,
+    restore: impl Fn(&mut T, &T) -> Result<(), CodecError>,
+) -> Result<EditedRecords<'a, K, T>, CodecError> {
+    edited_records(baseline, target, key, restore).map_err(|refused| match refused {
+        UnwritableEdit::Records => CodecError::NotImplemented(changed_ids.into()),
+        UnwritableEdit::Field(key) => {
+            CodecError::NotImplemented(format!("{changed_elsewhere}: {key}"))
+        }
+        UnwritableEdit::Restore(error) => error,
+    })
 }
 
 /// The native record index that ends an entity id.
@@ -175,26 +161,17 @@ pub(crate) struct SketchCurveEdit {
 pub(super) fn validate_creation_timestamp_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<usize, f64>, CodecError> {
-    let [baseline, target] = native.rows(|native| &native.creation_timestamps);
-    let pairs = paired_in_id_order(
-        baseline,
-        target,
+    let mut edits = BTreeMap::new();
+    for (_, _, timestamp) in edited(
+        native.rows(|native| &native.creation_timestamps),
         |timestamp| timestamp.id.as_str(),
         "F3D timestamp regeneration requires the unchanged timestamp-id set",
-    )?;
-    let mut edits = BTreeMap::new();
-    for (before, timestamp) in pairs {
-        let mut normalized = timestamp.clone();
-        normalized.unix_microseconds = before.unix_microseconds;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D timestamp edit changes structural fields: {}",
-                timestamp.id
-            )));
-        }
-        if timestamp.unix_microseconds == before.unix_microseconds {
-            continue;
-        }
+        "F3D timestamp edit changes structural fields",
+        |rest, before| {
+            rest.unix_microseconds = before.unix_microseconds;
+            Ok(())
+        },
+    )? {
         let record_index = usize::try_from(timestamp.record_index).map_err(|_| {
             CodecError::malformed(format_args!(
                 "F3D timestamp record index exceeds usize: {}",
@@ -211,23 +188,17 @@ pub(super) fn validate_edge_continuity_edits(
 ) -> Result<BTreeMap<usize, (Sense, String)>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.edge_continuities);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |metadata| (metadata.id(), metadata),
+    for (id, _, after) in edited(
+        [baseline, target],
+        cadmpeg_asm::brep::records::EdgeContinuity::id,
         "F3D edge-continuity regeneration requires the unchanged metadata-id set",
+        "F3D edge-continuity edit changes structural fields",
+        |rest, before| {
+            rest.sense = before.sense;
+            rest.continuity.clone_from(&before.continuity);
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.sense = before.sense;
-        normalized.continuity.clone_from(&before.continuity);
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D edge-continuity edit changes structural fields: {id}"
-            )));
-        }
-        if after.continuity == before.continuity && after.sense == before.sense {
-            continue;
-        }
         if !matches!(after.continuity.as_str(), "tangent" | "unknown") {
             return Err(CodecError::malformed(format_args!(
                 "F3D edge continuity {id} has unsupported token {}",
@@ -248,22 +219,16 @@ pub(super) fn validate_edge_ownership_edits(
 ) -> Result<BTreeMap<usize, i64>, CodecError> {
     let [baseline, target_ownerships] = native.rows(|native| &native.edge_ownerships);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target_ownerships,
-        |ownership| (ownership.id(), ownership),
+    for (id, _, after) in edited(
+        [baseline, target_ownerships],
+        cadmpeg_asm::brep::records::EdgeOwnership::id,
         "F3D edge-ownership regeneration requires the unchanged metadata-id set",
+        "F3D edge-ownership edit changes structural fields",
+        |rest, before| {
+            rest.owner_coedge.clone_from(&before.owner_coedge);
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.owner_coedge.clone_from(&before.owner_coedge);
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D edge-ownership edit changes structural fields: {id}"
-            )));
-        }
-        if after.owner_coedge == before.owner_coedge {
-            continue;
-        }
         let owner = if let Some(owner) = &after.owner_coedge {
             let coedge = target
                 .geometry
@@ -299,24 +264,17 @@ pub(super) fn validate_vertex_ownership_edits(
 ) -> Result<BTreeMap<usize, (i64, EndpointSlot)>, CodecError> {
     let [baseline, target_native] = native.rows(|native| &native.vertex_ownerships);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target_native,
-        |metadata| (metadata.id(), metadata),
+    for (id, _, after) in edited(
+        [baseline, target_native],
+        cadmpeg_asm::brep::records::VertexOwnership::id,
         "F3D vertex-ownership regeneration requires the unchanged metadata-id set",
+        "F3D vertex-ownership edit changes structural fields",
+        |rest, before| {
+            rest.owning_edge.clone_from(&before.owning_edge);
+            rest.endpoint_index = before.endpoint_index;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.owning_edge.clone_from(&before.owning_edge);
-        normalized.endpoint_index = before.endpoint_index;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D vertex-ownership edit changes structural fields: {id}"
-            )));
-        }
-        if after.owning_edge == before.owning_edge && after.endpoint_index == before.endpoint_index
-        {
-            continue;
-        }
         let edge = target
             .geometry
             .edges
@@ -356,22 +314,16 @@ pub(super) fn validate_face_sidedness_edits(
 ) -> Result<BTreeMap<usize, cadmpeg_asm::brep::records::FaceContainment>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.face_sidedness);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |metadata| (metadata.id(), metadata),
+    for (id, before, after) in edited(
+        [baseline, target],
+        cadmpeg_asm::brep::records::FaceSidedness::id,
         "F3D face-sidedness regeneration requires the unchanged metadata-id set",
+        "F3D face-sidedness edit changes structural fields",
+        |rest, before| {
+            rest.containment = before.containment;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.containment = before.containment;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D face-sidedness edit changes structural fields: {id}"
-            )));
-        }
-        if after.containment == before.containment {
-            continue;
-        }
         match (before.containment, after.containment) {
             (Some(_), Some(containment)) => {
                 edits.insert(index_from_u32(after.record_index), containment);
@@ -403,21 +355,21 @@ pub(super) fn validate_tolerant_vertex_edits(
         .chain(target_tails)
         .map(|tail| tail.vertex.as_str())
         .collect();
-    for (id, before) in &baseline_vertices {
-        let after = target_vertices[id];
-        let mut normalized = after.clone();
-        normalized.tolerance = before.tolerance;
-        if &normalized != *before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D vertex edit changes fields other than tolerance: {id}"
-            )));
-        }
+    for (id, before, after) in edited(
+        [&baseline.geometry.vertices, &target.geometry.vertices],
+        |vertex| vertex.id.as_str(),
+        "F3D tolerant-vertex regeneration requires the unchanged vertex-id set",
+        "F3D vertex edit changes fields other than tolerance",
+        |rest, before| {
+            rest.tolerance = before.tolerance;
+            Ok(())
+        },
+    )? {
         // A record changes width when its tolerant identity changes: a
         // tolerance appearing on or leaving a plain vertex. A tolerant
         // vertex whose tail marks the evaluated slot unset carries no
         // neutral tolerance and keeps its width.
-        if after.tolerance != before.tolerance
-            && (before.tolerance.is_none() || after.tolerance.is_none())
+        if (before.tolerance.is_none() || after.tolerance.is_none())
             && !tolerant_vertices.contains(id)
         {
             return Err(CodecError::NotImplemented(format!(
@@ -425,6 +377,16 @@ pub(super) fn validate_tolerant_vertex_edits(
             )));
         }
     }
+    edited(
+        [baseline_tails, target_tails],
+        cadmpeg_asm::brep::records::TolerantVertexTail::id,
+        "F3D tolerant-vertex regeneration requires the unchanged tail-id set",
+        "F3D tolerant-vertex tail edit changes structural fields",
+        |rest, before| {
+            rest.leading_tolerances = before.leading_tolerances;
+            Ok(())
+        },
+    )?;
     let mut edits = BTreeMap::new();
     for (id, before, after) in paired_by_id(
         baseline_tails,
@@ -432,13 +394,6 @@ pub(super) fn validate_tolerant_vertex_edits(
         |tail| (tail.id(), tail),
         "F3D tolerant-vertex regeneration requires the unchanged tail-id set",
     )? {
-        let mut normalized = after.clone();
-        normalized.leading_tolerances = before.leading_tolerances;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D tolerant-vertex tail edit changes structural fields: {id}"
-            )));
-        }
         if matches!(before.evaluated_slot, EvaluatedToleranceSlot::Absent {})
             != matches!(after.evaluated_slot, EvaluatedToleranceSlot::Absent {})
         {
@@ -572,25 +527,20 @@ pub(super) fn validate_tolerant_coedge_edits(
     let [baseline_parameters, target_parameters] =
         native.rows(|native| &native.tolerant_coedge_parameters);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline_parameters,
-        target_parameters,
-        |parameters| (parameters.id(), parameters),
+    for (_, _, after) in edited(
+        [baseline_parameters, target_parameters],
+        cadmpeg_asm::brep::records::TolerantCoedgeParameters::id,
         "F3D tolerant-coedge regeneration requires the unchanged metadata-id set",
+        "F3D tolerant-coedge edit changes structural fields",
+        |rest, before| {
+            rest.parameter_range = before.parameter_range;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.parameter_range = before.parameter_range;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D tolerant-coedge edit changes structural fields: {id}"
-            )));
-        }
-        if after.parameter_range != before.parameter_range {
-            edits.insert(
-                index_from_u32(after.record_index),
-                after.parameter_range.get(),
-            );
-        }
+        edits.insert(
+            index_from_u32(after.record_index),
+            after.parameter_range.get(),
+        );
     }
     Ok(edits)
 }
@@ -600,22 +550,17 @@ pub(super) fn validate_wire_topology_edits(
 ) -> Result<BTreeMap<usize, cadmpeg_asm::brep::records::WireSide>, CodecError> {
     let [baseline_wires, target_wires] = native.rows(|native| &native.wire_topologies);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline_wires,
-        target_wires,
-        |wire| (wire.id(), wire),
+    for (_, _, after) in edited(
+        [baseline_wires, target_wires],
+        cadmpeg_asm::brep::records::WireTopology::id,
         "F3D wire regeneration requires the unchanged metadata-id set",
+        "F3D wire edit changes structural fields",
+        |rest, before| {
+            rest.side = before.side;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.side = before.side;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D wire edit changes structural fields: {id}"
-            )));
-        }
-        if after.side != before.side {
-            edits.insert(index_from_u32(after.record_index), after.side);
-        }
+        edits.insert(index_from_u32(after.record_index), after.side);
     }
     Ok(edits)
 }
@@ -731,11 +676,17 @@ pub(super) fn validate_material_assignment_appearances(
 ) -> Result<BTreeMap<String, crate::materials::ProteinAppearanceEdit>, CodecError> {
     let baseline_native = native.baseline;
     let target_native = native.target;
-    let pairs = paired_by_id(
-        &baseline.model.appearances,
-        &target.model.appearances,
-        |appearance| (appearance.id.as_str(), appearance),
+    let edited_appearances = edited(
+        [&baseline.model.appearances, &target.model.appearances],
+        |appearance| appearance.id.as_str(),
         "F3D material regeneration requires the unchanged appearance-id set",
+        "F3D appearance edit changes fields outside physical token or Protein values",
+        |rest, before| {
+            rest.physical_token.clone_from(&before.physical_token);
+            rest.base_color = before.base_color;
+            rest.properties.clone_from(&before.properties);
+            Ok(())
+        },
     )?;
     let target_assignments = target_native
         .as_ref()
@@ -748,16 +699,7 @@ pub(super) fn validate_material_assignment_appearances(
     let baseline_index = AppearanceIndex::new(&baseline.model.appearances);
     let target_index = AppearanceIndex::new(&target.model.appearances);
     let mut appearance_edits = BTreeMap::new();
-    for (id, before, after) in pairs {
-        let mut normalized = after.clone();
-        normalized.physical_token.clone_from(&before.physical_token);
-        normalized.base_color = before.base_color;
-        normalized.properties.clone_from(&before.properties);
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D appearance edit changes fields outside physical token or Protein values: {id}"
-            )));
-        }
+    for (id, before, after) in edited_appearances {
         if before.properties.keys().ne(after.properties.keys()) {
             return Err(CodecError::NotImplemented(format!(
                 "F3D Protein property regeneration requires the unchanged property set: {id}"
@@ -877,33 +819,30 @@ pub(super) fn validate_material_assignment_edits(
 ) -> Result<BTreeMap<String, Vec<DesignMaterialAssignment>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.design_material_assignments);
     let mut edits: BTreeMap<String, Vec<DesignMaterialAssignment>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
+    if let Some((id, ..)) = paired_by_id(
         baseline,
         target,
-        |assignment| (assignment.id.as_str(), assignment),
+        |assignment| (assignment.id.as_str(), assignment.entity_id.as_str()),
         "F3D material-assignment regeneration requires the unchanged assignment-id set",
+    )?
+    .find(|(_, before, after)| before != after)
+    {
+        return Err(CodecError::NotImplemented(format!(
+            "F3D material-assignment identity edit requires synchronized body-presentation, browser-node, B-rep, and scene graphs: {id}"
+        )));
+    }
+    for (id, before, after) in edited(
+        [baseline, target],
+        |assignment| assignment.id.as_str(),
+        "F3D material-assignment regeneration requires the unchanged assignment-id set",
+        "F3D material-assignment edit changes fields outside writable strings",
+        |rest, before| {
+            rest.visual_guid.clone_from(&before.visual_guid);
+            restore_value(rest.physical_token.as_mut(), before.physical_token.as_ref());
+            restore_value(rest.visual_preset.as_mut(), before.visual_preset.as_ref());
+            Ok(())
+        },
     )? {
-        if after.entity_id != before.entity_id {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D material-assignment identity edit requires synchronized body-presentation, browser-node, B-rep, and scene graphs: {id}"
-            )));
-        }
-        let mut normalized = after.clone();
-        normalized.visual_guid.clone_from(&before.visual_guid);
-        normalized.physical_token = normalized_token(
-            before.physical_token.as_ref(),
-            after.physical_token.as_ref(),
-        );
-        normalized.visual_preset =
-            normalized_token(before.visual_preset.as_ref(), after.visual_preset.as_ref());
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D material-assignment edit changes fields outside writable strings: {id}"
-            )));
-        }
-        if after == before {
-            continue;
-        }
         validate_utf16_replacement(id, &before.visual_guid, &after.visual_guid)?;
         validate_optional_utf16_replacement(
             id,
@@ -963,23 +902,17 @@ pub(super) fn validate_lost_edge_edits(
 ) -> Result<BTreeMap<String, Vec<LostEdgeReference>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.lost_edge_references);
     let mut edits: BTreeMap<String, Vec<LostEdgeReference>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |reference| (reference.id.as_str(), reference),
+    for (id, _, after) in edited(
+        [baseline, target],
+        |reference| reference.id.as_str(),
         "F3D lost-edge regeneration requires the unchanged reference-id set",
+        "F3D lost-edge edit changes fields outside its fixed payload",
+        |rest, before| {
+            rest.class_tag.clone_from(&before.class_tag);
+            rest.record_index = before.record_index;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.class_tag.clone_from(&before.class_tag);
-        normalized.record_index = before.record_index;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D lost-edge edit changes fields outside its fixed payload: {id}"
-            )));
-        }
-        if after == before {
-            continue;
-        }
         edits
             .entry(native_stream(id, ":lost-edge-reference#")?)
             .or_default()
@@ -1172,31 +1105,23 @@ pub(super) fn validate_act_entity_edits(
 ) -> Result<BTreeMap<String, Vec<ActEntity>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.act_entities);
     let mut edits: BTreeMap<String, Vec<ActEntity>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |entity| (entity.id().as_str(), entity),
+    for (id, before, after) in edited(
+        [baseline, target],
+        |entity| entity.id().as_str(),
         "F3D ACT entity regeneration requires the unchanged entity-id set",
-    )? {
-        let mut normalized = after.clone();
-        normalized
-            .try_set_entity_id(before.entity_id().to_owned())
-            .map_err(CodecError::malformed)?;
-        for (name, guid) in before.channel_group().channels() {
-            if normalized.channel_group().channels().contains_key(name) {
-                normalized
-                    .set_channel_guid(name, guid.value.clone())
-                    .map_err(CodecError::malformed)?;
+        "F3D ACT entity edit changes fields other than entity_id or channel GUIDs",
+        |rest, before| {
+            rest.try_set_entity_id(before.entity_id().to_owned())
+                .map_err(CodecError::malformed)?;
+            for (name, guid) in before.channel_group().channels() {
+                if rest.channel_group().channels().contains_key(name) {
+                    rest.set_channel_guid(name, guid.value.clone())
+                        .map_err(CodecError::malformed)?;
+                }
             }
-        }
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D ACT entity edit changes fields other than entity_id or channel GUIDs: {id}"
-            )));
-        }
-        if after == before {
-            continue;
-        }
+            Ok(())
+        },
+    )? {
         if after.entity_id().encode_utf16().count() != before.entity_id().encode_utf16().count() {
             return Err(CodecError::NotImplemented(format!(
                 "F3D ACT entity id {id} must retain its UTF-16 length"
@@ -1215,22 +1140,16 @@ pub(super) fn validate_act_guid_edits(
 ) -> Result<BTreeMap<String, Vec<ByteEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.act_guids);
     let mut edits: BTreeMap<String, Vec<ByteEdit>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |guid| (guid.id().as_str(), guid),
+    for (id, _, after) in edited(
+        [baseline, target],
+        |guid| guid.id().as_str(),
         "F3D ACT GUID regeneration requires the unchanged GUID-id set",
+        "F3D ACT GUID edit changes fields other than guid",
+        |rest, before| {
+            rest.guid.clone_from(&before.guid);
+            Ok(())
+        },
     )? {
-        let mut normalized: ActGuid = after.clone();
-        normalized.guid.clone_from(&before.guid);
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D ACT GUID edit changes fields other than guid: {id}"
-            )));
-        }
-        if after.guid == before.guid {
-            continue;
-        }
         let encoded = after
             .guid
             .as_str()
@@ -1251,22 +1170,16 @@ pub(super) fn validate_act_registry_channel_edits(
 ) -> Result<BTreeMap<String, Vec<ByteEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.act_registry_channels);
     let mut edits: BTreeMap<String, Vec<ByteEdit>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |channel| (channel.id().as_str(), channel),
+    for (id, _, after) in edited(
+        [baseline, target],
+        |channel| channel.id().as_str(),
         "F3D ACT channel-registry regeneration requires the unchanged entry-id set",
+        "F3D ACT channel-registry edit changes fields other than guid",
+        |rest, before| {
+            rest.guid.clone_from(&before.guid);
+            Ok(())
+        },
     )? {
-        let mut normalized: ActRegistryChannel = after.clone();
-        normalized.guid.clone_from(&before.guid);
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D ACT channel-registry edit changes fields other than guid: {id}"
-            )));
-        }
-        if after.guid == before.guid {
-            continue;
-        }
         let encoded = after
             .guid
             .as_str()
@@ -1289,29 +1202,23 @@ pub(super) fn validate_act_link_edits(
 ) -> Result<BTreeMap<String, Vec<ActComponentLink>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.act_component_links);
     let mut edits: BTreeMap<String, Vec<ActComponentLink>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |root| (root.id().as_str(), root),
+    for (id, before, after) in edited(
+        [baseline, target],
+        |root| root.id().as_str(),
         "F3D ACT component-link regeneration requires the unchanged link-id set",
-    )? {
-        let mut normalized = after.clone();
-        normalized.references.clone_from(&before.references);
-        normalized.registry_flag = before.registry_flag;
-        normalized
+        "F3D ACT component-link edit changes fields outside supported graph links and fixed-length strings",
+        |rest, before| {
+        rest.references.clone_from(&before.references);
+        rest.registry_flag = before.registry_flag;
+        rest
             .try_set_strings(
                 before.layout().entity_id().into(),
                 before.layout().display_name().into(),
             )
             .map_err(CodecError::NotImplemented)?;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D ACT component-link edit changes fields outside supported graph links and fixed-length strings: {id}"
-            )));
-        }
-        if after == before {
-            continue;
-        }
+            Ok(())
+        },
+    )? {
         if after.layout().entity_id().encode_utf16().count()
             != before.layout().entity_id().encode_utf16().count()
             || after.layout().display_name().encode_utf16().count()
@@ -1413,7 +1320,7 @@ pub(super) fn validate_design_type_edits(
         if integers.is_empty() && strings.is_empty() {
             continue;
         }
-        let stream = stored_stream(id, ":design-type#", "design-type")?;
+        let stream = native_stream(id, ":design-type#")?;
         edits
             .entry(stream)
             .or_default()
@@ -1479,34 +1386,27 @@ pub(super) fn validate_entity_header_edits(
 ) -> Result<BTreeMap<String, Vec<EntityHeaderEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.design_entity_headers);
     let mut edits: BTreeMap<String, Vec<EntityHeaderEdit>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |header| (header.id.as_str(), header),
+    for (id, before, after) in edited(
+        [baseline, target],
+        |header| header.id.as_str(),
         "F3D entity-header regeneration requires the unchanged header-id set",
-    )? {
-        let mut normalized = after.clone();
-        if let (Some(normalized), Some(before)) = (
-            normalized.sketch_references_mut(),
-            before.sketch_references(),
-        ) {
-            normalized.record_reference = before.record_reference;
-            for (row, before) in normalized.references.iter_mut().zip(&before.references) {
-                row.value = before.value;
+        "F3D entity-header edit changes fields outside fixed record references",
+        |rest, before| {
+            if let (Some(rest), Some(before)) =
+                (rest.sketch_references_mut(), before.sketch_references())
+            {
+                rest.record_reference = before.record_reference;
+                for (row, before) in rest.references.iter_mut().zip(&before.references) {
+                    row.value = before.value;
+                }
             }
-        }
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D entity-header edit changes fields outside fixed record references: {id}"
-            )));
-        }
+            Ok(())
+        },
+    )? {
         let (Some(before), Some(after)) = (before.sketch_references(), after.sketch_references())
         else {
             continue;
         };
-        if after == before {
-            continue;
-        }
         let record_reference = if after.record_reference == before.record_reference {
             None
         } else {
@@ -1530,7 +1430,7 @@ pub(super) fn validate_entity_header_edits(
                 })
             })
             .collect();
-        let stream = stored_stream(id, ":design-entity-header#", "design-entity-header")?;
+        let stream = native_stream(id, ":design-entity-header#")?;
         edits.entry(stream).or_default().push(EntityHeaderEdit {
             record_reference,
             references,
@@ -1544,24 +1444,18 @@ pub(super) fn validate_body_member_edits(
 ) -> Result<BTreeMap<String, Vec<BodyMemberEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.design_body_members);
     let mut edits: BTreeMap<String, Vec<BodyMemberEdit>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |member| (member.id().as_str(), member),
+    for (id, _, after) in edited(
+        [baseline, target],
+        |member| member.id().as_str(),
         "F3D body-membership regeneration requires the unchanged member-id set",
+        "F3D body-member edit changes fields outside its fixed payload",
+        |rest, before| {
+            rest.entity_suffix = before.entity_suffix;
+            rest.flags = before.flags;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.entity_suffix = before.entity_suffix;
-        normalized.flags = before.flags;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D body-member edit changes fields outside its fixed payload: {id}"
-            )));
-        }
-        if after.entity_suffix == before.entity_suffix && after.flags == before.flags {
-            continue;
-        }
-        let stream = stored_stream(id, ":design-body-member#", "design-body-member")?;
+        let stream = native_stream(id, ":design-body-member#")?;
         edits.entry(stream).or_default().push(BodyMemberEdit {
             offset: after.byte_offset(),
             entity_suffix: after.entity_suffix,
@@ -1603,27 +1497,20 @@ pub(super) fn assumed_body_display_loss(
 
 pub(super) fn validate_body_visibility_edits(
     native: PatchNatives<'_>,
-    baseline: &CadIr,
-    target: &CadIr,
+    bodies: &[(&str, &Body, &Body)],
 ) -> Result<BTreeMap<String, Vec<BodyVisibilityEdit>>, CodecError> {
-    let pairs = paired_by_id(
-        &baseline.geometry.bodies,
-        &target.geometry.bodies,
-        |body| (&body.id, body),
-        "F3D body-visibility regeneration requires the unchanged body-id set",
-    )?;
     let metadata = native
         .baseline
         .map(|native| {
             native
                 .body_visibilities
                 .iter()
-                .map(|item| (item.body.clone(), item))
+                .map(|item| (item.body.as_str(), item))
                 .collect::<BTreeMap<_, _>>()
         })
         .unwrap_or_default();
     let mut edits = BTreeMap::<String, Vec<BodyVisibilityEdit>>::new();
-    for (id, before, after) in pairs {
+    for (id, before, after) in bodies {
         if after.visible == before.visible {
             continue;
         }
@@ -1652,25 +1539,22 @@ pub(super) fn validate_transform_hint_edits(
 ) -> Result<BTreeMap<usize, [bool; 3]>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.transform_hints);
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |hints| (hints.id(), hints),
+    for (_, _, after) in edited(
+        [baseline, target],
+        cadmpeg_asm::brep::records::TransformHints::id,
         "F3D transform-hint regeneration requires the unchanged metadata-id set",
+        "F3D transform-hint edit changes structural fields",
+        |rest, before| {
+            rest.rotation = before.rotation;
+            rest.reflection = before.reflection;
+            rest.shear = before.shear;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.rotation = before.rotation;
-        normalized.reflection = before.reflection;
-        normalized.shear = before.shear;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D transform-hint edit changes structural fields: {id}"
-            )));
-        }
-        let flags = [after.rotation, after.reflection, after.shear];
-        if flags != [before.rotation, before.reflection, before.shear] {
-            edits.insert(index_from_u32(after.record_index), flags);
-        }
+        edits.insert(
+            index_from_u32(after.record_index),
+            [after.rotation, after.reflection, after.shear],
+        );
     }
     Ok(edits)
 }
@@ -1687,79 +1571,71 @@ pub(in crate::writer) fn validate_body_native_key_edits(
     let baseline_body_bindings =
         baseline_native.map_or(&[][..], |native| native.design_body_bindings.as_slice());
     let [baseline, target] = native.rows(|native| &native.body_native_keys);
-    let pairs = paired_by_id(
-        baseline,
-        target,
-        |key| (key.id(), key),
-        "F3D body-key regeneration requires the unchanged metadata-id set",
-    )?;
     let mut edits = BodyNativeKeyEdits::default();
-    for (id, before, after) in pairs {
-        let mut normalized = after.clone();
-        normalized.asm_body_key = before.asm_body_key;
-        if &normalized != before {
+    for (id, before, after) in edited(
+        [baseline, target],
+        cadmpeg_asm::brep::records::BodyNativeKey::id,
+        "F3D body-key regeneration requires the unchanged metadata-id set",
+        "F3D body-key edit changes structural fields",
+        |rest, before| {
+            rest.asm_body_key = before.asm_body_key;
+            Ok(())
+        },
+    )? {
+        if baseline_body_bindings.iter().any(|binding| {
+            binding.selector_ordinal
+                && (binding.body.as_ref() == Some(&before.body)
+                    || before.source_brep.as_deref() == Some(binding.blob_name()))
+        }) {
             return Err(CodecError::NotImplemented(format!(
-                "F3D body-key edit changes structural fields: {id}"
+                "F3D body-key edit in a blob whose body maps are read as ordinals: {id}"
             )));
         }
-        if after.asm_body_key != before.asm_body_key {
-            if baseline_body_bindings.iter().any(|binding| {
-                binding.selector_ordinal
-                    && (binding.body.as_ref() == Some(&before.body)
-                        || before.source_brep.as_deref() == Some(binding.blob_name()))
-            }) {
-                return Err(CodecError::NotImplemented(format!(
-                    "F3D body-key edit in a blob whose body maps are read as ordinals: {id}"
-                )));
-            }
-            let key = after.asm_body_key.map_or(Ok(-1), |key| {
-                i64::try_from(key).map_err(|_| {
-                    CodecError::NotImplemented(format!("F3D ASM body key exceeds i64::MAX: {key}"))
+        let key = after.asm_body_key.map_or(Ok(-1), |key| {
+            i64::try_from(key).map_err(|_| {
+                CodecError::NotImplemented(format!("F3D ASM body key exceeds i64::MAX: {key}"))
+            })
+        })?;
+        edits.asm.insert(index_from_u32(after.record_index), key);
+        let mut joined = Vec::new();
+        joined.extend(
+            baseline_body_visibilities
+                .iter()
+                .filter(|visibility| {
+                    visibility.body == before.body
+                        && before.asm_body_key == Some(visibility.asm_body_key())
                 })
-            })?;
-            edits.asm.insert(index_from_u32(after.record_index), key);
-            let mut joined = Vec::new();
+                .map(|visibility| {
+                    (
+                        visibility.stream().to_owned(),
+                        visibility.asm_body_key_offset,
+                    )
+                }),
+        );
+        if let Some(old_key) = before.asm_body_key {
             joined.extend(
-                baseline_body_visibilities
+                baseline_material_assignments
                     .iter()
-                    .filter(|visibility| {
-                        visibility.body == before.body
-                            && before.asm_body_key == Some(visibility.asm_body_key())
+                    .filter(|assignment| assignment.asm_body_key == old_key)
+                    .map(|assignment| {
+                        Ok((
+                            native_stream(&assignment.id, ":material-assignment#")?,
+                            assignment.asm_body_key_offset,
+                        ))
                     })
-                    .map(|visibility| {
-                        (
-                            visibility.stream().to_owned(),
-                            visibility.asm_body_key_offset,
-                        )
-                    }),
+                    .collect::<Result<Vec<_>, CodecError>>()?,
             );
-            if let Some(old_key) = before.asm_body_key {
-                joined.extend(
-                    baseline_material_assignments
-                        .iter()
-                        .filter(|assignment| assignment.asm_body_key == old_key)
-                        .map(|assignment| {
-                            Ok((
-                                native_stream(&assignment.id, ":material-assignment#")?,
-                                assignment.asm_body_key_offset,
-                            ))
-                        })
-                        .collect::<Result<Vec<_>, CodecError>>()?,
-                );
-            }
-            if !joined.is_empty() {
-                let design_key = after.asm_body_key.ok_or_else(|| {
-                    CodecError::NotImplemented(format!(
-                        "cannot remove joined F3D ASM body key: {id}"
-                    ))
-                })?;
-                for (stream, offset) in joined {
-                    edits
-                        .design
-                        .entry(stream)
-                        .or_default()
-                        .insert((offset, design_key));
-                }
+        }
+        if !joined.is_empty() {
+            let design_key = after.asm_body_key.ok_or_else(|| {
+                CodecError::NotImplemented(format!("cannot remove joined F3D ASM body key: {id}"))
+            })?;
+            for (stream, offset) in joined {
+                edits
+                    .design
+                    .entry(stream)
+                    .or_default()
+                    .insert((offset, design_key));
             }
         }
     }
@@ -1782,93 +1658,46 @@ pub(super) fn validate_construction_recipe_edits(
 ) -> Result<BTreeMap<String, Vec<ConstructionRecipeEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.construction_recipes);
     let mut edits: BTreeMap<String, Vec<ConstructionRecipeEdit>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |recipe| (recipe.id.as_str(), recipe),
+    for (id, before, after) in edited(
+        [baseline, target],
+        |recipe| recipe.id.as_str(),
         "F3D construction-recipe regeneration requires the unchanged recipe-id set",
+        "F3D construction-recipe edit changes fields other than record_index or design_id",
+        |rest, before| {
+            restore_value(rest.record_index.as_mut(), before.record_index.as_ref());
+            restore_value(
+                rest.design.as_mut().map(|design| &mut design.id),
+                before.design.as_ref().map(|design| &design.id),
+            );
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.record_index =
-            before
-                .record_index
-                .zip(after.record_index)
-                .map(
-                    |(before_index, after_index)| crate::records::identity::RecordedValue {
-                        value: before_index.value,
-                        offset: after_index.offset,
-                    },
-                );
-        normalized.design =
-            before
-                .design
-                .as_ref()
-                .zip(after.design.as_ref())
-                .map(
-                    |(design, after_design)| crate::records::recipes::ConstructionRecipeDesign {
-                        id: crate::records::identity::RecordedValue {
-                            value: design.id.value.clone(),
-                            offset: after_design.id.offset,
-                        },
-                        selector: design.selector,
-                    },
-                );
-        if &normalized != before
-            || before.design.as_ref().and_then(|design| design.selector)
-                != after.design.as_ref().and_then(|design| design.selector)
-        {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D construction-recipe edit changes fields other than record_index or design_id: {id}"
-            )));
-        }
-        if after.record_index == before.record_index && after.design == before.design {
-            continue;
-        }
-        let record_index = (after.record_index != before.record_index)
-            .then(|| {
-                after
-                    .record_index
-                    .map(|record_index| Edit {
-                        offset: record_index.offset,
-                        value: record_index.value,
-                    })
-                    .ok_or_else(|| {
-                        CodecError::NotImplemented(format!(
-                            "F3D construction recipe {id} has no writable record-index carrier"
-                        ))
-                    })
-            })
-            .transpose()?;
-        let design_id = if after.design == before.design {
-            None
-        } else {
-            let before_value = before
-                .design
-                .as_ref()
-                .map(|design| design.id.value.as_str())
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(format!("cannot add F3D recipe design id: {id}"))
-                })?;
-            let after_design = after.design.as_ref().ok_or_else(|| {
-                CodecError::NotImplemented(format!("cannot remove F3D recipe design id: {id}"))
-            })?;
-            let after_field = &after_design.id;
-            let after_value = after_field.value.as_str();
-            let offset = after_field.offset;
-            if after_value.len() != before_value.len()
-                || !after_value.bytes().all(|byte| byte.is_ascii_alphanumeric())
-            {
-                return Err(CodecError::NotImplemented(format!(
-                    "ASCII F3D recipe design id {id} must retain its encoded length"
-                )));
+        let record_index = after
+            .record_index
+            .as_ref()
+            .filter(|_| after.record_index != before.record_index)
+            .map(|record_index| Edit {
+                offset: record_index.offset,
+                value: record_index.value,
+            });
+        let design_id = match (&before.design, &after.design) {
+            (Some(before), Some(after)) if after != before => {
+                let (before, after) = (&before.id, &after.id);
+                if after.value.len() != before.value.len()
+                    || !after.value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                {
+                    return Err(CodecError::NotImplemented(format!(
+                        "ASCII F3D recipe design id {id} must retain its encoded length"
+                    )));
+                }
+                Some(ByteEdit {
+                    offset: after.offset,
+                    value: after.value.as_bytes().to_vec(),
+                })
             }
-            let encoded = after_value.as_bytes().to_vec();
-            Some(ByteEdit {
-                offset,
-                value: encoded,
-            })
+            _ => None,
         };
-        let stream = stored_stream(id, ":construction-recipe#", "construction-recipe")?;
+        let stream = native_stream(id, ":construction-recipe#")?;
         edits
             .entry(stream)
             .or_default()
@@ -1885,23 +1714,17 @@ pub(super) fn validate_persistent_reference_edits(
 ) -> Result<BTreeMap<String, Vec<PersistentReferenceEdit>>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.persistent_references);
     let mut edits: BTreeMap<String, Vec<PersistentReferenceEdit>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |reference| (reference.id.as_str(), reference),
+    for (id, _, after) in edited(
+        [baseline, target],
+        |reference| reference.id.as_str(),
         "F3D persistent-reference regeneration requires the unchanged reference-id set",
+        "F3D persistent-reference edit changes fields other than value",
+        |rest, before| {
+            rest.value = before.value;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.value = before.value;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D persistent-reference edit changes fields other than value: {id}"
-            )));
-        }
-        if after.value == before.value {
-            continue;
-        }
-        let stream = stored_stream(id, ":persistent-reference#", "persistent-reference")?;
+        let stream = native_stream(id, ":persistent-reference#")?;
         edits
             .entry(stream)
             .or_default()
@@ -1938,19 +1761,17 @@ pub(super) fn validate_history_state_edits(
     restore_children: impl Fn(&mut [AsmHistory]) -> Result<(), CodecError>,
 ) -> Result<BTreeMap<String, HistoryEdits>, CodecError> {
     let [baseline, target] = native.rows(|native| &native.asm_histories);
-    let pairs = paired_in_id_order(
+    let pairs = paired_by_id(
         baseline,
         target,
-        |history| history.id.as_str(),
+        |history| (history.id.as_str(), history),
         "F3D history regeneration requires the unchanged history-id set",
     )?;
     let mut edits: BTreeMap<String, HistoryEdits> = BTreeMap::new();
-    for (before, history) in pairs {
-        let stream = crate::history::history_stream(&history.id)
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid ASM history id {}", history.id))
-            })?;
+    for (_, before, history) in pairs {
+        let stream = crate::history::history_stream(&history.id).ok_or_else(|| {
+            CodecError::malformed(format_args!("invalid ASM history id {}", history.id))
+        })?;
         if before.states().len() != history.states().len() {
             return Err(CodecError::NotImplemented(format!(
                 "F3D history edit changes the state count: {}",
@@ -2104,36 +1925,24 @@ pub(super) fn validate_sketch_point_edits(
 ) -> Result<BTreeMap<String, Vec<SketchPointEdit>>, CodecError> {
     let target_native = native.target;
     let [baseline, target] = native.rows(|native| &native.sketch_points);
-    let pairs = paired_in_id_order(
-        baseline,
-        target,
+    let curves = target_native.map_or(&[][..], |native| &native.sketch_curve_identities);
+    for point in target {
+        point
+            .validate_for_write(curves)
+            .map_err(CodecError::Malformed)?;
+    }
+    let mut edits: BTreeMap<String, Vec<SketchPointEdit>> = BTreeMap::new();
+    for (_, _, point) in edited(
+        [baseline, target],
         |point| point.id.as_str(),
         "F3D sketch-point regeneration requires the unchanged point-id set",
-    )?;
-    let mut edits: BTreeMap<String, Vec<SketchPointEdit>> = BTreeMap::new();
-    for (before, point) in pairs {
-        point
-            .validate_for_write(
-                target_native
-                    .as_ref()
-                    .map(|native| native.sketch_curve_identities.as_slice())
-                    .unwrap_or_default(),
-            )
-            .map_err(CodecError::Malformed)?;
-        let mut normalized = point.clone();
-        normalized
-            .try_set_coordinates(before.coordinates())
-            .map_err(CodecError::Malformed)?;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D sketch-point edit changes fields other than coordinates: {}",
-                point.id
-            )));
-        }
-        if point.coordinates() == before.coordinates() {
-            continue;
-        }
-        let stream = stored_stream(&point.id, ":sketch-point#", "sketch-point")?;
+        "F3D sketch-point edit changes fields other than coordinates",
+        |rest, before| {
+            rest.try_set_coordinates(before.coordinates())
+                .map_err(CodecError::Malformed)
+        },
+    )? {
+        let stream = native_stream(&point.id, ":sketch-point#")?;
         edits.entry(stream).or_default().push(SketchPointEdit {
             offset: point.byte_offset,
             coordinate_offset: point.coordinate_offset,
@@ -2146,26 +1955,17 @@ pub(super) fn validate_sketch_point_edits(
 pub(super) fn validate_sketch_curve_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<SketchCurveEdit>>, CodecError> {
-    let [baseline, target] = native.rows(|native| &native.sketch_curve_identities);
-    let pairs = paired_in_id_order(
-        baseline,
-        target,
+    let mut edits: BTreeMap<String, Vec<SketchCurveEdit>> = BTreeMap::new();
+    for (_, before, curve) in edited(
+        native.rows(|native| &native.sketch_curve_identities),
         |curve| curve.id.as_str(),
         "F3D sketch-curve regeneration requires the unchanged curve-id set",
-    )?;
-    let mut edits: BTreeMap<String, Vec<SketchCurveEdit>> = BTreeMap::new();
-    for (before, curve) in pairs {
-        let mut normalized = curve.clone();
-        normalized.geometry.clone_from(&before.geometry);
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D sketch-curve edit changes fields other than geometry: {}",
-                curve.id
-            )));
-        }
-        if curve.geometry == before.geometry {
-            continue;
-        }
+        "F3D sketch-curve edit changes fields other than geometry",
+        |rest, before| {
+            rest.geometry.clone_from(&before.geometry);
+            Ok(())
+        },
+    )? {
         let geometry = curve.geometry.clone().ok_or_else(|| {
             CodecError::NotImplemented(format!("cannot remove sketch-curve geometry: {}", curve.id))
         })?;
@@ -2175,7 +1975,7 @@ pub(super) fn validate_sketch_curve_edits(
                 curve.id
             )));
         }
-        let stream = stored_stream(&curve.id, ":sketch-curve-identity#", "sketch-curve")?;
+        let stream = native_stream(&curve.id, ":sketch-curve-identity#")?;
         edits.entry(stream).or_default().push(SketchCurveEdit {
             offset: curve.byte_offset,
             geometry_offset: curve.geometry_offset,
@@ -2240,48 +2040,41 @@ pub(super) fn encode_sketch_relation_state(
     }
 }
 
+/// The refusal of an edit of a sketch relation that the patch would lose.
+const SKETCH_RELATION_FIELDS: &str =
+    "F3D sketch-relation edit changes fields outside its writable references and constraint mask";
+
 pub(super) fn validate_sketch_relation_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<Vec<ByteEdit>>>, CodecError> {
-    let [baseline, target] = native.rows(|native| &native.sketch_relations);
-    let pairs = paired_in_id_order(
-        baseline,
-        target,
+    let mut edits: BTreeMap<String, Vec<Vec<ByteEdit>>> = BTreeMap::new();
+    for (_, before, relation) in edited(
+        native.rows(|native| &native.sketch_relations),
         |relation| relation.id.as_str(),
         "F3D sketch-relation regeneration requires the unchanged relation-id set",
-    )?;
-    let mut edits: BTreeMap<String, Vec<Vec<ByteEdit>>> = BTreeMap::new();
-    for (before, relation) in pairs {
-        let mut normalized = relation.clone();
-        normalized.owner_reference = before.owner_reference;
-        normalized
-            .try_edit(|draft| {
+        SKETCH_RELATION_FIELDS,
+        |rest, before| {
+            rest.owner_reference = before.owner_reference;
+            rest.try_edit(|draft| {
                 draft.auxiliary_references = before.auxiliary_references().clone();
                 draft.members = before.members().clone();
                 draft.definition = before.definition.clone();
                 draft.return_members = before.return_members().clone();
             })
-            .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
-        if &normalized != before
-            || relation
-                .auxiliary_references()
-                .offsets()
-                .ne(before.auxiliary_references().offsets())
+            .map_err(|error| CodecError::NotImplemented(error.to_string()))
+        },
+    )? {
+        if relation
+            .auxiliary_references()
+            .offsets()
+            .ne(before.auxiliary_references().offsets())
         {
             return Err(CodecError::NotImplemented(format!(
-                "F3D sketch-relation edit changes fields outside its writable references and constraint mask: {}",
+                "{SKETCH_RELATION_FIELDS}: {}",
                 relation.id
             )));
         }
-        if relation.definition.state() == before.definition.state()
-            && relation.owner_reference == before.owner_reference
-            && relation.auxiliary_references() == before.auxiliary_references()
-            && relation.members() == before.members()
-            && relation.return_members() == before.return_members()
-        {
-            continue;
-        }
-        let stream = stored_stream(&relation.id, ":sketch-relation#", "sketch-relation")?;
+        let stream = native_stream(&relation.id, ":sketch-relation#")?;
         let mut values = Vec::new();
         collect_sketch_reference_edits(
             relation,
@@ -2374,26 +2167,30 @@ fn collect_sketch_reference_edits(
     Ok(())
 }
 
+/// The bodies that the edit changed.
+pub(super) fn edited_bodies<'a>(
+    baseline: &'a CadIr,
+    target: &'a CadIr,
+) -> Result<EditedRecords<'a, &'a str, Body>, CodecError> {
+    edited(
+        [&baseline.geometry.bodies, &target.geometry.bodies],
+        |body| body.id.as_str(),
+        "F3D body regeneration requires the unchanged body-id set",
+        "F3D body edit changes fields other than transform, color, or visibility",
+        |rest, before| {
+            rest.transform = before.transform;
+            rest.color = before.color;
+            rest.visible = before.visible;
+            Ok(())
+        },
+    )
+}
+
 pub(super) fn validate_body_transform_edits(
-    baseline: &[Body],
-    target: &[Body],
+    bodies: &[(&str, &Body, &Body)],
 ) -> Result<BTreeMap<String, Transform>, CodecError> {
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |body| (body.id.as_str(), body),
-        "F3D body-transform regeneration requires the unchanged body-id set",
-    )? {
-        let mut normalized = after.clone();
-        normalized.transform = before.transform;
-        normalized.color = before.color;
-        normalized.visible = before.visible;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D body edit changes fields other than transform, color, or visibility: {id}"
-            )));
-        }
+    for (id, before, after) in bodies {
         if after.transform == before.transform {
             continue;
         }
@@ -2405,52 +2202,36 @@ pub(super) fn validate_body_transform_edits(
                 "F3D body transform {id} must replace an existing finite affine transform"
             )));
         }
-        edits.insert(id.to_owned(), transform);
+        edits.insert((*id).to_owned(), transform);
     }
     Ok(edits)
 }
 
-pub(super) fn validate_body_color_edits(
-    baseline: &[Body],
-    target: &[Body],
+/// The new color of each edited body and face, by id.
+pub(super) fn validate_color_edits(
+    bodies: &[(&str, &Body, &Body)],
+    faces: &[(&str, &Face, &Face)],
 ) -> Result<BTreeMap<String, Color>, CodecError> {
-    let baseline = baseline
+    let bodies = bodies
         .iter()
-        .map(|body| (body.id.as_str(), body))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
+        .map(|(id, before, after)| ("body", id, before.color, after.color));
+    let faces = faces
         .iter()
-        .map(|body| (body.id.as_str(), body))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D body-color regeneration requires the unchanged body-id set".into(),
-        ));
-    }
+        .map(|(id, before, after)| ("face", id, before.color, after.color));
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
-        let mut normalized = after.clone();
-        normalized.color = before.color;
-        normalized.transform = before.transform;
-        normalized.visible = before.visible;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D body edit changes fields other than transform, color, or visibility: {id}"
-            )));
-        }
-        if after.color == before.color {
+    for (kind, id, before, after) in bodies.chain(faces) {
+        if after == before {
             continue;
         }
-        let color = after.color.ok_or_else(|| {
-            CodecError::NotImplemented(format!("cannot remove F3D body color: {id}"))
+        let color = after.ok_or_else(|| {
+            CodecError::NotImplemented(format!("cannot remove F3D {kind} color: {id}"))
         })?;
-        if before.color.is_none_or(|before| before.a() != 1.0) || color.a() != 1.0 {
+        if before.is_none_or(|before| before.a() != 1.0) || color.a() != 1.0 {
             return Err(CodecError::NotImplemented(format!(
-                "F3D body color {id} must replace an existing opaque finite RGB color"
+                "F3D {kind} color {id} must replace an existing opaque finite RGB color"
             )));
         }
-        edits.insert(id.to_owned(), color);
+        edits.insert((*id).to_owned(), color);
     }
     Ok(edits)
 }
@@ -2460,26 +2241,23 @@ pub(super) fn validate_edge_range_edits(
     target: &[Edge],
 ) -> Result<BTreeMap<String, [f64; 2]>, CodecError> {
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |edge| (edge.id.as_str(), edge),
+    for (id, before, after) in edited(
+        [baseline, target],
+        |edge| edge.id.as_str(),
         "F3D edge-range regeneration requires the unchanged edge-id set",
+        "F3D edge edit changes fields other than parameter range",
+        |rest, before| {
+            rest.carrier = cadmpeg_ir::topology::EdgeCarrier::new(
+                rest.curve().cloned(),
+                before
+                    .param_range()
+                    .map(cadmpeg_ir::units::FiniteVector::get),
+            )
+            .map_err(CodecError::malformed)?;
+            rest.tolerance = before.tolerance;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.carrier = cadmpeg_ir::topology::EdgeCarrier::new(
-            normalized.curve().cloned(),
-            before
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-        )
-        .map_err(CodecError::malformed)?;
-        normalized.tolerance = before.tolerance;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D edge edit changes fields other than parameter range: {id}"
-            )));
-        }
         if after.param_range() == before.param_range() {
             continue;
         }
@@ -2496,89 +2274,55 @@ pub(super) fn validate_edge_range_edits(
     Ok(edits)
 }
 
+/// The faces that the edit changed.
+pub(super) fn edited_faces<'a>(
+    baseline: &'a CadIr,
+    target: &'a CadIr,
+) -> Result<EditedRecords<'a, &'a str, Face>, CodecError> {
+    edited(
+        [&baseline.geometry.faces, &target.geometry.faces],
+        |face| face.id.as_str(),
+        "F3D face regeneration requires the unchanged face-id set",
+        "F3D face edit changes fields other than sense or color",
+        |rest, before| {
+            rest.sense = before.sense;
+            rest.color = before.color;
+            Ok(())
+        },
+    )
+}
+
 pub(super) fn validate_face_sense_edits(
     native: PatchNatives<'_>,
-    baseline_ir: &CadIr,
-    target_ir: &CadIr,
-) -> Result<BTreeMap<String, Sense>, CodecError> {
-    let baseline = &baseline_ir.geometry.faces;
-    let target = &target_ir.geometry.faces;
+    faces: &[(&str, &Face, &Face)],
+) -> BTreeMap<String, Sense> {
+    let turned = faces
+        .iter()
+        .filter(|(_, before, after)| after.sense != before.sense)
+        .collect::<Vec<_>>();
+    if turned.is_empty() {
+        return BTreeMap::new();
+    }
     let native_senses = native
         .baseline
         .map(|native| {
             native
                 .face_sidedness
                 .iter()
-                .map(|metadata| (metadata.face.clone(), metadata.carrier_flipped))
+                .map(|metadata| (metadata.face.as_str(), metadata.carrier_flipped))
                 .collect::<BTreeMap<_, _>>()
         })
         .unwrap_or_default();
-    let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |face| (face.id.as_str(), face),
-        "F3D face-sense regeneration requires the unchanged face-id set",
-    )? {
-        let mut normalized = after.clone();
-        normalized.sense = before.sense;
-        normalized.color = before.color;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D face edit changes fields other than sense: {id}"
-            )));
-        }
-        if after.sense != before.sense {
-            let carrier_flipped = native_senses.get(&before.id).copied().unwrap_or(false);
-            let native_after = normalized_face_sense_to_native(after.sense, carrier_flipped);
-            edits.insert(id.to_owned(), native_after);
-        }
-    }
-    Ok(edits)
-}
-
-pub(super) fn validate_face_color_edits(
-    baseline: &[Face],
-    target: &[Face],
-) -> Result<BTreeMap<String, Color>, CodecError> {
-    let baseline = baseline
-        .iter()
-        .map(|face| (face.id.as_str(), face))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|face| (face.id.as_str(), face))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D face-color regeneration requires the unchanged face-id set".into(),
-        ));
-    }
-    let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
-        let mut normalized = after.clone();
-        normalized.color = before.color;
-        normalized.sense = before.sense;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D face edit changes fields other than sense or color: {id}"
-            )));
-        }
-        if after.color == before.color {
-            continue;
-        }
-        let color = after.color.ok_or_else(|| {
-            CodecError::NotImplemented(format!("cannot remove F3D face color: {id}"))
-        })?;
-        if before.color.is_none_or(|before| before.a() != 1.0) || color.a() != 1.0 {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D face color {id} must replace an existing opaque finite RGB color"
-            )));
-        }
-        edits.insert(id.to_owned(), color);
-    }
-    Ok(edits)
+    turned
+        .into_iter()
+        .map(|(id, _, after)| {
+            let carrier_flipped = native_senses.get(id).copied().unwrap_or(false);
+            (
+                (*id).to_owned(),
+                normalized_face_sense_to_native(after.sense, carrier_flipped),
+            )
+        })
+        .collect()
 }
 
 pub(super) fn validate_coedge_sense_edits(
@@ -2586,22 +2330,17 @@ pub(super) fn validate_coedge_sense_edits(
     target: &[Coedge],
 ) -> Result<BTreeMap<String, Sense>, CodecError> {
     let mut edits = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |coedge| (coedge.id.as_str(), coedge),
+    for (id, _, after) in edited(
+        [baseline, target],
+        |coedge| coedge.id.as_str(),
         "F3D coedge-sense regeneration requires the unchanged coedge-id set",
+        "F3D coedge edit changes fields other than sense",
+        |rest, before| {
+            rest.sense = before.sense;
+            Ok(())
+        },
     )? {
-        let mut normalized = after.clone();
-        normalized.sense = before.sense;
-        if &normalized != before {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D coedge edit changes fields other than sense: {id}"
-            )));
-        }
-        if after.sense != before.sense {
-            edits.insert(id.to_owned(), after.sense);
-        }
+        edits.insert(id.to_owned(), after.sense);
     }
     Ok(edits)
 }
@@ -2645,16 +2384,9 @@ pub(super) fn validate_curve_edits(
                     | SolvedCurveGeometry::Ellipse(_),
                 ),
             ) => {}
-            (Some(SolvedCurveGeometry::Nurbs(before)), Some(SolvedCurveGeometry::Nurbs(after))) => {
-                // `NurbsCurve` admission states finite poles and finite
-                // nonzero weights, and the record states each weight as a
-                // plain little-endian f64 payload, so the weight sign carries
-                // no condition. A degree outside 1..=20 is malformed: no
-                // spline layout reader admits such a record, so no f3d
-                // document holds one. The rest are edits an f3d document can
-                // state and this writer does not write: a carrier it does not
-                // address, a changed distinct-knot count, and a changed
-                // rational form or pole count.
+            (_, Some(SolvedCurveGeometry::Nurbs(_))) => {
+                // The record patcher refuses an edit that its spline block has
+                // no room for; here only the carrier decides.
                 if !(id.starts_with("f3d:brep:entity#")
                     || id.starts_with("f3d:brep:tolerant-coedge-curve#")
                     || (id.starts_with("f3d:brep:procedural_surface#")
@@ -2662,26 +2394,6 @@ pub(super) fn validate_curve_edits(
                 {
                     return Err(CodecError::NotImplemented(format!(
                         "edited F3D curve {id} is not a patchable NURBS carrier"
-                    )));
-                }
-                if !writable_nurbs_degree(after.degree()) {
-                    return Err(CodecError::malformed(format_args!(
-                        "edited F3D curve {id} has a NURBS degree outside [1, 20]"
-                    )));
-                }
-                if !unchanged_unique_knot_count(before.knots(), after.knots()) {
-                    return Err(CodecError::NotImplemented(format!(
-                        "edited F3D curve {id} changes the NURBS knot layout"
-                    )));
-                }
-                if before.weights().is_some() != after.weights().is_some() {
-                    return Err(CodecError::NotImplemented(format!(
-                        "edited F3D curve {id} changes the NURBS rational form"
-                    )));
-                }
-                if before.pole_count() != after.pole_count() {
-                    return Err(CodecError::NotImplemented(format!(
-                        "edited F3D curve {id} changes the NURBS control-point count"
                     )));
                 }
             }
@@ -2727,23 +2439,13 @@ pub(super) fn validate_pcurve_edits(
                 "F3D regeneration does not support this pcurve edit: {id}"
             )));
         };
-        // `PcurveNurbs::new` and `PcurveNurbs::edit_control_points` both
-        // require finite poles, so pole finiteness is not a condition this
-        // chain can refuse. The `WeightedPole2::weight` field is a
-        // `NonZeroReal`, and the patcher writes the weight as a plain
-        // little-endian `f64` payload, so the weight value is not one either.
-        let valid = id.starts_with("f3d:brep:entity#")
-            && writable_nurbs_degree(after_nurbs.degree())
-            && unchanged_unique_knot_count(before_nurbs.knots(), after_nurbs.knots())
-            && before_nurbs.control_points().len() == after_nurbs.control_points().len()
-            && before_nurbs.weights().is_some() == after_nurbs.weights().is_some();
         let contract_valid = before.wrapper_reversed().is_some()
             == after.wrapper_reversed().is_some()
             && before.native_tail_flags().is_some() == after.native_tail_flags().is_some()
             && before.uv_offset().is_some() == after.uv_offset().is_some()
             && before.parameter_range() == after.parameter_range()
             && before.fit_tolerance().is_some() == after.fit_tolerance().is_some();
-        if !valid || !contract_valid {
+        if !id.starts_with("f3d:brep:entity#") || !contract_valid {
             return Err(CodecError::NotImplemented(format!(
                 "F3D pcurve edit changes fixed cache structure: {id}"
             )));
@@ -2855,60 +2557,13 @@ pub(super) fn validate_surface_edits(
                     )));
                 }
             }
-            (
-                Some(SolvedSurfaceGeometry::Nurbs(before)),
-                Some(SolvedSurfaceGeometry::Nurbs(after)),
-            ) => {
-                // `NurbsSurface` admission states finite poles and finite
-                // nonzero weights, and the record states each weight as a
-                // plain little-endian f64 payload, so the weight sign carries
-                // no condition. A u or v degree outside 1..=20 is malformed:
-                // no spline layout reader admits such a record, so no f3d
-                // document holds one. The rest are edits an f3d document can
-                // state and this writer does not write: a carrier it does not
-                // address, a changed distinct-knot count, and a changed
-                // rational form or pole count.
+            (_, Some(SolvedSurfaceGeometry::Nurbs(_))) => {
                 if !(id.starts_with("f3d:brep:entity#")
                     || (id.starts_with("f3d:brep:procedural_surface#")
                         && (id.ends_with(":support0") || id.ends_with(":support1"))))
                 {
                     return Err(CodecError::NotImplemented(format!(
                         "edited F3D surface {id} is not a patchable NURBS carrier"
-                    )));
-                }
-                if !writable_nurbs_degree(after.u_degree()) {
-                    return Err(CodecError::malformed(format_args!(
-                        "edited F3D surface {id} has a NURBS u degree outside [1, 20]"
-                    )));
-                }
-                if !unchanged_unique_knot_count(before.u_knots(), after.u_knots()) {
-                    return Err(CodecError::NotImplemented(format!(
-                        "edited F3D surface {id} changes the NURBS u knot layout"
-                    )));
-                }
-                if !writable_nurbs_degree(after.v_degree()) {
-                    return Err(CodecError::malformed(format_args!(
-                        "edited F3D surface {id} has a NURBS v degree outside [1, 20]"
-                    )));
-                }
-                if !unchanged_unique_knot_count(before.v_knots(), after.v_knots()) {
-                    return Err(CodecError::NotImplemented(format!(
-                        "edited F3D surface {id} changes the NURBS v knot layout"
-                    )));
-                }
-                if before.u_count() != after.u_count() {
-                    return Err(CodecError::NotImplemented(format!(
-                        "edited F3D surface {id} changes the NURBS u control-point count"
-                    )));
-                }
-                if before.v_count() != after.v_count() {
-                    return Err(CodecError::NotImplemented(format!(
-                        "edited F3D surface {id} changes the NURBS v control-point count"
-                    )));
-                }
-                if before.weights().is_some() != after.weights().is_some() {
-                    return Err(CodecError::NotImplemented(format!(
-                        "edited F3D surface {id} changes the NURBS rational form"
                     )));
                 }
             }
@@ -3347,6 +3002,7 @@ fn spring_patch_shape_agrees(
 
 #[cfg(test)]
 mod tests {
+    mod stream_names;
     mod timestamps;
     mod zstd_members;
 
@@ -3462,20 +3118,6 @@ mod tests {
         assert!(error.to_string().contains(message), "{error}");
     }
 
-    /// Surface `#9` as a polynomial bilinear NURBS patch on unit knots.
-    fn bilinear_patch() -> Vec<Surface> {
-        surface(
-            "f3d:brep:entity#9",
-            nurbs_surface(
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![0.0, 0.0, 1.0, 1.0],
-                2,
-                2,
-                None,
-            ),
-        )
-    }
-
     #[test]
     fn a_curve_kind_change_is_refused_with_the_message_of_the_kind_it_becomes() {
         let baseline = curve(
@@ -3515,38 +3157,6 @@ mod tests {
     }
 
     #[test]
-    fn a_same_kind_nurbs_curve_edit_that_changes_the_knot_multiplicity_is_not_implemented() {
-        let nurbs = |knots: Vec<f64>| curve("f3d:brep:entity#7", nurbs_curve(knots, 2, None));
-        assert_refused(
-            validate_curve_edits(
-                &nurbs(vec![0.0, 0.0, 1.0, 1.0]),
-                &nurbs(vec![0.0, 0.5, 1.0, 1.0]),
-            ),
-            "a NURBS carrier keeps its knot multiplicities",
-            "edited F3D curve f3d:brep:entity#7 changes the NURBS knot layout",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_curve_edit_that_leaves_the_writable_degree_range_is_malformed() {
-        let degree_zero = SolvedCurveGeometry::Nurbs(
-            NurbsCurve::from_lanes(0, vec![0.0, 0.0, 1.0], poles(2), None, false)
-                .expect("degree, knots and control points agree"),
-        );
-        assert_refused(
-            validate_curve_edits(
-                &curve(
-                    "f3d:brep:entity#7",
-                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
-                ),
-                &curve("f3d:brep:entity#7", degree_zero),
-            ),
-            "a spline record states a degree in 1..=20",
-            "edited F3D curve f3d:brep:entity#7 has a NURBS degree outside [1, 20]",
-        );
-    }
-
-    #[test]
     fn a_nurbs_curve_edit_on_a_carrier_the_patcher_does_not_address_is_not_implemented() {
         let id = "f3d:brep:procedural_surface#7:profile";
         assert_refused(
@@ -3556,42 +3166,6 @@ mod tests {
         ),
             "only the addressed NURBS carriers are patchable",
             "edited F3D curve f3d:brep:procedural_surface#7:profile is not a patchable NURBS carrier",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_curve_edit_that_changes_the_rational_form_is_not_implemented() {
-        assert_refused(
-            validate_curve_edits(
-                &curve(
-                    "f3d:brep:entity#7",
-                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
-                ),
-                &curve(
-                    "f3d:brep:entity#7",
-                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, Some(vec![1.0, 1.0])),
-                ),
-            ),
-            "a polynomial carrier cannot gain a weight lane",
-            "edited F3D curve f3d:brep:entity#7 changes the NURBS rational form",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_curve_edit_that_changes_the_pole_count_is_not_implemented() {
-        assert_refused(
-            validate_curve_edits(
-                &curve(
-                    "f3d:brep:entity#7",
-                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
-                ),
-                &curve(
-                    "f3d:brep:entity#7",
-                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0, 1.0], 3, None),
-                ),
-            ),
-            "a NURBS carrier keeps its control-point count",
-            "edited F3D curve f3d:brep:entity#7 changes the NURBS control-point count",
         );
     }
 
@@ -3688,153 +3262,6 @@ mod tests {
         ),
             "only the addressed NURBS carriers are patchable",
             "edited F3D surface f3d:brep:procedural_surface#9:profile is not a patchable NURBS carrier",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_surface_edit_that_changes_the_u_knot_multiplicity_is_not_implemented() {
-        assert_refused(
-            validate_surface_edits(
-                &bilinear_patch(),
-                &surface(
-                    "f3d:brep:entity#9",
-                    nurbs_surface(
-                        vec![0.0, 0.5, 1.0, 1.0],
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        2,
-                        2,
-                        None,
-                    ),
-                ),
-            ),
-            "a NURBS carrier keeps its u knot multiplicities",
-            "edited F3D surface f3d:brep:entity#9 changes the NURBS u knot layout",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_surface_edit_that_changes_the_v_knot_multiplicity_is_not_implemented() {
-        assert_refused(
-            validate_surface_edits(
-                &bilinear_patch(),
-                &surface(
-                    "f3d:brep:entity#9",
-                    nurbs_surface(
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        vec![0.0, 0.5, 1.0, 1.0],
-                        2,
-                        2,
-                        None,
-                    ),
-                ),
-            ),
-            "a NURBS carrier keeps its v knot multiplicities",
-            "edited F3D surface f3d:brep:entity#9 changes the NURBS v knot layout",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_surface_edit_that_leaves_the_writable_u_degree_range_is_malformed() {
-        let u_degree_zero = SolvedSurfaceGeometry::Nurbs(
-            NurbsSurface::from_lanes(
-                NurbsSurfaceAxis::new(0, vec![0.0, 0.0, 1.0], false),
-                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                NurbsSurfaceLanes::new((0..2).map(|_| poles(2)).collect(), None),
-                false,
-            )
-            .expect("degrees, knots and control grid agree"),
-        );
-        assert_refused(
-            validate_surface_edits(
-                &bilinear_patch(),
-                &surface("f3d:brep:entity#9", u_degree_zero),
-            ),
-            "a spline record states a u degree in 1..=20",
-            "edited F3D surface f3d:brep:entity#9 has a NURBS u degree outside [1, 20]",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_surface_edit_that_leaves_the_writable_v_degree_range_is_malformed() {
-        let v_degree_zero = SolvedSurfaceGeometry::Nurbs(
-            NurbsSurface::from_lanes(
-                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                NurbsSurfaceAxis::new(0, vec![0.0, 0.0, 1.0], false),
-                NurbsSurfaceLanes::new((0..2).map(|_| poles(2)).collect(), None),
-                false,
-            )
-            .expect("degrees, knots and control grid agree"),
-        );
-        assert_refused(
-            validate_surface_edits(
-                &bilinear_patch(),
-                &surface("f3d:brep:entity#9", v_degree_zero),
-            ),
-            "a spline record states a v degree in 1..=20",
-            "edited F3D surface f3d:brep:entity#9 has a NURBS v degree outside [1, 20]",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_surface_edit_that_changes_the_u_pole_count_is_not_implemented() {
-        assert_refused(
-            validate_surface_edits(
-                &bilinear_patch(),
-                &surface(
-                    "f3d:brep:entity#9",
-                    nurbs_surface(
-                        vec![0.0, 0.0, 1.0, 1.0, 1.0],
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        3,
-                        2,
-                        None,
-                    ),
-                ),
-            ),
-            "a NURBS carrier keeps its u control-point count",
-            "edited F3D surface f3d:brep:entity#9 changes the NURBS u control-point count",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_surface_edit_that_changes_the_v_pole_count_is_not_implemented() {
-        assert_refused(
-            validate_surface_edits(
-                &bilinear_patch(),
-                &surface(
-                    "f3d:brep:entity#9",
-                    nurbs_surface(
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        vec![0.0, 0.0, 1.0, 1.0, 1.0],
-                        2,
-                        3,
-                        None,
-                    ),
-                ),
-            ),
-            "a NURBS carrier keeps its v control-point count",
-            "edited F3D surface f3d:brep:entity#9 changes the NURBS v control-point count",
-        );
-    }
-
-    #[test]
-    fn a_same_kind_nurbs_surface_edit_that_changes_the_rational_form_is_not_implemented() {
-        assert_refused(
-            validate_surface_edits(
-                &bilinear_patch(),
-                &surface(
-                    "f3d:brep:entity#9",
-                    nurbs_surface(
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        2,
-                        2,
-                        Some(weight_grid(2, 2, 1.0)),
-                    ),
-                ),
-            ),
-            "a polynomial carrier cannot gain a weight grid",
-            "edited F3D surface f3d:brep:entity#9 changes the NURBS rational form",
         );
     }
 

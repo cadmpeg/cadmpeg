@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Face, FaceLoops, Loop, Region, Sense, Shell,
+    radial_rings, Body, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -21,7 +21,7 @@ use super::super::graph::{controls::B5FramingControl, B5Face, B5Graph, B5Surface
 use super::super::vecmath::components;
 use super::pcurves::PcurveUses;
 use super::{dot, BodyPlan, OrientedLoop, OrientedLoopMember, OwnershipPlan, TransferPlan};
-use crate::solve::union_find::UnionFind;
+use crate::face_groups::face_groups;
 
 /// Return whether the neutral normal of the carrier of `face` opposes the
 /// normal `∂P/∂U × ∂P/∂V` of its native chart. `None` means that the parity of
@@ -115,68 +115,25 @@ pub(super) fn ownership_plan(
         return Ok(None);
     }
 
-    let mut parents = UnionFind::new(graph.faces.len());
-    let mut first_face_by_edge = HashMap::<u32, usize>::new();
-    let mut edge_uses = HashMap::<u32, usize>::new();
+    let mut edge_uses = Vec::new();
     for (loop_id, loop_) in &graph.loops {
         let face = loop_owners[loop_id];
         for member in &loop_.members {
-            let edge = member.edge;
-            if !graph.vertices.edges().contains_key(&edge) {
+            if !graph.vertices.edges().contains_key(&member.edge) {
                 return Ok(None);
             }
-            if let Some(count) = edge_uses.get_mut(&edge) {
-                *count += 1;
-            } else {
-                edge_uses.insert(edge, 1);
-            }
-            if let Some(other_face) = first_face_by_edge.insert(edge, face) {
-                parents.union(face, other_face)?;
-            }
+            edge_uses.push((face, member.edge));
         }
     }
-
-    let mut labels = HashMap::<usize, usize>::new();
-
-    let mut face_components = Vec::new();
-
-    for face in 0..graph.faces.len() {
-        let root = parents.find(face)?;
-        let next = labels.len();
-        face_components.push(*labels.entry(root).or_insert(next));
-    }
-    let component_count = labels.len();
-    let mut closed_components =
-        ctx.alloc_filled(component_count, true, "catia b5 closed components")?;
-    let mut component_has_edges =
-        ctx.alloc_filled(component_count, false, "catia b5 component edge marks")?;
-    for (&edge, &uses) in &edge_uses {
-        let component = face_components[first_face_by_edge[&edge]];
-        component_has_edges[component] = true;
-        closed_components[component] &= uses == 2;
-    }
-    let closed_component_count = closed_components
-        .iter()
-        .zip(component_has_edges)
-        .filter(|(closed, has_edges)| **closed && *has_edges)
-        .count();
-    let body_kind = if edge_uses.values().any(|uses| *uses > 2)
-        || (closed_component_count != 0 && closed_component_count != component_count)
-    {
-        BodyKind::General
-    } else if closed_component_count == component_count && component_count != 0 {
-        BodyKind::Solid
-    } else {
-        BodyKind::Sheet
-    };
+    let groups = face_groups(ctx, graph.faces.len(), &edge_uses)?;
     Ok(Some(OwnershipPlan {
         bodies: vec![BodyPlan {
             group: None,
-            kind: body_kind,
+            kind: groups.kind,
             hidden: false,
-            components: 0..component_count,
+            components: 0..groups.count,
         }],
-        face_components,
+        face_components: groups.labels,
         loop_owners,
     }))
 }
@@ -214,26 +171,12 @@ pub(super) fn orient_loop_members(
             uses.entry(member.edge).or_default().push((node, sense));
         }
     }
-    let mut constraints = ctx.alloc_filled(
-        loop_ids.len(),
-        Vec::<(usize, bool)>::new(),
-        "catia b5 loop orientation constraints",
-    )?;
-    for [(left, left_reversed), (right, right_reversed)] in uses
-        .values()
-        .filter_map(|occurrences| <&[_; 2]>::try_from(occurrences.as_slice()).ok())
-    {
-        let parity = left_reversed == right_reversed;
-        if left == right {
-            if parity {
-                return Ok(None);
-            }
-        } else {
-            constraints[*left].push((*right, parity));
-            constraints[*right].push((*left, parity));
+    let mut pairs = Vec::new();
+    for occurrences in uses.values() {
+        if let [(left, left_reversed), (right, right_reversed)] = occurrences.as_slice() {
+            pairs.push((*left, *right, left_reversed == right_reversed));
         }
     }
-
     let clockwise = |node: usize| {
         graph.loops[&loop_ids[node]].metadata.framing_controls[0] == B5FramingControl::Control03
     };
@@ -253,50 +196,21 @@ pub(super) fn orient_loop_members(
             }
         }
         for (&left, &right) in nodes().zip(nodes().skip(1)) {
-            let parity = clockwise(left) != clockwise(right);
-            constraints[left].push((right, parity));
-            constraints[right].push((left, parity));
+            pairs.push((left, right, clockwise(left) != clockwise(right)));
         }
     }
 
-    let mut flips = ctx.alloc_filled(
-        loop_ids.len(),
-        None,
-        "catia b5 loop orientation assignments",
-    )?;
-    for seeded_only in [true, false] {
-        for root in 0..loop_ids.len() {
-            if flips[root].is_some() || (seeded_only && roster_flips[root].is_none()) {
-                continue;
-            }
-            let seed = roster_flips[root].unwrap_or(false);
-            flips[root] = Some(seed);
-            let mut pending = Vec::new();
-            pending.push((root, seed));
-            while let Some((node, flip)) = pending.pop() {
-                for &(neighbor, parity) in &constraints[node] {
-                    let required = flip ^ parity;
-                    if roster_flips[neighbor].is_some_and(|expected| expected != required) {
-                        return Ok(None);
-                    }
-                    match flips[neighbor] {
-                        Some(existing) if existing != required => return Ok(None),
-                        Some(_) => {}
-                        None => {
-                            flips[neighbor] = Some(required);
-                            pending.push((neighbor, required));
-                        }
-                    }
-                }
-            }
-        }
+    let flips = disjoint_set::flips(&roster_flips, pairs);
+    let off_roster = roster_flips
+        .iter()
+        .zip(&flips.flipped)
+        .any(|(roster, flipped)| roster.is_some_and(|roster| roster != *flipped));
+    if off_roster || !flips.conflicts.is_empty() {
+        return Ok(None);
     }
 
     let mut oriented = BTreeMap::new();
-    for (node, loop_id) in loop_ids.into_iter().enumerate() {
-        let Some(flipped) = flips[node] else {
-            return Ok(None);
-        };
+    for (loop_id, flipped) in loop_ids.into_iter().zip(flips.flipped) {
         let Some(senses) = reversed.remove(&loop_id) else {
             return Ok(None);
         };
@@ -450,7 +364,7 @@ pub(super) fn emit_faces(
         ir.geometry.shells.push(Shell::new(shell_id, region_id));
     }
 
-    let mut coedges_by_edge = HashMap::<u32, Vec<usize>>::new();
+    let first_coedge = ir.geometry.coedges.len();
     for (face_index, face) in graph.faces.iter().enumerate() {
         let face_id = crate::resource::compose_u32_id(
             &cadmpeg_ir::identity_namespace!("catia", "b5", "face"),
@@ -500,26 +414,11 @@ pub(super) fn emit_faces(
                 let id = coedge_ids_by_member[member].clone();
                 coedge_ids.push(id);
             }
-            let mut vertex_uses = Vec::new();
-            for member in orientation.member_order() {
-                let edge = loop_.members[member].edge;
-                let endpoints = graph.vertices.edges()[&edge];
-                let endpoint = endpoints[1 - usize::from(orientation.members[member].reversed)]
-                    .combined_index(graph.vertices.raw_points().len());
-                let vertex = VertexId::mint(format!("catia:b5:vertex#{endpoint}"))
-                    .map_err(CodecError::malformed)?;
-                let after = coedge_ids_by_member[member].clone();
-                vertex_uses.push(AnchoredVertexUse {
-                    vertex,
-                    after,
-                    pcurves: Vec::new(),
-                });
-            }
             annotations.exactness(&loop_id, Exactness::ByteExact);
-            for field in ["face", "boundary.coedges", "boundary.vertex_uses"] {
+            for field in ["face", "boundary.coedges"] {
                 annotations.derived(&loop_id, field)?;
             }
-            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, vertex_uses) else {
+            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()) else {
                 return Ok(false);
             };
             let loop_record_id = loop_id.clone();
@@ -538,31 +437,20 @@ pub(super) fn emit_faces(
                 for field in ["owner_loop", "edge", "radial_next", "sense", "pcurves"] {
                     annotations.derived(&id, field)?;
                 }
-                let arena_index = ir.geometry.coedges.len();
-
-                coedges_by_edge.entry(edge).or_default().push(arena_index);
                 let coedge_record_id = id.clone();
                 let owner_loop_id = loop_id.clone();
                 let edge_ref_id = edge_id_map[&edge].clone();
                 let mut coedge_pcurves = Vec::new();
                 if let Some((pcurve, parameter_range)) = pcurve_uses.get(&(loop_.object_id, member))
                 {
-                    let directed = if orientation.members[member].pcurve_reversed {
-                        match cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                            [parameter_range[1].get(), parameter_range[0].get()],
-                        ) {
-                            Ok(range) => Some(range),
-                            Err(_) => return Ok(false),
-                        }
-                    } else {
-                        None
-                    };
-                    let pcurve_id = pcurve.clone();
-                    coedge_pcurves.push(cadmpeg_ir::topology::PcurveUse {
-                        pcurve: pcurve_id,
-                        isoparametric: None,
-                        parameter_range: directed,
-                    });
+                    coedge_pcurves.push(
+                        PcurveUse::over(
+                            pcurve.clone(),
+                            parameter_range.map(FiniteReal::get),
+                            orientation.members[member].pcurve_reversed,
+                        )
+                        .map_err(CodecError::malformed)?,
+                    );
                 }
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {
@@ -581,13 +469,7 @@ pub(super) fn emit_faces(
             }
         }
     }
-    for occurrences in coedges_by_edge.values() {
-        for (position, &arena_index) in occurrences.iter().enumerate() {
-            let radial = occurrences[(position + 1) % occurrences.len()];
-            let next = ir.geometry.coedges[radial].id.clone();
-            ir.geometry.coedges[arena_index].radial_next = next;
-        }
-    }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(true)
 }
 

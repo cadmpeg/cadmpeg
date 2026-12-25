@@ -3,8 +3,10 @@
 use crate::test_support::decode;
 
 use super::super::{tokenize, ParameterDefect, Token, TokenValue, TokenizeFailure};
+use crate::card::write::FreeFormat;
 use crate::global::{GlobalTable, NumericLimits};
 use crate::loss::IgesLossCode;
+use crate::test_support::test_cards::laid_out;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_raw_parameters, OwnedTestEntity,
@@ -61,7 +63,7 @@ fn a_zero_hollerith_count_is_not_a_null_string() {
         ))
     ));
 
-    let error = super::super::layout_parameter_cards(b"116,0H;").unwrap_err();
+    let error = laid_out(FreeFormat::Parameter, b"116,0H;", (b',', b';')).unwrap_err();
     assert!(error.to_string().contains("count must be positive"));
 }
 
@@ -210,14 +212,14 @@ fn generated_parameter_layout_keeps_headers_and_numeric_delimiters_legal() {
     let mut payload = b"116,70H".to_vec();
     payload.extend(std::iter::repeat_n(b'x', 70));
     payload.extend_from_slice(b",1,;");
-    let cards = super::super::layout_parameter_cards(&payload).unwrap();
+    let cards = laid_out(FreeFormat::Parameter, &payload, (b',', b';')).unwrap();
     assert_eq!(cards.len(), 2);
     assert_eq!(&cards[0][4..7], b"70H");
 
     let mut numeric = b"116,".to_vec();
     numeric.extend(std::iter::repeat_n(b'0', 58));
     numeric.extend_from_slice(b",2,;");
-    let cards = super::super::layout_parameter_cards(&numeric).unwrap();
+    let cards = laid_out(FreeFormat::Parameter, &numeric, (b',', b';')).unwrap();
     assert_eq!(cards.len(), 2);
     assert_eq!(&cards[1][..2], b"2,");
 }
@@ -229,7 +231,7 @@ fn whitespace_prefixed_hollerith_header_uses_its_absolute_end() {
     payload.extend_from_slice(b"70H");
     payload.extend(std::iter::repeat_n(b'x', 70));
     payload.push(b';');
-    let cards = super::super::layout_parameter_cards(&payload)
+    let cards = laid_out(FreeFormat::Parameter, &payload, (b',', b';'))
         .expect("the whitespace and Hollerith header fit on one card");
     assert_eq!(&cards[0][44..47], b"70H");
 }

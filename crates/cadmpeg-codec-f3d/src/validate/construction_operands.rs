@@ -39,6 +39,7 @@ pub(super) fn validate_unclosed_operand_groups(ctx: &Ctx, findings: &mut Vec<Fin
 
 /// Validate construction operand groups and their role discriminators.
 pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
+    use crate::records::feature::mesh_operation::DesignMeshSettings;
     use crate::records::feature::scope::DesignFeatureKind;
 
     let native = ctx.native;
@@ -431,6 +432,15 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 Some(design::DesignFeatureFamily::SheetMetalBend) => {
                     matches!(group.role(), DesignOperandRole::ROLE_0X10 | DesignOperandRole::ROLE_0X21) && group.extrude_role().is_none()
                 }
+                Some(design::DesignFeatureFamily::SheetMetalConvert) => {
+                    group.role() == DesignOperandRole::ROLE_0X10 && group.extrude_role().is_none()
+                }
+                Some(design::DesignFeatureFamily::SheetMetalRip) => {
+                    matches!(group.role(), DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B) && group.extrude_role().is_none()
+                }
+                Some(design::DesignFeatureFamily::SheetMetalCornerClosure) => {
+                    group.role() == DesignOperandRole::BODIES_B && group.extrude_role().is_none()
+                }
                 Some(design::DesignFeatureFamily::SheetMetalHem) => {
                     matches!(
                         group.role(),
@@ -461,6 +471,12 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 ) =>
                 {
                     group.role() == DesignOperandRole::BODIES_A && group.extrude_role().is_none()
+                }
+                None if design::is_solid_primitive(&scope.kind()) => {
+                    matches!(
+                        group.role(),
+                        DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+                    ) && group.extrude_role().is_none()
                 }
                 None if scope.kind()
                     == crate::records::feature::scope::DesignFeatureKind::SurfaceStitch =>
@@ -505,6 +521,18 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 }
                 None if scope.mesh_face_groups().is_some() => {
                     group.role() == DesignOperandRole::BODIES_A && group.extrude_role().is_none()
+                }
+                None if scope.kind_name()
+                    == crate::records::feature::mesh_operation::PLANE_CUT_KIND =>
+                {
+                    group.extrude_role().is_none()
+                        && scope.mesh_operation.as_ref().is_none_or(|operation| {
+                            matches!(
+                                operation.settings,
+                                DesignMeshSettings::PlaneCut { plane_group, .. }
+                                    if plane_group == Some(group.record_index)
+                            )
+                        })
                 }
                 None if scope.kind()
                     == crate::records::feature::scope::DesignFeatureKind::Align =>
