@@ -1,15 +1,17 @@
 //! Cuts of solids by a surface.
 
+use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::body::{Kept, SplitMode, SplitTool};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
 
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::surface_cuts::SurfaceCut;
 use crate::carchive::surface_words::WalkedSurfaces;
 use crate::resolved_features::profiles::ExactProfiles;
+use crate::test_support::carchive::walk_of;
 
 /// Whether the bodies are named, what the tool is, and the kept side of the cut that holds
 /// `targets` and `tool`.
@@ -41,7 +43,7 @@ fn cut(
         ..WalkedSurfaces::default()
     };
     let mut exact = ExactProfiles::default();
-    exact.insert_surfaces(&lane.id, surfaces);
+    walk_of(&mut exact, &lane.id).surfaces = surfaces;
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
@@ -50,16 +52,26 @@ fn cut(
     };
     let SplitMode::ByTools {
         targets: Some(targets),
-        tools: SplitTool::Geometry { tools, .. },
+        tools,
         kept,
         ..
     } = &split.mode
     else {
         panic!("expected a cut by a tool")
     };
-    let tool = match &tools.picks {
-        Picks::Named(picks) => Some(picks.as_slice()[0].target.clone()),
-        _ => None,
+    let tool = match tools {
+        SplitTool::Geometry { tools, .. } => match &tools.picks {
+            Picks::Named(picks) => Some(picks.as_slice()[0].target.clone()),
+            _ => None,
+        },
+        SplitTool::Plane(plane) => match &plane.inputs[0].reference {
+            Some(InputReference::Picks(Selection {
+                picks: Picks::Named(picks),
+                ..
+            })) => Some(picks.as_slice()[0].target.clone()),
+            _ => panic!("a plane without its datum"),
+        },
+        SplitTool::Silhouette(_) => panic!("a cut by a silhouette"),
     };
     (matches!(targets.picks, Picks::Named(_)), tool, kept.clone())
 }

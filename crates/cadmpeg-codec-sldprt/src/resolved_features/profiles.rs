@@ -271,7 +271,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<&crate::carchive::surface_cuts::SurfaceCut> {
-        let cuts = self.surfaces.get(lane)?.cuts.iter();
+        let cuts = self.walks.get(lane)?.surfaces.cuts.iter();
         let mut cuts = cuts.filter(|cut| span.start < cut.end && cut.end <= span.end);
         cuts.next().filter(|_| cuts.next().is_none())
     }
