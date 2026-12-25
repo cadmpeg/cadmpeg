@@ -541,11 +541,7 @@ fn coedge_pcurves<'a>(
             let Some(pcurve) = pcurves.get(&pcurve_use.pcurve) else {
                 continue;
             };
-            let Some(range) = pcurve_use
-                .parameter_range
-                .map(DirectedParameterRange::endpoints)
-                .or_else(|| pcurve.metadata.parameter_range().map(FiniteVector::get))
-            else {
+            let Some(range) = pcurve.stated_range_of(pcurve_use) else {
                 continue;
             };
             candidates.push(PcurveCandidate {
