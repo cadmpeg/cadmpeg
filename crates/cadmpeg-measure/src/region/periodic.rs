@@ -19,7 +19,10 @@ use std::cell::OnceCell;
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use super::lifts::Lifts;
-use super::{classification, degenerate, invalid, ring_loops, winding_number, LoopRegion, Region};
+use super::{
+    classification, degenerate, invalid, loop_sample, ring_loops, winding_number, LoopRegion,
+    Region,
+};
 use crate::boundary::{LoopKind, ResolvedFace};
 use crate::canonical::surface::Chart;
 use crate::failure::{Measure, MeasureFailure, Outcome};
@@ -43,27 +46,10 @@ struct Ring<'a> {
 }
 
 impl Ring<'_> {
-    /// The midpoint of the loop's longest polyline segment: a point of the
-    /// loop away from the vertices where other loops meet it.
     fn sample(&self) -> Option<[f64; 2]> {
-        *self.sample.get_or_init(|| self.segment_midpoint())
-    }
-
-    fn segment_midpoint(&self) -> Option<[f64; 2]> {
-        let points = &self.points;
-        let segments = if self.turns == 0 {
-            points.len()
-        } else {
-            points.len().checked_sub(1)?
-        };
-        (0..segments)
-            .map(|index| (points[index], points[(index + 1) % points.len()]))
-            .max_by(|(a, b), (c, d)| {
-                let first = (b[0] - a[0]).hypot(b[1] - a[1]);
-                let second = (d[0] - c[0]).hypot(d[1] - c[1]);
-                first.total_cmp(&second)
-            })
-            .map(|(a, b)| [a[0].midpoint(b[0]), a[1].midpoint(b[1])])
+        *self
+            .sample
+            .get_or_init(|| loop_sample(&self.points, self.turns == 0))
     }
 }
 
