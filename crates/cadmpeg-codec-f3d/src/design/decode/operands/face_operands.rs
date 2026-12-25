@@ -261,6 +261,7 @@ pub(crate) fn decode_face_operands(
         let is_bend_stationary = matches!(
             scope.kind(),
             crate::records::feature::scope::DesignFeatureKind::Bend
+                | crate::records::feature::scope::DesignFeatureKind::Unfold
                 | crate::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
         ) && group.role() == DesignOperandRole::ROLE_0X10;
         let is_rip_face = scope.kind() == crate::records::feature::scope::DesignFeatureKind::Rip
