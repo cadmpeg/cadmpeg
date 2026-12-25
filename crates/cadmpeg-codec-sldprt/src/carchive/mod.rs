@@ -122,6 +122,8 @@ pub(crate) struct Walk {
     /// The turn words of each helix read, in stream order.
     pub(crate) helices: Vec<reader::HelixWords>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
+    /// The fill patterns, in stream order.
+    pub(crate) fills: Vec<reader::WalkedFill>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
@@ -495,6 +497,7 @@ fn finish(
         plane_references: r.plane_references,
         helices: r.helices,
         mirrors: r.mirrors,
+        fills: r.fills,
         starts: r.starts,
         start_types: r.start_types,
         plane_face_refs: r.plane_face_refs.into_map(),

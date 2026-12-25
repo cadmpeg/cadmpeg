@@ -174,6 +174,8 @@ pub(crate) struct ExactProfiles {
     /// The turn words of the helices that the walk of each lane read.
     helices: HashMap<String, Vec<crate::carchive::reader::HelixWords>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
+    /// The fill patterns that the walk of each lane read.
+    fills: HashMap<String, Vec<crate::carchive::reader::WalkedFill>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
     edge_radii: HashMap<String, Vec<crate::carchive::reader::WalkedRadius>>,
@@ -763,6 +765,24 @@ impl ExactProfiles {
         let planes = self.plane_references.get(lane)?.iter();
         let plane = sole::sole(planes.filter(|plane| plane.name == name))?;
         Some(&plane.references)
+    }
+
+    pub(crate) fn insert_fills(
+        &mut self,
+        lane: &str,
+        fills: Vec<crate::carchive::reader::WalkedFill>,
+    ) {
+        self.fills.insert(lane.to_owned(), fills);
+    }
+
+    /// The one fill pattern whose object stands in `span` of the lane `lane`.
+    pub(crate) fn fill(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::reader::WalkedFill> {
+        let fills = self.fills.get(lane)?.iter();
+        sole::sole(fills.filter(|fill| span.contains(&fill.at)))
     }
 
     pub(crate) fn insert_mirrors(

@@ -1200,7 +1200,7 @@ mod tests;
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
-    TurnReference, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -9002,6 +9002,7 @@ fn attribute_parameter_at(r: &Reader<'_>, at: usize) -> bool {
 /// record, then a block that ends at the next named object.
 pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moAPattern_c")?;
+    let mut fill = WalkedFill::new(r.p);
     n.set("head", bodyhead(r, "moAPattern_c")?);
     n.set("mark", V::from(r.ptr(Some(PMARK))?));
     let mut parts = Vec::new();
@@ -9026,8 +9027,16 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("fill pattern: no rings at +{}", r.p)));
         };
         r.p = next;
-        parts.push(r.ptr(None)?);
+        let part = r.ptr(None)?;
+        note_fill_part(r, &mut fill, &parts, &part, next..r.p);
+        parts.push(part);
     };
+    if let Some(seeds) = seed_list(&parts) {
+        if !is_empty_list(seeds) {
+            fill.shape = None;
+        }
+        r.note_pattern_seeds(seeds);
+    }
     r.p = rings_at;
     let count = r.u32()?;
     let mut rings = Vec::new();
@@ -9041,7 +9050,10 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
         for _ in 0..points {
             let index = r.u32()?;
             r.expect_bytes(&[0], "fill pattern point u8 0")?;
+            let place = r.p;
             let point = f64s(r, 3)?;
+            let place = [r.pf64(place)?, r.pf64(place + 8)?, r.pf64(place + 16)?];
+            fill.points.push(place);
             if r.f64()? != 1.0 {
                 return Err(bad("fill pattern point weight"));
             }
@@ -9055,9 +9067,62 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
     } else {
         r.expect_bytes(&[1, 0, 0, 0, 0], "fill pattern u32 1 and u8 0")?;
     }
+    r.fills.push(fill);
     n.set("parts", V::from(parts));
     n.set("rings", V::List(rings));
     Ok(n)
+}
+
+/// The list of the seed features among the objects of a fill pattern. A second mark record can stand
+/// before it.
+fn seed_list(parts: &[Ptr]) -> Option<&Ptr> {
+    parts
+        .iter()
+        .find(|part| part.obj_class() == Some("suObList"))
+}
+
+fn is_empty_list(list: &Ptr) -> bool {
+    let entries = list.value().and_then(V::as_list);
+    entries.is_some_and(<[V]>::is_empty)
+}
+
+/// Whether the display dimension of the seed can follow the objects `parts` of a fill pattern: no
+/// reference stands among them.
+fn before_references(parts: &[Ptr]) -> bool {
+    let mut classes = parts.iter().filter_map(Ptr::class);
+    classes.all(|class| !FILL_REFERENCES.contains(&class))
+}
+
+const FILL_REFERENCES: [&str; 3] = ["moLineRef_w", "moGeneralCurveRef_w", "moSingleFaceRef_w"];
+
+/// Keep what the object `part` of a fill pattern, which stands in `span` after `parts`, names or
+/// follows.
+fn note_fill_part(
+    r: &Reader<'_>,
+    fill: &mut WalkedFill,
+    parts: &[Ptr],
+    part: &Ptr,
+    span: std::ops::Range<usize>,
+) {
+    let Ptr::Obj { class, .. } = part else {
+        return;
+    };
+    match &**class {
+        // The seed that the pattern makes: its shape stands before its size.
+        "moDisplayRadialDim_c" | "moDisplayDistanceDim_c"
+            if fill.shape.is_none() && before_references(parts) =>
+        {
+            let shape = span.start.checked_sub(4).and_then(|at| r.pu32(at).ok());
+            fill.shape = shape.filter(|shape| *shape != 0);
+        }
+        "moLineRef_w" if fill.direction.is_none() && fill.line.is_none() => {
+            fill.direction = r.referred(span.start);
+            let mut lines = r.lines.iter().rev();
+            fill.line = lines.find(|line| span.contains(&line.at)).copied();
+        }
+        "moGeneralCurveRef_w" | "moSingleFaceRef_w" => fill.boundary.push(r.referred(span.start)),
+        _ => {}
+    }
 }
 
 const FILL_DIRECTION_UNIT_TOLERANCE: f64 = 1.0e-9;
