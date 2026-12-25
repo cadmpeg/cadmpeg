@@ -6,6 +6,7 @@ use std::fmt::Debug;
 use cadmpeg_core::text::NonBlankString;
 
 use super::*;
+use crate::design::container::{OrderedKind, Rollback};
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -415,6 +416,51 @@ fn a_usable_state_is_current_through_its_whole_chain() {
     assert!(ir
         .usable_state_at(&id("definition", 1), None, [&two], &one_link)
         .is_err());
+}
+
+#[test]
+fn a_current_state_shows_a_result_as_its_container_states_the_rollback() {
+    let after = |key| Position::After(Member::Feature(id("feature", key)));
+    let container = |rollback| Container::Ordered {
+        id: id("container", 1),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: vec![
+            Member::Feature(id("feature", 1)),
+            Member::Feature(id("feature", 2)),
+        ],
+        folders: Vec::new(),
+        rollback,
+        placement: None,
+    };
+    let mut ir = current_document();
+    ir.design.containers = vec![container(Some(Rollback::End))];
+    ir.design.scopes[0].current[0].at = after(2);
+    let results = |ir: &CadIr, positions: &[Position]| {
+        ir.current_results_at(&ir.design.scopes[0], positions)
+            .map(|result| matches!(result, CurrentResult::Stated(_)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(results(&ir, &[after(2)]), [true]);
+    assert_eq!(results(&ir, &[after(1), after(2)]), [true]);
+    assert!(results(&ir, &[after(1)]).is_empty());
+
+    ir.design.containers = vec![container(None)];
+    ir.design.scopes[0].current[0].at = Position::After(Member::Container(id("container", 1)));
+    assert_eq!(results(&ir, &[after(2)]), [false]);
+    assert!(results(&ir, &[after(3)]).is_empty());
+
+    let mut outer = container(None);
+    let mut inner = container(Some(Rollback::End));
+    if let Container::Ordered { members, .. } = &mut outer {
+        *members = vec![Member::Container(id("container", 2))];
+    }
+    if let Container::Ordered { id: inner, .. } = &mut inner {
+        *inner = id("container", 2);
+    }
+    ir.design.containers = vec![outer, inner];
+    assert_eq!(results(&ir, &[after(2)]), [false]);
+    assert!(results(&ir, &[after(3)]).is_empty());
 }
 
 #[test]

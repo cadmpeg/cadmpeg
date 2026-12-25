@@ -4,7 +4,6 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::binary64_lane_from_wire;
-use super::joined_payload::JoinedPayload;
 use super::payload_content::FeaturePayloadBlock;
 use super::payload_content::FeaturePayloadContent;
 use super::FeatureConstructionOwner;
@@ -35,8 +34,10 @@ use super::construction_records::resolved_feature_payload_references;
 use super::construction_records::unique_offset_data_store;
 
 use super::construction_payload_frames;
+use super::construction_payload_strings;
 use super::format_feature_child_id;
 use super::format_feature_history_id;
+use super::printable_strings;
 use super::visit_feature_history_operation_records;
 
 use crate::om::draft_leading::DraftLeadingLane;
@@ -846,7 +847,7 @@ pub(in crate::native) fn feature_draft_construction_binary64_lanes(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::construction_binary64_lanes,
         |payload, ordinal, lane, joined| {
             let payload_offset = lane.offset();
@@ -885,7 +886,7 @@ pub(in crate::native) fn feature_draft_construction_binary32_lanes(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::draft_construction_binary32_lanes,
         |payload, ordinal, lane, joined| {
             let payload_offset = lane.offset();
@@ -916,41 +917,26 @@ pub(in crate::native) fn feature_draft_construction_binary32_lanes(
 pub(in crate::native) fn feature_draft_construction_graph_strings(
     container: &Container,
     payloads: &[FeatureDraftConstructionGraphPayload],
-) -> Result<Vec<FeatureDraftConstructionGraphString>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut strings = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, value) in crate::om::string_values(joined.bytes(), 0)
-            .into_iter()
-            .enumerate()
-        {
-            let payload_offset = cadmpeg_core::decode::u64_from_index(value.offset);
-            let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
-            };
-            let id = format_feature_child_id(&payload.id, "-string-", ordinal);
-            let operation_label = payload.operation_label.clone();
-            let graph_payload = payload.id.clone();
-            let ordinal = u32::try_from(ordinal)
-                .map_err(|_| CodecError::malformed("NX draft string ordinal exceeds u32"))?;
-            let value = PrintableString::new(value.value.as_str().to_owned())
-                .map_err(|reason| CodecError::Malformed(reason.into()))?;
-
-            strings.push(FeatureDraftConstructionGraphString {
-                id,
-                operation_label,
-                graph_payload,
-                ordinal,
-                value,
-                payload_offset,
-                source_offset,
-            });
-        }
-    }
-    Ok(strings)
+) -> Result<Vec<FeatureDraftConstructionGraphString>, CodecError> {
+    construction_payload_strings(
+        container,
+        payloads,
+        |payload| payload.content.block_ids(),
+        printable_strings,
+        |payload| &payload.id,
+        |payload, string| {
+            Ok(FeatureDraftConstructionGraphString {
+                id: string.id,
+                operation_label: payload.operation_label.clone(),
+                graph_payload: payload.id.clone(),
+                ordinal: string.ordinal,
+                value: PrintableString::new(string.text)
+                    .map_err(|error| CodecError::Malformed(error.into()))?,
+                payload_offset: string.payload_offset,
+                source_offset: string.source_offset,
+            })
+        },
+    )
 }
 
 /// Decode complete identity frames from reconstructed draft construction payloads.
@@ -961,7 +947,7 @@ pub(in crate::native) fn feature_draft_construction_identity_frames(
     construction_payload_frames(
         container,
         payloads,
-        |payload| payload.content.blocks(),
+        |payload| payload.content.block_ids(),
         crate::om::draft_construction_identity_frames,
         |payload, ordinal, frame, joined| {
             let payload_offset = frame.offset();

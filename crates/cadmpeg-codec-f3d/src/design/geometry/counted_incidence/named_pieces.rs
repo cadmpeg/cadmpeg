@@ -2,8 +2,8 @@
 //! Trace the closed loops of the pieces that the entries of stored rings name.
 
 use super::{
-    collect_coincident_cuts, collect_crossing_cuts, full_segment, CountedMembers, CurvePieces,
-    FULL_CIRCLE_SPAN_TOLERANCE,
+    collect_coincident_cuts, collect_crossing_cuts, collect_touching_ends, full_segment,
+    CountedMembers, CurvePieces, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::geometry::{
     arrangement_focus_bounds, bounds_meet, certified_pieces_separated, collinear_line_segments,
@@ -21,6 +21,16 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::TAU;
 
+/// Which traversal flags a loop accepts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::design) enum Flags {
+    /// Each edge has an entry that runs with the loop.
+    WithLoop,
+    /// The entries of fewer than half of the edges can run against the loop,
+    /// when these edges are lines.
+    FewLinesAgainst,
+}
+
 /// The loops around one region.
 pub(in crate::design) struct RegionLoops {
     pub(in crate::design) outer: Vec<SketchProfileBoundaryUse>,
@@ -33,14 +43,14 @@ pub(in crate::design) struct RegionLoops {
 /// several loops, and each one is a hole.
 ///
 /// `None` when a curve has another number of pieces than its entries count,
-/// when the named pieces do not close the rings in the directions of the
-/// entries, when a hole does not lie apart from the other holes inside the
+/// when the named pieces do not close the rings in the directions that `flags`
+/// accepts, when a hole does not lie apart from the other holes inside the
 /// exterior loop, or for a curve other than a line, an arc, or a circle.
 pub(in crate::design) fn loops_of_rings(
     rings: &[CountedMembers],
     sketch: &Sketch,
     entities: &[SketchEntity],
-    tolerance: f64,
+    (tolerance, flags): (f64, Flags),
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<RegionLoops>, CodecError> {
@@ -50,7 +60,7 @@ pub(in crate::design) fn loops_of_rings(
         let Some(edges) = ring_edges(ring, sketch, entities, tolerance, work, ctx)? else {
             return Ok(None);
         };
-        let Some(traced) = directed_loops(edges, exterior, tolerance) else {
+        let Some(traced) = directed_loops(edges, exterior, flags, tolerance) else {
             return Ok(None);
         };
         if exterior && traced.len() != 1 {
@@ -165,10 +175,22 @@ fn ring_edges<'a>(
                 collect_crossing_cuts(&segment, other, tolerance, &mut cuts);
             }
         }
-        let Some(partition) = CurvePieces::of(curve, &cuts, tolerance) else {
-            return Ok(None);
+        let read = |cuts: &[Point2]| {
+            let partition = CurvePieces::of(curve, cuts, tolerance)?;
+            let named = named_directions(ring, curve, &partition)?;
+            Some((partition, named))
         };
-        let Some(mut named) = named_directions(ring, curve, &partition) else {
+        let counted = read(&cuts).or_else(|| {
+            for (_, (_, other)) in curves
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+            {
+                collect_touching_ends(&segment, other, tolerance, &mut cuts);
+            }
+            read(&cuts)
+        });
+        let Some((partition, mut named)) = counted else {
             return Ok(None);
         };
         let charged = edges
@@ -332,10 +354,11 @@ fn near(left: Point2, right: Point2, tolerance: f64) -> bool {
 
 /// The loops that `edges` make, an exterior one counterclockwise and a hole
 /// clockwise. `None` when a node does not have exactly two ends of edges, or
-/// when no entry of an edge runs with its loop.
+/// when a loop runs against more entries than `flags` accepts.
 fn directed_loops(
     mut edges: Vec<Edge<'_>>,
     exterior: bool,
+    flags: Flags,
     tolerance: f64,
 ) -> Option<Vec<Vec<Edge<'_>>>> {
     edges.reverse();
@@ -378,7 +401,16 @@ fn directed_loops(
                     edge.turn();
                 }
             }
-            walk.iter().all(|edge| edge.entries[0]).then_some(walk)
+            let mut against = 0_usize;
+            for edge in walk.iter().filter(|edge| !edge.entries[0]) {
+                if flags == Flags::WithLoop
+                    || !matches!(edge.segment()?, PlanarSegment::Line { .. })
+                {
+                    return None;
+                }
+                against += 1;
+            }
+            (against < walk.len() - against).then_some(walk)
         })
         .collect()
 }

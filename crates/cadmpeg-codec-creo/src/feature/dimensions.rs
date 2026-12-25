@@ -2,8 +2,7 @@
 //! Dimension rows from the binary `FullMData` and `BasFullData` `dim_array`
 //! and the round design-radius join shared with the legacy ASCII graph.
 
-use crate::psb::complete_compact;
-use crate::psb::framing;
+use crate::psb::{array_header, complete_compact, expect, framing};
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -185,13 +184,7 @@ fn slots(payload: &[u8], field: usize) -> Option<Vec<(ElementSpan, Option<ModelD
     let mut view = View::over_retained(payload);
     view.seek(field.checked_add(DIM_ARRAY_FIELD.len())?)?;
     optional_token(&mut view)?;
-    expect(&mut view, &[0xf8])?;
-    let count = view
-        .counted(u64::from(complete_compact(&mut view)?), 1)?
-        .get();
-    expect(&mut view, &[CLASS_REFERENCE])?;
-    complete_compact(&mut view)?;
-    expect(&mut view, &[0xfb])?;
+    let count = array_header(&mut view, complete_compact)?.count;
     let mut elements = Vec::new();
     let mut layout = None;
     for slot in 0..count {
@@ -416,10 +409,6 @@ fn null_feature(view: &mut View<'_>) -> Option<bool> {
 fn labeled_byte(view: &mut View<'_>, byte: u8) -> Option<()> {
     framing(view)?;
     expect(view, &[byte])
-}
-
-fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
 }
 
 #[cfg(test)]

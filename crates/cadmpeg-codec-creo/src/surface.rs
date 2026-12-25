@@ -6,7 +6,7 @@
 //! positional instance.
 
 pub(crate) mod arrays;
-mod bends;
+pub(crate) mod bends;
 pub(crate) mod cylinder_frame_readers;
 pub(crate) mod fillet;
 pub(crate) mod owners;
@@ -971,17 +971,8 @@ impl PositionalCylinderFrame {
         let u = self.frame.ref_direction();
         let v = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(u)));
         let radius = self.radius.get();
-        let lower = angular[0].rem_euclid(std::f64::consts::TAU);
-        let upper = lower + angular[1] - angular[0];
         std::array::from_fn(|i| {
-            let extreme = v[i].atan2(u[i]);
-            let inner = [extreme, extreme + std::f64::consts::PI]
-                .map(|angle| lower + (angle - lower).rem_euclid(std::f64::consts::TAU))
-                .into_iter()
-                .filter(|angle| *angle <= upper + EPS_INLINE_WITNESS);
-            let (least, greatest) = [lower, upper]
-                .into_iter()
-                .chain(inner)
+            let (least, greatest) = arc_extreme_angles(u[i], v[i], angular)
                 .map(|angle| radius * (u[i] * angle.cos() + v[i] * angle.sin()))
                 .fold(
                     (f64::INFINITY, f64::NEG_INFINITY),
@@ -994,6 +985,19 @@ impl PositionalCylinderFrame {
             ]
         })
     }
+}
+
+/// The angles from `bounds[0]` to `bounds[1]` where `u cos + v sin` can be least
+/// or greatest: both ends, and the turning angles between them.
+fn arc_extreme_angles(u: f64, v: f64, bounds: [f64; 2]) -> impl Iterator<Item = f64> {
+    let lower = bounds[0].rem_euclid(std::f64::consts::TAU);
+    let upper = lower + bounds[1] - bounds[0];
+    let extreme = v.atan2(u);
+    let turning = [extreme, extreme + std::f64::consts::PI]
+        .map(|angle| lower + (angle - lower).rem_euclid(std::f64::consts::TAU))
+        .into_iter()
+        .filter(move |angle| *angle <= upper + EPS_INLINE_WITNESS);
+    [lower, upper].into_iter().chain(turning)
 }
 
 /// Complete model-space carrier decoded from a positional cone row.
@@ -3724,16 +3728,6 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result.dedup_by_key(|row| row.offset);
-    let mut id_counts = std::collections::BTreeMap::<u32, usize>::new();
-    for row in &result {
-        match id_counts.entry(row.id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
-    result.retain(|row| id_counts.get(&row.id) == Some(&1));
     let mut prototype_parameter_spans = Vec::new();
     let mut prototype_parameter_gap_spans = Vec::new();
     for frame in named_prototype_frames(payload) {
@@ -3749,6 +3743,18 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
             .iter()
             .any(|(start, end)| row.offset >= *start && row.offset < *end)
     });
+    // Bytes inside a parameter value are no row, so they leave before the
+    // identifiers of the rows are compared.
+    let mut id_counts = std::collections::BTreeMap::<u32, usize>::new();
+    for row in &result {
+        match id_counts.entry(row.id) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(1);
+            }
+        }
+    }
+    result.retain(|row| id_counts.get(&row.id) == Some(&1));
     // A truncated prototype field can be followed by bytes before the next
     // named field that match a row header by accident. Retire those candidates
     // only when the containing counted frame would otherwise be overfull (which
@@ -4210,7 +4216,7 @@ impl std::fmt::Display for LossyPrototypeName<'_> {
 }
 
 fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
-    named_prototype_frames_cached(&scalar::ScalarCache::from_section_checked(payload), payload)
+    named_prototype_frames_cached(&scalar::ScalarCache::from_section(payload), payload)
 }
 
 fn named_prototype_frames_cached<'a>(
@@ -4468,7 +4474,7 @@ fn named_prototype_records_for_family(
     refusals: &mut crate::lane_refusal::LaneRefusals,
     family: Option<&SurfacePrototypeFamily>,
 ) -> Result<Vec<SurfacePrototypeRecord>, CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let mut records = Vec::new();
     for frame in named_prototype_frames_cached(&cache, payload) {
         if family.is_some_and(|family| *family != frame.family) {
@@ -5093,10 +5099,7 @@ fn inline_surface_body(
         }
     }
     if kind == SurfaceKind::Cylinder {
-        if let Some((frame, terminal_close)) =
-            cylinder_frame_readers::decode_rotation_cylinder_body(body, cache)
-                .or_else(|| bends::inline_body(body, cache))
-        {
+        if let Some((frame, terminal_close)) = bends::inline_body(body, cache) {
             if frame.is_none() {
                 let floating = revolution::has_inline_floating_rotation_prefix(body, cache)
                     .then(|| floating_rotation_cylinder_body(body, cache))
@@ -6258,7 +6261,7 @@ pub(crate) fn parameter_records_for_rows(
 ) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
     parameter_records_for_rows_cached(
         ctx,
-        &scalar::ScalarCache::from_section_checked(payload),
+        &scalar::ScalarCache::from_section(payload),
         payload,
         rows,
         losses,
@@ -6571,7 +6574,7 @@ pub(crate) fn contour_records_for_rows(
 ) -> Result<Vec<SurfaceContourRecord>, CodecError> {
     contour_records_for_rows_cached(
         ctx,
-        &scalar::ScalarCache::from_section_checked(payload),
+        &scalar::ScalarCache::from_section(payload),
         payload,
         rows,
         losses,
@@ -7394,7 +7397,7 @@ pub(crate) fn tabulated_cylinder_curve_replays(
     const SIGNATURE: &[u8] = &[
         0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7,
     ];
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let surface_rows = rows(payload);
     let mut signatures = Vec::new();
     let mut search = 0;
@@ -8902,7 +8905,7 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters(
 ) -> Result<Vec<PlaneLocalSystem>, CodecError> {
     plane_local_systems_for_rows_with_parameters_cached(
         ctx,
-        &scalar::ScalarCache::from_section_checked(payload),
+        &scalar::ScalarCache::from_section(payload),
         payload,
         rows,
         parameters,
@@ -9236,7 +9239,7 @@ pub(crate) fn plane_envelopes_for_rows(
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
     plane_envelopes_for_rows_cached(
         ctx,
-        &scalar::ScalarCache::from_section_checked(payload),
+        &scalar::ScalarCache::from_section(payload),
         payload,
         all_rows,
         losses,

@@ -1426,9 +1426,7 @@ fn positive_lower_bend_pipeline_reconciles_named_and_inline_carriers() {
                         None,
                     );
                     assert_eq!(
-                        crate::surface::cylinder_frame_readers::rotation_cylinder_parameter_bounds(
-                            &envelope, frame,
-                        ),
+                        crate::surface::bends::parameter_bounds(&envelope, frame,),
                         Some([[lower, std::f64::consts::FRAC_PI_2], [0.0, 5.0]])
                     );
                 }

@@ -2846,18 +2846,18 @@ the minimum-norm point satisfying both plane equations.
 
 When both face references resolve to placed planes that define one plane, the
 plane pair does not place the edge. When both endpoint vertex orbits have
-solved points, the edge carrier is the line through the two points if a pcurve
-endpoint pair of one of the two faces is a straight pcurve: mapping it through
-that face's placed chart yields the two solved points in exactly one order. A
-face pair that maps onto neither order is not evidence. Coincident solved
-points or no such pair leave the edge unresolved.
+solved points, the edge carrier is the line through the two points if one of
+the two faces has a chart path that is straight and whose first and last points
+map through that face's placed chart onto the two solved points in exactly one
+order. The chart paths are the faces' pcurve endpoint pairs and two-chart
+pcurve rows. A path that maps onto neither order is not evidence. Coincident
+solved points or no such path leave the edge unresolved.
 
 When both face references resolve to placed cylinders that define one
 cylinder, the cylinder pair does not place the edge. When both endpoint vertex
 orbits have solved points on that cylinder and the displacement between them is
 parallel to its axis, the edge carrier is the generator line through the two
-points. The chart paths are the faces' pcurve endpoint pairs and two-chart
-pcurve rows. When the faces supply no chart path, the solved endpoints alone
+points. When the faces supply no chart path, the solved endpoints alone
 place the generator line. When they supply chart paths, at least one path must
 have one `u` value and map its first and last chart points through that face's
 placed chart onto the two solved points in exactly one order. Coincident solved
@@ -7522,7 +7522,9 @@ lower bound is the nominal minus the lower value and the upper bound is the
 nominal plus the upper value.
 `+- Symmetric` stores a deviation magnitude in `PTC_DIM_TOL_VALUE`.
 `Plus-Minus` stores deviation magnitudes in `PTC_DIM_LOWER_TOL_VALUE` and
-`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. CADIR decision: a
+`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. Without both of
+these attributes, the two bounds state the deviations, and both can lie on one
+side of the nominal. CADIR decision: a
 pair of equal values states no tolerance and stays native, and the deviation of
 a limit is the shortest decimal that gives the limit when it is added to the
 nominal. Length values use

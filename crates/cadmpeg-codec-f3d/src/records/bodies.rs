@@ -791,41 +791,9 @@ impl From<BodyVisibility> for BodyVisibilityWire {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
 
     use super::{DesignBodyBinding, DesignBodyBindingWire, DesignBodyBounds, DesignBodyBoundsWire};
-
-    #[test]
-    fn native_reference_walk_visits_typed_body_without_copying_plain_text() {
-        use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
-        let value = super::BodyVisibility::try_from(super::BodyVisibilityWire {
-            id: "f3d:Design/BulkStream.dat:body-visibility#1".to_owned(),
-            body: super::BodyId::mint("f3d:model:body#1").unwrap(),
-            stream: "Design/BulkStream.dat".to_owned(),
-            byte_offset: 0,
-            asm_body_key_offset: 0,
-            asm_body_key: 1,
-            entity_suffix: 1,
-            browser_node_entity: 2,
-            visible: true,
-            display: None,
-        })
-        .unwrap();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = 0;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut references = Vec::new();
-        value
-            .visit_identity_references(&ctx, &mut |id| {
-                references.push(id.to_owned());
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(references, ["f3d:model:body#1"]);
-        ctx.finish_session().unwrap();
-    }
 
     fn bounds_fixture() -> DesignBodyBounds {
         json::from_value(cadmpeg_core::json!({
@@ -995,4 +963,3 @@ mod tests {
 }
 
 pub(crate) mod by_entity;
-mod identity_rewrite;

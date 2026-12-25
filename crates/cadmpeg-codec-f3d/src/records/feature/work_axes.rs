@@ -142,5 +142,3 @@ pub(crate) struct AxisEndpointReading {
     pub(crate) inputs: AxisReferenceRun,
     pub(crate) complete: bool,
 }
-
-rewrite_native_scalar!(DesignWorkAxisConstruction);

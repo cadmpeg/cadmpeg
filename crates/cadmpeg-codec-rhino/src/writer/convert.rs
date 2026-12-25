@@ -616,29 +616,16 @@ fn face_uses<'a>(
         .collect()
 }
 
-/// The interval of `pcurve` that `use_` runs over, in the coedge's direction.
+/// The interval of `pcurve` that `use_` runs over, else that of its edge.
 pub(super) fn use_interval(
     use_: &PcurveUse,
     pcurve: &Pcurve,
     edge_range: Option<[f64; 2]>,
 ) -> Result<[f64; 2], String> {
-    if let Some(range) = use_.parameter_range {
-        return Ok(range.endpoints());
-    }
-    if let Some(range) = pcurve.parameter_range() {
-        return Ok(range.get());
-    }
-    match &pcurve.geometry {
-        PcurveGeometry::Nurbs { nurbs } => {
-            let degree = usize::try_from(nurbs.degree()).map_err(|_| "the degree overflows")?;
-            let knots = nurbs.knots();
-            match (knots.get(degree), knots.get(nurbs.pole_rows().count())) {
-                (Some(lo), Some(hi)) => Ok([*lo, *hi]),
-                _ => Err("the pcurve has no knot domain".into()),
-            }
-        }
-        _ => edge_range.ok_or_else(|| "the pcurve and its edge state no interval".into()),
-    }
+    pcurve
+        .range_of(use_)
+        .or(edge_range)
+        .ok_or_else(|| "the pcurve and its edge state no interval".into())
 }
 
 /// States in `directed`, a copy of `ir`, the range of each pcurve use of a

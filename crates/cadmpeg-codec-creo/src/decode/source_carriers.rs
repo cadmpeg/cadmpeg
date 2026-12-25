@@ -17,6 +17,7 @@ use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
 use super::feature_record::FeatureRecord;
 use super::operation::Operation;
@@ -25,6 +26,18 @@ use super::section::Section;
 use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
 use super::uniqueness::exactly_one;
+
+/// The stored record that gives a model surface.
+#[derive(Clone, Copy)]
+pub(super) struct SurfaceRecord<'a> {
+    /// The section that holds the record.
+    pub(super) section: &'a str,
+    pub(super) offset: usize,
+    /// What the annotation calls the record.
+    pub(super) tag: &'a str,
+    /// The identity of the surface in the file.
+    pub(super) object: std::fmt::Arguments<'a>,
+}
 
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
@@ -254,6 +267,42 @@ impl SourceUnitCarriers {
         self.surfaces.insert(source_id, source_geometry);
         ir.geometry.surfaces.push(surface);
         Ok(())
+    }
+
+    /// Adds the model surface that one stored record gives, with its source
+    /// annotation and its source object. The caller skips an id that exists.
+    pub(super) fn admit_row_surface(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
+        id: SurfaceId,
+        geometry: SurfaceGeometry,
+        record: SurfaceRecord<'_>,
+    ) -> Result<(), CodecError> {
+        super::native::annotate(
+            annotations,
+            &id,
+            record.section,
+            cadmpeg_core::decode::u64_from_index(record.offset),
+            record.tag,
+            Exactness::Derived,
+        )?;
+        ctx.charge_entities(1, "admit Creo model surfaces")?;
+        self.admit_surface(
+            ctx,
+            ir,
+            Surface {
+                id,
+                geometry,
+                source_object: Some(SourceObjectAssociation {
+                    geometry_role: None,
+                    format: cadmpeg_ir::codec_id!("creo"),
+                    object_id: crate::identity::source_object_id_checked(record.object)?,
+                    instance_path: Vec::new(),
+                }),
+            },
+        )
     }
 
     pub(super) fn replace_surface_geometry(

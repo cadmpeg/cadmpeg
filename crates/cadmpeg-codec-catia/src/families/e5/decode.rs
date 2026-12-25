@@ -4355,6 +4355,7 @@ fn e5_ownership_plan(
 
 #[cfg(test)]
 mod route_tests {
+    use crate::test_support::test_geometry::{self, cylinder_surface, line_pcurve};
     mod body_ownership;
     mod edge_carriers;
     mod loop_admission;
@@ -4639,14 +4640,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -4752,14 +4746,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -4824,14 +4811,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -4984,14 +4964,7 @@ mod route_tests {
         let plane = |record_id, normal, u_axis| E5Surface {
             pos: 0,
             record_id,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    normal,
-                    u_axis,
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::plane(Point3::new(0.0, 0.0, 0.0), normal, u_axis),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5127,14 +5100,7 @@ mod route_tests {
         let plane = |record_id, normal, u_axis| E5Surface {
             pos: 0,
             record_id,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    normal,
-                    u_axis,
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::plane(Point3::new(0.0, 0.0, 0.0), normal, u_axis),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5373,14 +5339,7 @@ mod route_tests {
         let surface = crate::families::e5::records::E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5549,21 +5508,15 @@ mod route_tests {
 
     #[test]
     fn e5_cylinder_isoparametric_boundary_lifts_to_circle_carrier() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 3.0),
-                cadmpeg_ir::math::Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
+        let surface = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        );
+        let pcurve = line_pcurve(
+            cadmpeg_ir::math::Point2::new(0.0, 3.0),
+            cadmpeg_ir::math::Point2::new(1.0, 0.0),
         );
         let native = crate::families::e5::graph::E5Pcurve::Line {
             surface: 0,
@@ -5653,23 +5606,14 @@ mod route_tests {
 
     #[test]
     fn e5_nearly_isoparametric_boundary_lifts_to_circle_carrier() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
-        let transverse_noise = f64::EPSILON;
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 3.0),
-                Point2::new(1.0, transverse_noise),
-            )
-            .expect("valid LinePcurve fixture"),
+        let surface = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
         );
+        let transverse_noise = f64::EPSILON;
+        let pcurve = line_pcurve(Point2::new(0.0, 3.0), Point2::new(1.0, transverse_noise));
         let native = crate::families::e5::graph::E5Pcurve::Line {
             surface: 0,
             origin: finite_pair([0.0, 3.0]),
@@ -5724,10 +5668,7 @@ mod route_tests {
             ),
         ] {
             let direction = Point2::new(f64::EPSILON, 1.0);
-            let pcurve = PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(Point2::new(0.0, 0.0), direction)
-                    .expect("valid LinePcurve fixture"),
-            );
+            let pcurve = line_pcurve(Point2::new(0.0, 0.0), direction);
             let native = crate::families::e5::graph::E5Pcurve::Line {
                 surface: 0,
                 origin: finite_pair([0.0, 0.0]),
@@ -5758,28 +5699,19 @@ mod route_tests {
 
     #[test]
     fn e5_boundary_classification_is_scale_independent() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
+        let surface = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        );
         let direction = 1e-200;
         let parameter_end = 1e200;
         assert!(matches!(
             super::e5_constant_parameter(Point2::new(direction, 0.0)),
             Some(super::SurfaceParameterAxis::V)
         ));
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 3.0),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let pcurve = line_pcurve(Point2::new(0.0, 3.0), Point2::new(1.0, 0.0));
         let native = crate::families::e5::graph::E5Pcurve::Line {
             surface: 0,
             origin: finite_pair([0.0, 3.0]),
@@ -5808,21 +5740,8 @@ mod route_tests {
             matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) if { circle_curve.radius().get() == 2.0 })
         );
 
-        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ));
-        let plane_pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
+        let plane_pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         let plane_native = crate::families::e5::graph::E5Pcurve::Line {
             surface: 0,
             origin: finite_pair([0.0, 0.0]),
@@ -5872,14 +5791,7 @@ mod route_tests {
                     &cadmpeg_ir::identity_namespace!("catia", "e5", "surf"),
                     0usize,
                 ),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid test plane"),
-                )),
+                geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
                 source_object: None,
             });
             let mut unused = Vec::new();
@@ -5904,14 +5816,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 7,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid plane fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5944,14 +5849,7 @@ mod route_tests {
         E5Surface {
             pos: 0,
             record_id: 7,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid plane fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,

@@ -54,6 +54,51 @@ pub(crate) fn complete_compact(view: &mut View<'_>) -> Option<u32> {
     Some(value)
 }
 
+/// Read `bytes`, and nothing else.
+pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
+    (view.take(bytes.len())? == bytes).then_some(())
+}
+
+/// The count and the class that a stored array states.
+pub(crate) struct ArrayHeader {
+    pub(crate) count: usize,
+    pub(crate) class: u32,
+}
+
+/// Read an array header `f8 <count> f7 <class> fb`. `integer` reads the compact
+/// integers that the array permits, and the count is at most the unread bytes.
+pub(crate) fn array_header(
+    view: &mut View<'_>,
+    integer: fn(&mut View<'_>) -> Option<u32>,
+) -> Option<ArrayHeader> {
+    expect(view, &[token::ARRAY_OPEN])?;
+    let count = integer(view)?;
+    let count = view.counted(u64::from(count), 1)?.get();
+    expect(view, &[token::ENTITY_REF])?;
+    let class = integer(view)?;
+    expect(view, &[token::ARRAY_CLOSE])?;
+    Some(ArrayHeader { count, class })
+}
+
+/// Read the header of an annotation array after an optional `f1`, `f2`, `f3`, or
+/// `f4 04`, and pass over the null elements before its first element. Return the
+/// header and the number of those null elements.
+pub(crate) fn annotation_array(view: &mut View<'_>) -> Option<(ArrayHeader, usize)> {
+    match view.unread() {
+        [0xf1..=0xf3, ..] => view.skip(1)?,
+        [0xf4, 0x04, ..] => view.skip(2)?,
+        _ => {}
+    }
+    let header = array_header(view, compact)?;
+    let mut nulls = 0_usize;
+    while view.unread().first() == Some(&0xe1) {
+        view.skip(1)?;
+        nulls = nulls.checked_add(1)?;
+        (nulls <= header.count).then_some(())?;
+    }
+    Some((header, nulls))
+}
+
 /// The offset of `needle`, when `region` holds it exactly once.
 pub(crate) fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
     let first = cadmpeg_core::bytes::find(region, needle)?;

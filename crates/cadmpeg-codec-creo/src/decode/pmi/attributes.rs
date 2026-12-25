@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Count-bounded neutral attribute rows.
 
-use crate::psb::framing;
+use crate::psb::{expect, framing};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -280,10 +280,6 @@ pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
     let (value, end) = crate::psb::packed_compact_int(view.unread(), 0)?;
     view.skip(end)?;
     Some(Integer::Value(value))
-}
-
-pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
 }
 
 fn class_ref(view: &mut View<'_>) -> Option<()> {

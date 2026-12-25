@@ -4,15 +4,14 @@
 use super::super::uniqueness::exactly_one;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
-use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
+use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::feature::entity::{FeatureEntityTable, FeatureEntityTableEntry};
 use crate::surface::{
     PlaneEnvelope, PlaneEnvelopeRecord, PositionalCylinderFrame, SurfaceKind,
     SurfaceParameterRecord, SurfaceRow,
 };
-use crate::vecmath::dot;
-use crate::vecmath::unit_length;
+use crate::vecmath::{cross, dot, normalize, unit_length};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -60,6 +59,7 @@ fn feature_local_plane(scan: &ContainerScan, surface_id: u32) -> Result<Option<P
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-10;
 const EPS_SIGNED_LENGTH: f64 = 1.0e-9;
+const CAP_PARALLEL_SINE: f64 = 1.0e-10;
 
 pub(in super::super) fn feature_plane_equations(
     scan: &ContainerScan,
@@ -287,21 +287,19 @@ fn cylinder_frame_agrees_with_model(
     dot(radial, radial).sqrt() <= EPS_CYLINDER_CARRIER * scale
 }
 
-pub(super) fn ordered_parallel_cap_extent(
+/// The direction and the distance from plane `start` to plane `end`, when the
+/// sine between their normals is at most `parallel_sine` and they are apart.
+pub(in crate::decode) fn plane_travel(
     start: PlaneEquation,
     end: PlaneEquation,
-) -> Option<(ExtrudeExtent, [f64; 3])> {
-    let start = canonical_plane(start)?;
-    let end = canonical_plane(end)?;
-    start
-        .normal
-        .into_iter()
-        .zip(end.normal)
-        .all(|(left, right)| (left - right).abs() <= EPS_AXIS_ALIGNMENT)
-        .then_some(())?;
+    parallel_sine: f64,
+) -> Option<([f64; 3], NonZeroLength)> {
+    let normal = normalize(start.normal)?;
+    let tilt = cross(normal, normalize(end.normal)?);
+    (dot(tilt, tilt).sqrt() <= parallel_sine).then_some(())?;
     let signed_length = dot(
         std::array::from_fn(|axis| end.origin[axis] - start.origin[axis]),
-        start.normal,
+        normal,
     );
     let scale = start
         .origin
@@ -311,11 +309,17 @@ pub(super) fn ordered_parallel_cap_extent(
         .fold(1.0, f64::max);
     (signed_length.abs() > EPS_SIGNED_LENGTH * scale).then_some(())?;
     Some((
-        ExtrudeExtent::OneSided(NonZeroLength::new(signed_length.abs())?),
-        start
-            .normal
-            .map(|component| component * signed_length.signum()),
+        normal.map(|component| component * signed_length.signum()),
+        NonZeroLength::new(signed_length.abs())?,
     ))
+}
+
+pub(super) fn ordered_parallel_cap_extent(
+    start: PlaneEquation,
+    end: PlaneEquation,
+) -> Option<(ExtrudeExtent, [f64; 3])> {
+    let (direction, length) = plane_travel(start, end, CAP_PARALLEL_SINE)?;
+    Some((ExtrudeExtent::OneSided(length), direction))
 }
 
 /// The one table of a feature that names ordered extrusion caps, with its start

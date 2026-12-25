@@ -303,3 +303,55 @@ fn undecoded_derived_prefix_retains_ordered_relation_members() {
         F3dLossCode::FeatureDerivedInstanceComponentInsertAssumed.kind()
     );
 }
+
+#[test]
+fn a_component_pattern_places_its_seeds_and_then_the_copies_of_each_instance() {
+    use crate::records::feature::patterns::{
+        DesignComponentPatternCopy, DesignComponentPatternInstance, DesignComponentPatternRun,
+    };
+    use crate::records::mesh::DesignOccurrenceKey;
+    let key = |digit: u32| {
+        DesignOccurrenceKey::try_from(format!("aaaaaaaa-bbbb-4ccc-8ddd-{digit:012}")).unwrap()
+    };
+    let instance = |stored: u32, copies: [u32; 2]| DesignComponentPatternInstance {
+        key: stored,
+        copies: copies
+            .map(|copy| DesignComponentPatternCopy {
+                step_record_index: 800 + copy,
+                occurrence_guid: key(copy),
+            })
+            .to_vec(),
+    };
+    let id = |digit: u32| crate::record_ids::neutral_component_occurrence_id(&key(digit));
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#40",
+        DesignFeatureKind::CPattern,
+        40,
+    );
+    scope.component_pattern = Some(DesignComponentPatternRun {
+        seeds: vec![key(1), key(2)],
+        instances: vec![instance(2, [3, 4]), instance(3, [5, 6])],
+        unlisted_steps: Vec::new(),
+    });
+    let projected = |digits: &[u32]| {
+        digits
+            .iter()
+            .map(|digit| Occurrence::new(id(*digit), crate::tree::file_root_id(), None))
+            .collect::<Vec<_>>()
+    };
+    let paths = LocalOccurrencePaths::default();
+    let mut scopes = [scope];
+    assert!(placed(&mut scopes, &paths, &projected(&[6, 5, 4, 3, 2, 1])).is_empty());
+    let held = scopes[0].placed_occurrences.as_ref().unwrap();
+    assert!(held.complete());
+    assert_eq!(held.occurrences, [1, 2, 3, 4, 5, 6].map(id));
+
+    // A copy that is no occurrence of the design leaves the seeds alone.
+    placed(&mut scopes, &paths, &projected(&[1, 2, 3, 4, 5]));
+    let held = scopes[0].placed_occurrences.as_ref().unwrap();
+    assert_eq!(held.occurrences, [1, 2].map(id));
+    assert_eq!(held.unjoined, [803, 804, 805, 806]);
+
+    placed(&mut scopes, &paths, &projected(&[2, 3, 4, 5, 6]));
+    assert!(scopes[0].placed_occurrences.is_none());
+}

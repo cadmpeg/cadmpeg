@@ -64,5 +64,3 @@ impl DesignLinkedMotions {
             && (self.freedoms == [SLIDE_Z; 2] || self.ratio().is_some())
     }
 }
-
-rewrite_native_record!(DesignLinkedMotions, []; { joints, freedoms, values, reversed });

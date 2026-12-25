@@ -309,10 +309,10 @@ pub(super) struct LimitReach {
     pub(super) own_confirmed: bool,
 }
 
-/// How an Extrude reaches the other component that holds its profile.
+/// How a feature reaches the other component that holds its profile.
 pub(super) struct ProfileReach {
     pub(super) context: PickContext,
-    /// The placement of that component in the component of the Extrude at the
+    /// The placement of that component in the component of the feature at the
     /// pick, in millimetres.
     pub(super) picked: Transform,
     /// The current one, where it is finite.
@@ -1726,6 +1726,38 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// Whether, by `agree`, the components at the ends of `places` stand to each
+    /// other as at the pick, and so do `component` and `source`, the stated
+    /// components of the feature and of its operand.
+    pub(super) fn place_stands(
+        &self,
+        places: &DesignProfilePlaces,
+        (component, source): (Option<&ProductDefinitionId>, Option<&ProductDefinitionId>),
+        agree: fn(Transform, Transform) -> bool,
+    ) -> bool {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let (Some(picked), Some(own), Some(sources)) = (
+            places.source.placement_in(&places.own),
+            held.present_placements(&places.own.keys, component, definition),
+            held.present_placements(&places.source.keys, source, definition),
+        ) else {
+            return false;
+        };
+        own.iter().all(|own| {
+            own.try_inverse_affine().is_ok_and(|inverse| {
+                sources.iter().all(|source| {
+                    inverse
+                        .compose(*source)
+                        .is_ok_and(|present| agree(present, picked))
+                })
+            })
+        })
+    }
+
     /// Whether, by `agree`, each component that the Extrude and the sketches of
     /// `picks` can lie in stands as one of `stored` holds it, and each of
     /// `stored` holds a sketch of `picks`. `component` is that of the Extrude,
@@ -1736,30 +1768,10 @@ impl<'a> Read<'a> {
         stored: &[DesignProfilePlaces],
         component: Option<&ProductDefinitionId>,
         picks: &[Picked],
-        agree: impl Fn(Transform, Transform) -> bool,
+        agree: fn(Transform, Transform) -> bool,
     ) -> bool {
-        let Scope {
-            definition,
-            places: held,
-            ..
-        } = self.scope;
         let stands = |places: &DesignProfilePlaces, sketch: Option<&ProductDefinitionId>| {
-            let (Some(picked), Some(own), Some(sources)) = (
-                places.source.placement_in(&places.own),
-                held.present_placements(&places.own.keys, component, definition),
-                held.present_placements(&places.source.keys, sketch, definition),
-            ) else {
-                return false;
-            };
-            own.iter().all(|own| {
-                own.try_inverse_affine().is_ok_and(|inverse| {
-                    sources.iter().all(|source| {
-                        inverse
-                            .compose(*source)
-                            .is_ok_and(|present| agree(present, picked))
-                    })
-                })
-            })
+            self.place_stands(places, (component, sketch), agree)
         };
         let elsewhere = picks
             .iter()
@@ -1780,7 +1792,7 @@ impl<'a> Read<'a> {
                 .all(|sketch| stored.iter().any(|places| stands(places, *sketch)))
     }
 
-    /// How an Extrude of `component`, or of the definition of the scope,
+    /// How a feature of `component`, or of the definition of the scope,
     /// reaches the component of `places` that holds every sketch of `picks`.
     /// `None` where the components of the design and `places` do not agree.
     pub(super) fn profile_reach(
@@ -2440,25 +2452,38 @@ impl<'a> Read<'a> {
         record: u32,
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
-        let stream = native_stream(&scope.id)?;
         let selection = self
             .entity(scope, record)
             .filter(|selection| selection.secondary().is_none())?;
-        let identity = selection.primary_identity;
+        let (entity @ OriginEntity::Plane(_), context) =
+            self.origin_elsewhere(scope, selection.primary_identity, component)?
+        else {
+            return None;
+        };
+        Some(Picked {
+            context: Some(context),
+            ..origin_pick(record, entity)
+        })
+    }
+
+    /// The entity `identity` of the origin of another component in the stream of
+    /// `scope`, with the context of its pick by a feature of `component` or of
+    /// the definition of the scope.
+    pub(super) fn origin_elsewhere(
+        &self,
+        scope: &DesignParameterScope,
+        identity: u64,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<(OriginEntity, PickContext)> {
+        let stream = native_stream(&scope.id)?;
         let (uuid, entity) = self
             .index
             .component_origins
             .get(stream)?
             .iter()
             .find_map(|(uuid, entities)| Some((uuid, *entities.get(&identity)?)))?;
-        let OriginEntity::Plane(_) = entity else {
-            return None;
-        };
         let home = self.component_definition(stream, uuid)?;
-        Some(Picked {
-            context: Some(self.component_context(home, component)?),
-            ..origin_pick(record, entity)
-        })
+        Some((entity, self.component_context(home, component)?))
     }
 
     /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
@@ -3142,6 +3167,20 @@ impl<'a> Read<'a> {
                 .or_else(|| self.has_one_component(scope).then_some(scope)),
         };
         holder.is_some_and(|holder| holder.product_owner == plane.product_owner)
+    }
+
+    /// Whether the sketch that holds the profile of `scope` is known to belong
+    /// to the component of `scope`: both name the same owner, or an owner is
+    /// not stated in a document of one component.
+    pub(super) fn profile_in_own_component(&self, scope: &'a DesignParameterScope) -> bool {
+        let sketch = self
+            .profile_placement(scope)
+            .and_then(|placement| self.scope(scope, placement.scope_record_index?));
+        let owner = sketch.and_then(|sketch| sketch.product_owner.as_ref());
+        match (owner, scope.product_owner.as_ref()) {
+            (Some(sketch), Some(extrude)) => sketch == extrude,
+            _ => self.has_one_component(scope),
+        }
     }
 
     /// Whether the document of `scope` has one component.

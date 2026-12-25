@@ -8,6 +8,7 @@ use cadmpeg_core::CodecError;
 
 use crate::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
 use crate::records::entity_header::SegmentTypeData;
+use crate::records::references::tagged_row;
 use cadmpeg_core::text::is_guid_hyphenated;
 
 /// Serializer magic that selects the modern `MetaStream` header group.
@@ -60,16 +61,52 @@ pub(crate) fn indexed_header_tag(
     .then_some(tag)
 }
 
-/// The type-table row that a three-digit class tag selects.
-fn tagged_row(tag: &str) -> Option<usize> {
-    tag.parse::<usize>().ok()?.checked_sub(256)
-}
-
 impl MetaStream {
     /// The type-table row that `tag` selects, and its ordinal.
     pub(crate) fn tagged_type(&self, tag: &str) -> Option<(usize, &SegmentTypeData)> {
         let row = tagged_row(tag)?;
         Some((row, self.types.get(row)?))
+    }
+
+    /// Each entity with the ordinal of each type-table row that registers it.
+    pub(crate) fn registered_entities(&self) -> HashSet<(usize, u64)> {
+        self.types
+            .iter()
+            .enumerate()
+            .flat_map(|(row, registered)| {
+                registered
+                    .entities
+                    .values()
+                    .map(move |&entity| (row, entity))
+            })
+            .collect()
+    }
+
+    /// The class tag of the record `frame` and the ordinal of the type-table
+    /// row that it selects. The header repeats the indexed entity, and the row
+    /// registers it in `registered`.
+    pub(crate) fn registered_tag<'b>(
+        &self,
+        registered: &HashSet<(usize, u64)>,
+        bytes: &'b [u8],
+        frame: &PrimaryRecordFrame,
+    ) -> Result<(&'b str, usize), CodecError> {
+        let entity = frame.entity_id;
+        let tag =
+            indexed_header_tag(bytes, frame.start, frame.member_end, entity).ok_or_else(|| {
+                CodecError::Malformed(
+                    "F3D primary record index points to an invalid record header".into(),
+                )
+            })?;
+        let (row, _) = self.tagged_type(tag).ok_or_else(|| {
+            CodecError::Malformed("F3D primary record class tag is outside its type table".into())
+        })?;
+        if !registered.contains(&(row, entity)) {
+            return Err(CodecError::Malformed(
+                "F3D primary record type does not register its indexed entity ID".into(),
+            ));
+        }
+        Ok((tag, row))
     }
 }
 

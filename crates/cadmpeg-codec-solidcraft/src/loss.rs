@@ -70,6 +70,11 @@ pub(crate) enum SolidcraftLossCode {
     BlendReduced,
     /// A sweep face keeps its net as its carrier; its definition stays in the cache.
     SweepReduced,
+    /// A ball patch face keeps its net as its carrier; its sphere stays in the cache.
+    BallPatchReduced,
+    /// A placed revolution face keeps its net as its carrier; its definition
+    /// stays in the cache.
+    RevolutionReduced,
     /// A face that two shells use is written in the first shell only.
     FaceShared,
     /// A sketch curve has no neutral sketch entity.
@@ -111,6 +116,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterSpreadsheetLayoutOmitted,
     /// No constraint, role or feature uses the omitted sketch text.
     WriterSketchTextOmitted,
+    /// Curve ends at one place get a joint that the source does not state.
+    WriterSketchJointAssumed,
     /// A presentation feature has no geometric effect, so the writer omits it.
     WriterPresentationFeatureOmitted,
     /// Component and occurrence records replace an assembly timeline marker.
@@ -121,6 +128,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterPositionHistoryBaked,
     /// A mirror keeps the stored plane, because its source names the plane by a record that the writer cannot follow.
     WriterMirrorPlaneBaked,
+    /// An offset plane keeps its place, and the component of its parent plane is not written.
+    WriterPlaneComponentOmitted,
     /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
     WriterSuppressedOccurrenceOmitted,
     /// A component that only suppressed occurrences reach is left out with its bodies and features.
@@ -157,6 +166,8 @@ impl SolidcraftLossCode {
         Self::PcurveOmitted,
         Self::BlendReduced,
         Self::SweepReduced,
+        Self::BallPatchReduced,
+        Self::RevolutionReduced,
         Self::FaceShared,
         Self::SketchCurveUntyped,
         Self::SketchPlaneUnresolved,
@@ -175,11 +186,13 @@ impl SolidcraftLossCode {
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
         Self::WriterSketchTextOmitted,
+        Self::WriterSketchJointAssumed,
         Self::WriterPresentationFeatureOmitted,
         Self::WriterAssemblyMarkerOmitted,
         Self::WriterProductMarkerOmitted,
         Self::WriterPositionHistoryBaked,
         Self::WriterMirrorPlaneBaked,
+        Self::WriterPlaneComponentOmitted,
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
@@ -213,6 +226,8 @@ impl SolidcraftLossCode {
             Self::PcurveOmitted => "geometry.pcurve-omitted",
             Self::BlendReduced => "geometry.blend-reduced",
             Self::SweepReduced => "geometry.sweep-reduced",
+            Self::BallPatchReduced => "geometry.ball-patch-reduced",
+            Self::RevolutionReduced => "geometry.revolution-reduced",
             Self::FaceShared => "topology.face-shared",
             Self::SketchCurveUntyped => "history.sketch-curve-untyped",
             Self::SketchPlaneUnresolved => "history.sketch-plane-unresolved",
@@ -231,11 +246,13 @@ impl SolidcraftLossCode {
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
+            Self::WriterSketchJointAssumed => "writer.sketch-joint-assumed",
             Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
             Self::WriterMirrorPlaneBaked => "writer.mirror-plane-baked",
+            Self::WriterPlaneComponentOmitted => "writer.plane-component-omitted",
             Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
             Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
             Self::WriterSuppressedOccurrenceFeatureOmitted => {
@@ -253,6 +270,8 @@ impl SolidcraftLossCode {
             | Self::PcurveOmitted
             | Self::BlendReduced
             | Self::SweepReduced
+            | Self::BallPatchReduced
+            | Self::RevolutionReduced
             | Self::SplitSideInferred
             | Self::WriterSpreadsheetLayoutOmitted
             | Self::WriterPresentationFeatureOmitted
@@ -291,8 +310,10 @@ impl SolidcraftLossCode {
             | Self::LookOpacityUnread
             | Self::WriterHistoryStepFallback
             | Self::WriterSketchTextOmitted
+            | Self::WriterSketchJointAssumed
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
+            | Self::WriterPlaneComponentOmitted
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
@@ -323,7 +344,8 @@ impl SolidcraftLossCode {
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
             | Self::WriterPositionHistoryBaked
-            | Self::WriterMirrorPlaneBaked => LossTaxonomy::FeatureHistoryRetained,
+            | Self::WriterMirrorPlaneBaked
+            | Self::WriterPlaneComponentOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
             | Self::AssemblyJointLimitsUnread
@@ -338,6 +360,7 @@ impl SolidcraftLossCode {
             | Self::PendingChangeUnread
             | Self::ParametersUndecoded
             | Self::WriterTextParameterOmitted
+            | Self::WriterSketchJointAssumed
             | Self::DocumentSectionUndecoded
             | Self::EntryRetained
             | Self::DrawingUndecoded
@@ -347,9 +370,11 @@ impl SolidcraftLossCode {
             | Self::BodyUndecoded
             | Self::CurveUntyped
             | Self::SurfaceUntyped => LossTaxonomy::GeometryNotTransferred,
-            Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
-                LossTaxonomy::ProceduralReduced
-            }
+            Self::CurveApproximated
+            | Self::BlendReduced
+            | Self::SweepReduced
+            | Self::BallPatchReduced
+            | Self::RevolutionReduced => LossTaxonomy::ProceduralReduced,
             Self::LookOpacityUnread
             | Self::WriterSketchTextOmitted
             | Self::HeaderControlsOmitted
@@ -431,6 +456,8 @@ mod tests {
                 "geometry.pcurve-omitted",
                 "geometry.blend-reduced",
                 "geometry.sweep-reduced",
+                "geometry.ball-patch-reduced",
+                "geometry.revolution-reduced",
                 "topology.face-shared",
                 "history.sketch-curve-untyped",
                 "history.sketch-plane-unresolved",
@@ -449,11 +476,13 @@ mod tests {
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
                 "writer.sketch-text-omitted",
+                "writer.sketch-joint-assumed",
                 "writer.presentation-feature-omitted",
                 "writer.assembly-marker-omitted",
                 "writer.product-marker-omitted",
                 "writer.position-history-baked",
                 "writer.mirror-plane-baked",
+                "writer.plane-component-omitted",
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",

@@ -9,8 +9,11 @@
 //! parent is recovered when the resolved frame is that offset of one principal
 //! plane and the offset's number agrees. A mirror plane that the source names
 //! only by a native record, or that belongs to another component, keeps its
-//! resolved frame, and a loss reports the link. Anything else is refused. A
-//! parameterized plane is never frozen into a custom frame.
+//! resolved frame, and a loss reports the link. An offset plane whose parent
+//! belongs to another component stays live where the parent, read in the
+//! component of the plane, gives the resolved frame, and a loss reports the
+//! component. Anything else is refused. A parameterized plane is never frozen
+//! into a custom frame.
 
 use std::collections::BTreeMap;
 
@@ -251,8 +254,17 @@ fn base_plane(
     let [pick] = picks.as_slice() else {
         return Err(refuse("reference is not one pick"));
     };
-    if pick.context.is_some() || pick.domain.is_some() {
+    // The caller compares an offset plane with its resolved frame.
+    let compared = offset.is_some() && plane.resolved.is_some();
+    if pick.domain.is_some() || (pick.context.is_some() && !compared) {
         return Err(refuse("reference pick has unsupported fields"));
+    }
+    if pick.context.is_some() {
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::WriterPlaneComponentOmitted.note(
+                "an offset plane keeps its place; the component that holds its parent plane is not written",
+            ),
+        );
     }
     match &pick.target {
         PickTarget::Principal {
@@ -644,5 +656,64 @@ mod tests {
             losses[0].code.to_string(),
             "solidcraft/writer.mirror-plane-baked"
         );
+    }
+
+    #[test]
+    fn an_offset_plane_with_a_parent_of_another_component_stays_live_at_its_place() {
+        let ir = design::cube();
+        let offset_plane = |height: f64, resolved: bool| {
+            let pick = Picked {
+                context: Some(PickContext::Definition(DefinitionRef {
+                    definition: ir.design.scopes[0].definition.clone(),
+                    configuration: None,
+                })),
+                ..Picked::new(PickTarget::Principal {
+                    entity: PrincipalEntity::XyPlane,
+                    container: None,
+                })
+            };
+            let input = ConstructionInput {
+                reference: Some(InputReference::Picks(Selection {
+                    picks: Picks::Named(Members::new(vec![pick]).unwrap()),
+                    ..design::picked(PickTarget::Native { within: None })
+                })),
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Offset,
+                }),
+                reversed: None,
+                value: Some(ScalarDimension::Length(Dimension::Literal(
+                    Length::new(7.0).unwrap(),
+                ))),
+            };
+            let value = PlaneValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap(),
+                normal: UnitVector3::Z_AXIS,
+                x_axis: UnitVector3::X_AXIS,
+            };
+            Construction::new(vec![input], resolved.then_some(value))
+        };
+        let lower = |plane: &Construction<kinds::Plane>, lineage: &Lineage| {
+            let ownership = PlaneOwnership {
+                non_root_component: true,
+                body_components: &BTreeMap::new(),
+            };
+            construction_plane_ref(&ir, plane, lineage, ownership).map(|lowered| lowered.plane)
+        };
+        let lineage = Lineage::default();
+        let written = lower(&offset_plane(7.0, true), &lineage).unwrap();
+        assert_eq!(written["type"], "offset");
+        assert_eq!(written["base"], json!({"type": "origin", "name": "XY"}));
+        let codes = lineage
+            .losses
+            .borrow()
+            .iter()
+            .map(|loss| loss.code.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, ["solidcraft/writer.plane-component-omitted"]);
+        // The parent is elsewhere, or no frame shows where it is.
+        for refused in [offset_plane(9.0, true), offset_plane(7.0, false)] {
+            assert!(lower(&refused, &Lineage::default()).is_err());
+        }
     }
 }

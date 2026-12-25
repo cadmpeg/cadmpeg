@@ -337,6 +337,34 @@ impl InstanceTree {
             .take(self.parents.len())
     }
 
+    /// The records of the owners of `position` below its owner `outer`, or below
+    /// the root of the document. The list ends at the first owner to which
+    /// `record` gives none.
+    pub(crate) fn owner_records<T>(
+        &self,
+        occurrences: &[Occurrence],
+        position: usize,
+        outer: Option<usize>,
+        record: impl Fn(&Occurrence) -> Option<T>,
+    ) -> OwnerRecords<T> {
+        let mut owners = self
+            .owners(position)
+            .take_while(|&owner| Some(owner) != outer)
+            .filter_map(|owner| occurrences.get(owner));
+        let mut records = Vec::new();
+        let complete = loop {
+            let Some(owner) = owners.next() else {
+                break true;
+            };
+            match record(owner) {
+                Some(record) => records.push(record),
+                // The root occurrence has no record.
+                None => break owner.native_ref.is_none() && owners.next().is_none(),
+            }
+        };
+        OwnerRecords { records, complete }
+    }
+
     /// The pose of the frame that `position` is placed in, relative to the frame
     /// of its owner `outer`, or to the root of the document.
     pub(crate) fn owner_world(
@@ -362,6 +390,15 @@ impl InstanceTree {
         }
         world_pose(&chain)
     }
+}
+
+/// The records of the occurrences that hold an instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OwnerRecords<T> {
+    /// The records, innermost first.
+    pub(crate) records: Vec<T>,
+    /// Whether every owner below the root occurrence has a record.
+    pub(crate) complete: bool,
 }
 
 /// Why an occurrence has no pose in the frame of its owner.

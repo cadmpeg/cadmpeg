@@ -4,16 +4,15 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
 use crate::surface::{unique_surface_parameter, SurfaceKind};
 
 use super::super::coverage::source_section_ref;
-use super::super::native::annotate;
-use super::super::source_carriers::SourceUnitCarriers;
+use super::super::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 use super::super::sweep::nurbs::rolling_ball_fillet_nurbs_surface;
 
 /// Transfer decoded `fillet_srf` (`0x29`) visible surface rows as rational
@@ -50,30 +49,17 @@ pub(in super::super) fn transfer_fillet_surfaces(
             crate::surface::SurfaceBodyBoundary::NamedRecord => "prototype_fillet_surface",
             _ => "positional_fillet_surface",
         };
-        annotate(
-            annotations,
-            &id,
-            source_section_ref(scan, row.offset),
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            annotation_kind,
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{}",
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            SurfaceRecord {
+                section: source_section_ref(scan, row.offset),
+                offset: row.offset,
+                tag: annotation_kind,
+                object: format_args!("VisibGeom:{}", row.id),
             },
         )?;
         transferred += 1;

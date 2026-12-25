@@ -1452,6 +1452,7 @@ These codes report recovery from input that breaks the format, and carry strict 
 
 | Code | Input |
 |---|---|
+| `usd/container.directory-recovered` | The central directory of a package does not read. The decoder reads the members from their local headers. |
 | `usd/composition.target-missing` | A reference or payload names a prim that its layer stack does not hold (§8.2), where every sublayer of the stack opened and no ancestor specification of the target holds a variant set or an arc; or an asset path names a layer with no `defaultPrim` and the arc states no prim path (§8.4). |
 | `usd/attribute.value-malformed` | A value does not have the type that its declaration or its schema table states (§7.2), or a layer metric breaks §10.1 or §16.1. |
 | `usd/xform.malformed` | `!resetXformStack!` is not the first entry, an entry is not a transform op, an op type is outside the table of §11.4, or an op value does not have the shape of its op type. |

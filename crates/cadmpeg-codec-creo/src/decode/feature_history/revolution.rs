@@ -28,7 +28,7 @@ use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_revolution_extent, unique_feature_revolution_extent,
 };
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 use crate::identity::{
     compose_checked, FEATURE_EXTRUSION_VERTEX_ORBIT, FEATURE_REVOLUTION_VERTEX_ORBIT,
 };
@@ -340,29 +340,17 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 {
                     continue;
                 }
-                annotate(
-                    annotations,
-                    &surface_id,
-                    "FeatDefs",
-                    cadmpeg_core::decode::u64_from_index(offset),
-                    "evaluated_saved_analytic_revolution_surface",
-                    Exactness::Derived,
-                )?;
-                ctx.charge_entities(1, "admit Creo model surfaces")?;
-                source_carriers.admit_surface(
+                source_carriers.admit_row_surface(
                     ctx,
                     ir,
-                    Surface {
-                        id: surface_id,
-                        geometry: surface,
-                        source_object: Some(SourceObjectAssociation {
-                            geometry_role: None,
-                            format: cadmpeg_ir::codec_id!("creo"),
-                            object_id: crate::identity::source_object_id_checked(format_args!(
-                                "VisibGeom:{native_surface}"
-                            ))?,
-                            instance_path: Vec::new(),
-                        }),
+                    annotations,
+                    surface_id,
+                    surface,
+                    SurfaceRecord {
+                        section: "FeatDefs",
+                        offset,
+                        tag: "evaluated_saved_analytic_revolution_surface",
+                        object: format_args!("VisibGeom:{native_surface}"),
                     },
                 )?;
                 transferred += 1;

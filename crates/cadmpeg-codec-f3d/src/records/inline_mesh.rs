@@ -26,11 +26,3 @@ impl crate::records::feature::scope::DesignParameterScope {
         self.kind_name() == "Mesh"
     }
 }
-
-rewrite_native_record!(DesignInlineMesh, []; {
-    id,
-    scope_record_index,
-    record_index,
-    byte_offset,
-    tessellation_id
-});

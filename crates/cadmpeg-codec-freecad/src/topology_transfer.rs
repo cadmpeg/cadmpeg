@@ -38,8 +38,8 @@ use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, Tessellatio
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
-    ShellMember, Unstated, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, PcurveUse,
+    Point, Region, Sense, Shell, ShellMember, Unstated, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
@@ -2067,21 +2067,20 @@ fn normalize_pcurve_parameter_range(
     geometry: &PcurveGeometry,
     range: Option<[FiniteReal; 2]>,
 ) -> Option<[FiniteReal; 2]> {
-    let mut range = range?;
+    let range = range?;
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => return Some(range),
-        PcurveGeometry::Nurbs { nurbs } => {
-            let degree = usize::try_from(nurbs.degree()).ok()?;
-            [
-                *nurbs.knots().get(degree)?,
-                *nurbs
-                    .knots()
-                    .get(nurbs.knots().len().checked_sub(degree + 1)?)?,
-            ]
-        }
+        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+            nurbs.degree(),
+            nurbs.knots(),
+            nurbs.pole_rows().count(),
+        )?,
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let parameter_range = trimmed_pcurve.parameter_range();
-            parameter_range.endpoints()
+            let stated = trimmed_pcurve.parameter_range().endpoints();
+            let Some(domain) = IncreasingParameterInterval::new(stated) else {
+                return Some(range);
+            };
+            domain
         }
         PcurveGeometry::Offset(offset_pcurve) => {
             let basis = offset_pcurve.basis();
@@ -2095,24 +2094,14 @@ fn normalize_pcurve_parameter_range(
     let scale = range
         .into_iter()
         .map(FiniteReal::get)
-        .chain(domain)
+        .chain(domain.endpoints())
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
     // Snap neighborhoods must not overlap, even on a small or translated domain.
-    let tolerance =
-        (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min((0.25 * domain[1] - 0.25 * domain[0]).abs());
-    for value in &mut range {
-        if (domain[0]..=domain[1]).contains(&value.get()) {
-            continue;
-        }
-        let lower_distance = (value.get() - domain[0]).abs();
-        let upper_distance = (value.get() - domain[1]).abs();
-        if lower_distance < upper_distance && lower_distance <= tolerance {
-            *value = FiniteReal::new(domain[0])?;
-        } else if upper_distance < lower_distance && upper_distance <= tolerance {
-            *value = FiniteReal::new(domain[1])?;
-        }
-    }
-    Some(range)
+    let neighborhood = 0.25 * domain.upper() - 0.25 * domain.lower();
+    let tolerance = (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min(neighborhood);
+    let [start, end] =
+        range.map(|parameter| snap_to_domain(parameter.get(), domain, [tolerance; 2]));
+    Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
 }
 
 /// The pcurve placed onto its support's parameter frame.

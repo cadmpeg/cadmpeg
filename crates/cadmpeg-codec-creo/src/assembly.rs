@@ -77,7 +77,7 @@ pub(crate) enum RowFault {
     Unread,
 }
 
-use crate::psb::complete_compact;
+use crate::psb::{complete_compact, expect};
 use RowFault::{Broken, Unread};
 
 /// One component placed by the assembly.
@@ -283,10 +283,6 @@ pub(crate) fn member_fields(payload: &[u8]) -> impl Iterator<Item = usize> + '_ 
         next = cadmpeg_core::bytes::find_from(payload, MEMBERS_FIELD, at + 1);
         Some(at)
     })
-}
-
-fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
 }
 
 /// [`expect`] inside a row, where a differing token breaks the grammar.

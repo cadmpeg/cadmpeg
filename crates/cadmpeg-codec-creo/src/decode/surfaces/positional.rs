@@ -24,7 +24,7 @@ use super::super::native::annotate;
 use super::super::sweep::nurbs::{extruded_nurbs_surface, placed_tabulated_cylinder_directrix};
 use super::super::uniqueness::{exactly_one, UniqueById};
 use crate::decode::sketch_transfer::recipe::FeatureSchemaClasses;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 
 use super::prototypes::{prototype_scalar, unique_surface_prototype_associations};
 
@@ -106,33 +106,17 @@ pub(in super::super) fn transfer_paired_envelope_spheres(
             ) else {
                 continue;
             };
-            annotate(
-                annotations,
-                &id,
-                section.name(),
-                cadmpeg_core::decode::u64_from_index(row.offset),
-                "paired_type26_sphere_envelope",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                        sphere_surface,
-                    )),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "{}:{}",
-                            section.name(),
-                            row.id
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)),
+                SurfaceRecord {
+                    section: section.name(),
+                    offset: row.offset,
+                    tag: "paired_type26_sphere_envelope",
+                    object: format_args!("{}:{}", section.name(), row.id),
                 },
             )?;
             transferred += 1;
@@ -229,31 +213,17 @@ pub(in super::super) fn transfer_positional_tori(
                 cadmpeg_ir::geometry::analytic::SphereSurface::new(center, placement, minor_radius),
             ))
         };
-        annotate(
-            annotations,
-            &id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            "positional_torus_frame",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}:{}",
-                        section.name(),
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            SurfaceRecord {
+                section: section.name(),
+                offset: row.offset,
+                tag: "positional_torus_frame",
+                object: format_args!("{}:{}", section.name(), row.id),
             },
         )?;
         transferred += 1;

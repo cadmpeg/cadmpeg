@@ -2,10 +2,8 @@
 
 use cadmpeg_test_support::edit;
 
-use crate::native::attach::feature_projection::blind_hole_axis_placements_for_operations;
 use crate::native::attach::feature_projection::blind_hole_body_projection;
 use crate::native::attach::feature_projection::blind_hole_operations;
-use crate::native::attach::feature_projection::counterbore_axis_placements_for_operations;
 use crate::native::attach::feature_projection::counterbore_body_projection;
 use crate::native::attach::feature_projection::counterbore_cylinders;
 use crate::native::attach::feature_projection::counterbore_operations;
@@ -252,11 +250,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             )])
         );
         assert_eq!(
-            blind_hole_axis_placements_for_operations(
-                &HoleGeometry::new(&ir),
-                std::slice::from_ref(&operation),
-                &outputs
-            ),
+            projection.placements,
             BTreeMap::from([(
                 operation.clone(),
                 HolePosition::Directed {
@@ -624,13 +618,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
         assert_eq!(inferred.outputs, outputs);
         assert_eq!(inferred.counterbores, projection.counterbores);
         assert_eq!(
-            counterbore_axis_placements_for_operations(
-                default_ctx,
-                &HoleGeometry::new(&ir),
-                &operations,
-                &outputs
-            )
-            .unwrap(),
+            projection.placements,
             BTreeMap::from([(
                 operation.clone(),
                 HolePosition::Axis {

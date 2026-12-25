@@ -328,11 +328,7 @@ fn sketch_container_row(
             "F3D sketch container {entity_suffix} has an invalid Geometry-member class tag"
         )));
     };
-    let member_type = class_tag
-        .parse::<usize>()
-        .ok()
-        .and_then(|tag| tag.checked_sub(256))
-        .and_then(|ordinal| metadata.types.get(ordinal));
+    let member_type = metadata.tagged_type(class_tag).map(|(_, row)| row);
     if after_tag != member_at + 7
         || !member_type.is_some_and(|member_type| {
             member_type

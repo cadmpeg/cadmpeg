@@ -22,6 +22,7 @@ const OPERATION_SCOPE: u32 = 105;
 /// A `Mesh` scope and the mesh record that it stores.
 const INLINE_SCOPE_RECORD: u32 = 106;
 const INLINE_MESH_RECORD: u32 = 107;
+const TEXTURE_FILENAME_RECORD: u32 = 108;
 /// The body at list position `n` holds the records from `BODIES + 20 * n`.
 const BODIES: u32 = 200;
 const RECORDS_PER_BODY: u32 = 20;
@@ -45,10 +46,11 @@ const FACE_GROUPS: usize = 15;
 const REDUCE: usize = 16;
 const INLINE_SCOPE: usize = 17;
 const INLINE_MESH: usize = 18;
+const TEXTURE_FILENAME: usize = 19;
 
 /// Type GUID, base-type GUID, version and add-in of each record type, in the
 /// order of the indices above.
-const TYPES: [(&str, &str, u32, &str); 19] = [
+const TYPES: [(&str, &str, u32, &str); 20] = [
     (
         "A1BAA3F6-4B67-4A0D-BACC-75F38A2230F3",
         "130A0711-4E92-4FCD-AADE-B9C82238BB27",
@@ -162,6 +164,12 @@ const TYPES: [(&str, &str, u32, &str); 19] = [
         "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
         9,
         "Fusion",
+    ),
+    (
+        "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06573",
+        "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
+        0,
+        "",
     ),
 ];
 
@@ -496,16 +504,30 @@ fn push_operation_scope(stream: &mut Stream, kind: usize, name: &str, index: u32
 
 /// An archive whose Design stores `cases` and the container of each state.
 pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
-    archive(cases, false)
+    archive(cases, false, None)
 }
 
 /// [`f3d_with_mesh_bodies`] with a `Mesh` scope after the import scope. It
 /// stores the tetrahedron of the inline-mesh fixture in the Design stream.
 pub(crate) fn f3d_with_mesh_bodies_and_inline_mesh(cases: &[MeshBodyCase]) -> Vec<u8> {
-    archive(cases, true)
+    archive(cases, true, None)
 }
 
-fn archive(cases: &[MeshBodyCase], inline: bool) -> Vec<u8> {
+/// An archive with one mesh body whose texture table names the file
+/// `filename`. The archive holds `image` as that file, where stated.
+pub(crate) fn f3d_with_textured_mesh(filename: &str, image: Option<&[u8]>) -> Vec<u8> {
+    archive(
+        &[MeshBodyCase::imported(1.0)],
+        false,
+        Some((filename, image)),
+    )
+}
+
+fn archive(
+    cases: &[MeshBodyCase],
+    inline: bool,
+    texture: Option<(&str, Option<&[u8]>)>,
+) -> Vec<u8> {
     let mut stream = Stream {
         bulk: Vec::new(),
         records: Vec::new(),
@@ -534,7 +556,22 @@ fn archive(cases: &[MeshBodyCase], inline: bool) -> Vec<u8> {
     counted(&mut payload, &listed);
     push_marked_reference(&mut payload, COLLECTION_OWNER);
     stream.push(MESH_COLLECTION, COLLECTION, &payload);
-    stream.push(TEXTURE_TABLE, TEXTURES, &[0; 18]);
+    let mut payload = vec![0; 10];
+    let textures = u32::from(texture.is_some()).to_le_bytes();
+    payload.extend_from_slice(&textures);
+    if texture.is_some() {
+        lp_ascii(&mut payload, &state_guid(0));
+        payload.extend_from_slice(&[0; 4]);
+    }
+    payload.extend_from_slice(&textures);
+    if let Some((filename, _)) = texture {
+        lp_ascii(&mut payload, &state_guid(0));
+        push_marked_reference(&mut payload, TEXTURE_FILENAME_RECORD);
+        let mut name = vec![0; 10];
+        lp_utf16(&mut name, filename);
+        stream.push(TEXTURE_FILENAME, TEXTURE_FILENAME_RECORD, &name);
+    }
+    stream.push(TEXTURE_TABLE, TEXTURES, &payload);
     let backlink = collection_owner::COLLECTION_BACKLINK - 11;
     stream.push(
         OWNER_OF_COLLECTION,
@@ -615,6 +652,12 @@ fn archive(cases: &[MeshBodyCase], inline: bool) -> Vec<u8> {
                 bytes.as_slice(),
             )
         })
+        .chain(texture.and_then(|(filename, image)| {
+            Some((
+                format!("FusionAssetName[Active]/Images.BlobParts/{filename}"),
+                image?,
+            ))
+        }))
         .collect::<Vec<_>>();
     f3d_with_entries(
         &[],

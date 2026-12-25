@@ -205,7 +205,7 @@ pub(crate) struct ScannedSection<'a> {
 impl ScannedSection<'_> {
     fn scalars(&self) -> &crate::scalar::ScalarCache {
         self.scalars
-            .get_or_init(|| crate::scalar::ScalarCache::from_section_checked(self.region))
+            .get_or_init(|| crate::scalar::ScalarCache::from_section(self.region))
     }
 }
 

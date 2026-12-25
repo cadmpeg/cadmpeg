@@ -372,6 +372,7 @@ fn bind_consolidated_revolution_faces_and_seams(
 mod consolidated_revolution_binding_tests {
     use super::bind_consolidated_revolution_faces_and_seams;
     use crate::families::freeform::ConsolidatedRevolutionBinding;
+    use crate::test_support::test_geometry::torus_surface;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -400,16 +401,13 @@ mod consolidated_revolution_binding_tests {
             source_object: None,
         });
         let torus = |minor_radius| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    if minor_radius == 2.0 { 5.0 } else { 6.0 },
-                    minor_radius,
-                )
-                .expect("finite torus"),
-            ))
+            torus_surface(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                if minor_radius == 2.0 { 5.0 } else { 6.0 },
+                minor_radius,
+            )
         };
         let expected = torus(2.0);
         let curve_id =
@@ -541,16 +539,13 @@ mod consolidated_revolution_binding_tests {
                 source_object: None,
             });
         }
-        let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-                3.0,
-            )
-            .expect("valid TorusSurface fixture"),
-        ));
+        let geometry = torus_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            3.0,
+        );
         let profile_end = std::f64::consts::PI - 0.5;
         let positions = [
             Point3::new(-1.0, 0.0, 0.0),
@@ -876,6 +871,9 @@ fn refine_consolidated_analytic_surfaces(
 #[cfg(test)]
 mod consolidated_analytic_refinement_tests {
     use super::refine_consolidated_analytic_surfaces;
+    use crate::test_support::test_geometry::{
+        cone_surface, cylinder_surface, sphere_surface, torus_surface,
+    };
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -894,16 +892,13 @@ mod consolidated_analytic_refinement_tests {
     fn unique_quantized_torus_refines_every_matching_face_to_binary64() {
         let (bytes, exact_x, coarse_x) =
             with_binary64_center_x(crate::test_support::test_b2::b2_torus_stream());
-        let coarse = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(coarse_x, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                7.0,
-                2.0,
-            )
-            .expect("valid TorusSurface fixture"),
-        ));
+        let coarse = torus_surface(
+            Point3::new(coarse_x, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            7.0,
+            2.0,
+        );
         let mut surfaces = vec![Some(coarse.clone()), Some(coarse)];
         let refined = refine_consolidated_analytic_surfaces(
             &bytes,
@@ -925,15 +920,12 @@ mod consolidated_analytic_refinement_tests {
     fn refinement_refuses_out_of_range_center(center: f64, coarse_center: f64) {
         let mut bytes = crate::test_support::test_b2::b2_sphere_stream();
         bytes[5..13].copy_from_slice(&center.to_le_bytes());
-        let coarse = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                Point3::new(coarse_center, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .expect("finite sphere fixture"),
-        ));
+        let coarse = sphere_surface(
+            Point3::new(coarse_center, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+        );
         let records = crate::wire::records::consolidated_records(&bytes);
         let mut surfaces = [Some(coarse.clone())];
         assert!(refine_consolidated_analytic_surfaces(&bytes, &records, &mut surfaces).is_empty());
@@ -956,15 +948,12 @@ mod consolidated_analytic_refinement_tests {
     fn sphere_refinement_requires_one_matching_consolidated_carrier() {
         let (mut bytes, exact_x, coarse_x) =
             with_binary64_center_x(crate::test_support::test_b2::b2_sphere_stream());
-        let coarse = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                Point3::new(coarse_x, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .expect("valid SphereSurface fixture"),
-        ));
+        let coarse = sphere_surface(
+            Point3::new(coarse_x, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+        );
         let mut unique = vec![Some(coarse.clone())];
         assert_eq!(
             refine_consolidated_analytic_surfaces(
@@ -1004,26 +993,20 @@ mod consolidated_analytic_refinement_tests {
             f64::from(cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32"))
         };
         let mut surfaces = vec![
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(1.0, 2.0, 3.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    2.0,
-                )
-                .expect("valid CylinderSurface fixture"),
-            ))),
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    Point3::new(1.0, 2.0, coarse(apex_height)),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    0.0,
-                    1.0,
-                    coarse(half_angle),
-                )
-                .expect("valid ConeSurface fixture"),
-            ))),
+            Some(cylinder_surface(
+                Point3::new(1.0, 2.0, 3.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                2.0,
+            )),
+            Some(cone_surface(
+                Point3::new(1.0, 2.0, coarse(apex_height)),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                0.0,
+                1.0,
+                coarse(half_angle),
+            )),
         ];
         assert_eq!(
             refine_consolidated_analytic_surfaces(
@@ -6087,6 +6070,9 @@ mod tests;
 #[cfg(test)]
 mod circle_axis_tests {
     use super::edge_geometry::{circle_axis_from_carrier, standard_circle_axis_from_carrier};
+    use crate::test_support::test_geometry::{
+        self, cylinder_surface, sphere_surface, torus_surface,
+    };
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::units::UnitVector3;
@@ -6113,29 +6099,20 @@ mod circle_axis_tests {
 
     #[test]
     fn circle_axes_follow_exact_carrier_sections() {
-        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), z(), x())
-                .expect("valid PlaneSurface fixture"),
-        ));
+        let plane = test_geometry::plane(origin(), z(), x());
         assert_eq!(
             circle_axis_from_carrier(origin(), 2.0, &plane),
             Some(unit(z()))
         );
 
-        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(origin(), z(), x(), 2.0)
-                .expect("valid CylinderSurface fixture"),
-        ));
+        let cylinder = cylinder_surface(origin(), z(), x(), 2.0);
         assert_eq!(
             circle_axis_from_carrier(origin(), 2.0, &cylinder),
             Some(unit(z()))
         );
         assert_eq!(circle_axis_from_carrier(origin(), 3.0, &cylinder), None);
 
-        let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(origin(), z(), x(), 5.0)
-                .expect("valid SphereSurface fixture"),
-        ));
+        let sphere = sphere_surface(origin(), z(), x(), 5.0);
         assert_eq!(
             circle_axis_from_carrier(Point3::new(0.0, 0.0, 3.0), 4.0, &sphere),
             Some(unit(z()))
@@ -6143,19 +6120,13 @@ mod circle_axis_tests {
         assert_eq!(circle_axis_from_carrier(origin(), 5.0, &sphere), None);
 
         let tiny = 1e-200;
-        let unit_sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(origin(), z(), x(), 1.0)
-                .expect("valid SphereSurface fixture"),
-        ));
+        let unit_sphere = sphere_surface(origin(), z(), x(), 1.0);
         assert_eq!(
             circle_axis_from_carrier(Point3::new(tiny, 0.0, 0.0), 1.0, &unit_sphere),
             Some(unit(x()))
         );
 
-        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(origin(), z(), x(), 10.0, 2.0)
-                .expect("valid TorusSurface fixture"),
-        ));
+        let torus = torus_surface(origin(), z(), x(), 10.0, 2.0);
         assert_eq!(
             circle_axis_from_carrier(Point3::new(10.0, 0.0, 0.0), 2.0, &torus),
             Some(unit(y()))
@@ -6169,19 +6140,8 @@ mod circle_axis_tests {
     #[test]
     fn centered_sphere_does_not_override_a_cylinder_axis() {
         let center = Point3::new(1e-10, 0.0, -1e-10);
-        let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(origin(), z(), x(), 3.175)
-                .expect("valid SphereSurface fixture"),
-        ));
-        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(center.x, 0.0, center.z),
-                y(),
-                x(),
-                3.175,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
+        let sphere = sphere_surface(origin(), z(), x(), 3.175);
+        let cylinder = cylinder_surface(Point3::new(center.x, 0.0, center.z), y(), x(), 3.175);
 
         assert_eq!(
             standard_circle_axis_from_carrier(center, 3.175, &sphere),
@@ -6216,10 +6176,7 @@ mod circle_axis_tests {
 
     #[test]
     fn select_journal_or_trim_plane_mirrors_opposing_parallel_and_skips_skew_alias() {
-        let trim = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), z(), x())
-                .expect("valid trim plane"),
-        ));
+        let trim = test_geometry::plane(origin(), z(), x());
         let opposing_jp = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             origin(),
             Vector3::new(0.0, 0.0, -1.0),
@@ -6259,10 +6216,7 @@ mod circle_axis_tests {
         let plane_id = SurfaceId::mint("catia:test:plane#0").expect("sid");
         ir.geometry.surfaces.push(Surface {
             id: plane_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), z(), x())
-                    .expect("plane"),
-            )),
+            geometry: test_geometry::plane(origin(), z(), x()),
             source_object: None,
         });
         let pt_shared = super::Point::new(

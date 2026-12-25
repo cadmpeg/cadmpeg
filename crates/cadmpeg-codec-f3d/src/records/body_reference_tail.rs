@@ -192,7 +192,5 @@ impl From<DesignBodyReferenceTail> for DesignBodyReferenceTailWire {
     }
 }
 
-mod identity_rewrite;
-
 #[cfg(test)]
 mod tests;

@@ -257,9 +257,7 @@ mod tests {
                     let record =
                         crate::om::operation_record::OperationPayload::new(&payload, 200, "SWP104")
                             .unwrap();
-                    let source = crate::om::swp104_payload_leading_branch(record)
-                        .unwrap()
-                        .unwrap();
+                    let source = crate::om::swp104_payload_leading_branch(record).unwrap();
                     let branch = from_source_for_test(
                         "branch".to_owned(),
                         "operation".to_owned(),
