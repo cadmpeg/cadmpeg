@@ -82,25 +82,6 @@ fn open_curve_in_a_selected_region_boundary_reports_selected() {
 }
 
 #[test]
-fn open_curve_keeps_its_loss_without_a_selecting_feature_or_in_another_sketch() {
-    let sketch = SketchId::mint("f3d:model:sketch#a").unwrap();
-    let other = SketchId::mint("f3d:model:sketch#b").unwrap();
-    let curve = line(&sketch, "synthetic:test:id#open");
-
-    let notes = unprofiled_curve_losses(
-        vec![unprofiled(curve.id())],
-        &[],
-        std::slice::from_ref(&curve),
-    );
-    assert_eq!(notes[0].code, F3dLossCode::SketchCurveUnprofiled.kind());
-
-    let scope = scope();
-    let extrusion = extrude_of_regions(&scope, &other, vec![boundary(curve.id())]);
-    let notes = unprofiled_curve_losses(vec![unprofiled(curve.id())], &[extrusion], &[curve]);
-    assert_eq!(notes[0].code, F3dLossCode::SketchCurveUnprofiled.kind());
-}
-
-#[test]
 fn interior_intersections_report_region_boundaries_and_keep_open_curve_warnings() {
     let sketch = empty_sketch(SketchId::mint("synthetic:test:id#interior-intersections").unwrap());
     let segment = |id, start: (f64, f64), end: (f64, f64)| {

@@ -144,13 +144,10 @@ pub(super) enum EdgeTrack<'a, 'ir> {
         geometry: &'a CurveGeometry,
         range: [f64; 2],
     },
-    /// The parameter curves of a use of the edge, on the surface of the face. Each
-    /// has an equal part of the parameters `0..1`.
     Lifted {
         carrier: FaceCarrier<'a, 'ir>,
         parts: Vec<LiftedPart<'a>>,
         count: f64,
-        /// Whether the parameter curves run against the edge.
         reversed: bool,
     },
 }
@@ -329,10 +326,7 @@ pub(super) fn along(reversed: bool, fraction: f64) -> f64 {
 }
 
 struct ScanSteps {
-    /// The equal steps over the whole range that bound the length of each step.
     whole: usize,
-    /// The least steps between two neighbouring knots where the curve turns between
-    /// them.
     span: usize,
 }
 
@@ -392,7 +386,6 @@ fn scan(
 
 pub(super) struct Polyline {
     samples: Vec<(f64, Point3)>,
-    /// The distance from each sample to the next.
     chords: Vec<f64>,
 }
 

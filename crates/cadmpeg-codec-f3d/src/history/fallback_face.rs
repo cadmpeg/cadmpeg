@@ -25,13 +25,8 @@ use crate::records::topology::face::{
 
 #[derive(Debug, PartialEq)]
 pub(super) enum LaneFit {
-    /// The faces share a boundary vertex with every lane whose faces can be
-    /// read.
     Touches,
-    /// The faces share no boundary vertex with the lane of this
-    /// prefix-operand ordinal.
     Apart(usize),
-    /// The boundary of one of the faces cannot be read.
     Unreadable,
 }
 

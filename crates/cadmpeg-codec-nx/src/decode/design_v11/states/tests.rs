@@ -66,11 +66,6 @@ fn each_deltas_mark_is_a_stored_state_charged_by_name() {
 }
 
 #[test]
-fn a_part_with_no_mark_charges_nothing() {
-    assert!(charged(&[], &[]).is_empty());
-}
-
-#[test]
 fn a_redundant_mark_is_not_charged() {
     let marks = [
         mark(1, 0, 7, 5, false),

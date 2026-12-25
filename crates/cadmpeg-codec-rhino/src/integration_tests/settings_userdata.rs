@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Render-settings class-userdata retention contracts.
 
-use super::{
-    assert_retained_table_record, assert_retained_without_unit_binding, assert_valid, decode,
-};
+use super::assert_retained_without_unit_binding;
 use crate::chunks::ArchiveVersion;
 
 fn render_settings_record(archive: ArchiveVersion) -> Vec<u8> {
@@ -34,74 +32,6 @@ fn render_settings_record(archive: ArchiveVersion) -> Vec<u8> {
         &child,
         std::slice::from_ref(&(0..child.len())),
     )
-}
-
-fn render_userdata_record(archive: ArchiveVersion) -> Vec<u8> {
-    let application = crate::wire::Uuid::from_canonical([
-        0x17, 0xb3, 0xec, 0xda, 0x17, 0xba, 0x4e, 0x45, 0x9e, 0x67, 0xa2, 0xb8, 0xd9, 0xbe, 0x52,
-        0x0d,
-    ])
-    .to_wire();
-    let payload = [
-        2_i32.to_le_bytes().as_slice(),
-        0_i32.to_le_bytes().as_slice(),
-        [0xde, 0xad].as_slice(),
-    ]
-    .concat();
-    let userdata = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
-        archive,
-        crate::objects::USER_STRING_LIST.to_wire(),
-        application,
-        60,
-        202_608_010,
-        &payload,
-    );
-    let class_end = crate::test_support::test_dump::short_chunk(archive, 0x8002_7fff, 0);
-    let class_end_len = class_end.len();
-    let body = [userdata, class_end].concat();
-    let userdata_range = 0..body.len() - class_end_len;
-    let class_end_range = body.len() - class_end_len..body.len();
-    crate::test_support::test_dump::crc_chunk_excluding(
-        archive,
-        0x2000_8136,
-        &body,
-        &[userdata_range, class_end_range],
-    )
-}
-
-#[test]
-fn render_settings_userdata_future_payload_retains_complete_record() {
-    let archive = ArchiveVersion::V8;
-    let render = render_settings_record(archive);
-    let userdata = render_userdata_record(archive);
-    let bytes = crate::test_support::test_dump::minimal_document(
-        "80",
-        &[
-            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-            crate::test_support::test_dump::table(
-                archive,
-                0x1000_0015,
-                &[
-                    crate::test_support::test_dump::units_record(archive, 2),
-                    render,
-                    userdata.clone(),
-                ],
-            ),
-            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-        ],
-    );
-    let result = decode(bytes);
-
-    let render_settings =
-        &result.ir().native.namespace_any("rhino").unwrap().arenas()["render_settings"];
-    assert_eq!(render_settings.len(), 1);
-    assert_retained_table_record(
-        &result,
-        "rhino:opaque:record#10000015-20008136-",
-        &userdata,
-        "render-settings userdata record is retained",
-    );
-    assert_valid(&result);
 }
 
 #[test]

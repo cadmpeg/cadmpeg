@@ -135,15 +135,10 @@ const LEGACY_LENGTH_UNIT_TYPE: i32 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PrincipalUnitSystem {
-    /// Centimeter, gram, second.
     CentimeterGramSecond,
-    /// Millimeter, Newton, second.
     MillimeterNewtonSecond,
-    /// Millimeter, kilogram, second.
     MillimeterKilogramSecond,
-    /// Inch, pound mass, second.
     InchPoundMassSecond,
-    /// A complete legacy `unit_arr` length record with a source-specific scale.
     LegacyLengthScale(cadmpeg_ir::scalar::PositiveReal),
 }
 
@@ -325,12 +320,8 @@ pub(crate) type RealRun = NumericRun<Real>;
 pub(crate) type RealPayload = NumericPayload<Real>;
 pub(crate) type RealRecord = ValueRecord<RealCode>;
 #[cfg(test)]
-pub(crate) type IntegerRun = NumericRun<i32>;
-#[cfg(test)]
 pub(crate) type IntegerPayload = NumericPayload<i32>;
 pub(crate) type IntegerRecord = ValueRecord<IntegerCode>;
-#[cfg(test)]
-type UnsignedPayload = NumericPayload<u32>;
 type Type5Record = ValueRecord<Type5Code>;
 type Type6Record = ValueRecord<Type6Code>;
 type Type7Record = ValueRecord<Type7Code>;
@@ -339,22 +330,15 @@ type Type11Record = ValueRecord<Type11Code>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ObjectPayload {
-    /// The `->` object token.
     Arrow,
-    /// The empty inline-object payload.
     Inline,
-    /// The `NULL` object token.
     Null,
-    /// A dimensioned object array and its direct element nodes.
     Array {
-        /// Array extents from outermost to innermost dimension.
         dimensions: Vec<u32>,
-        /// Direct child object identities in source order.
         elements: Vec<String>,
     },
     /// A type-0 payload outside the defined object forms.
     Opaque {
-        /// Uninterpreted payload bytes after the attribute identifier.
         bytes: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
     },
 }
@@ -451,18 +435,12 @@ impl StringValue {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StringPayload {
-    /// One string or null value.
     Scalar {
-        /// Stored value.
         value: StringValue,
     },
-    /// A dimensioned string array and its direct elements.
     Array {
-        /// Declared array dimensions.
         dimensions: Vec<u32>,
-        /// Direct source rows, retaining unsupported continuation evidence.
         values: Vec<Result<StringValue, Continuation>>,
-        /// Continuation rows attached to the array header.
         continuation: Option<Continuation>,
     },
 }
@@ -562,24 +540,16 @@ pub(crate) struct AttributeDeclaration {
     pub(crate) id: u32,
     pub(crate) name: String,
     pub(crate) type_code: LegacyTypeCode,
-    /// Byte offset of the declaration line.
     offset: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AttributeValue {
-    /// Object-tree nesting depth.
     depth: u32,
-    /// Identifier of the owning attribute declaration in the same scope.
     attribute_id: u32,
-    /// Byte offset of the value row.
     offset: usize,
-    /// Byte range of the payload after the second field separator.
     payload: Range<usize>,
-    /// Immediately following `$` rows, when present.
     continuation: Option<Continuation>,
-    /// Index in the scope's declarations of the row's unique declaration,
-    /// set when the scope resolves its rows.
     declaration: usize,
     /// Offset of the owning type-0 object row, set once every scope is read.
     parent: Option<usize>,
@@ -587,23 +557,16 @@ struct AttributeValue {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Continuation {
-    /// Contiguous source range containing the rows.
     rows: Range<usize>,
-    /// Number of rows in the source range.
     count: NonZeroUsize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Scope {
-    /// Complete byte extent scanned for this scope.
     range: Range<usize>,
-    /// First declaration for each identifier, in source order.
     declarations: Vec<AttributeDeclaration>,
-    /// Value rows whose declaration resolves uniquely in this scope.
     values: Vec<AttributeValue>,
-    /// Numeric value rows whose identifier has no unique local declaration.
     unresolved_value_count: usize,
-    /// Repeated local identifiers whose name or type code conflicts.
     conflicting_declaration_count: usize,
 }
 
@@ -613,11 +576,7 @@ pub(crate) enum RowFault {
     /// type-2 or type-6 array header without element rows, element text
     /// that does not read, or a non-finite real word.
     Unread,
-    /// A scalar row without continuation whose text breaks the scalar
-    /// grammar of its type.
     Malformed,
-    /// An array whose element runs all read and whose run counts do not sum
-    /// to the product of its extents.
     Miscounted,
 }
 
@@ -680,9 +639,6 @@ impl Persistence {
             .map(|&offset| value_record_id::<StringCode>(offset))
     }
 
-    /// The non-blank `model_name` texts in source order. Those of the root
-    /// `P_object` name the models that the file depends on; `dependencies`
-    /// selects them or all others.
     fn model_names(&self, dependencies: bool) -> Vec<(&StringRecord, &str)> {
         let roots = self
             .objects
@@ -714,13 +670,6 @@ impl Persistence {
             .collect()
     }
 
-    /// Resolve one unambiguous native model identity from legacy string rows.
-    ///
-    /// A legacy persistence tree can carry `model_name` in more than one
-    /// object, including null placeholders on view records. Prefer the value
-    /// that the root `Solid` or `Sld_BasicData` object owns. If that role is
-    /// absent, accept one distinct value across the remaining rows; distinct
-    /// identities remain unresolved.
     pub(crate) fn model_name(&self) -> Option<(String, usize)> {
         let model_roots = self
             .objects
@@ -749,11 +698,6 @@ impl Persistence {
             .then(|| ((*text).to_owned(), record.offset))
     }
 
-    /// Return the first non-null source-order `model_name` row.
-    ///
-    /// This is a source-identity fallback for legacy sections that contain
-    /// several scoped model names. [`Self::model_name`] remains the resolver
-    /// for relation evaluation and withholds conflicting identities.
     pub(crate) fn first_source_model_name(&self) -> Option<(String, usize)> {
         self.model_names(false)
             .into_iter()
@@ -762,7 +706,6 @@ impl Persistence {
             .map(|(record, text)| (text.to_owned(), record.offset))
     }
 
-    /// The one model that the root `P_object` names, when it names no other.
     pub(crate) fn sole_dependency_name(&self) -> Option<(String, usize)> {
         let names = self.model_names(true);
         let (record, text) = names.first()?;
@@ -983,7 +926,6 @@ fn compact_real_bits(bytes: &[u8]) -> Option<u64> {
     Some(bits)
 }
 
-/// Whether `bytes` is a compact-real token. A non-finite word is a token.
 fn is_compact_real(bytes: &[u8]) -> bool {
     compact_real_bits(bytes).is_some()
 }
@@ -1412,9 +1354,7 @@ fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, usize, u
 }
 
 struct ScalarGrammar<T> {
-    /// The typed value of a scalar token, where it has one.
     read: fn(&[u8]) -> Option<T>,
-    /// Whether a token is written in the scalar grammar of the type.
     written: fn(&[u8]) -> bool,
 }
 

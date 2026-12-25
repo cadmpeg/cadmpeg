@@ -358,7 +358,6 @@ impl<'a> FaceStates<'a> {
         for id in face_order {
             if let Some(face) = faces.get(id).copied() {
                 let val = (!face_dups.contains(id)).then_some(face);
-                // A face that a state removes and adds again stands in the order twice.
                 if face_unique.insert(id, val).is_none() {
                     ordered_faces.push(face);
                 }

@@ -47,11 +47,9 @@ impl LinkOwner {
 }
 
 struct RecordCounts<'a> {
-    /// The color records before each body's and each face's, by position.
     body_colors: Vec<usize>,
     face_colors: Vec<usize>,
     colors: usize,
-    /// The name records before the first body and the first face of each id.
     body_names: HashMap<&'a str, usize>,
     face_names: HashMap<&'a str, usize>,
     names: usize,
@@ -106,7 +104,6 @@ pub(super) struct AttributeIndex<'a> {
     body_group_ordinals: HashMap<String, usize>,
     face_group_ordinals: HashMap<String, usize>,
     edge_group_ordinals: HashMap<String, usize>,
-    /// The ordinal among the link records of the first link of each owner.
     sketch_ordinals: HashMap<(LinkOwner, &'a str), usize>,
     body_links: HashMap<&'a str, Vec<&'a PersistentDesignLink>>,
     face_tags: HashMap<&'a str, Vec<&'a PersistentSubentityTag>>,
@@ -172,7 +169,6 @@ impl<'a> AttributeIndex<'a> {
             }
         }
         for group in face_tags.values_mut().chain(edge_tags.values_mut()) {
-            // One written attribute holds the groups of all of them.
             group.sort_by_key(|tag| (tag.attribute_id(), tag.ordinal));
         }
         let mut body_timestamps = HashMap::new();

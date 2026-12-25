@@ -60,8 +60,6 @@ pub(crate) fn patch_point_values(
         )
 }
 
-/// Patches of the nodes of one complete inflated stream, addressed by node
-/// index.
 pub(crate) struct StreamPatch<'a> {
     stream: &'a mut [u8],
     graph: Graph,
@@ -73,7 +71,6 @@ impl<'a> StreamPatch<'a> {
         Self { stream, graph }
     }
 
-    /// Replace the position of POINT node `xmt`.
     pub(crate) fn point(&mut self, xmt: u32, xyz_m: [f64; 3]) -> bool {
         self.graph
             .get(NodeKind::Point, xmt)
@@ -81,8 +78,6 @@ impl<'a> StreamPatch<'a> {
             .is_some_and(|at| write_values(self.stream, at, &xyz_m))
     }
 
-    /// The geometry of analytic curve node `xmt` as the stream stated it
-    /// before the first patch.
     pub(crate) fn curve(&self, xmt: u32) -> Option<CurveGeometry> {
         self.graph
             .nodes()
@@ -90,8 +85,6 @@ impl<'a> StreamPatch<'a> {
             .find_map(Node::curve_geometry)
     }
 
-    /// Replace the trailing value fields of analytic curve node `xmt` with
-    /// `values`.
     pub(crate) fn curve_values(&mut self, xmt: u32, values: &[f64]) -> bool {
         self.graph
             .nodes()

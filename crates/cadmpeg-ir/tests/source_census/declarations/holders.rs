@@ -40,9 +40,6 @@ fn combine_mentions(first: HolderMention, second: HolderMention) -> HolderMentio
     }
 }
 
-/// Checks every field of the three wire crates whose type names any of
-/// `holders`: each must be a direct named field with `default` (when read)
-/// and `skip_serializing_if` (when written); any other mention is an offender.
 pub(crate) fn check_newtype_holders(
     root: &Path,
     declarations: &Declarations,

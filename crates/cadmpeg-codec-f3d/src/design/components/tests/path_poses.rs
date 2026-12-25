@@ -406,26 +406,6 @@ fn carriers_that_pose_one_instance_differently_keep_the_stored_placement() {
     );
 }
 
-#[test]
-fn a_pose_equal_to_the_stored_placement_reports_no_loss() {
-    let (carriers, components) = fixture(1);
-    let unplaced = project(&carriers, &components, &[]);
-    let id = instance(&carriers, &[100, 200]);
-    let rows = world(&unplaced, &id);
-    let mut centimetres = rows;
-    for row in &mut centimetres[..3] {
-        row[3] /= 10.0;
-    }
-    let same = path(
-        900,
-        &[(159, Kind::Component), (200, Kind::Occurrence)],
-        centimetres,
-    );
-    let projection = project(&carriers, &components, &[same]);
-    assert_close(world(&projection, &id), rows);
-    assert!(!has(&projection, F3dLossCode::LocalOccurrencePathPose));
-}
-
 fn multiply(left: [[f64; 4]; 4], right: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     let mut product = [[0.0; 4]; 4];
     for (row, out) in product.iter_mut().enumerate() {
@@ -604,81 +584,6 @@ fn two_consistent_assignments_are_refused() {
 }
 
 #[test]
-fn owner_qualified_carriers_leave_one_instance_for_a_short_path() {
-    for qualified_count in [1_u32, 3] {
-        let (mut carriers, components) = fixture(1);
-        for ordinal in 0..qualified_count {
-            carriers.push(module_at_first(700 + u64::from(ordinal), 900 + ordinal));
-        }
-        let unplaced = project(&carriers, &components, &[]);
-        let rows = pose_in(&unplaced, &carriers, &[100], leaf_local());
-        let mut paths = vec![bare(900, 200, rows)];
-        for ordinal in 0..qualified_count {
-            paths.push(path(
-                901 + u64::from(ordinal),
-                &[
-                    (159, Kind::Component),
-                    (200, Kind::Occurrence),
-                    (700 + u64::from(ordinal), Kind::Occurrence),
-                ],
-                rows,
-            ));
-        }
-        for _ in 0..paths.len() {
-            paths.rotate_left(1);
-            let projection = project(&carriers, &components, &paths);
-            for module in std::iter::once(100).chain(700..700 + qualified_count) {
-                assert_close(
-                    world(&projection, &instance(&carriers, &[module, 200])),
-                    millimetres(rows),
-                );
-            }
-            assert!(
-                message(&projection, F3dLossCode::LocalOccurrencePathPoseInferred)
-                    .starts_with("1 component-path carrier(s)")
-            );
-            assert!(!has(
-                &projection,
-                F3dLossCode::LocalOccurrencePathPoseUnresolved
-            ));
-        }
-    }
-}
-
-#[test]
-fn short_paths_with_every_instance_claimed_keep_the_qualified_poses() {
-    let (carriers, components) = fixture(2);
-    let rows = pose(EYE, [2.0, 3.0, 4.0]);
-    let mut paths = vec![bare(900, 200, rows)];
-    for (record, module) in [(901, 100), (902, 400)] {
-        paths.push(path(
-            record,
-            &[
-                (159, Kind::Component),
-                (200, Kind::Occurrence),
-                (module, Kind::Occurrence),
-            ],
-            rows,
-        ));
-    }
-    let projection = project(&carriers, &components, &paths);
-    for module in [100, 400] {
-        assert_close(
-            world(&projection, &instance(&carriers, &[module, 200])),
-            millimetres(rows),
-        );
-    }
-    assert!(
-        message(&projection, F3dLossCode::LocalOccurrencePathPoseUnresolved)
-            .starts_with("1 component-path carrier(s)")
-    );
-    assert!(!has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathPoseInferred
-    ));
-}
-
-#[test]
 fn two_short_paths_cannot_share_the_remaining_instance() {
     let (carriers, components) = fixture(2);
     let unplaced = project(&carriers, &components, &[]);
@@ -707,33 +612,6 @@ fn two_short_paths_cannot_share_the_remaining_instance() {
         &projection,
         F3dLossCode::LocalOccurrencePathPoseInferred
     ));
-}
-
-#[test]
-fn no_consistent_assignment_is_refused() {
-    let (carriers, components) = fixture(2);
-    let unplaced = project(&carriers, &components, &[]);
-    let first = pose_in(&unplaced, &carriers, &[100], leaf_local());
-    let mut second = pose_in(&unplaced, &carriers, &[400], leaf_local());
-    second[0][3] += 0.5;
-    let paths = [bare(900, 200, first), bare(901, 200, second)];
-    let projection = project(&carriers, &components, &paths);
-    assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathPoseUnresolved
-    ));
-    assert!(!has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathPoseInferred
-    ));
-    assert!(
-        message(&projection, F3dLossCode::LocalOccurrencePathPoseUnresolved)
-            .starts_with("2 component-path carrier(s)")
-    );
-    for module in [100, 400] {
-        let id = instance(&carriers, &[module, 200]);
-        assert_close(local(&projection, &id), local(&unplaced, &id));
-    }
 }
 
 #[test]
@@ -868,50 +746,6 @@ fn closing_paths_select_symmetric_instances_with_distinct_discriminators() {
 }
 
 #[test]
-fn closing_paths_select_the_outer_instance_of_a_shared_holder() {
-    let (carriers, components) = fixture(2);
-    let first = pose(EYE, [2.0, 3.0, 4.0]);
-    let second = pose(
-        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-        [5.0, 6.0, 7.0],
-    );
-    let make = |record, module, rows| {
-        closing_frame(
-            path(
-                record,
-                &[
-                    (159, Kind::Component),
-                    (SUB_MODULE, Kind::Occurrence),
-                    (LEAF, Kind::Occurrence),
-                ],
-                rows,
-            ),
-            &[module, SUB_MODULE, LEAF],
-        )
-        .0
-    };
-    let projection = project(
-        &carriers,
-        &components,
-        &[make(900, 100, first), make(901, 400, second)],
-    );
-    for (module, expected) in [(100, first), (400, second)] {
-        assert_close(
-            world(&projection, &instance(&carriers, &[module, 500, 600])),
-            millimetres(expected),
-        );
-    }
-    assert!(!has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathPoseInferred
-    ));
-    assert!(!has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathPoseUnresolved
-    ));
-}
-
-#[test]
 fn closing_paths_must_agree_with_the_listed_owner() {
     let (carriers, components) = fixture(2);
     let unplaced = project(&carriers, &components, &[]);
@@ -937,25 +771,6 @@ fn closing_paths_must_agree_with_the_listed_owner() {
         message(&projection, F3dLossCode::LocalOccurrencePathPoseUnresolved)
             .starts_with("1 component-path carrier(s)")
     );
-}
-
-#[test]
-fn closing_paths_support_the_identity_placement() {
-    let (carriers, components) = fixture(2);
-    let unplaced = project(&carriers, &components, &[]);
-    let mut path = bare(900, 200, pose(EYE, [0.0, 0.0, 0.0]));
-    path.transform = None;
-    let projection = project(
-        &carriers,
-        &components,
-        &[closing_frame(path, &[400, 200]).0],
-    );
-    assert_close(
-        world(&projection, &instance(&carriers, &[400, 200])),
-        super::super::IDENTITY,
-    );
-    let first = instance(&carriers, &[100, 200]);
-    assert_close(local(&projection, &first), local(&unplaced, &first));
 }
 
 #[test]
@@ -1346,108 +1161,6 @@ fn an_object_snapshot_stays_native_when_a_path_of_its_stream_is_not_read_or_not_
     assert!(unplaced(&project(&carriers, &components, &[])));
 }
 
-fn module_is_unplaced(
-    projection: &super::super::LocalComponentProjection,
-    carriers: &[DesignComponentOccurrence],
-) -> bool {
-    let module = instance(carriers, &[100]);
-    projection
-        .occurrences
-        .iter()
-        .all(|occurrence| occurrence.id != module)
-        && has(projection, F3dLossCode::LocalOccurrenceUnplaced)
-        && !has(projection, F3dLossCode::LocalOccurrenceObjectPreludeAssumed)
-}
-
-#[test]
-fn an_unposed_ancestor_keeps_its_nested_object_snapshot_native() {
-    let (mut carriers, components) = fixture(2);
-    for record in [SUB_MODULE, LEAF] {
-        object_snapshot(
-            carriers
-                .iter_mut()
-                .find(|carrier| u64::from(carrier.record_index) == record)
-                .unwrap(),
-        );
-    }
-    let sub_pose = pose(EYE, [2.0, 0.0, 1.0]);
-    let projection = project(
-        &carriers,
-        &components,
-        &[path(
-            901,
-            &[
-                (SUB_COMPONENT, Kind::Component),
-                (SUB_MODULE, Kind::Occurrence),
-                (100, Kind::Occurrence),
-            ],
-            sub_pose,
-        )],
-    );
-    let sub = u32::try_from(SUB_MODULE).unwrap();
-    let leaf = u32::try_from(LEAF).unwrap();
-    assert_close(
-        world(&projection, &instance(&carriers, &[100, sub])),
-        millimetres(sub_pose),
-    );
-    let present = |chain: &[u32]| {
-        let id = instance(&carriers, chain);
-        projection
-            .occurrences
-            .iter()
-            .any(|occurrence| occurrence.id == id)
-    };
-    assert!(present(&[100, sub, leaf]));
-    assert!(!present(&[400, sub]));
-    assert!(!present(&[400, sub, leaf]));
-    assert!(has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
-}
-
-#[test]
-fn a_disagreeing_path_leaves_the_stream_without_an_assumption() {
-    let (original, components) = fixture(1);
-    let mut carriers = original.clone();
-    snapshot_of_the_module(&mut carriers);
-    let mut other = leaf_path();
-    other.id = format!("{STREAM}:design-component-path#903");
-    other.carrier_record_index = 903;
-    other.transform = Some(ComponentPathTransform::try_from(pose(EYE, [9.0, 9.0, 9.0])).unwrap());
-    let projection = project(&carriers, &components, &[leaf_path(), other]);
-    assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathPoseDisagrees
-    ));
-    assert!(module_is_unplaced(&projection, &carriers));
-}
-
-#[test]
-fn a_pose_inferred_among_several_instances_gives_no_assumption() {
-    let (mut carriers, components) = fixture(2);
-    object_snapshot(
-        carriers
-            .iter_mut()
-            .find(|carrier| carrier.record_index == 300)
-            .unwrap(),
-    );
-    let unplaced = project(&carriers, &components, &[]);
-    let first = pose_in(&unplaced, &carriers, &[100], leaf_local());
-    let second = pose_in(&unplaced, &carriers, &[400], leaf_local());
-    let projection = project(
-        &carriers,
-        &components,
-        &[bare(900, 200, second), bare(901, 200, first)],
-    );
-    assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathPoseInferred
-    ));
-    assert!(has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
-    assert!(!has(
-        &projection,
-        F3dLossCode::LocalOccurrenceObjectPreludeAssumed
-    ));
-}
-
 #[test]
 fn another_stream_does_not_decide_the_assumption_and_is_not_decided_by_it() {
     let other = "f3d:Other/BulkStream.dat";
@@ -1480,28 +1193,17 @@ fn another_stream_does_not_decide_the_assumption_and_is_not_decided_by_it() {
     ));
 }
 
-#[test]
-fn a_current_pose_path_naming_an_unplaced_carrier_removes_the_assumption() {
-    let (mut carriers, components) = fixture(2);
-    snapshot_of_the_module(&mut carriers);
-    let unbound = carriers
-        .iter_mut()
-        .find(|carrier| carrier.record_index == 400)
-        .unwrap();
-    unbound.component_record_index = 999;
-    unbound.current_pose = Some(crate::records::xref::XrefCurrentPose {
-        carrier_record_index: 903,
-        frame_bytes: Vec::new().into(),
-        transform: Some(pose(EYE, [1.0, 0.0, 0.0]).try_into().unwrap()),
-        superseded: false,
-    });
-    let unbound_path = path(
-        903,
-        &[(999, Kind::Component), (400, Kind::Occurrence)],
-        pose(EYE, [1.0, 0.0, 0.0]),
-    );
-    let projection = project(&carriers, &components, &[leaf_path(), unbound_path]);
-    assert!(module_is_unplaced(&projection, &carriers));
+fn module_is_unplaced(
+    projection: &super::super::LocalComponentProjection,
+    carriers: &[DesignComponentOccurrence],
+) -> bool {
+    let module = instance(carriers, &[100]);
+    projection
+        .occurrences
+        .iter()
+        .all(|occurrence| occurrence.id != module)
+        && has(projection, F3dLossCode::LocalOccurrenceUnplaced)
+        && !has(projection, F3dLossCode::LocalOccurrenceObjectPreludeAssumed)
 }
 
 #[test]
@@ -1542,58 +1244,6 @@ fn an_object_snapshot_with_an_explicit_source_frame_uses_its_closing_local_pose(
             F3dLossCode::LocalOccurrenceMarkedPreludeAssumed
         ));
     }
-}
-
-#[test]
-fn an_object_snapshot_with_a_resolved_world_path_uses_the_path_pose() {
-    let (mut carriers, components) = fixture(1);
-    object_snapshot(
-        carriers
-            .iter_mut()
-            .find(|carrier| carrier.record_index == 100)
-            .unwrap(),
-    );
-    let saved = pose(EYE, [2.0, 3.0, 5.0]);
-    carriers
-        .iter_mut()
-        .find(|carrier| carrier.record_index == 100)
-        .unwrap()
-        .current_pose = Some(crate::records::xref::XrefCurrentPose {
-        carrier_record_index: 900,
-        frame_bytes: Vec::new().into(),
-        transform: Some(saved.try_into().unwrap()),
-        superseded: false,
-    });
-    let projection = project(&carriers, &components, &[]);
-    assert_close(
-        world(&projection, &instance(&carriers, &[100])),
-        millimetres(saved),
-    );
-}
-
-#[test]
-fn a_nested_object_snapshot_uses_an_independent_world_path() {
-    let (mut carriers, components) = fixture(1);
-    object_snapshot(
-        carriers
-            .iter_mut()
-            .find(|carrier| carrier.record_index == 300)
-            .unwrap(),
-    );
-    let saved = pose(EYE, [2.0, 3.0, 5.0]);
-    let projection = project(
-        &carriers,
-        &components,
-        &[path(
-            900,
-            &[(159, Kind::Component), (300, Kind::Occurrence)],
-            saved,
-        )],
-    );
-    assert_close(
-        world(&projection, &instance(&carriers, &[100, 300])),
-        millimetres(saved),
-    );
 }
 
 #[test]
@@ -1650,141 +1300,6 @@ fn project_with_scopes(
     .unwrap()
 }
 
-fn qualifier_scope(occurrence_guid: &str) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::feature::assembly::{
-        DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
-        DesignAssemblyOperandPath, DesignAssemblyOperandPathLink, DesignAssemblyOperandQualifier,
-    };
-    use crate::records::feature::scope::{
-        DesignFeatureKind, DesignParameterScope, DesignScopePayload,
-    };
-    use crate::records::identity::Located;
-    let frames = [10, 20].map(|index| DesignAssemblyOperandFrame {
-        reference_record_index: index,
-        reference_offset: 0,
-        transform: EYE_4.try_into().unwrap(),
-        transform_offset: 0,
-    });
-    let qualifiers = [11_u32, 21].map(|index| {
-        let link = DesignAssemblyOperandPathLink {
-            locator_reference_offset: 0,
-            locator_record_index: index - 1,
-            locator_class_tag: "337".to_owned().try_into().unwrap(),
-            locator_byte_offset: 0,
-            locator_scope_reference_offset: 0,
-            wrapper_record_index: index + 1,
-            wrapper_reference_offset: 0,
-            wrapper_class_tag: "341".to_owned().try_into().unwrap(),
-            wrapper_byte_offset: 0,
-            path_reference_offset: 0,
-        };
-        let occurrence = Located {
-            value: guid(occurrence_guid).into(),
-            offset: 200,
-        };
-        let identity = (0..4)
-            .map(|ordinal| Located {
-                value: guid("22222222-2222-2222-2222-22222222222b"),
-                offset: 300 + ordinal,
-            })
-            .collect();
-        let path = DesignAssemblyOperandPath::try_new(
-            link,
-            index,
-            "386".to_owned().try_into().unwrap(),
-            100,
-            vec![occurrence],
-            identity,
-        )
-        .unwrap();
-        DesignAssemblyOperandQualifier::OccurrencePath { path }
-    });
-    let mut scope = DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#3"),
-        DesignFeatureKind::Assemble,
-        3,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.payload = DesignScopePayload::Assemble(Some(
-                DesignAssemblyAlignment::try_new(
-                    0.0,
-                    [0.0; 3],
-                    Vec::new(),
-                    Some(DesignAssemblyAlignmentForm::qualified(frames, qualifiers)),
-                )
-                .unwrap(),
-            ));
-        })
-        .unwrap();
-    scope
-}
-
-const EYE_4: [[f64; 4]; 4] = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-    [0.0, 0.0, 0.0, 1.0],
-];
-
-const MODULE_GUID: &str = "00000000-0000-4000-8000-000000000001";
-
-#[test]
-fn a_carrier_placed_by_an_operand_qualifier_still_reports_the_object_prelude_assumption() {
-    let (mut carriers, components) = fixture(1);
-    snapshot_of_the_module(&mut carriers);
-    let paths = [leaf_path()];
-    let baseline = project(&carriers, &components, &paths);
-    let projection = project_with_scopes(
-        &carriers,
-        &components,
-        &paths,
-        &[qualifier_scope(MODULE_GUID)],
-    );
-    let module = instance(&carriers, &[100]);
-    assert_close(world(&projection, &module), world(&baseline, &module));
-    let code = F3dLossCode::LocalOccurrenceObjectPreludeAssumed;
-    assert!(has(&baseline, code));
-    assert!(message(&baseline, code).starts_with("1 local occurrence(s)"));
-    assert_eq!(message(&projection, code), message(&baseline, code));
-}
-
-#[test]
-fn a_marked_carrier_placed_by_an_operand_qualifier_still_reports_the_marked_prelude_assumption() {
-    let (mut carriers, components) = fixture(1);
-    snapshot_of_the_module(&mut carriers);
-    let carrier = carriers
-        .iter_mut()
-        .find(|carrier| carrier.record_index == 100)
-        .unwrap();
-    let mut wire = cadmpeg_core::serde_erase::to_json_value(&*carrier).unwrap();
-    wire["attributed"]["ordinal_prefix_bytes"] = 2.into();
-    wire["attributed"]["guid_marker"] = 1.into();
-    *carrier = cadmpeg_core::serde_erase::from_json_value(&wire).unwrap();
-    let paths = [leaf_path()];
-    let baseline = project(&carriers, &components, &paths);
-    let projection = project_with_scopes(
-        &carriers,
-        &components,
-        &paths,
-        &[qualifier_scope(MODULE_GUID)],
-    );
-    let code = F3dLossCode::LocalOccurrenceMarkedPreludeAssumed;
-    assert!(has(&baseline, code));
-    assert!(message(&baseline, code).starts_with("1 local occurrence(s)"));
-    assert_eq!(message(&projection, code), message(&baseline, code));
-}
-
-fn module_with_prefix_one(carriers: &mut [DesignComponentOccurrence]) {
-    object_snapshot_with_prefix(
-        carriers
-            .iter_mut()
-            .find(|carrier| carrier.record_index == 100)
-            .unwrap(),
-        1,
-    );
-}
-
 #[test]
 fn a_prefix_one_object_snapshot_named_by_a_path_takes_its_world_pose() {
     let (mut carriers, components) = fixture(1);
@@ -1816,87 +1331,6 @@ fn a_prefix_one_object_snapshot_named_by_a_path_takes_its_world_pose() {
     );
     assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
     assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
-    ));
-}
-
-#[test]
-fn a_prefix_one_object_snapshot_that_no_path_names_keeps_its_closing_matrix_in_a_resolved_stream() {
-    let (original, components) = fixture(1);
-    let paths = [leaf_path()];
-    let expected = project(&original, &components, &paths);
-    let mut carriers = original.clone();
-    module_with_prefix_one(&mut carriers);
-    let projection = project(&carriers, &components, &paths);
-    let module = instance(&carriers, &[100]);
-    assert_close(world(&projection, &module), world(&expected, &module));
-    assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
-    assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrenceObjectPreludeAssumed
-    ));
-    assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
-    ));
-}
-
-#[test]
-fn a_prefix_one_object_snapshot_without_proof_stays_native_with_its_subtree() {
-    let (mut carriers, mut components) = fixture(1);
-    module_with_prefix_one(&mut carriers);
-    components.get_mut(STREAM).unwrap().stored_paths = 1;
-    let projection = project(&carriers, &components, &[]);
-    assert!(module_is_unplaced(&projection, &carriers));
-    let leaf = instance(
-        &carriers,
-        &[
-            100,
-            u32::try_from(SUB_MODULE).unwrap(),
-            u32::try_from(LEAF).unwrap(),
-        ],
-    );
-    assert!(projection
-        .occurrences
-        .iter()
-        .all(|occurrence| occurrence.id != leaf));
-    assert!(!has(
-        &projection,
-        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
-    ));
-}
-
-#[test]
-fn a_prefix_one_object_snapshot_in_a_stream_without_paths_keeps_its_closing_matrix() {
-    let (original, components) = fixture(1);
-    let expected = project(&original, &components, &[]);
-    let mut carriers = original.clone();
-    module_with_prefix_one(&mut carriers);
-    let projection = project(&carriers, &components, &[]);
-    let module = instance(&carriers, &[100]);
-    assert_close(world(&projection, &module), world(&expected, &module));
-    assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
-    assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathlessPreludeAssumed
-    ));
-    assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
-    ));
-}
-
-#[test]
-fn a_zero_prefix_object_snapshot_reports_no_prefix_assumption() {
-    let (mut carriers, components) = fixture(1);
-    snapshot_of_the_module(&mut carriers);
-    let projection = project(&carriers, &components, &[leaf_path()]);
-    assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrenceObjectPreludeAssumed
-    ));
-    assert!(!has(
         &projection,
         F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
     ));

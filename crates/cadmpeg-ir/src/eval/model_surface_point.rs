@@ -42,9 +42,6 @@ const OFFSET_REPLICA_DEVIATION: f64 = 1.0e-9;
 #[derive(Clone, Copy)]
 struct SupportOrder {
     order: SurfaceOrder,
-    /// Whether `order` already holds the order an offset reads above its
-    /// own. Offsets that follow one another add up to one offset, so only
-    /// the first raises the order.
     offset: bool,
 }
 
@@ -152,14 +149,8 @@ pub(super) fn model_carrier_point(
 #[derive(Clone, Copy)]
 struct SurfaceMapping {
     base: SurfaceJet,
-    /// Signed distance from `base` to the evaluated surface along the cross
-    /// product of the first partials of `base`.
     offset_distance: f64,
-    /// Whether the `u` and `v` of `base` run against the evaluated `u` and
-    /// `v`.
     reversed: [bool; 2],
-    /// Whether the oriented normal of the evaluated surface runs against the
-    /// cross product of the first partials of `base`.
     normal_reversed: bool,
 }
 

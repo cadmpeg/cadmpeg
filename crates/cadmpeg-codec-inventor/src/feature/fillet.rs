@@ -88,7 +88,6 @@ pub(crate) fn native_loss(
     (corner || reason != NativeReason::EmptyItems).then(|| reason.note())
 }
 
-/// The property-vector length of a segment-major-10 fillet.
 const FORMLESS_SLOTS: usize = 10;
 
 pub(crate) struct Operand<'a> {

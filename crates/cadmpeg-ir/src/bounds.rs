@@ -27,12 +27,6 @@ pub const MAX_EXPRESSION_DEPTH: usize = 64;
 
 pub(crate) const DIGEST_WALK_DEPTH: u64 = 256;
 
-/// Reads `text` as one JSON value of `T`, as [`deserializer`] admits it.
-///
-/// # Errors
-///
-/// Refuses text past the bound, and returns the error of `T` or of trailing
-/// text.
 pub(crate) fn read_json<'a, T: serde::Deserialize<'a>>(
     text: &'a str,
 ) -> Result<T, serde_json::Error> {
@@ -194,12 +188,7 @@ fn expression_noted() -> bool {
 
 #[derive(Debug, Clone, Copy)]
 enum Balanced {
-    /// One value, a stored native record's text, that nests `depth`
-    /// containers.
     Value { depth: usize },
-    /// `count` whole records of the arena being written, separated as the
-    /// pretty writer separates them, none of which nests more than `depth`
-    /// containers.
     Records { depth: usize, count: usize },
 }
 
@@ -273,14 +262,11 @@ impl Bound {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Place {
-    /// `home.arena[index]`, `home` being `geometry`, `model`, `design` or
-    /// `process`.
     Home {
         home: String,
         arena: String,
         index: usize,
     },
-    /// `native.codec.arena[index]`.
     Native {
         codec: String,
         arena: String,
@@ -316,7 +302,6 @@ const KEYED: usize = 3;
 
 #[derive(Debug, Default)]
 struct Places {
-    /// The containers of the first [`FOLLOWED`] levels open at this point.
     levels: Vec<Level>,
     found: Measured,
 }
@@ -436,24 +421,18 @@ impl<S: Sink + ?Sized> Sink for &mut S {
 
 #[derive(Debug, Clone, Copy)]
 enum Line {
-    /// Reading each delimiter of the line.
     Read,
-    /// Passing over the rest of a line in which nothing the measure finds
-    /// can show.
     Skip,
-    /// Counting the indentation that starts a line: the spaces so far.
     Indent(usize),
 }
 
 pub(crate) struct Measure<S> {
     inner: S,
-    /// Bytes written and not yet read and passed on: the first `held`.
     pending: Box<[u8]>,
     held: usize,
     scan: Scan,
     line: Line,
     places: Places,
-    /// The string being written is a key of the innermost level.
     in_key: bool,
 }
 

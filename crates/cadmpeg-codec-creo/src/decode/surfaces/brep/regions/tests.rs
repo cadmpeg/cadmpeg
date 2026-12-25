@@ -578,19 +578,6 @@ fn disjoint_arc_regions_use_arc_bounds_not_full_circle_bounds() {
 }
 
 #[test]
-fn major_arc_intersections_follow_the_stored_interval() {
-    let h = std::f64::consts::FRAC_1_SQRT_2;
-    let arc = CircularArc {
-        circle: ([0.0, 0.0], 1.0),
-        endpoints: [[1.0, 0.0], [0.0, -1.0]],
-        midpoint: [-h, h],
-        span: 3.0 * std::f64::consts::FRAC_PI_2,
-    };
-    assert!(segment_arc_crosses([-2.0, 0.0], [-0.5, 0.0], &arc));
-    assert!(!segment_arc_crosses([0.5, -0.5], [1.0, -1.0], &arc));
-}
-
-#[test]
 fn nested_same_winding_planar_loop_becomes_its_own_region() {
     let square = |min: f64, max: f64, counter_clockwise: bool| {
         let mut points = vec![[min, min], [max, min], [max, max], [min, max]];

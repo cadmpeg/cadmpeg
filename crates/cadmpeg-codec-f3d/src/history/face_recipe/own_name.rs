@@ -26,9 +26,7 @@ struct OwnName<'a> {
 
 struct NamedFace {
     slot: i64,
-    /// The recipe nodes that bind an edge of the face.
     nodes: BTreeSet<usize>,
-    /// The stored names that a tag group of the face repeats in full.
     names: BTreeSet<usize>,
 }
 
@@ -42,7 +40,6 @@ impl NamedFace {
 
 struct OwnOperand<'a> {
     references: Vec<&'a DesignRecipeReference>,
-    /// By node, the prefix operand that names the face across its edge.
     across: Vec<usize>,
 }
 

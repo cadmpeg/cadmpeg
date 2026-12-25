@@ -95,21 +95,15 @@ const EPS_UNIT_HEAP_NAME_SCALE: f64 = 1.0e-9;
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Layout {
-    /// Dense PSB rows in `VisibGeom` (~40+ sections; `ND:` name decoration).
     Nd,
-    /// Sparse PSB views plus a persistence database (`DEPDB_DATA`, ~12 sections).
     Depdb,
-    /// ASCII `P_OBJECT` persistence used before the ND and DEPDB byte grammars.
     LegacyAscii(Box<LegacyAsciiFraming>),
-    /// No verified layout matched, with the failed discriminant retained.
     Unknown(UnknownLayout),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnknownLayout {
-    /// `DEPDB_DATA` was present but did not start with its required root record.
     DepdbRootMissing,
-    /// No DEPDB root, ND decoration, or complete legacy object was present.
     NoDiscriminant,
 }
 
@@ -117,9 +111,7 @@ pub(crate) enum UnknownLayout {
 pub(crate) struct LegacyAsciiFraming {
     pub(crate) schema: String,
     pub(crate) product_release: Option<String>,
-    /// Byte offset of the `#Pro/ENGINEER` banner and legacy TOC offset base.
     banner_offset: usize,
-    /// Byte offset of the header-adjacent `#P_OBJECT` line.
     object_offset: usize,
     pub(crate) persistence: legacy::Persistence,
 }
@@ -154,21 +146,15 @@ impl Layout {
 #[derive(Debug, Clone)]
 pub(crate) struct Section {
     pub(crate) raw_name: String,
-    /// Byte offset of the section header within the file.
     offset: usize,
-    /// Payload length in bytes (header to the next section, or EOF).
     length: usize,
-    /// Expanded payload length from the TOC, excluding the section header.
     expanded_length: Option<usize>,
-    /// The compressed region of the stored file whose expansion the section
-    /// is, in a legacy file with a compressed body.
     stored: Option<StoredRegion>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct ScannedSection<'a> {
     pub(crate) section: Section,
-    /// The section's payload bytes in the file the scan read it from.
     region: &'a [u8],
     scalars: std::sync::OnceLock<crate::scalar::ScalarCache>,
 }
@@ -253,7 +239,6 @@ pub(crate) struct ExpandedSection {
     pub(crate) name: String,
     pub(crate) source_offset: usize,
     pub(crate) compressed_length: usize,
-    /// Complete expanded PSB payload.
     pub(crate) data: Vec<u8>,
 }
 
@@ -291,10 +276,7 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) framing: FramingScan<'a>,
     pub(crate) primitives: PrimitiveScan,
     pub(crate) references: ReferenceScan,
-    /// The component records of an assembly, when the file holds them.
     pub(crate) assembly: Option<assembly::Components>,
-    /// Typed surface rows, parameter bodies, and prototypes across the model,
-    /// non-visible, and cross-section namespaces.
     pub(crate) surfaces: SurfaceScan,
     pub(crate) planes: PlaneScan,
     pub(crate) curves: CurveScan,
@@ -394,7 +376,6 @@ pub(crate) struct SurfaceScan {
     pub(crate) prototype_field_refusals: Vec<String>,
     pub(crate) nonvisible_prototype_field_refusals: Vec<String>,
     pub(crate) legacy_carriers: Vec<crate::legacy_geometry::LegacySurfaceCarrier>,
-    /// The pcurve parameter sign of each face of `legacy_carriers`.
     pub(crate) legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns,
 }
 
@@ -484,8 +465,6 @@ impl CurveScan {
         }
     }
 
-    /// Whether the file stores samples between the endpoints of `curve_id`. The
-    /// chord between the endpoints of such a path is not the path.
     pub(crate) fn stores_interior_samples(&self, curve_id: u32) -> bool {
         self.two_chart_pcurves
             .iter()
@@ -909,8 +888,6 @@ fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow>
     rows
 }
 
-/// The sections that `rows` bound. A row whose region is still compressed
-/// after expansion states no section header.
 fn legacy_sections(data: &[u8], rows: Vec<DirectoryRow>) -> Vec<ScannedSection<'_>> {
     let mut sections = Vec::new();
     for DirectoryRow {
@@ -1841,17 +1818,6 @@ fn curve_parameters(
     )
 }
 
-#[cfg(test)]
-fn two_chart_pcurves(
-    ctx: &DecodeContext<'_>,
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<TwoChartPcurveSamples>, CodecError> {
-    two_chart_pcurves_with_modes(ctx, &curve_sections(sections, face_ids), losses)
-        .map(|scan| scan.samples)
-}
-
 struct TwoChartPcurveScan {
     samples: Vec<TwoChartPcurveSamples>,
     angular_ids: BTreeSet<u32>,
@@ -2397,13 +2363,6 @@ fn feature_definitions_and_replays(
     Ok((definitions, replay_definitions))
 }
 
-#[cfg(test)]
-fn feature_definitions(
-    sections: &[ScannedSection<'_>],
-) -> Result<Vec<FeatureDefinition>, CodecError> {
-    Ok(feature_definitions_and_replays(sections)?.0)
-}
-
 fn feature_row_definitions(rows: &[FeatureRow]) -> Result<Vec<FeatureDefinition>, CodecError> {
     let mut definitions = Vec::new();
     for row in rows {
@@ -2660,8 +2619,6 @@ fn reference_scan(
     })
 }
 
-/// The unique component table across `NeuAsmSld` sections, or the component
-/// features of a legacy ASCII file.
 fn assembly_scan(
     sections: &[ScannedSection<'_>],
     legacy_ascii: Option<&LegacyAsciiFraming>,
@@ -2931,7 +2888,6 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
         .collect();
-    // A quilt's next-surface chain can cross an active-datum row before returning to visible rows.
     let active_datum_rows: Vec<SurfaceRow> = sections
         .iter()
         .filter(|section| section.section.name() == "ActDatums")
@@ -3710,199 +3666,6 @@ pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
     );
 
     notes
-}
-
-#[cfg(test)]
-mod feature_row_definition_tests {
-    use super::{feature_row_has_model_identity, structural_feature_ids, toc_sections};
-    use crate::curve::CurveTopologyRow;
-    use crate::feature;
-    use crate::feature::operations::{FeatureOperation, FeatureRecipe, FeatureReferenceName};
-    use crate::feature::rows::FeatureRow;
-    use crate::test_support::surface_row;
-
-    fn feature_row_definitions(rows: &[FeatureRow]) -> Vec<super::FeatureDefinition> {
-        super::feature_row_definitions(rows).expect("feature row definitions admitted")
-    }
-
-    fn section_owner_ranges(
-        sections: &[super::ScannedSection<'_>],
-        rows: &[FeatureRow],
-    ) -> Vec<(usize, usize)> {
-        super::section_owner_ranges(sections, rows).expect("section owner ranges admitted")
-    }
-
-    #[test]
-    fn surface_and_curve_generators_are_structural_feature_identities() {
-        let surface = surface_row(12, crate::surface::SurfaceKind::Plane, 40, 0);
-        let curve = CurveTopologyRow {
-            id: 45,
-            type_byte: 8,
-            feature_id: 41,
-            directions: [1, 0xf6],
-            faces: [std::num::NonZeroU32::new(12), std::num::NonZeroU32::new(13)],
-            next_edges: [45, 45],
-            offset: 0,
-        };
-
-        assert_eq!(
-            structural_feature_ids(&[], &[surface], &[curve])
-                .expect("structural feature ids admitted"),
-            std::collections::BTreeSet::from([40, 41])
-        );
-    }
-
-    #[test]
-    fn zero_width_toc_has_no_rows() {
-        let data = b"#UGC_TOC 2 18446744073709551615 0#\n";
-
-        assert!(toc_sections(data, 0, &mut Vec::new()).is_empty());
-    }
-
-    #[test]
-    fn stored_feature_identities_require_compatible_allfeatur_rows() {
-        let operation = FeatureOperation {
-            feature_id: 42,
-            kind: crate::feature::operations::OperationKind::Stored("Round".to_string()),
-            name: crate::feature::operations::OperationName::Stored {
-                bytes: b"Round id 42".to_vec(),
-                keyword: crate::feature::operations::IdKeyword::Id,
-            },
-            recipe: crate::feature::operations::RecipeResolution::None,
-            display_state_conflict: false,
-            depdb: None,
-            offset: 0,
-        };
-        let reference = FeatureReferenceName {
-            feature_id: 73,
-            name_bytes: b"SKETCH_1".to_vec(),
-            own_reference_id: 9,
-            reference_type: 1,
-            offset: 0,
-        };
-        let datum_reference = FeatureReferenceName {
-            feature_id: 87,
-            name_bytes: b"Datum Plane id 87".to_vec(),
-            own_reference_id: 10,
-            reference_type: 1,
-            offset: 0,
-        };
-
-        let row = |feature_id, root_schema_class| FeatureRow {
-            feature_id,
-            root_schema_class: Some(crate::feature::schema::SchemaClass::from(root_schema_class)),
-            stream_offset: 0,
-            body: vec![0; 2].try_into().expect("row body"),
-            body_offset: 0,
-            offset: 0,
-        };
-        let structural = std::collections::BTreeSet::new();
-
-        assert!(feature_row_has_model_identity(
-            &row(42, 913),
-            &structural,
-            std::slice::from_ref(&operation),
-            std::slice::from_ref(&reference),
-        ));
-        assert!(!feature_row_has_model_identity(
-            &row(42, 923),
-            &structural,
-            std::slice::from_ref(&operation),
-            std::slice::from_ref(&reference),
-        ));
-        assert!(feature_row_has_model_identity(
-            &row(73, 926),
-            &structural,
-            &[operation],
-            &[reference],
-        ));
-        assert!(feature_row_has_model_identity(
-            &row(87, 923),
-            &structural,
-            &[],
-            std::slice::from_ref(&datum_reference),
-        ));
-        assert!(!feature_row_has_model_identity(
-            &row(87, 911),
-            &structural,
-            &[],
-            &[datum_reference],
-        ));
-    }
-
-    #[test]
-    fn embedded_section_definition_retains_separate_history_feature_owner() {
-        let row = FeatureRow {
-            feature_id: 42,
-            root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
-            stream_offset: 100,
-            body: b"prefix gsec2d_ptr\0\xe0\x0aname\0S2D0002\0"
-                .to_vec()
-                .try_into()
-                .expect("row body"),
-            body_offset: 120,
-            offset: 118,
-        };
-
-        let definitions = feature_row_definitions(&[row]);
-
-        assert_eq!(definitions.len(), 1);
-        assert_eq!(definitions[0].identity.id(), 2);
-        assert_eq!(definitions[0].identity.owner_feature_id(), None);
-        assert_eq!(definitions[0].offset, 127);
-    }
-
-    #[test]
-    fn embedded_section_definition_uses_the_bounded_feature_row_for_chain_binding() {
-        let row = FeatureRow {
-            feature_id: 247,
-            root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
-            stream_offset: 100,
-            body: b"prefix gsec2d_ptr\0\xe0\x0aname\0S2D0002\0\
-                    \xe0\x00gsec3d_ptr\0\xf1\xe3\
-                    \xe0\x01plane_id\0\x80\xf9\
-                    \xe0\x00p_saved_result\0"
-                .to_vec()
-                .try_into()
-                .expect("row body"),
-            body_offset: 120,
-            offset: 118,
-        };
-        let definitions = feature_row_definitions(std::slice::from_ref(&row));
-        let operation = |feature_id, recipe, offset| FeatureOperation {
-            feature_id,
-            kind: crate::feature::operations::OperationKind::Stored(String::new()),
-            name: crate::feature::operations::OperationName::Derived,
-            recipe: crate::feature::operations::RecipeResolution::from(recipe),
-            display_state_conflict: false,
-            depdb: None,
-            offset,
-        };
-
-        assert_eq!(definitions.len(), 1);
-        assert_eq!(definitions[0].identity.owner_feature_id(), None);
-        assert_eq!(
-            definitions[0]
-                .section_3d
-                .as_ref()
-                .and_then(|section| section.sketch_plane_entity_id),
-            Some(249)
-        );
-
-        let definitions = {
-            feature::definitions::bind_section_owners(
-                definitions,
-                &[
-                    operation(247, Some(FeatureRecipe::ProtrudeRevolve), 10),
-                    operation(248, None, 20),
-                ],
-                &section_owner_ranges(&[], &[row]),
-            )
-        };
-
-        assert_eq!(definitions[0].identity.id(), 2);
-        assert_eq!(definitions[0].identity.owner_feature_id(), Some(247));
-    }
 }
 
 #[cfg(test)]

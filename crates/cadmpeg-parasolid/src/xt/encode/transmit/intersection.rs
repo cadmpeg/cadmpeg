@@ -61,7 +61,6 @@ pub(in crate::xt::encode) struct Chart {
     points: Vec<Point3>,
     base_parameter: f64,
     base_scale: f64,
-    /// The cache fit tolerance in document length units.
     chordal_error: f64,
     pub(in crate::xt::encode) lanes: [Option<Vec<Point2>>; 2],
     /// Whether the effective cache fit tolerance of the construction does not
@@ -140,10 +139,7 @@ impl<'a> ChartIndex<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::xt::encode) enum BlendSupports {
-    /// A blend support refuses the chart.
     Refused,
-    /// A constant-radius circular blend whose supports and spine the writer
-    /// states is a written support.
     Admitted,
 }
 

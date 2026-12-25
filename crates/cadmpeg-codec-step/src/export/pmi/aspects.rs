@@ -14,14 +14,11 @@ use crate::writer::{refs, string, Ref};
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Part {
     Items(Vec<Ref>),
-    /// Items of the prototype with the shape `shape`, in the component that
-    /// the assembly usage `usage` places.
     Component {
         usage: Ref,
         shape: Ref,
         items: Vec<Ref>,
     },
-    /// A target known by its name only.
     Named(String),
 }
 
@@ -81,7 +78,6 @@ pub(super) struct Aspects {
     pub(super) default_shape: Ref,
     written: HashMap<(&'static str, Ref, Vec<Part>), Ref>,
     components: HashMap<(Ref, Vec<Ref>), Ref>,
-    /// The items of each aspect, with the shape that the aspect is of.
     usages: Vec<(Ref, Ref, Vec<Ref>)>,
 }
 

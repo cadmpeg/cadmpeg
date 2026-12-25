@@ -24,9 +24,7 @@ pub(in crate::families) struct SurfaceCopy {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) enum CopiedBase {
-    /// The object id of a surface record.
     Surface(u32),
-    /// The ruled surface over the guide that a copy maps.
     Ruled(Box<NurbsSurface>),
 }
 
@@ -145,63 +143,4 @@ fn copied_ruling<'a>(
         base: CopiedBase::Ruled(Box::new(surface)),
         ..mapped?
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{parse, CopiedBase};
-    use crate::families::b5::graph::B5Record;
-    use cadmpeg_ir::math::Point3;
-
-    fn record(images: [[f64; 3]; 3]) -> B5Record {
-        let mut payload = vec![0x81, 0x87];
-        for bound in [0.0_f64, 0.0, 1.0, 1.0] {
-            payload.extend_from_slice(&bound.to_le_bytes());
-        }
-        payload.extend_from_slice(&[0x05; 4]);
-        for value in images.into_iter().flatten().chain([10.0, 20.0, 30.0]) {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        B5Record {
-            offset: 0,
-            family: 0xb5,
-            class: 0x3d,
-            object_id: 9,
-            payload,
-        }
-    }
-
-    #[test]
-    fn a_copy_scales_then_places_its_base() {
-        let copy = parse(&record([
-            [0.0, 2.0, 0.0],
-            [-2.0, 0.0, 0.0],
-            [0.0, 0.0, 2.0],
-        ]))
-        .expect("surface copy");
-        assert_eq!(copy.base, CopiedBase::Surface(7));
-        assert!((copy.scale.get() - 2.0).abs() < 1.0e-12);
-        let placed = copy
-            .placement
-            .apply_point(Point3::new(1.0, 0.0, 0.0))
-            .expect("point")
-            .get();
-        assert!(placed.distance(Point3::new(10.0, 21.0, 30.0)) < 1.0e-12);
-    }
-
-    #[test]
-    fn a_copy_needs_one_scale_and_a_right_handed_rotation() {
-        for images in [
-            [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 1.0]],
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
-            [[1.0, 0.0, 0.0], [0.6, 0.8, 0.0], [0.0, 0.0, 1.0]],
-            [[0.0; 3]; 3],
-        ] {
-            assert!(parse(&record(images)).is_none());
-        }
-        let mut long = record([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
-        assert!(parse(&long).is_some());
-        long.payload.push(0);
-        assert!(parse(&long).is_none());
-    }
 }

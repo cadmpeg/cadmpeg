@@ -17,6 +17,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_parasolid::test_support::fixed_record::put_ref;
 use cadmpeg_parasolid::xt::carrier::pcurves::attach_tolerant_edge_intersections;
 use cadmpeg_parasolid::xt::identity::XtIdScope;
+use cadmpeg_test_support::ids::mint;
 
 use cadmpeg_ir::annotations::StreamHandle;
 
@@ -58,10 +59,8 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
             .filter(|coedge| coedge.edge == edge_id)
             .collect::<Vec<_>>();
         assert_eq!(incident_coedges.len(), 2);
-        incident_coedges[0].id =
-            cadmpeg_ir::ids::CoedgeId::mint("nx:s0:fin#7").expect("identity grammar");
-        incident_coedges[1].id =
-            cadmpeg_ir::ids::CoedgeId::mint("nx:s0:fin#22").expect("identity grammar");
+        incident_coedges[0].id = mint::<cadmpeg_ir::ids::CoedgeId>("nx:s0:fin#7");
+        incident_coedges[1].id = mint::<cadmpeg_ir::ids::CoedgeId>("nx:s0:fin#22");
         let mut stream = partnered_trimmed_topology_partition_stream();
         let edge = find(&stream, &[0, 16]).expect("edge record");
         put_ref(&mut stream, edge + 24, 1);
@@ -419,9 +418,9 @@ fn opposite_intersection_complete_blend_boundary_transfers_many_candidates_witho
 fn opposite_intersection_chart_transfer_scopes_to_new_procedural_curves() {
     let mut ir = cylinder_plane_transfer_fixture(std::f64::consts::TAU, 0.01);
     let mut later = ir.geometry.procedural_curves[0].clone();
-    later.id =
-        cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:entity#synthetic:later-intersection")
-            .expect("identity grammar");
+    later.id = mint::<cadmpeg_ir::ids::ProceduralCurveId>(
+        "test:model:entity#synthetic:later-intersection",
+    );
     let original_owner = ir
         .geometry
         .procedural_curve_owner(&ir.geometry.procedural_curves[0].id)
@@ -433,7 +432,7 @@ fn opposite_intersection_chart_transfer_scopes_to_new_procedural_curves() {
         .find(|curve| curve.id == *original_owner)
         .unwrap()
         .clone();
-    carrier.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#later-intersection").unwrap();
+    carrier.id = mint::<cadmpeg_ir::ids::CurveId>("test:model:curve#later-intersection");
     let CurveGeometry::Procedural { construction, .. } = &mut carrier.geometry else {
         panic!("procedural carrier");
     };
@@ -445,7 +444,7 @@ fn opposite_intersection_chart_transfer_scopes_to_new_procedural_curves() {
         .find(|edge| edge.curve() == Some(original_owner))
         .unwrap()
         .clone();
-    edge.id = cadmpeg_ir::ids::EdgeId::mint("test:model:edge#later-intersection").unwrap();
+    edge.id = mint::<cadmpeg_ir::ids::EdgeId>("test:model:edge#later-intersection");
     edge.set_curve(Some(carrier.id.clone())).unwrap();
     ir.geometry.edges.push(edge);
     ir.geometry.curves.push(carrier);
@@ -500,10 +499,8 @@ fn cylinder_plane_transfer_fixture(
     use cadmpeg_ir::topology::Edge;
 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let source =
-        SurfaceId::mint("test:model:entity#synthetic:source-cylinder").expect("identity grammar");
-    let target =
-        SurfaceId::mint("test:model:entity#synthetic:target-plane").expect("identity grammar");
+    let source = mint::<SurfaceId>("test:model:entity#synthetic:source-cylinder");
+    let target = mint::<SurfaceId>("test:model:entity#synthetic:target-plane");
     ir.geometry.surfaces.extend([
         Surface {
             id: source.clone(),
@@ -531,10 +528,8 @@ fn cylinder_plane_transfer_fixture(
             source_object: None,
         },
     ]);
-    let curve =
-        CurveId::mint("test:model:entity#synthetic:intersection-curve").expect("identity grammar");
-    let construction = ProceduralCurveId::mint("test:model:entity#synthetic:intersection")
-        .expect("identity grammar");
+    let curve = mint::<CurveId>("test:model:entity#synthetic:intersection-curve");
+    let construction = mint::<ProceduralCurveId>("test:model:entity#synthetic:intersection");
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: curve.clone(),
@@ -576,11 +571,11 @@ fn cylinder_plane_transfer_fixture(
         },
     ));
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:entity#synthetic:edge").expect("identity grammar"),
+        id: mint::<EdgeId>("test:model:entity#synthetic:edge"),
         carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            VertexId::mint("test:model:entity#synthetic:start").expect("identity grammar"),
-            VertexId::mint("test:model:entity#synthetic:end").expect("identity grammar"),
+            mint::<VertexId>("test:model:entity#synthetic:start"),
+            mint::<VertexId>("test:model:entity#synthetic:end"),
         )),
         tolerance: Some(
             cadmpeg_ir::scalar::PositiveLength::new(edge_tolerance)
@@ -603,14 +598,11 @@ fn blend_contact_transfer_fixture(
     use cadmpeg_ir::math::Point3;
 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let support = SurfaceId::mint("test:model:entity#synthetic:blend-contact-support")
-        .expect("identity grammar");
-    let other_support = SurfaceId::mint("test:model:entity#synthetic:blend-contact-other-support")
-        .expect("identity grammar");
-    let offset = SurfaceId::mint("test:model:entity#synthetic:blend-contact-offset")
-        .expect("identity grammar");
-    let target = SurfaceId::mint("test:model:entity#synthetic:blend-contact-target")
-        .expect("identity grammar");
+    let support = mint::<SurfaceId>("test:model:entity#synthetic:blend-contact-support");
+    let other_support =
+        mint::<SurfaceId>("test:model:entity#synthetic:blend-contact-other-support");
+    let offset = mint::<SurfaceId>("test:model:entity#synthetic:blend-contact-offset");
+    let target = mint::<SurfaceId>("test:model:entity#synthetic:blend-contact-target");
     ir.geometry.surfaces.extend([
         Surface {
             id: support.clone(),
@@ -651,18 +643,16 @@ fn blend_contact_transfer_fixture(
         Surface {
             id: target.clone(),
             geometry: SurfaceGeometry::Procedural {
-                construction: ProceduralSurfaceId::mint(
+                construction: mint::<ProceduralSurfaceId>(
                     "test:model:entity#synthetic:blend-contact-construction",
-                )
-                .expect("identity grammar"),
+                ),
                 cache: None,
             },
             source_object: None,
         },
     ]);
 
-    let spine =
-        CurveId::mint("test:model:entity#synthetic:blend-contact-spine").expect("identity grammar");
+    let spine = mint::<CurveId>("test:model:entity#synthetic:blend-contact-spine");
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: spine.clone(),
@@ -693,8 +683,9 @@ fn blend_contact_transfer_fixture(
     let _attached = ir.geometry.add_procedural_curve(
         &spine,
         ProceduralCurve::new(
-            ProceduralCurveId::mint("test:model:entity#synthetic:blend-contact-spine-construction")
-                .expect("identity grammar"),
+            mint::<ProceduralCurveId>(
+                "test:model:entity#synthetic:blend-contact-spine-construction",
+            ),
             ProceduralCurveDefinition::Intersection {
                 context: IntcurveSupportContext::try_new(
                     [
@@ -717,8 +708,7 @@ fn blend_contact_transfer_fixture(
         ),
     );
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-        ProceduralSurfaceId::mint("test:model:entity#synthetic:blend-contact-construction")
-            .expect("identity grammar"),
+        mint::<ProceduralSurfaceId>("test:model:entity#synthetic:blend-contact-construction"),
         ProceduralSurfaceDefinition::Blend(
             cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
                 [
@@ -806,15 +796,11 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
 
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        let source = SurfaceId::mint("test:model:entity#synthetic:unevaluable-source-blend")
-            .expect("identity grammar");
-        let other_support =
-            SurfaceId::mint("test:model:entity#synthetic:other-support").expect("identity grammar");
-        let target =
-            SurfaceId::mint("test:model:entity#synthetic:target-blend").expect("identity grammar");
+        let source = mint::<SurfaceId>("test:model:entity#synthetic:unevaluable-source-blend");
+        let other_support = mint::<SurfaceId>("test:model:entity#synthetic:other-support");
+        let target = mint::<SurfaceId>("test:model:entity#synthetic:target-blend");
         let target_construction =
-            ProceduralSurfaceId::mint("test:model:entity#synthetic:target-blend-construction")
-                .expect("identity grammar");
+            mint::<ProceduralSurfaceId>("test:model:entity#synthetic:target-blend-construction");
         ir.geometry.surfaces.extend([
             Surface {
                 id: source.clone(),
@@ -842,8 +828,7 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                 source_object: None,
             },
         ]);
-        let spine =
-            CurveId::mint("test:model:entity#synthetic:target-spine").expect("identity grammar");
+        let spine = mint::<CurveId>("test:model:entity#synthetic:target-spine");
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: spine.clone(),
@@ -880,11 +865,9 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
             None,
         ));
 
-        let curve =
-            CurveId::mint("test:model:entity#synthetic:solved-boundary").expect("identity grammar");
+        let curve = mint::<CurveId>("test:model:entity#synthetic:solved-boundary");
         let construction =
-            ProceduralCurveId::mint("test:model:entity#synthetic:boundary-intersection")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:boundary-intersection");
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve.clone(),
@@ -932,14 +915,11 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
             ),
         );
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("test:model:entity#synthetic:boundary-edge")
-                .expect("identity grammar"),
+            id: mint::<EdgeId>("test:model:entity#synthetic:boundary-edge"),
             carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:entity#synthetic:boundary-start")
-                    .expect("identity grammar"),
-                VertexId::mint("test:model:entity#synthetic:boundary-end")
-                    .expect("identity grammar"),
+                mint::<VertexId>("test:model:entity#synthetic:boundary-start"),
+                mint::<VertexId>("test:model:entity#synthetic:boundary-end"),
             )),
             tolerance: Some(
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
@@ -981,10 +961,8 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
 
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        let nurbs = SurfaceId::mint("test:model:entity#synthetic:nurbs-boundary")
-            .expect("identity grammar");
-        let plane = SurfaceId::mint("test:model:entity#synthetic:boundary-plane")
-            .expect("identity grammar");
+        let nurbs = mint::<SurfaceId>("test:model:entity#synthetic:nurbs-boundary");
+        let plane = mint::<SurfaceId>("test:model:entity#synthetic:boundary-plane");
         ir.geometry.surfaces.extend([
             Surface {
                 id: nurbs.clone(),
@@ -1026,11 +1004,9 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                 source_object: None,
             },
         ]);
-        let curve =
-            CurveId::mint("test:model:entity#synthetic:boundary-curve").expect("identity grammar");
+        let curve = mint::<CurveId>("test:model:entity#synthetic:boundary-curve");
         let construction =
-            ProceduralCurveId::mint("test:model:entity#synthetic:boundary-intersection")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:boundary-intersection");
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve.clone(),
@@ -1063,12 +1039,12 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
             ),
         );
         let point_ids = [
-            PointId::mint("test:model:entity#synthetic:p0").expect("identity grammar"),
-            PointId::mint("test:model:entity#synthetic:p1").expect("identity grammar"),
+            mint::<PointId>("test:model:entity#synthetic:p0"),
+            mint::<PointId>("test:model:entity#synthetic:p1"),
         ];
         let vertex_ids = [
-            VertexId::mint("test:model:entity#synthetic:v0").expect("identity grammar"),
-            VertexId::mint("test:model:entity#synthetic:v1").expect("identity grammar"),
+            mint::<VertexId>("test:model:entity#synthetic:v0"),
+            mint::<VertexId>("test:model:entity#synthetic:v1"),
         ];
         ir.geometry.points.extend([
             Point::new(
@@ -1103,8 +1079,7 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
             },
         ]);
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("test:model:entity#synthetic:boundary-edge")
-                .expect("identity grammar"),
+            id: mint::<EdgeId>("test:model:entity#synthetic:boundary-edge"),
             carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve)),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertex_ids[0].clone(),
@@ -1213,10 +1188,8 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
 
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        let first_support = SurfaceId::mint("test:model:entity#nx:test:boundary-plane-a")
-            .expect("identity grammar");
-        let second_support = SurfaceId::mint("test:model:entity#nx:test:boundary-plane-b")
-            .expect("identity grammar");
+        let first_support = mint::<SurfaceId>("test:model:entity#nx:test:boundary-plane-a");
+        let second_support = mint::<SurfaceId>("test:model:entity#nx:test:boundary-plane-b");
         ir.geometry.surfaces.extend([
             Surface {
                 id: first_support.clone(),
@@ -1243,8 +1216,7 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                 source_object: None,
             },
         ]);
-        let curve =
-            CurveId::mint("test:model:entity#nx:test:boundary-line").expect("identity grammar");
+        let curve = mint::<CurveId>("test:model:entity#nx:test:boundary-line");
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve.clone(),
@@ -1262,13 +1234,11 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
         });
         let points = [
             (
-                PointId::mint("test:model:entity#nx:test:boundary-point-0")
-                    .expect("identity grammar"),
+                mint::<PointId>("test:model:entity#nx:test:boundary-point-0"),
                 Point3::new(0.0, 0.0, 0.0),
             ),
             (
-                PointId::mint("test:model:entity#nx:test:boundary-point-1")
-                    .expect("identity grammar"),
+                mint::<PointId>("test:model:entity#nx:test:boundary-point-1"),
                 Point3::new(10.0, 0.0, 0.0),
             ),
         ];
@@ -1283,10 +1253,8 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                 )
             }));
         let vertices = [
-            VertexId::mint("test:model:entity#nx:test:boundary-vertex-0")
-                .expect("identity grammar"),
-            VertexId::mint("test:model:entity#nx:test:boundary-vertex-1")
-                .expect("identity grammar"),
+            mint::<VertexId>("test:model:entity#nx:test:boundary-vertex-0"),
+            mint::<VertexId>("test:model:entity#nx:test:boundary-vertex-1"),
         ];
         ir.geometry.vertices.extend([
             Vertex {
@@ -1301,7 +1269,7 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
             },
         ]);
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("test:model:entity#nx:test:boundary-edge").expect("identity grammar"),
+            id: mint::<EdgeId>("test:model:entity#nx:test:boundary-edge"),
             carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve.clone())),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertices[0].clone(),
@@ -1313,8 +1281,7 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
             ),
         });
         let procedural = ProceduralCurve::new(
-            ProceduralCurveId::mint("test:model:entity#nx:test:serialized-boundary")
-                .expect("identity grammar"),
+            mint::<ProceduralCurveId>("test:model:entity#nx:test:serialized-boundary"),
             ProceduralCurveDefinition::Intersection {
                 context: IntcurveSupportContext::try_new(
                     [

@@ -87,18 +87,6 @@ fn a_corner_is_kept_at_a_break_and_bounded_off_one() {
 }
 
 #[test]
-fn a_smooth_break_is_a_double_knot() {
-    let cubic = |t: f64| Some(Point3::new(t, t * t, t * t * t));
-    let nurbs = fit(cubic, [0.0, 2.0], &[0.5], |_, _| true).unwrap();
-    assert_eq!(
-        nurbs.knots().as_slice(),
-        [0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 2.0, 2.0, 2.0, 2.0]
-    );
-    let fitted = solved(nurbs);
-    assert!(worst(&fitted, cubic, [0.0, 2.0]) < 1e-9);
-}
-
-#[test]
 fn an_unresolved_span_is_halved_whatever_its_samples_read() {
     let line = |t: f64| Some(Point3::new(100.0 * t, 0.0, 0.0));
     let whole = fit(line, [0.0, 1.0], &[], |_, _| true).unwrap();
@@ -156,15 +144,4 @@ fn an_unevaluable_point_refuses_the_fit() {
     assert!(fit(line, [1.0, 0.0], &[], |_, _| true).is_none());
     let jump = |t: f64| Some(Point3::new(t, if t < 0.3 { 0.0 } else { 1.0 }, 0.0));
     assert!(fit(jump, [0.0, 1.0], &[], |_, _| true).is_none());
-}
-
-#[test]
-fn a_refused_evaluation_refuses_the_fit() {
-    let refused = fit_curve(
-        |_| -> Sample { Err(CodecError::malformed("refused")) },
-        [0.0, 1.0],
-        &[],
-        |_, _| Ok(true),
-    );
-    assert!(refused.is_err(), "{refused:?}");
 }

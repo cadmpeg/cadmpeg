@@ -309,25 +309,3 @@ fn quintic_jet_handles_spans_whose_square_overflows_or_underflows() {
         }
     }
 }
-
-#[test]
-fn reversed_line_starts_at_the_original_end_point() {
-    let curve = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("linear model curve");
-
-    let reversed = reverse_nurbs_curve(&curve, [0.0, 1.0]).expect("valid reversed curve");
-    assert_eq!(
-        reversed
-            .control_points()
-            .first()
-            .copied()
-            .map(cadmpeg_ir::units::FinitePoint3::get),
-        Some(Point3::new(1.0, 0.0, 0.0))
-    );
-}

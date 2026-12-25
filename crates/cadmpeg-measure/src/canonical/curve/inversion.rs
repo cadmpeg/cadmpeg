@@ -33,11 +33,7 @@ const MAX_CURVE_PARAMETER_NEWTON_ITERATIONS: usize = 12;
 // resource-cap: MAX_CACHED_CURVE_POINTS = N
 const MAX_CACHED_CURVE_POINTS: usize = 1 << 12;
 
-/// Relative margin around tolerance where fast Newton triggers an exact
-/// `position` check and optional polish pass.
 const NEWTON_FAST_VERIFY_MARGIN: f64 = 1e-9;
-/// Maximum exact Newton polish iterations when a fast iterate lands near the
-/// tolerance boundary without passing exact verification.
 const NEWTON_EXACT_POLISH_ITERATIONS: usize = 2;
 
 #[derive(Default)]
@@ -155,12 +151,6 @@ impl<'curve> CurveInverter<'curve> {
         self.span_power[slot].as_ref()
     }
 
-    /// Evaluate `parameter` via the cached [`CurveSpanPower`] when the curve
-    /// is non-periodic of degree `1..=3`, the `5e-13` reference-scale error
-    /// guard passes, and the distance to `point` is provably outside
-    /// `2 * tolerance` and clear of both the acceptance and `prune_margin`
-    /// boundaries. Does not populate `self.points` so exact Newton iterates
-    /// remain bit-identical to `nurbs_curve_point_at`.
     fn fast_position_distance(
         &mut self,
         parameter: FiniteReal,

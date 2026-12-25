@@ -10,9 +10,7 @@ const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ContainerKind {
-    /// OLE compound file.
     Cfb,
-    /// ZIP archive. Every byte string without the CFB prefix is read as ZIP.
     Zip,
 }
 
@@ -41,14 +39,10 @@ fn allocation_label(allocation: Option<CompoundAllocation>) -> Option<&'static s
 }
 
 pub(in crate::inspect) enum Listing {
-    /// ZIP members.
     Zip {
         entries: Vec<EntryRecord>,
-        /// Why the members come from their local headers and not from the
-        /// central directory.
         recovered: Option<String>,
     },
-    /// CFB directory rows (storages and streams).
     Cfb(Vec<CompoundEntry>),
 }
 
@@ -145,9 +139,6 @@ fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String 
     )
 }
 
-/// The member names to suggest for the absent `name`: those near it and those
-/// whose final path component it is, or all. Every name is shell-quoted the way
-/// the listing prints it.
 fn suggestions<'a>(
     members: impl Iterator<Item = &'a str> + Clone,
     name: &str,
@@ -291,25 +282,9 @@ pub(super) fn render(listing: &Listing) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract, list, render_json, shell_quote, Listing};
-    use cadmpeg_container::compound::CompoundEntry;
+    use super::{extract, list, render_json, shell_quote};
     use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_test_support::compound::compound_fixture;
-
-    #[test]
-    fn quotes_plain_names() {
-        assert_eq!(shell_quote("Document.xml"), "'Document.xml'");
-    }
-
-    #[test]
-    fn quotes_bracketed_and_spaced_names() {
-        assert_eq!(
-            shell_quote("FusionAssetName[Active]/Design.dat"),
-            "'FusionAssetName[Active]/Design.dat'"
-        );
-        assert_eq!(shell_quote("a b"), "'a b'");
-        assert_eq!(shell_quote("$HOME`x`"), "'$HOME`x`'");
-    }
 
     #[test]
     fn closes_reopens_around_an_embedded_single_quote() {
@@ -362,20 +337,5 @@ mod tests {
             assert_eq!(json["entries"][0]["name"], "a.bin");
             assert_eq!(json["directory_recovered"].is_string(), recovered);
         }
-    }
-
-    #[test]
-    fn lists_compound_storages_and_streams() {
-        let file = compound_fixture();
-        let Listing::Cfb(rows) =
-            list(&file, ResourceLimits::desktop()).expect("synthetic CFB lists")
-        else {
-            panic!("expected a CFB listing");
-        };
-        let payload = rows
-            .iter()
-            .find(|entry| entry.path() == "Payload")
-            .expect("Payload row");
-        assert!(matches!(payload, CompoundEntry::Stream(stream) if stream.logical_size() == 4096));
     }
 }

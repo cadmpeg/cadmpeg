@@ -376,7 +376,6 @@ impl AttributeFacts {
     }
 }
 
-/// Every framed declaration in a terminated node sequence that yields no class.
 fn refused_definitions(
     primary: &PrimaryRecords<'_>,
     definitions: &[Declaration<'_>],
@@ -730,7 +729,6 @@ struct ValueIndex {
     families: BTreeMap<u32, Option<IndexedValue>>,
 }
 
-/// One materialized value record.
 struct IndexedValue {
     offset: usize,
     family: ValueFamily,

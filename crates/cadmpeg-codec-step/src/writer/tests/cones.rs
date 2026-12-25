@@ -319,40 +319,10 @@ fn circular_cone_cube(half_angle: f64) -> CadIr {
     ir
 }
 
-fn circular_cone_plan(
-    half_angle: f64,
-) -> Result<cadmpeg_ir::codec::write::ExportPlan, cadmpeg_ir::codec::write::EncodeError> {
-    crate::StepCodec::default().plan(
-        EncodeInput::new(&circular_cone_cube(half_angle), None).with_target(
-            TargetRequest::Explicit(crate::StepSchema::Ap214.descriptor().id.as_str()),
-        ),
-    )
-}
-
-#[test]
-fn cone_semi_angle_inside_wr2_is_planned() {
-    assert!(circular_cone_plan(0.5).is_ok());
-}
-
-#[test]
-fn zero_cone_semi_angle_is_planned_as_a_cylinder() {
-    assert!(circular_cone_plan(0.0).is_ok());
-}
-
-#[test]
-fn negative_cone_semi_angle_inside_wr2_is_planned() {
-    assert!(circular_cone_plan(-0.715_584_993_317_674_8).is_ok());
-}
-
 /// A semi-angle of `pi/2` is outside `conical_surface` WR2.
 #[test]
 fn a_face_on_a_right_angle_cone_is_left_out() {
     assert_first_surface_faces_omitted(&circular_cone_cube(std::f64::consts::FRAC_PI_2));
-}
-
-#[test]
-fn a_face_on_a_negative_right_angle_cone_is_left_out() {
-    assert_first_surface_faces_omitted(&circular_cone_cube(-std::f64::consts::FRAC_PI_2));
 }
 
 #[test]

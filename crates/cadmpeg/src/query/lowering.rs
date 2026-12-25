@@ -19,6 +19,7 @@ const ACCEPTS: &str = "a convert or edit command report";
 const PRODUCE: &str =
     "cadmpeg convert FILE --to FORMAT --dry-run --report - | cadmpeg query lowering -";
 
+/// Input selection and output format for `query lowering`.
 #[derive(Debug, Args)]
 pub(crate) struct LoweringArgs {
     /// JSON file, or `-` for standard input.
@@ -91,7 +92,6 @@ struct OperationProbe {
 }
 
 impl OperationProbe {
-    /// The family name of a typed or unresolved operation, else the kind.
     fn label(&self) -> &str {
         self.value.as_deref().unwrap_or(&self.kind)
     }

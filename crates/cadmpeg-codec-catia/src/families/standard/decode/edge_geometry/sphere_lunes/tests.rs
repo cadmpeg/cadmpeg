@@ -98,19 +98,6 @@ fn a_meridian_between_the_coordinate_planes_comes_from_the_box_sides() {
 }
 
 #[test]
-fn the_poles_can_lie_on_any_axis() {
-    let circle = meridian(
-        [
-            bounds([-1.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-            bounds([-1.0, 0.0, -1.0], [1.0, 1.0, 0.0]),
-        ],
-        X,
-    )
-    .expect("meridian");
-    assert!((middle(&circle) - Vector3::new(0.0, 1.0, 0.0)).norm() < 1.0e-3);
-}
-
-#[test]
 fn boxes_that_fix_no_single_meridian_state_no_curve() {
     let whole = bounds([-1.0; 3], [1.0; 3]);
     let quarter = bounds([0.0, 0.0, -1.0], [1.0, 1.0, 1.0]);

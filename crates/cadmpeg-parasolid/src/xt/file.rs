@@ -9,7 +9,6 @@
 
 use cadmpeg_core::bytes::find;
 
-/// The head of the first banner line: `**` and the 52 ASCII letters.
 const LETTERS_BANNER_HEAD: &[u8] = b"**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 const PUNCTUATION_BANNER_HEAD: &[u8] = b"**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789";
@@ -141,7 +140,6 @@ pub fn after_header(bytes: &[u8]) -> Option<(usize, &[u8])> {
     Some((lines.position, filling))
 }
 
-/// The section count of a written preamble.
 const WRITTEN_SECTIONS: u32 = 3;
 
 /// Write a transmit-file preamble that [`read`] frames back.
@@ -209,7 +207,6 @@ fn entry(line: &[u8]) -> Option<(&[u8], &[u8])> {
 
 struct Lines<'a> {
     bytes: &'a [u8],
-    /// Byte offset of the next line.
     position: usize,
 }
 

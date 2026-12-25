@@ -8,6 +8,7 @@
 //! source fidelity. Shared harness: [`cadmpeg_test_support::golden`].
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 
@@ -938,7 +939,7 @@ fn normalized_comparison_preserves_references_depth_values_and_nested_order() {
     let original = normalized_document(result.ir(), &sections);
     let mut changed = result.ir().clone();
     changed.geometry.coedges[0].owner_loop =
-        cadmpeg_ir::ids::LoopId::mint("sldprt:brep:loop#999").expect("authored distinct reference");
+        mint::<cadmpeg_ir::ids::LoopId>("sldprt:brep:loop#999");
     assert_ne!(original, normalized_document(&changed, &sections));
     let mut changed = result.ir().clone();
     let (_, depth) = depths(&changed).into_iter().next().expect("a blind depth");

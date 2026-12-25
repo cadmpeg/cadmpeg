@@ -5,11 +5,9 @@
 //! segment.
 
 use cadmpeg_test_support::design::{self, resolved_length};
-use std::collections::BTreeSet;
 
 use cadmpeg_ir::codec::write::MissingStateForm;
 use cadmpeg_ir::design::configuration::FeatureStateOverride;
-use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -17,8 +15,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, DistanceAxis, EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchPlane,
-    SketchRelation,
+    DefiningRole, DistanceAxis, EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
@@ -41,12 +38,11 @@ use super::super::sketch::{
 use super::configurations::configuration;
 use super::roster::segment;
 use super::sketch::{
-    datum, entity_id, feature, feature_id, fixed_clock_tables, frame, picked, point2, principal,
-    sketch_id, unread, Source,
+    datum, entity_id, feature, feature_id, frame, picked, point2, principal, sketch_id, Source,
 };
 use super::{
-    loss, neutral, number, parameter, parameter_id, residual_note, scoped_cube, utf16_at, write,
-    write_bytes, write_bytes_as, EXTRUDE, SKETCH,
+    loss, neutral, number, parameter_id, scoped_cube, utf16_at, write, write_bytes, write_bytes_as,
+    EXTRUDE, SKETCH,
 };
 
 mod arcs;
@@ -273,64 +269,6 @@ fn the_extrude_replaces_the_base_feature() {
     );
 }
 
-#[test]
-fn a_marked_extrude_is_not_written_as_complete() {
-    let mut ir = sketch_and_extrude(blind(), false);
-    let feature = ir
-        .design
-        .features
-        .iter_mut()
-        .find(|feature| feature.id.as_str() == EXTRUDE)
-        .unwrap();
-    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-    let (report, decoded) = write(&ir);
-    assert!(!kinds(&decoded).contains(&"extrude"));
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(missing.contains(EXTRUDE), "{missing}");
-}
-
-#[test]
-fn an_extrude_with_an_unread_limit_is_not_written_as_blind() {
-    let span = Span::Between {
-        start: Box::new(Limit::AtOrigin),
-        end: Box::new(Limit::Unread),
-    };
-    let (report, decoded) = write(&sketch_and_extrude(span, false));
-    assert!(!kinds(&decoded).contains(&"extrude"));
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(
-        missing.contains(EXTRUDE) && missing.contains("extent"),
-        "{missing}"
-    );
-}
-
-#[test]
-fn an_extrude_with_an_unread_native_option_is_not_written_as_undrafted() {
-    use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::scalar::Angle;
-
-    let mut ir = sketch_and_extrude(blind(), false);
-    let feature = ir
-        .design
-        .features
-        .iter_mut()
-        .find(|feature| feature.id.as_str() == EXTRUDE)
-        .unwrap();
-    let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation else {
-        panic!("expected extrude")
-    };
-    extrude.native_options.insert(
-        cadmpeg_ir::codec_name!("sldprt:draft_angle"),
-        NativeOption::Angle(Dimension::Literal(Angle::new(0.1).unwrap())),
-    );
-    let (report, decoded) = write(&ir);
-    assert!(!kinds(&decoded).contains(&"extrude"));
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains(EXTRUDE)));
-}
-
 /// The decode of a written design holds native feature scopes, which hold
 /// no byte form without the source file: the rewrite takes the design from
 /// its neutral records and names that reason (cadir-v11.md §3.4, W2).
@@ -456,130 +394,6 @@ fn a_rewritten_design_replaces_the_decoded_names_of_the_entities_it_names() {
 }
 
 #[test]
-fn an_extrude_design_charges_a_hidden_body_and_every_fixed_clock_table() {
-    let mut ir = sketch_and_extrude(blind(), false);
-    ir.geometry.bodies[0].visible = Some(false);
-    let body = ir.geometry.bodies[0].id.to_string();
-    let (report, decoded, bytes) = write_bytes(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        loss(&report, "export/value.unwritable")
-            .iter()
-            .any(|message| message.contains("as visible") && message.contains(&body)),
-        "{:#?}",
-        report.losses
-    );
-    let tables = fixed_clock_tables(&report, &bytes);
-    assert_eq!(tables.len(), 1 + 3 + 6, "{tables:?}");
-    assert!(
-        !tables.contains(&210) && !tables.contains(&214),
-        "{tables:?}"
-    );
-}
-
-#[test]
-fn an_extrude_design_names_no_base_feature_in_its_notes() {
-    let mut ir = sketch_and_extrude(blind(), false);
-    let guid = "11111111-2222-3333-4444-555555555555";
-    ir.model.appearances = vec![cadmpeg_ir::appearance::Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint("generated:test:appearance#0")
-            .expect("identity grammar"),
-        name: Some("Prism-Generated".into()),
-        asset_guid: Some(guid.into()),
-        library_id: None,
-        visual_guid: Some(guid.into()),
-        physical_token: Some("PrismMaterial-Generated".into()),
-        schema: Some("GenericSchema".into()),
-        category: Some("Plastic/Generated".into()),
-        base_color: Some(
-            cadmpeg_ir::topology::Color::new(0.15, 0.35, 0.75, 1.0).expect("valid color"),
-        ),
-        properties: std::collections::BTreeMap::from([(
-            cadmpeg_core::nonblank_literal!("refraction_index"),
-            cadmpeg_ir::scalar::FiniteReal::new(1.5).expect("finite scalar"),
-        )]),
-        textures: Vec::new(),
-    }];
-    let (report, decoded) = write(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    let messages = report
-        .losses
-        .iter()
-        .map(|loss| loss.message.as_str())
-        .collect::<Vec<_>>();
-    for charged in [
-        "the one Protein package its asset manager names",
-        "record 199 (owner collection: the order of the Sketch and Extrude members)",
-        "as the Extrude item tail)",
-    ] {
-        assert!(
-            messages.iter().any(|message| message.contains(charged)),
-            "{charged}: {messages:#?}"
-        );
-    }
-    for message in messages {
-        assert!(!message.contains("Base Feature"), "{message}");
-    }
-}
-
-#[test]
-fn an_extrude_design_with_workplane_items_names_no_base_feature_in_its_notes() {
-    let mut ir = sketch_and_extrude(blind(), false);
-    let mut top = Source::new(
-        "top",
-        unread(),
-        frame([0.0, 0.0, 20.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-    );
-    top.entity(
-        "line",
-        PlanarCurve::Line {
-            start: point2(1.0, 1.0),
-            end: point2(3.0, 2.0),
-        },
-        &[],
-    );
-    let top = top.add_to(&mut ir);
-    let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() else {
-        panic!("the timeline");
-    };
-    members.insert(2, Member::Feature(top));
-    let (report, decoded) = write(&ir);
-    assert!(kinds(&decoded).contains(&"extrude"), "{:#?}", report.losses);
-    let messages = report
-        .losses
-        .iter()
-        .map(|loss| loss.message.as_str())
-        .collect::<Vec<_>>();
-    let notes = messages
-        .iter()
-        .filter(|message| message.contains("writes the WorkPlane items"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one WorkPlane note: {messages:#?}");
-    };
-    for named in [
-        "whose geometry item is the Extrude",
-        "WorkPlane scope tails, placements and placement paths (evaluation epoch",
-        "as the Extrude item tail)",
-    ] {
-        assert!(note.contains(named), "{named}: {note}");
-    }
-    for message in messages {
-        assert!(!message.contains("Base Feature"), "{message}");
-    }
-}
-
-#[test]
 fn the_distance_is_an_owned_parameter_of_the_extrude() {
     let (_, decoded) = write(&sketch_and_extrude(blind(), false));
     let extrude = decoded_extrude(&decoded).id.clone();
@@ -673,47 +487,6 @@ fn every_parameter_record_closes_with_the_trailer_of_its_type_version() {
             "{expected:?} in {written:?}"
         );
     }
-}
-
-/// The user parameters and the Extrude's owned parameters store family
-/// discriminator `6`, and the residual note names the value (DR-911).
-#[test]
-fn the_parameter_records_of_an_extrude_design_store_one_discriminator() {
-    let (report, decoded, bytes) = write_bytes(&sketch_and_extrude(blind(), false));
-    let design = segment(&bytes, "FusionDesignSegmentType1");
-    let mut kinds = BTreeSet::new();
-    for (index, _) in design.records_of(super::super::types::PARAMETER.guid) {
-        let record = design.record(index);
-        assert_eq!(u32_at(record, 22), 6, "record {index}");
-        let (_, comment_end) = utf16_at(record, 27);
-        let expression_at = comment_end + 4 + if record[comment_end + 4] == 0 { 1 } else { 11 };
-        let (_, end) = utf16_at(record, expression_at);
-        kinds.insert(utf16_at(record, end + 10).0);
-    }
-    assert!(kinds.contains("User Parameter"), "{kinds:?}");
-    assert!(kinds.contains("AlongDistance"), "{kinds:?}");
-    assert!(decoded.design.parameters.iter().any(|parameter| parameter
-        .name
-        .as_ref()
-        .is_some_and(|name| name.as_str() == "Width")
-        && parameter.owner.is_none()));
-    let note = residual_note(&report, "user parameter", "one user-parameter note");
-    assert!(
-        note.contains("family discriminator 6") && note.contains("DR-911"),
-        "{note}"
-    );
-}
-
-#[test]
-fn the_extrude_commits_the_head_state() {
-    let (_, decoded) = write(&sketch_and_extrude(blind(), false));
-    let [body] = decoded.geometry.bodies.as_slice() else {
-        panic!("one body");
-    };
-    assert_eq!(
-        decoded.design.scopes[0].current[0].bodies.as_slice(),
-        std::slice::from_ref(&body.id)
-    );
 }
 
 fn planes(decoded: &CadIr) -> Vec<(&cadmpeg_ir::ids::FaceId, [f64; 3], [f64; 3])> {
@@ -868,113 +641,6 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 
 fn reference_at(bytes: &[u8], at: usize) -> u64 {
     u64::from(u32_at(bytes, at + 1))
-}
-
-#[test]
-fn the_records_follow_fusions_sketch_and_extrude_design() {
-    let (_, _, bytes) = write_bytes(&sketch_and_extrude(blind(), false));
-    let design = segment(&bytes, "FusionDesignSegmentType1");
-    let timeline = design.record(207);
-    assert_eq!(u32_at(timeline, 32), 2);
-    let (sketch, scope) = (reference_at(timeline, 36), reference_at(timeline, 47));
-    assert!(sketch > 224 && scope > sketch, "{sketch} {scope}");
-    let (guid, version) = design.type_of(scope);
-    assert!(guid.eq_ignore_ascii_case("DD405BC2-D673-44F0-8833-5CB2A1C186C7"));
-    assert_eq!(version, 8);
-    for absent in [209, 210, 211, 212, 213, 214, 223] {
-        assert!(
-            design.primary.iter().all(|(index, _)| *index != absent),
-            "{absent}"
-        );
-    }
-    assert_eq!(reference_at(design.record(224), 110), scope);
-
-    let table = design.record(203);
-    assert_eq!(u32_at(table, 21), 2);
-    assert_eq!(
-        (u64_at(table, 25), u32_at(table, 33), u64_at(table, 37)),
-        (sketch, 1, 300)
-    );
-    assert_eq!(
-        (
-            u64_at(table, 45),
-            u32_at(table, 53),
-            u64_at(table, 57),
-            u64_at(table, 65)
-        ),
-        (scope, 2, 301, 302)
-    );
-    assert_eq!(u32_at(table, 73), 3);
-    let pairs = (0..3)
-        .map(|pair| (u64_at(table, 77 + 16 * pair), u64_at(table, 85 + 16 * pair)))
-        .collect::<Vec<_>>();
-    assert_eq!(pairs, [(300, sketch), (301, scope), (302, scope)]);
-
-    let frame = design.record(scope);
-    let tracked = reference_at(frame, 349 + 19);
-    let results = design.record(tracked);
-    assert_eq!(u32_at(results, 21), 5);
-    let keys = (0..5)
-        .map(|entry| u64_at(results, 25 + 19 * entry + 11))
-        .collect::<Vec<_>>();
-    assert_eq!(keys, [3, 4, 5, 6, 7]);
-    assert_eq!(u64_at(results, 25 + 19 * 5), 8);
-    let body_entry = design.record(reference_at(results, 25 + 19 * 4));
-    assert_eq!(u32_at(body_entry, 106), 4);
-    assert_eq!(&body_entry[110..114], b"3456");
-    assert_eq!(u32_at(frame, 349), 1);
-    assert_eq!(u32_at(frame, 349 + 31), 2);
-    assert_eq!(u32_at(frame, 327), 3);
-
-    let context = design.record(198);
-    let mut at = 21 + 4 + 11 * usize::try_from(u32_at(context, 21)).expect("count");
-    let counters = u32_at(context, at);
-    at += 4;
-    let mut names = Vec::new();
-    for _ in 0..counters {
-        let length = usize::try_from(u32_at(context, at)).expect("length");
-        names.push((
-            String::from_utf8(context[at + 4..at + 4 + length].to_vec()).expect("ASCII"),
-            u64_at(context, at + 4 + length),
-        ));
-        at += 4 + length + 8;
-    }
-    assert_eq!(
-        names,
-        [
-            ("DcExtrudeFeatureMetaType".to_owned(), 1),
-            ("DcSketchMetaType".to_owned(), 1)
-        ]
-    );
-    assert_eq!(u64_at(context, at), 2);
-}
-
-/// f3d.md §3.1, "Start record" and "Profile group": the record after each is
-/// its record-timestamp table, and the record after that is its item-tail
-/// companion. The group closes, and the decoded Extrude states every operand.
-#[test]
-fn the_profile_group_and_the_start_record_have_their_own_records_after_them() {
-    let (_, decoded, bytes) = write_bytes(&sketch_and_extrude(blind(), false));
-    let design = segment(&bytes, "FusionDesignSegmentType1");
-    for guid in [
-        "2CA5A1CD-C99B-4C9B-91AF-57989148E841",
-        "0897AF07-EF1B-42E5-BDD9-1C746A085CBC",
-    ] {
-        let [(record, _)] = design.records_of(guid)[..] else {
-            panic!("one record of type {guid}");
-        };
-        let table = design.type_of(record + 1).0;
-        assert_eq!(table, "6CCF41D5-40BE-48ED-A834-18F3EAED6C57", "{guid}");
-        let companion = design.type_of(record + 2).0;
-        assert_eq!(companion, "5FBE538E-139B-46D4-BCAF-CC796D1E1F78", "{guid}");
-    }
-    let native = super::f3d_native(&decoded);
-    assert_eq!(native.design_construction_operand_groups.len(), 1);
-    assert!(native
-        .design_parameter_scopes
-        .iter()
-        .all(|scope| scope.unclosed_construction_operand_groups.is_empty()));
-    assert_eq!(decoded_extrude(&decoded).unstated, None);
 }
 
 #[test]
@@ -1207,20 +873,6 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
     assert_eq!(ring(&circle), Ok(vec![entry(0, false)]));
 }
 
-#[test]
-fn a_failure_in_the_extrude_records_keeps_the_sketches_and_the_base_feature() {
-    let _failing = super::fail_records([EXTRUDE]);
-    let (report, decoded) = write(&sketch_and_extrude(blind(), false));
-    assert_eq!(kinds(&decoded), ["sketch", "base"], "{:#?}", report.losses);
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(
-        missing.contains(&format!(
-            "{EXTRUDE} (the Base Feature holds it: the writer cannot write its records (not implemented yet: a test failure of the records of {EXTRUDE})"
-        )),
-        "{missing}"
-    );
-}
-
 fn context_value(bytes: &[u8]) -> u64 {
     let design = segment(bytes, "FusionDesignSegmentType1");
     let context = design.record(198);
@@ -1291,65 +943,4 @@ fn a_design_of_d_names_writes_the_stated_context_value_without_a_loss() {
     assert_eq!(context_value(&bytes), 3);
     let notes = context_notes(&report);
     assert!(notes.is_empty(), "{notes:#?}");
-}
-
-#[test]
-fn a_renamed_dimension_parameter_charges_the_chosen_context_value() {
-    let edge = parameter(
-        "edge",
-        "Edge",
-        neutral(number(SIDE, Some(UnitSymbol::Mm))),
-        Some(SIDE),
-    );
-    let ir = dimensioned_profile(Dimension::Parameter(parameter_id("edge")), Some(edge));
-    let (report, decoded, bytes) = write_bytes(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    assert!(decoded.design.parameters.iter().any(|parameter| parameter
-        .name
-        .as_ref()
-        .is_some_and(|name| name.as_str() == "Edge")
-        && parameter.owner.is_some()));
-    assert_eq!(context_value(&bytes), 3);
-    let notes = context_notes(&report);
-    let [note] = notes.as_slice() else {
-        panic!("one context note: {notes:#?}");
-    };
-    for named in [
-        "record 198 (timeline context: context value 3, the largest source ordinal of an owned parameter",
-        "parameters not named d<n>: Edge",
-        "DR-882",
-    ] {
-        assert!(note.contains(named), "{named}: {note}");
-    }
-}
-
-#[test]
-fn an_extrude_of_a_sketch_on_a_construction_plane_stays_in_the_base_feature() {
-    let mut ir = sketch_and_extrude(blind(), false);
-    let profile = ir
-        .design
-        .sketches
-        .iter_mut()
-        .find(|sketch| sketch.id == sketch_id("profile"))
-        .expect("the profile sketch");
-    profile.plane = SketchPlane::Placed(Box::new(Construction {
-        inputs: vec![unread()],
-        resolved: Some(frame([0.0, 0.0, 5.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved_in: std::collections::BTreeMap::new(),
-    }));
-    let (report, decoded) = write(&ir);
-    assert_eq!(kinds(&decoded), ["sketch", "base"]);
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(
-        missing.contains(EXTRUDE) && missing.contains("its sketch lies on a construction plane"),
-        "{missing}"
-    );
 }

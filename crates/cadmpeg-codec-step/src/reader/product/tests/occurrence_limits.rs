@@ -172,12 +172,9 @@ fn fanned_assembly(chain: u64, fan: u64) -> Vec<u8> {
     format!("ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;{data}ENDSEC;END-ISO-10303-21;").into_bytes()
 }
 
-/// A usage of a cycle that no root product reaches does not vanish beside a
-/// good root.
 #[test]
 fn a_cycle_beside_a_root_is_given_up() {
     let source = String::from_utf8(assembly_chain(4)).unwrap();
-    // P1 places P2 no more, and P3 places P2.
     let source = source.replace("'u2','','',#22,#32", "'u2','','',#42,#32");
     with_decoded_carriers(
         source.as_bytes(),

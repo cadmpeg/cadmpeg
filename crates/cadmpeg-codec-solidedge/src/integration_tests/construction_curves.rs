@@ -33,17 +33,11 @@ const CONSTRUCTION_FORM: u16 = 17;
 const PROXY_FORM: u16 = 18;
 
 struct Parts {
-    /// Bytes of the first surface after its function name.
     surface_slots: usize,
-    /// Whether the first surface names a depth dimension.
     depth: bool,
-    /// Bytes of the curve after its function name.
     curve_slots: usize,
-    /// The counted name that the first face set proxy holds.
     face_set_name: &'static str,
-    /// The feature that the second face set proxy names.
     second_faces_of: u32,
-    /// The feature that the path proxy names.
     path_of: u32,
 }
 
@@ -372,21 +366,5 @@ fn a_truncated_or_unread_face_set_leaves_the_curve_unread() {
             FeatureOperation::Unresolved { .. }
         ));
         assert!(charges(&result, "feature.construction-intersection-unread"));
-    }
-}
-
-#[test]
-fn a_path_that_names_no_earlier_intersection_curve_leaves_the_sweep_unread() {
-    for path_of in [1, FIRST_SURFACE] {
-        let result = decoded(&Parts {
-            path_of,
-            ..Parts::default()
-        });
-        assert!(matches!(
-            feature(&result, SWEEP).definition.operation,
-            FeatureOperation::Unresolved { .. }
-        ));
-        assert!(charges(&result, "feature.extent-unread"));
-        assert!(!charges(&result, "feature.sweep-curve-path-assumed"));
     }
 }

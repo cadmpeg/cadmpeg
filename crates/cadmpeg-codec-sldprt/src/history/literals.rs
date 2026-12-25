@@ -64,13 +64,10 @@ pub(crate) fn parse_positive_length_mm(value: &str) -> Option<PositiveLength> {
     parse_length_mm(value).and_then(|value| PositiveLength::try_from(value).ok())
 }
 
-/// The positive length that the text of a dimension shows. A number without a
-/// unit is in millimetres.
 pub(crate) fn parse_positive_dimension_length_mm(text: &str) -> Option<PositiveLength> {
     parse_dimension_display_length(text).and_then(|value| PositiveLength::try_from(value).ok())
 }
 
-/// The length that `number` states, in millimetres where it has no unit.
 fn number_length_mm(number: &str) -> Option<Length> {
     parse_length_mm(number).or_else(|| number.trim().parse::<f64>().ok().and_then(Length::new))
 }
@@ -197,28 +194,19 @@ pub(crate) fn parse_parameter_literal(expression: &str) -> Option<ParameterValue
         .map(ParameterValue::Real)
 }
 
-/// The mark that the text of a dimension shows. A plain sign is a mark only
-/// before a length, because a text can start with that letter.
 pub(crate) fn dimension_display(expression: &str) -> Option<DimensionDisplay> {
     let text = DimensionText::of(expression);
     text.mark
         .filter(|_| text.tagged || number_length_mm(text.number).is_some())
 }
 
-/// The length that the text of a dimension shows. A number without a unit is
-/// in millimetres.
 pub(crate) fn parse_dimension_display_length(expression: &str) -> Option<Length> {
     number_length_mm(DimensionText::of(expression).number)
 }
 
-/// The parts of the text that a dimension shows, such as
-/// `4X <MOD-DIAM>10H7 (REF)`.
 pub(crate) struct DimensionText<'a> {
     mark: Option<DimensionDisplay>,
-    /// Whether a `<MOD-…>` tag writes the mark, and not a plain sign.
     tagged: bool,
-    /// The number and its unit, without the instance count, the mark, the fit
-    /// and a comment in parentheses.
     pub(crate) number: &'a str,
 }
 
@@ -257,8 +245,6 @@ fn strip_dimension_comment(text: &str) -> &str {
 /// Relative tolerance within which a stored value is the number of a display.
 pub(crate) const EPS_STORED_DISPLAY: f64 = 1.0e-9;
 
-/// A bare display: the number Keywords shows, and half a unit in its last
-/// decimal place, the most the shown number can differ from the value.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DisplayNumber {
     pub(crate) number: f64,
@@ -266,7 +252,6 @@ pub(crate) struct DisplayNumber {
 }
 
 impl DisplayNumber {
-    /// The display `text` shows where it is a bare number.
     pub(crate) fn of(text: &str) -> Option<Self> {
         let body = DimensionText::of(text).number;
         let number = body
@@ -298,7 +283,6 @@ impl DisplayNumber {
         }
     }
 
-    /// Whether `value` is a number this display shows.
     pub(crate) fn shows(self, value: f64) -> bool {
         (value - self.number).abs()
             <= self.rounding + EPS_STORED_DISPLAY * value.abs().max(self.number.abs())
@@ -318,7 +302,6 @@ fn strip_dimension_count(expression: &str) -> &str {
     }
 }
 
-/// The text before a fit such as `H7`, letters and a grade at its end.
 fn strip_dimension_fit(text: &str) -> Option<&str> {
     let position = text.trim_end_matches(|character: char| character.is_ascii_digit());
     let nominal = position.trim_end_matches(|character: char| character.is_ascii_alphabetic());

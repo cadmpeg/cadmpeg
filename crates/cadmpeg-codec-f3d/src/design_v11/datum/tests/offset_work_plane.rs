@@ -30,15 +30,10 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
 
     #[derive(Clone, Copy, PartialEq)]
     enum Stored {
-        /// The origin plane moved by the distance along its normal.
         Offset,
-        /// That plane with the opposite normal.
         Reversed,
-        /// That plane moved a further millimetre along its normal.
         Moved,
-        /// That plane with its normal turned by half the angular tolerance.
         TiltedWithin,
-        /// That plane with its normal turned by twice the angular tolerance.
         TiltedBeyond,
     }
     #[derive(Clone, Copy, PartialEq)]
