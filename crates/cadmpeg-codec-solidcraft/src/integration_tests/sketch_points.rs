@@ -38,15 +38,15 @@ fn count(ir: &CadIr, wanted: impl Fn(&PlanarCurve) -> bool) -> usize {
 fn check_infinite_line(ir: &CadIr) {
     let validation = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{:?}", validation.findings);
-    let line = ir
+    let (line, through, direction) = ir
         .design
         .sketch_entities
         .iter()
-        .find(|entity| matches!(geometry(entity), PlanarCurve::InfiniteLine { .. }))
+        .find_map(|entity| match geometry(entity) {
+            PlanarCurve::InfiniteLine { through, direction } => Some((entity, through, direction)),
+            _ => None,
+        })
         .expect("an infinite line");
-    let PlanarCurve::InfiniteLine { through, direction } = geometry(line) else {
-        unreachable!()
-    };
     let [du, dv] = direction.get();
     assert!((du - 0.6).abs() < 1.0e-12 && (dv - 0.8).abs() < 1.0e-12);
     let through = through.get();
