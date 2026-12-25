@@ -3,13 +3,13 @@
 //! another component (f3d.md §3.1).
 
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickContext, Picked, Picks};
 use cadmpeg_ir::transform::Transform;
 
 use super::super::body::Source;
 use super::super::read::{LimitReach, ProfileReach};
-use super::member_record;
 use super::other_component::{frame, POSE_ROTATION, POSE_TRANSLATION_MM};
 use crate::design::decode::operands::limit_places::selects_profile;
 use crate::ids::document_prefix;
@@ -53,6 +53,17 @@ pub(super) fn state(
     }
 }
 
+/// The record that names `pick`.
+fn picked_record(pick: &Picked) -> Option<u32> {
+    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+        return None;
+    };
+    let [record] = values.as_slice() else {
+        return None;
+    };
+    u32::try_from(*record).ok()
+}
+
 /// State the faces of another component that the picks of `profile` select: the
 /// occurrence that holds them, and their surfaces in its frame. Returns whether
 /// each pick has one.
@@ -76,7 +87,7 @@ pub(super) fn state_faces(
     let picks = named(profile)
         .iter()
         .map(|pick| {
-            let record = member_record(pick)?;
+            let record = picked_record(pick)?;
             let face = faces.iter().find(|face| face.record_index == record)?;
             Some(Picked {
                 context: context.clone(),
