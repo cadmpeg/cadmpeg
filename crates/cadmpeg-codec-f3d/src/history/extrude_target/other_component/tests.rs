@@ -381,6 +381,29 @@ fn a_component_that_no_feature_edits_has_its_one_state() {
     }
 }
 
+/// The scope that makes the body of the other component is no timeline item, and
+/// no item is known to own it. The recipe can only name a face of the one state
+/// with faces, which the scope stores.
+#[test]
+fn a_scope_without_a_position_makes_the_one_state_of_its_component() {
+    let read = |scope: DesignParameterScope| {
+        run_created(&[(scope, Some("a"))], [CREATING_ITEM, EXTRUDE_RECORD])
+    };
+    let faces = read(source_scope(10, 3));
+    let [(_, face)] = faces.as_slice() else {
+        panic!("one limit face: {faces:?}");
+    };
+    assert_eq!((face.brep_source.as_str(), face.state_id), ("a.smbh", 3));
+    assert_eq!((face.face.slot, face.by_own_name), (100, false));
+    // The scope stores a state without faces.
+    assert!(read(source_scope(10, 2)).is_empty());
+    for (no_result, rolled_back) in [(true, false), (false, true)] {
+        let mut scope = source_scope(10, 3);
+        scope.tail_flags = Some(result_flags(no_result, rolled_back));
+        assert!(read(scope).is_empty());
+    }
+}
+
 /// The references of the recipe name no face of the history of the Extrude, so
 /// a face of that history has its tokens by chance. A start keeps the face.
 #[test]
@@ -592,21 +615,25 @@ fn a_scope_of_a_created_component_with_an_unknown_state_leaves_the_state_open() 
     }
 }
 
+fn result_flags(no_result: bool, rolled_back: bool) -> DesignScopeTailFlags {
+    DesignScopeTailFlags {
+        suppression: [false; 2],
+        unevaluated: false,
+        wide_state: None,
+        state_offset: 0,
+        no_result,
+        rolled_back,
+        no_result_offset: 0,
+        envelope_offset: None,
+    }
+}
+
 #[test]
 fn a_scope_of_a_created_component_without_a_current_result_leaves_the_state_open() {
     let created = [CREATING_ITEM, EXTRUDE_RECORD];
     for (no_result, rolled_back) in [(false, false), (true, false), (false, true)] {
         let mut scope = created_scope(10, 3);
-        scope.tail_flags = Some(DesignScopeTailFlags {
-            suppression: [false; 2],
-            unevaluated: false,
-            wide_state: None,
-            state_offset: 0,
-            no_result,
-            rolled_back,
-            no_result_offset: 0,
-            envelope_offset: None,
-        });
+        scope.tail_flags = Some(result_flags(no_result, rolled_back));
         let sources = vec![(scope, Some("a"))];
         let holds = !no_result && !rolled_back;
         assert_eq!(run_created(&sources, created).len(), usize::from(holds));

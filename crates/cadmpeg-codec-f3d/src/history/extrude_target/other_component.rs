@@ -379,8 +379,8 @@ impl Inputs<'_> {
     /// scopes at one position is the state after it. The state is open where a
     /// scope at that position can commit to several histories, and where a scope
     /// that is no timeline item stores no state or no current result, or has no
-    /// known position. A history to which no scope commits has its one state with
-    /// faces.
+    /// known position. A history to which no scope with a position commits has its
+    /// one state with faces.
     fn entered_state<'h>(
         &self,
         scope: &DesignParameterScope,
@@ -411,10 +411,7 @@ impl Inputs<'_> {
                 Some(id) if history.states().iter().any(|state| state.state_id == id) => {
                     let commits =
                         bound.is_some() || unique_history_state(self.histories, id).is_some();
-                    let holds = other
-                        .tail_flags
-                        .is_none_or(|flags| !flags.no_result && !flags.rolled_back);
-                    (commits && (is_item || holds)).then_some(id)
+                    (commits && (is_item || has_current_result(other))).then_some(id)
                 }
                 _ if !is_item && bound.is_some() => None,
                 _ => continue,
@@ -430,7 +427,7 @@ impl Inputs<'_> {
             });
         }
         let Some((_, state_id)) = last else {
-            return self.unedited_state(stream, history);
+            return self.unedited_state(stream, history, ordinals);
         };
         let state_id = state_id?;
         sole(
@@ -442,23 +439,31 @@ impl Inputs<'_> {
     }
 
     /// The one state with faces of `history`, to which no scope of `stream`
-    /// commits: the state of a body that the design holds without an edit.
+    /// commits but one that makes this state and has no known position: the
+    /// state of a body that the design holds without an edit.
     fn unedited_state<'h>(
         &self,
         stream: &str,
         history: &'h AsmHistory,
+        ordinals: &ScopeOrder<'_>,
     ) -> Option<&'h AsmDeltaState> {
         let state = sole(history.states().iter().filter(|state| {
             history
                 .topology(state)
                 .is_some_and(|topology| !topology.faces.is_empty())
         }))?;
-        let edited = self
-            .in_stream(stream)
-            .any(|scope| match self.history_of(stream, scope) {
-                Some(bound) => bound == history.id,
-                None => scope.history_state_id() == Some(state.state_id),
-            });
+        let edited = self.in_stream(stream).any(|scope| {
+            let stores = scope.history_state_id() == Some(state.state_id);
+            match self.history_of(stream, scope) {
+                Some(bound) if bound == history.id => {
+                    !stores
+                        || !has_current_result(scope)
+                        || self.position(stream, scope, ordinals).is_some()
+                }
+                Some(_) => false,
+                None => stores,
+            }
+        });
         (!edited).then_some(state)
     }
 
@@ -622,6 +627,13 @@ impl Inputs<'_> {
         let start = offset * along.signum();
         Some(has_cap(start) && has_cap(start + travel))
     }
+}
+
+/// Whether the state that `scope` stores holds a current result.
+fn has_current_result(scope: &DesignParameterScope) -> bool {
+    scope
+        .tail_flags
+        .is_none_or(|flags| !flags.no_result && !flags.rolled_back)
 }
 
 /// A point and the outward normal of the plane face `slot` of `topology`.
