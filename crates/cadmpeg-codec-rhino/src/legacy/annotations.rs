@@ -4,14 +4,14 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::AnnotationKey;
+use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FiniteVector;
-use cadmpeg_ir::{Annotations, Exactness};
+use cadmpeg_ir::Annotations;
 
 use super::{V1AnnotationPayload, V1Plane, V1String};
 use crate::annotations::{V2AnnotationPayload, V2Text};
@@ -92,13 +92,11 @@ pub(super) fn transfer(
                 "Rhino V1 annotation",
             )?;
             if let Some(dimension) = &projected.derived_nominal {
-                annotations
-                    .field_exactness(
-                        AnnotationKey::from(dimension),
-                        "definition.nominal",
-                        Exactness::Derived,
-                    )
+                let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+                builder
+                    .derived(dimension, "definition.nominal")
                     .map_err(CodecError::malformed)?;
+                *annotations = builder.build();
             }
             ir.model.pmi.extend(projected.annotations);
             Ok(projected
