@@ -41,8 +41,6 @@ pub(crate) struct Origins<'a> {
 pub(super) struct Assigned {
     /// The stored features whose body follows from the count of solids.
     pub(super) by_count: Vec<FeatureId>,
-    /// Native object-record id of each container in the part's object graph.
-    pub(super) container_objects: BTreeMap<ContainerId, String>,
 }
 
 /// The stated features and containers of a part by their ids.
@@ -125,20 +123,8 @@ fn state(
         .iter()
         .filter(|container| container.object_graph == root.object_graph)
         .collect::<Vec<_>>();
-    let container_objects = in_graph
-        .iter()
-        .filter_map(|container| {
-            Some((
-                container_id(&container.id)?,
-                container.object_record.clone(),
-            ))
-        })
-        .collect::<BTreeMap<_, _>>();
     if ir.design.scopes.is_empty() {
-        return Some(Assigned {
-            by_count: Vec::new(),
-            container_objects,
-        });
+        return None;
     }
     let main_entity = root.entity_field("MainTool")?;
     let by_entity = in_graph
@@ -149,10 +135,7 @@ fn state(
     let produced = produced(&stated, &by_entity, main_entity, graph_offset);
     let makers = makers(ir, &stated, origins.producers, &produced, graph_offset);
     if produced.is_empty() && origins.owners.iter().all(Option::is_none) && makers.is_empty() {
-        return Some(Assigned {
-            by_count: Vec::new(),
-            container_objects,
-        });
+        return None;
     }
     let mut joins = Joins {
         bodies: BTreeMap::new(),
@@ -170,10 +153,7 @@ fn state(
         .collect::<BTreeSet<_>>();
     join_unique_solid(ir, &produced, main_entity, &named_by_tree, &mut joins);
     if joins.bodies.is_empty() && joins.features.is_empty() {
-        return Some(Assigned {
-            by_count: Vec::new(),
-            container_objects,
-        });
+        return None;
     }
     let sources = sole_sources(&stated, &by_entity, main_entity, graph_offset);
     let mut results = BTreeMap::new();
@@ -206,7 +186,7 @@ fn state(
         let Some(at) = current_position(container, results.get(&body).copied()) else {
             continue;
         };
-        let status = state_status(&stated, &container_objects, stale, &at);
+        let status = state_status(&stated, stale, &at);
         let native_ref = body_native_ref(graph_offset, entity_of(body.as_str()), &design_objects);
         current.push(CurrentState {
             at,
@@ -218,7 +198,7 @@ fn state(
     }
     for (feature, members) in joins.features {
         let at = Position::After(Member::Feature(feature.clone()));
-        let status = state_status(&stated, &container_objects, stale, &at);
+        let status = state_status(&stated, stale, &at);
         current.push(CurrentState {
             at,
             bodies: members,
@@ -228,13 +208,9 @@ fn state(
         });
     }
     if current.is_empty() {
-        return Some(Assigned {
-            by_count: Vec::new(),
-            container_objects,
-        });
+        return None;
     }
-    let mut assigned = name_stored(ir, &current, &makers, &sources, &named_by_tree);
-    assigned.container_objects = container_objects;
+    let assigned = name_stored(ir, &current, &makers, &sources, &named_by_tree);
     ir.design.scopes[0].current = current;
     Some(assigned)
 }
@@ -713,56 +689,57 @@ pub(super) fn unstated_positions(ir: &CadIr) -> Vec<Position> {
         .collect()
 }
 
+/// Whether `feature` is stale and not suppressed.
+pub(super) fn is_stale_feature(feature: &Feature, stale: &StaleRecords) -> bool {
+    feature.suppressed != Some(Dimension::Literal(true))
+        && feature
+            .native_ref
+            .as_ref()
+            .is_some_and(|nat| stale.solid_features.contains(nat.as_str()))
+}
+
+/// Whether `container` lists a feature matching `is_stale`.
+pub(super) fn has_stale_feature(
+    container: &Container,
+    is_stale: impl Fn(&FeatureId) -> bool,
+) -> bool {
+    !matches!(container, Container::Unstated { .. })
+        && any_feature_stale(container.members(), is_stale)
+}
+
+fn any_feature_stale<'a>(
+    members: impl IntoIterator<Item = &'a Member>,
+    is_stale: impl Fn(&FeatureId) -> bool,
+) -> bool {
+    members
+        .into_iter()
+        .any(|member| matches!(member, Member::Feature(id) if is_stale(id)))
+}
+
 /// The update status of the current state at `at`.
 pub(super) fn status_of_position(
     ir: &CadIr,
-    container_objects: &BTreeMap<ContainerId, String>,
     stale: &StaleRecords,
     at: &Position,
 ) -> EvaluationStatus {
-    state_status(&Stated::new(ir), container_objects, stale, at)
+    state_status(&Stated::new(ir), stale, at)
 }
 
-fn state_status(
-    stated: &Stated<'_>,
-    container_objects: &BTreeMap<ContainerId, String>,
-    stale: &StaleRecords,
-    at: &Position,
-) -> EvaluationStatus {
-    let container_stale = |id: &ContainerId| {
-        container_objects
-            .get(id)
-            .is_some_and(|obj| stale.containers.contains(obj.as_str()))
-    };
+fn state_status(stated: &Stated<'_>, stale: &StaleRecords, at: &Position) -> EvaluationStatus {
     let feature_stale = |id: &FeatureId| {
-        stated.features.get(id).is_some_and(|feature| {
-            feature.suppressed != Some(Dimension::Literal(true))
-                && feature
-                    .native_ref
-                    .as_ref()
-                    .is_some_and(|nat| stale.solid_features.contains(nat.as_str()))
-        })
-    };
-    let any_member_stale = |members: &[Member]| {
-        members.iter().any(|member| match member {
-            Member::Feature(id) => feature_stale(id),
-            Member::Container(_) => false,
-        })
+        stated
+            .features
+            .get(id)
+            .is_some_and(|feature| is_stale_feature(feature, stale))
     };
     let is_stale = match at {
-        Position::Start(id) => container_stale(id),
+        Position::Start(id) => stale.containers.contains(id),
         Position::After(Member::Container(id)) => {
-            container_stale(id)
+            stale.containers.contains(id)
                 || stated
                     .containers
                     .get(id)
-                    .is_some_and(|container| match container {
-                        Container::Ordered { members, .. } => any_member_stale(members),
-                        Container::Unordered { members, .. } => members.iter().any(
-                            |member| matches!(member, Member::Feature(id) if feature_stale(id)),
-                        ),
-                        Container::Unstated { .. } => false,
-                    })
+                    .is_some_and(|container| has_stale_feature(container, feature_stale))
         }
         Position::After(Member::Feature(feature)) => match stated.holder(feature) {
             Some((container, members)) => {
@@ -770,7 +747,8 @@ fn state_status(
                     .iter()
                     .position(|member| matches!(member, Member::Feature(id) if id == feature))
                     .map_or(members.len(), |idx| idx + 1);
-                container_stale(container) || any_member_stale(&members[..end])
+                stale.containers.contains(container)
+                    || any_feature_stale(&members[..end], feature_stale)
             }
             None => feature_stale(feature),
         },
@@ -843,7 +821,7 @@ fn member_class<'a>(
         })
 }
 
-fn container_id(native_id: &str) -> Option<ContainerId> {
+pub(super) fn container_id(native_id: &str) -> Option<ContainerId> {
     neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
         .ok()
         .map(ContainerId::from)

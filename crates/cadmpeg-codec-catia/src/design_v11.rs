@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId};
@@ -27,7 +26,7 @@ use crate::families::stored_elements::StoredElement;
 use crate::formula::record::{Parameter, Program, Table};
 use crate::loss::{identity_statement, CatiaLossCode};
 use crate::naming_report::NamingReports;
-use crate::native::feature_tree::BODY_CLASSES;
+use crate::native::feature_tree::{feature_container_id, BODY_CLASSES};
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::{named_value, StoredValue};
 use crate::native::CatiaNative;
@@ -282,12 +281,12 @@ pub(crate) fn mark_inferred_booleans(
     Ok(())
 }
 
-/// Object-record IDs in a modeling scope whose compact `7C06` prefix sets the
-/// update-pending flag `0x04`.
+/// Stale modeling records whose compact `7C06` prefix sets the update-pending
+/// flag `0x04`.
 #[derive(Default)]
 pub(crate) struct StaleRecords {
-    /// Stale `MechanicalTool`, `HybridBody`, `GSMTool`, and `Open_body` records.
-    pub(crate) containers: BTreeSet<String>,
+    /// Stale `MechanicalTool`, `HybridBody`, `GSMTool`, and `Open_body` containers.
+    pub(crate) containers: BTreeSet<ContainerId>,
     /// Stale non-`Solid` body-producing feature records that are not inactive
     /// bypasses.
     pub(crate) solid_features: BTreeSet<String>,
@@ -311,7 +310,12 @@ pub(crate) fn stale_records(named: &NamedRecords<'_>, scope: &ModelingGraphScope
             };
             let name = class.name.as_str();
             if BODY_CLASSES.contains(&name) {
-                stale.containers.insert(record.object.id.clone());
+                if let Some(id) = current::container_id(&feature_container_id(
+                    graph.byte_offset,
+                    record.entity.entity_id,
+                )) {
+                    stale.containers.insert(id);
+                }
             } else if classes::is_sketch(name) {
                 stale.sketches.insert(record.object.id.clone());
                 stale.sketches.insert(crate::native::design_object_id(
@@ -357,15 +361,10 @@ pub(crate) fn state_unproduced(
     stale: &StaleRecords,
 ) -> Result<Vec<LossNote>, CodecError> {
     let assigned = current::assign(ir, token, origins, stale);
-    let mut losses = Vec::from_iter(unbuilt::settle(
-        ctx,
-        ir,
-        &assigned.container_objects,
-        stale,
-    )?);
+    let mut losses = Vec::from_iter(unbuilt::settle(ctx, ir, stale)?);
     losses.extend(names::settle(ir)?);
     losses.extend(stored_losses(ir, &assigned.by_count));
-    losses.extend(stale_loss(ir, &assigned.container_objects, stale));
+    losses.extend(stale_loss(ir, stale));
     let Some(scope) = ir.design.scopes.first() else {
         return Ok(losses);
     };
@@ -383,22 +382,11 @@ pub(crate) fn state_unproduced(
 
 /// One warning loss naming every non-suppressed stale solid feature, stale
 /// sketch, and stale body or set that has no stale solid feature listed.
-fn stale_loss(
-    ir: &CadIr,
-    container_objects: &BTreeMap<ContainerId, String>,
-    stale: &StaleRecords,
-) -> Option<LossNote> {
+fn stale_loss(ir: &CadIr, stale: &StaleRecords) -> Option<LossNote> {
     let mut items = BTreeSet::new();
     let mut stale_feature_ids = BTreeSet::new();
     for feature in &ir.design.features {
-        if feature.suppressed == Some(Dimension::Literal(true)) {
-            continue;
-        }
-        if feature
-            .native_ref
-            .as_ref()
-            .is_some_and(|nat| stale.solid_features.contains(nat.as_str()))
-        {
+        if current::is_stale_feature(feature, stale) {
             stale_feature_ids.insert(&feature.id);
             items.insert(feature.id.as_str().to_owned());
         }
@@ -410,34 +398,9 @@ fn stale_loss(
     }
     for container in &ir.design.containers {
         let id = container.id();
-        let container_stale = container_objects
-            .get(id)
-            .is_some_and(|obj| stale.containers.contains(obj.as_str()));
-        if !container_stale {
-            continue;
-        }
-        let has_stale_feature = match container {
-            cadmpeg_ir::design::container::Container::Ordered { members, .. } => {
-                members.iter().any(|member| {
-                    matches!(
-                        member,
-                        cadmpeg_ir::design::refs::Member::Feature(feature)
-                            if stale_feature_ids.contains(feature)
-                    )
-                })
-            }
-            cadmpeg_ir::design::container::Container::Unordered { members, .. } => {
-                members.iter().any(|member| {
-                    matches!(
-                        member,
-                        cadmpeg_ir::design::refs::Member::Feature(feature)
-                            if stale_feature_ids.contains(feature)
-                    )
-                })
-            }
-            cadmpeg_ir::design::container::Container::Unstated { .. } => false,
-        };
-        if !has_stale_feature {
+        if stale.containers.contains(id)
+            && !current::has_stale_feature(container, |feature| stale_feature_ids.contains(feature))
+        {
             items.insert(id.as_str().to_owned());
         }
     }

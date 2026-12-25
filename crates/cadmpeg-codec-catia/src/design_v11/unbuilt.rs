@@ -7,7 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
@@ -29,7 +29,6 @@ use crate::loss::CatiaLossCode;
 pub(super) fn settle(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    container_objects: &BTreeMap<ContainerId, String>,
     stale: &StaleRecords,
 ) -> Result<Option<LossNote>, CodecError> {
     if ir
@@ -41,7 +40,7 @@ pub(super) fn settle(
         return Ok(None);
     }
     let untransferred = current::unstated_positions(ir);
-    state(ir, &untransferred, container_objects, stale);
+    state(ir, &untransferred, stale);
     let (mut ordered, mut unordered) = (BTreeSet::new(), BTreeSet::new());
     for container in &ir.design.containers {
         let (members, listed) = match container {
@@ -76,17 +75,12 @@ pub(super) fn settle(
 }
 
 /// Add a current state without a body at each of `positions`.
-fn state(
-    ir: &mut CadIr,
-    positions: &[Position],
-    container_objects: &BTreeMap<ContainerId, String>,
-    stale: &StaleRecords,
-) {
+fn state(ir: &mut CadIr, positions: &[Position], stale: &StaleRecords) {
     let states = positions
         .iter()
         .cloned()
         .map(|at| {
-            let status = current::status_of_position(ir, container_objects, stale, &at);
+            let status = current::status_of_position(ir, stale, &at);
             current::without_bodies(at, status)
         })
         .collect::<Vec<_>>();
@@ -376,13 +370,8 @@ mod tests {
                 status: EvaluationStatus::Current,
                 native_ref: None,
             }];
-            settle(
-                &service_decode_context(),
-                &mut ir,
-                &BTreeMap::new(),
-                &StaleRecords::default(),
-            )
-            .expect("settled picks");
+            settle(&service_decode_context(), &mut ir, &StaleRecords::default())
+                .expect("settled picks");
             let FeatureOperation::Pattern(pattern) =
                 &ir.design.features[mirror].definition.operation
             else {
@@ -864,7 +853,6 @@ mod tests {
         let loss = settle(
             &service_decode_context(),
             &mut rolled,
-            &BTreeMap::new(),
             &StaleRecords::default(),
         )
         .expect("settle");
@@ -898,13 +886,8 @@ mod tests {
             .expect("pad1")
             .definition
             .operation = extract_op(current_pick(&u1_id));
-        let loss = settle(
-            &service_decode_context(),
-            &mut ir,
-            &BTreeMap::new(),
-            &StaleRecords::default(),
-        )
-        .expect("settle");
+        let loss =
+            settle(&service_decode_context(), &mut ir, &StaleRecords::default()).expect("settle");
         assert!(loss.is_none(), "{loss:?}");
         let pad1_source = match &ir
             .design
