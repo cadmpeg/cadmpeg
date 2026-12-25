@@ -112,6 +112,22 @@ pub(in crate::design_v11) fn is_open(curves: &[&PlanarCurve]) -> Option<bool> {
         .iter()
         .map(|curve| piece(curve).map(|piece| [piece.start, piece.end]))
         .collect::<Option<Vec<_>>>()?;
+    if rest.iter().any(|[start, end]| joins(*start, *end)) {
+        return Some(false);
+    }
+    // One or two ends meet at each point, and one end lies alone at two points.
+    let ends = rest.concat();
+    let mut alone = 0;
+    for end in &ends {
+        match ends.iter().filter(|other| joins(**other, *end)).count() {
+            1 => alone += 1,
+            2 => {}
+            _ => return Some(false),
+        }
+    }
+    if alone != 2 {
+        return Some(false);
+    }
     let Some([mut low, mut high]) = rest.pop() else {
         return Some(false);
     };
@@ -130,7 +146,7 @@ pub(in crate::design_v11) fn is_open(curves: &[&PlanarCurve]) -> Option<bool> {
             low = start;
         }
     }
-    Some(rest.is_empty() && !joins(low, high))
+    Some(rest.is_empty())
 }
 
 #[cfg(test)]
