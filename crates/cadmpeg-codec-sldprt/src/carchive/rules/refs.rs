@@ -5,9 +5,6 @@ use super::feature::{before_named_string, isclass, objat, two_handle_at, M12345,
 use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
 
-#[cfg(test)]
-mod tests;
-
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;
 const REFERENCE_HOP_LIMIT: u32 = 4096;

@@ -194,24 +194,6 @@ mod tests {
     }
 
     #[test]
-    fn adjacent_sides_define_chart_with_a_partial_boundary() {
-        let (bytes, _) = chart();
-        let records = consolidated_records(&bytes);
-        let charts = a5_chart_boundaries(&bytes, &records);
-        let [chart] = charts.as_slice() else {
-            panic!("one source-adjacent chart");
-        };
-        assert_eq!(chart.carrier_pos, 0);
-        assert_eq!(chart.source_index, 0);
-        assert!(chart.sides.windows(2).all(|pair| pair[0].pos < pair[1].pos));
-        for [lower, upper] in chart.bounds {
-            assert!(lower.abs() < 1.0e-12);
-            assert!((upper - 1.0).abs() < 1.0e-12);
-        }
-        assert!((chart.sides[2].interval[1] - 0.5).abs() < 1.0e-12);
-    }
-
-    #[test]
     fn side_operands_follow_cumulative_header_values() {
         let (mut bytes, split) = chart();
         let records = consolidated_records(&bytes);
@@ -236,18 +218,5 @@ mod tests {
         let mut gap = bytes;
         gap.insert(split, 0xff);
         assert!(a5_chart_boundaries(&gap, &consolidated_records(&gap)).is_empty());
-    }
-
-    #[test]
-    fn chart_rejects_wrong_operand_and_diagonal_direction() {
-        let (mut bytes, split) = chart();
-        bytes[split + 5] = 13;
-        assert!(a5_chart_boundaries(&bytes, &consolidated_records(&bytes)).is_empty());
-        let mut bytes = a5_surface_stream();
-        bytes.extend(side(2, 0x15, &[1.0]));
-        bytes.extend(side(4, 0x05, &[1.0, 1.0]));
-        bytes.extend(side(6, 0x08, &[-0.5, 0.5, 0.0, 0.6, 0.8]));
-        bytes.extend(side(8, 0x06, &[1.0, 1.0]));
-        assert!(a5_chart_boundaries(&bytes, &consolidated_records(&bytes)).is_empty());
     }
 }

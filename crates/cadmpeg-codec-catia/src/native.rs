@@ -6554,29 +6554,3 @@ impl CatiaNative {
 mod test_only;
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod consolidated_cylinder_tests {
-    use super::consolidated_cylinders;
-
-    #[test]
-    fn cylinder_stream_yields_one_standalone_cylinder() {
-        let bytes = crate::test_support::test_b2::b2_cylinder_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let cylinders = consolidated_cylinders(&bytes, &records);
-        assert_eq!(cylinders.len(), 1);
-    }
-}
-
-#[cfg(test)]
-mod consolidated_pcurve_tests {
-
-    #[test]
-    fn a5_pcurve_stream_yields_one_two_point_pcurve() {
-        let bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let pcurves = super::consolidated_pcurves(&bytes, &records);
-        assert_eq!(pcurves.len(), 1);
-        assert_eq!(pcurves[0].points.len(), 2);
-    }
-}

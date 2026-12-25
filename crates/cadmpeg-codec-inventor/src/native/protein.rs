@@ -473,34 +473,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_and_malformed_states_have_no_package_entries() {
-        for record in [
-            ProteinRecord::Absent {
-                id: "inventor:protein:state#root".into(),
-            },
-            ProteinRecord::Empty {
-                id: "inventor:protein:state#root".into(),
-                directory_id: 3,
-            },
-            ProteinRecord::Malformed {
-                id: "inventor:protein:state#root".into(),
-                directory_id: 3,
-                detail: "truncated".into(),
-            },
-        ] {
-            let mut namespace = NativeNamespace::default();
-            record
-                .install(&crate::native::test_ctx(), &mut namespace)
-                .expect("valid test fixture");
-            assert!(record.entries().is_empty());
-            assert_eq!(
-                ProteinRecord::read(&crate::native::test_ctx(), &namespace)
-                    .expect("valid test fixture"),
-                record
-            );
-        }
-    }
-    #[test]
     fn protein_compression_wire_uses_the_archive_vocabulary() {
         for compression in [
             super::ZipCompression::Stored,

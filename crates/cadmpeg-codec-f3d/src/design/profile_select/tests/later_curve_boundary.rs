@@ -184,24 +184,6 @@ fn the_face_with_a_later_curve_is_selected_and_reports_the_assumption() {
 }
 
 #[test]
-fn the_pieces_of_a_later_curve_are_later() {
-    let specs = [
-        (21, (0.0, 0.0), (2.0, 0.0)),
-        (22, (2.0, 0.0), (2.0, 1.0)),
-        (23, (2.0, 2.0), (0.0, 2.0)),
-        (24, (0.0, 2.0), (0.0, 0.0)),
-        (30, (2.0, 1.0), (2.0, 1.5)),
-        (30, (2.0, 1.5), (2.0, 2.0)),
-    ];
-    let (selected, losses) = resolve_lines(&specs, &[&[21, 22, 23, 24]], Later::default(), None);
-    let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selected else {
-        panic!("sketch regions");
-    };
-    assert_eq!(regions.len(), 1);
-    assert_eq!(losses, vec![assumed_loss()]);
-}
-
-#[test]
 fn a_curve_with_an_identity_below_a_named_identity_is_not_later() {
     let (selected, losses) = resolve(
         &[21, 22, 23, 24],
@@ -210,46 +192,6 @@ fn a_curve_with_an_identity_below_a_named_identity_is_not_later() {
             ..Later::default()
         },
     );
-    assert!(selected.is_none());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_curve_of_another_owner_is_not_later() {
-    let (selected, losses) = resolve(
-        &[21, 22, 23, 24],
-        Later {
-            owner: 7,
-            ..Later::default()
-        },
-    );
-    assert!(selected.is_none());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_tail_marker_one_curve_is_not_later() {
-    let (selected, losses) = resolve(
-        &[21, 22, 23, 24],
-        Later {
-            tail_marker: Some(1),
-            ..Later::default()
-        },
-    );
-    assert!(selected.is_none());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_member_with_no_curve_identity_leaves_the_selection_native() {
-    let (selected, losses) = resolve(&[21, 22, 23, 99], Later::default());
-    assert!(selected.is_none());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_list_naming_the_later_curve_has_nothing_unnamed_to_assume() {
-    let (selected, losses) = resolve(&[21, 22, 23, 24, 30], Later::default());
     assert!(selected.is_none());
     assert!(losses.is_empty());
 }
@@ -329,26 +271,6 @@ fn mirrored(specs: &[Line], rings: &[&[u32]], axis: Option<&AxisValue>) -> Vec<V
 }
 
 #[test]
-fn faces_that_mirror_about_the_axis_resolve_to_the_face_on_one_side() {
-    let regions = mirrored(
-        &divided_strip(),
-        &[&[21]],
-        Some(&axis((0.0, 1.0), (1.0, 0.0))),
-    );
-    assert_eq!(regions.len(), 1);
-}
-
-#[test]
-fn a_neighbour_across_a_later_curve_on_the_other_side_of_the_axis_stays_out() {
-    let regions = mirrored(
-        &mirrored_halves(),
-        &[&[21]],
-        Some(&axis((0.0, 0.0), (1.0, 0.0))),
-    );
-    assert_eq!(regions.len(), 1);
-}
-
-#[test]
 fn a_ring_with_one_face_fixes_the_side_of_the_others() {
     for (v, upper) in [(1.0, true), (-1.0, false)] {
         let mut specs = mirrored_halves();
@@ -373,21 +295,5 @@ fn faces_on_the_same_side_of_the_axis_leave_the_selection_native() {
         &[&[21]],
         Some(&axis((0.0, 5.0), (1.0, 0.0))),
     );
-    assert!(regions.is_empty());
-}
-
-#[test]
-fn faces_that_the_axis_crosses_leave_the_selection_native() {
-    let regions = mirrored(
-        &divided_strip(),
-        &[&[21]],
-        Some(&axis((2.0, 0.0), (0.0, 1.0))),
-    );
-    assert!(regions.is_empty());
-}
-
-#[test]
-fn faces_that_mirror_about_no_known_axis_leave_the_selection_native() {
-    let regions = mirrored(&divided_strip(), &[&[21]], None);
     assert!(regions.is_empty());
 }

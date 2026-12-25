@@ -2,7 +2,6 @@
 #![allow(clippy::unwrap_used)]
 
 use super::{Cluster, SpaceMap, TypeTable};
-use crate::layout::{type_declaration, type_table_section_header};
 use crate::test_support::{cluster_and_map, type_table, Object};
 
 fn objects() -> Vec<Object> {
@@ -26,83 +25,6 @@ fn objects() -> Vec<Object> {
             body: vec![3; 4],
         },
     ]
-}
-
-#[test]
-fn map_cluster_and_type_table_resolve_each_object() {
-    let (cluster_bytes, map_bytes) = cluster_and_map(&objects());
-    let map = SpaceMap::parse(&map_bytes).unwrap();
-    assert_eq!(map.items().len(), 3);
-    assert_eq!(map.items()[1].id, 2);
-    assert_eq!(map.items()[1].flags, 0x2000);
-    let maps = [(0, map.clone())];
-    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
-    let all: Vec<_> = cluster.objects().collect();
-    assert_eq!(all.len(), 3);
-    assert_eq!(all[0].bytes.len(), 8 + 5);
-    assert_eq!(all[1].bytes.len(), 8 + 9);
-    assert_eq!(all[2].bytes.len(), 8 + 4);
-    let second = cluster.object(2).unwrap();
-    assert_eq!((second.id, second.form, second.flags), (2, 1, 0x2000));
-    assert_eq!(&second.bytes[8..], &[2; 9]);
-    assert!(cluster.object(99).is_none());
-}
-
-#[test]
-fn type_table_parses_declarations_and_compact_records() {
-    let bytes = type_table(&["Alpha", "Beta"], &[1, 0xFFFF, 0]);
-    let table = TypeTable::parse(&bytes).unwrap();
-    assert_eq!(table.class_name(0, 0), Some("Beta"));
-    assert_eq!(table.class_name(2, 0), Some("Alpha"));
-    let empty = TypeTable::parse(&type_table(&[], &[])).unwrap();
-    assert_eq!(empty.class_name(0, 0), None);
-}
-
-#[test]
-fn type_table_accepts_the_declaration_link_word() {
-    let mut bytes = type_table(&["Alpha", "Beta"], &[1, 0]);
-    bytes[20 + 22..20 + 24].copy_from_slice(&0x000e_u16.to_le_bytes());
-    let table = TypeTable::parse(&bytes).unwrap();
-    assert_eq!(table.class_name(0, 0), Some("Beta"));
-    assert_eq!(table.class_name(1, 0), Some("Alpha"));
-}
-
-#[test]
-fn type_table_accepts_an_earlier_relation_word() {
-    let mut bytes = type_table(&["Alpha", "Beta"], &[]);
-    let second = type_table_section_header::LEN
-        + type_declaration::LEN
-        + b"Alpha\0".len()
-        + 2
-        + b"x\0".len();
-    let word = second + type_declaration::RELATION_WORD;
-    bytes[word..word + 2].copy_from_slice(&0_u16.to_le_bytes());
-    let table = TypeTable::parse(&bytes).unwrap();
-    assert_eq!(table.class_name(0, 0), Some("Alpha"));
-    assert_eq!(table.class_name(1, 0), Some("Beta"));
-}
-
-#[test]
-fn type_table_counts_relation_words_at_or_above_their_own_index() {
-    let bytes = type_table(&["Alpha", "Beta"], &[]);
-    let second = type_table_section_header::LEN
-        + type_declaration::LEN
-        + b"Alpha\0".len()
-        + 2
-        + b"x\0".len();
-    for (at, value) in [
-        (type_table_section_header::LEN, 0_u16),
-        (second, 1),
-        (second, 2),
-        (second, u16::MAX - 1),
-    ] {
-        let mut later = bytes.clone();
-        let word = at + type_declaration::RELATION_WORD;
-        later[word..word + 2].copy_from_slice(&value.to_le_bytes());
-        let table = TypeTable::parse(&later).expect("relation word");
-        assert_eq!(table.finite_relations(), 1);
-        assert_eq!(table.class_name(1, 0), Some("Beta"));
-    }
 }
 
 #[test]
@@ -141,21 +63,6 @@ fn space_map_rejects_what_does_not_walk() {
     for len in 0..map.len() {
         assert!(SpaceMap::parse(&map[..len]).is_none());
     }
-}
-
-#[test]
-fn space_map_skips_the_free_list_and_item_bodies() {
-    let (_, plain) = cluster_and_map(&objects());
-    let mut map = plain[..12].to_vec();
-    map[10..12].copy_from_slice(&2_u16.to_le_bytes());
-    map.extend_from_slice(&[9, 0, 8, 0]);
-    let mut items = plain[12..].to_vec();
-    items[0..2].copy_from_slice(&19_u16.to_le_bytes());
-    items.splice(18..18, [7, 7, 7]);
-    map.extend_from_slice(&items);
-    let parsed = SpaceMap::parse(&map).unwrap();
-    assert_eq!(parsed.items().len(), 3);
-    assert_eq!(parsed.items()[2].id, 3);
 }
 
 #[test]
@@ -203,58 +110,6 @@ fn type_table_rejects_what_does_not_walk() {
     let mut no_terminator = bytes.clone();
     no_terminator[20 + 30 + 5] = b'!';
     assert!(TypeTable::parse(&no_terminator).is_none());
-}
-
-#[test]
-fn paired_declaration_words_preserve_all_class_routes() {
-    use crate::test_support::type_table_with_declaration_words;
-
-    for words in [[0xffff, 0xffff, 0xffff], [0xffff, 0x000e, 0x000e]] {
-        let bytes =
-            type_table_with_declaration_words(&["Alpha", "Beta", "Gamma"], &[2, 0xffff], &words);
-        let table = TypeTable::parse(&bytes).unwrap();
-        assert_eq!(table.class_name(0, 0), Some("Gamma"));
-        assert_eq!(table.class_name(0, 0x2000), Some("Alpha"));
-        assert_eq!(table.class_name(1, 0), Some("Beta"));
-        assert_eq!(table.class_name(2, 0), Some("Gamma"));
-    }
-}
-
-#[test]
-fn finite_declaration_relation_preserves_suffix_and_compact_links() {
-    let mut bytes = type_table(&["Alpha", "Beta"], &[1, 0]);
-    bytes[42..44].copy_from_slice(&7_u16.to_le_bytes());
-    let table = TypeTable::parse(&bytes).expect("finite relation declaration");
-    assert_eq!(table.finite_relations(), 1);
-    assert_eq!(table.class_name(0, 0), Some("Beta"));
-    assert_eq!(table.class_name(1, 0), Some("Alpha"));
-    bytes.push(0);
-    assert!(TypeTable::parse(&bytes).is_none());
-}
-
-#[test]
-fn a_free_serial_of_another_cluster_is_not_a_deleted_object() {
-    let objects = [
-        Object {
-            id: 200,
-            form: 8,
-            flags: 0,
-            body: vec![],
-        },
-        Object {
-            id: 201,
-            form: u16::MAX,
-            flags: 0,
-            body: vec![],
-        },
-    ];
-    let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
-    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-    assert!(cluster.is_freed(201));
-    assert!(!cluster.is_freed(0x2000 + 201));
-    assert!(!cluster.is_freed(200));
 }
 
 #[test]

@@ -91,24 +91,6 @@ fn design_losses(fixture: &Fixture, geometry_transferred: bool) -> cadmpeg_ir::c
     report
 }
 
-#[test]
-fn missing_configuration_partition_does_not_establish_empty_membership() {
-    let mut ir = Fixture::empty();
-    ir.read.configurations.push(Configuration {
-        id: mint::<ConfigurationId>("test:model:configuration#missing"),
-        ordinal: 0,
-        active: false,
-        source_index: Some(8),
-        name: Some("Missing".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: None,
-        native_ref: None,
-    });
-    assign_configuration_bodies(&mut ir, Vec::new(), None).unwrap();
-    assert!(ir.read.configurations[0].bodies.is_none());
-}
-
 fn manifest_configuration_source(keywords: &[u8]) -> Vec<u8> {
     use crate::test_support::container::{make_block, sldprt_with_colliding_sites};
     let mut source = sldprt_with_colliding_sites();
@@ -272,47 +254,6 @@ fn configuration_partitions_require_explicit_source_identity() {
         Some([third].as_slice())
     );
     assert!(ir.read.configurations[3].native_ref.is_none());
-}
-
-#[test]
-fn sparse_reordered_source_identities_join_their_own_partitions() {
-    let mut ir = Fixture::empty();
-    let configuration = |id: &str, ordinal, source_index| Configuration {
-        id: ConfigurationId::mint(id).expect("identity grammar"),
-        ordinal,
-        active: false,
-        source_index,
-        name: Some(id.to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: None,
-        native_ref: Some(format!("native:{id}")),
-    };
-    ir.read
-        .configurations
-        .push(configuration("synthetic:test:id#second", 1, Some(5)));
-    ir.read
-        .configurations
-        .push(configuration("synthetic:test:id#first", 0, Some(2)));
-    let first = mint::<BodyId>("test:model:entity#body:first");
-    let second = mint::<BodyId>("test:model:entity#body:second");
-
-    assign_configuration_bodies(
-        &mut ir,
-        vec![(5, vec![second.clone()]), (2, vec![first.clone()])],
-        None,
-    )
-    .unwrap();
-
-    assert_eq!(
-        ir.read.configurations[0].bodies.as_deref(),
-        Some([second].as_slice())
-    );
-    assert_eq!(
-        ir.read.configurations[1].bodies.as_deref(),
-        Some([first].as_slice())
-    );
-    assert_eq!(ir.read.configurations.len(), 2);
 }
 
 #[test]

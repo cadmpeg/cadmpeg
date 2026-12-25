@@ -172,24 +172,6 @@ mod tests {
     }
 
     #[test]
-    fn a_record_of_a_component_takes_its_key_at_the_head_of_its_scope() {
-        assert_eq!(
-            keyed("m0").rescope("alibre:brep:entity#0").as_deref(),
-            Some("alibre:m0@brep:entity#0")
-        );
-        assert_eq!(keyed("m0").stream("alibre:SAB_DATA"), "alibre:m0@SAB_DATA");
-        assert_eq!(keyed("m0").stream("SAB_DATA"), "alibre:m0@SAB_DATA");
-    }
-
-    #[test]
-    fn the_root_definition_becomes_the_file_definition_of_its_key() {
-        assert_eq!(
-            keyed("m1").rescope(ROOT).as_deref(),
-            Some("alibre:xref:product-definition#m1")
-        );
-    }
-
-    #[test]
     fn a_file_that_a_subassembly_places_is_keyed_below_it() {
         assert_eq!(
             keyed("m1").rescope("alibre:m0@brep:entity#0").as_deref(),

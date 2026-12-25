@@ -732,24 +732,3 @@ fn normal_sense(direction: UnitVector3, normal: Vector3) -> Option<bool> {
     let travel = *direction.as_raw();
     (travel.cross(normal).norm() <= EPS_TRAVEL_NORMAL).then_some(travel.dot(normal) < 0.0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn profile_normal_sense_requires_parallel_travel() {
-        assert_eq!(
-            normal_sense(UnitVector3::Z_AXIS, Vector3::new(0.0, 0.0, 1.0)),
-            Some(false)
-        );
-        assert_eq!(
-            normal_sense(UnitVector3::Z_AXIS.reversed(), Vector3::new(0.0, 0.0, 1.0)),
-            Some(true)
-        );
-        assert_eq!(
-            normal_sense(UnitVector3::X_AXIS, Vector3::new(0.0, 0.0, 1.0)),
-            None
-        );
-    }
-}

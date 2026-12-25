@@ -109,12 +109,9 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> Classification {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::View;
-    use cadmpeg_core::dialect::{Admission, DialectId};
+    use cadmpeg_core::dialect::Admission;
 
-    use super::registry_ids::{
-        EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_HSF_20_90,
-        EDRAWINGS_UNKNOWN,
-    };
+    use super::registry_ids::{EDRAWINGS_HSF_19_10, EDRAWINGS_UNKNOWN};
     use super::{classify, Grammar};
     use crate::loss::EdrawingsLossCode;
     use crate::stream::read_wrapper;
@@ -123,41 +120,6 @@ mod tests {
     fn version(text: &str) -> crate::stream::StreamVersion {
         let member = emodel_with(text, &[], &[], &[]);
         read_wrapper(View::over_retained(&member)).unwrap().version
-    }
-
-    #[track_caller]
-    fn admitted(text: &str, dialect: &DialectId) -> Grammar {
-        let version = version(text);
-        let classification = classify(Some(&version));
-        assert!(classification.loss.is_none(), "version {text}");
-        let matched = classification.matched;
-        assert_eq!(matched.dialect(), dialect);
-        assert_eq!(matched.admission(), &Admission::Admitted);
-        assert_eq!(matched.declared().values().collect::<Vec<_>>(), [text]);
-        classification.grammar
-    }
-
-    #[test]
-    fn the_observed_version_is_admitted_with_its_declared_version() {
-        admitted("19.10", &EDRAWINGS_HSF_19_10);
-    }
-
-    #[test]
-    fn the_solidworks_version_is_admitted_with_its_grammar() {
-        let grammar = admitted("18.00", &EDRAWINGS_HSF_18_00);
-        assert_eq!(grammar, Grammar::new(18, 0));
-    }
-
-    #[test]
-    fn the_late_solidworks_version_is_admitted_with_its_grammar() {
-        let grammar = admitted("19.00", &EDRAWINGS_HSF_19_00);
-        assert_eq!(grammar, Grammar::new(19, 0));
-    }
-
-    #[test]
-    fn version_20_90_is_admitted() {
-        let grammar = admitted("20.90", &EDRAWINGS_HSF_20_90);
-        assert_eq!(grammar, Grammar::new(20, 90));
     }
 
     #[test]

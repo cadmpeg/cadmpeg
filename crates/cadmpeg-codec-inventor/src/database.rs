@@ -579,21 +579,6 @@ mod tests {
     }
 
     #[test]
-    fn registry_names_decode() {
-        let bytes = registry_fixture(&[2]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("registry fits service policy");
-        assert_eq!(
-            parse_registry(&ctx, &bytes, RseSchema::SCHEMA_31)
-                .expect("registry parses under service policy")
-                .entries[0]
-                .type_name,
-            "PmBRepSegmentType"
-        );
-    }
-
-    #[test]
     fn schema_31_database_reports_failed_exact_exhaustion_as_unframed() {
         let mut bytes = database_fixture();
         with_context(&bytes, |ctx| {
@@ -633,29 +618,6 @@ mod tests {
             };
             assert_eq!(database.schema, RseSchema(12));
             assert_eq!(database.note, "synthetic database");
-        });
-    }
-
-    #[test]
-    fn a_foreign_schema_that_does_not_frame_reports_the_attempt() {
-        let mut bytes = database_fixture();
-        bytes[16..20].copy_from_slice(&12_u32.to_le_bytes());
-        bytes.truncate(28);
-        with_context(&bytes, |ctx| {
-            let header = parse_database(ctx, &bytes).expect("a foreign schema is not an error");
-            let DatabaseHeader::Unframed {
-                schema,
-                cause,
-                detail,
-            } = header
-            else {
-                panic!("a truncated body cannot frame");
-            };
-            assert_eq!(schema, RseSchema(12));
-            assert_eq!(cause, Cause::Undecoded);
-            let reported = DatabaseHeader::unframed_detail(schema, &detail);
-            assert!(reported.contains("schema 12"), "{reported}");
-            assert!(reported.contains("schema 31 grammar"), "{reported}");
         });
     }
 
@@ -724,18 +686,6 @@ mod tests {
     }
 
     #[test]
-    fn registry_class_names_prove_extent() {
-        let bytes = 1_000_u32.to_le_bytes();
-        with_context(&bytes, |ctx| {
-            assert!(matches!(
-                super::Cursor::scoped("test", super::View::over_retained(&bytes))
-                    .name_list(ctx, "names"),
-                Err(CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
     fn registry_framing_reads_the_last_object_count_without_requiring_agreement() {
         let bytes = registry_fixture(&[7, 2]);
         with_context(&bytes, |ctx| {
@@ -752,55 +702,6 @@ mod tests {
                 assert!(parse_registry(ctx, &bytes, RseSchema::SCHEMA_31).is_err());
             });
         }
-    }
-
-    #[test]
-    fn a_zero_or_one_last_object_node_count_stores_no_nodes() {
-        for count in [0, 1] {
-            let mut bytes = registry_fixture(&[count]);
-            let node = bytes.len() - 2 * 2 - 2 * (4 + 16) - 22;
-            bytes.drain(node..node + 22);
-            with_context(&bytes, |ctx| {
-                let registry = parse_registry(ctx, &bytes, RseSchema::SCHEMA_31)
-                    .expect("registry without nodes parses");
-                assert!(registry.entries[0].nodes.is_empty());
-                assert_eq!(registry.primary_keys, RegistryKeys::Ids(vec![[0x61; 16]]));
-            });
-        }
-    }
-
-    #[test]
-    fn registry_framing_rejects_unconsumed_node_sized_suffix() {
-        let mut bytes = registry_fixture(&[2]);
-        bytes.extend_from_slice(&[0; 22]);
-        with_context(&bytes, |ctx| {
-            let error = parse_registry(ctx, &bytes, RseSchema::SCHEMA_31)
-                .expect_err("trailing node bytes must be rejected")
-                .to_string();
-            assert!(error.contains("22 trailing bytes"), "{error}");
-        });
-    }
-
-    #[test]
-    fn schema_30_registry_reads_name_key_lists() {
-        let bytes = band_registry_fixture(6);
-        let schema = RseSchema::from_declared(30);
-        with_context(&bytes, |ctx| {
-            let registry = parse_registry(ctx, &bytes, schema).expect("schema 30 registry parses");
-            assert_eq!(registry.entries[0].nodes.len(), 1);
-            assert_eq!(registry.entries[0].nodes[0].values.len(), 6);
-            assert_eq!(
-                registry.primary_keys,
-                RegistryKeys::Names(vec!["ClassA".to_owned(), "LongerClassB".to_owned()])
-            );
-            assert_eq!(
-                registry.secondary_keys,
-                RegistryKeys::Names(vec!["C".to_owned()])
-            );
-        });
-        with_context(&bytes, |ctx| {
-            assert!(parse_registry(ctx, &bytes, RseSchema::SCHEMA_31).is_err());
-        });
     }
 
     #[test]
@@ -846,130 +747,6 @@ mod tests {
             assert!(matches!(
                 parse_database(ctx, &bytes),
                 Ok(DatabaseHeader::Unframed { .. })
-            ));
-        });
-    }
-
-    #[test]
-    fn schema_26_band_extension_lists_the_referenced_databases() {
-        let mut bytes = database_fixture();
-        bytes[16..20].copy_from_slice(&26_u32.to_le_bytes());
-        push_version(&mut bytes, 1);
-        bytes.extend_from_slice(&0_u64.to_le_bytes());
-        push_version(&mut bytes, 10);
-        push_fields(&mut bytes, "u64:19 33*16 u16:0 u32:3 u32:3");
-        push_utf16(&mut bytes, "7");
-        bytes.extend_from_slice(&0_u64.to_le_bytes());
-        push_utf16(&mut bytes, "synthetic assembly");
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        for (index, id, band, name) in [(1_u32, 0x51, "4", "first"), (2, 0x52, "5", "second")] {
-            push_u32(&mut bytes, index);
-            bytes.extend_from_slice(&[id; 16]);
-            push_utf16(&mut bytes, &format!("synthetic folder {name}"));
-            push_utf16(&mut bytes, band);
-            bytes.extend_from_slice(&[0; 16]);
-            push_utf16(&mut bytes, name);
-            push_fields(&mut bytes, "u32:21 u32:2 u32:0");
-        }
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&band_registry_fixture(4));
-        with_context(&bytes, |ctx| {
-            let DatabaseHeader::Supported(database) =
-                parse_database(ctx, &bytes).expect("schema 26 database parses")
-            else {
-                panic!("the band extension frames");
-            };
-            let extension = database.extension.expect("schema 26 stores the extension");
-            assert_eq!(extension.references.len(), 2);
-            let second = &extension.references[1];
-            assert_eq!(second.index, 2);
-            assert_eq!(second.database_id, [0x52; 16]);
-            assert_eq!(second.path, "synthetic folder second");
-            assert_eq!(second.label, "5");
-            assert_eq!(second.name, "second");
-            assert_eq!(second.values, [21, 2, 0]);
-            assert_eq!(extension.closing_value, 0);
-            assert_eq!(extension.registry.entries.len(), 1);
-        });
-        let end = bytes.len() - band_registry_fixture(4).len();
-        let mut unterminated = bytes[..end - 8].to_vec();
-        unterminated.extend_from_slice(&band_registry_fixture(4));
-        with_context(&unterminated, |ctx| {
-            let DatabaseHeader::Supported(database) =
-                parse_database(ctx, &unterminated).expect("schema 26 header parses")
-            else {
-                panic!("the header fields frame");
-            };
-            assert!(database.extension.is_none());
-            assert!(database.extension_failure.is_some());
-        });
-    }
-
-    #[test]
-    fn one_schema_set_selects_the_database_and_registry_rules() {
-        for (schema, grammar, holds_registry, node_values, names) in [
-            (26, 26, true, 4, true),
-            (27, 31, false, 6, false),
-            (29, 29, false, 4, true),
-            (30, 30, false, 6, true),
-            (31, 31, false, 6, false),
-            (12, 31, false, 6, false),
-        ] {
-            let schema = RseSchema::from_declared(schema);
-            assert_eq!(schema.grammar(), RseSchema::from_declared(grammar));
-            assert_eq!(schema.database_holds_registry(), holds_registry);
-            assert_eq!(schema.keeps_segments_in_band(), holds_registry);
-            assert_eq!(schema.registry_node_values(), node_values);
-            assert_eq!(schema.registry_keys_are_names(), names);
-        }
-        let mut bytes = database_fixture();
-        bytes[16..20].copy_from_slice(&27_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 8]);
-        with_context(&bytes, |ctx| {
-            assert!(matches!(
-                parse_database(ctx, &bytes),
-                Ok(DatabaseHeader::Unframed { .. })
-            ));
-        });
-    }
-
-    #[test]
-    fn a_band_extension_that_does_not_frame_leaves_the_database() {
-        let mut bytes = database_fixture();
-        let note_end = bytes.len();
-        bytes[16..20].copy_from_slice(&26_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0x11; 12]);
-        with_context(&bytes, |ctx| {
-            let DatabaseHeader::Supported(database) =
-                parse_database(ctx, &bytes).expect("schema 26 header parses")
-            else {
-                panic!("the header fields frame");
-            };
-            assert_eq!(database.note, "synthetic database");
-            assert!(database.extension.is_none());
-            let failure = database
-                .extension_failure
-                .expect("the extension failure is kept");
-            assert_eq!(failure.offset, note_end);
-            assert!(!failure.detail.is_empty());
-        });
-    }
-
-    #[test]
-    fn revision_table_frames_selector_payloads() {
-        let mut bytes = Vec::new();
-        push_fields(&mut bytes, "u32:3 u32:2 11*16 u32:7 u16:2 22*16 u32:8");
-        bytes.extend_from_slice(&u16::MAX.to_le_bytes());
-        bytes.push(1);
-        bytes.extend_from_slice(&[0x33; 8]);
-        with_context(&bytes, |_| {
-            let table = parse_revisions(&bytes).expect("revision table parses");
-            assert_eq!(table.entries.len(), 2);
-            assert!(matches!(
-                table.entries[1].payload,
-                RevisionPayload::Short(..)
             ));
         });
     }

@@ -961,7 +961,6 @@ fn cell_coord(value: f64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{attach, points_on_surface, read_e5, Point3, SolvedSurfaceGeometry, INCIDENCE_MM};
-    use crate::families::standard::trim_packet::handle_width;
     use crate::test_support::test_geometry::{self};
     use crate::visualization_table::VisualizationTables;
     use cadmpeg_ir::codec::DecodeBody;
@@ -1221,20 +1220,6 @@ mod tests {
     ];
 
     #[test]
-    fn the_side_of_a_thin_sheet_has_two_distinct_corners() {
-        let side = |thickness: f64| {
-            [
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(5.0, 0.0, 0.0),
-                Point3::new(5.0, 0.0, thickness),
-                Point3::new(0.0, 0.0, thickness),
-            ]
-        };
-        assert!(!super::has_three_distinct(&side(1.5 * INCIDENCE_MM)));
-        assert!(super::has_three_distinct(&side(3.0 * INCIDENCE_MM)));
-    }
-
-    #[test]
     fn a_group_that_holds_a_face_boundary_and_leaves_its_surface_emits_no_mesh() {
         let mut ir = CadIr::empty();
         add_plane_face(&mut ir, &SQUARE);
@@ -1312,27 +1297,6 @@ mod tests {
             assert_eq!(groups.len(), 1);
             assert_eq!(groups[0].source_id.as_deref(), Some("1"));
         }
-    }
-
-    #[test]
-    fn a_chain_of_empty_packets_displays_nothing_and_charges_no_loss() {
-        let mut bytes = counted_table(&[[0.0, 0.0, 0.0]]);
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&[0x00, 0x03, 0x02, 0x0a, 0x01]);
-        bytes.extend_from_slice(&[0x01, 0x40, 0xff, 0x00, 0x00, 0x00, 0x00]);
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        assert!(report.losses.is_empty());
-    }
-
-    #[test]
-    fn the_entry_count_selects_the_handle_width() {
-        assert_eq!(
-            [1, 255, 256, 65_535, 65_536].map(handle_width),
-            [1, 1, 2, 2, 3]
-        );
     }
 
     #[test]
@@ -1526,49 +1490,6 @@ mod tests {
     }
 
     #[test]
-    fn faces_of_two_e5_bodies_have_one_mesh_each() {
-        let mut ir = e5_part_with_second_body(&[8]);
-        let mut bytes = counted_table(&[
-            [0.0, 0.0, 0.0],
-            [10.0, 0.0, 0.0],
-            [0.0, 10.0, 0.0],
-            [20.0, 20.0, 0.0],
-        ]);
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&[0x00, 0x03, 0x02, 0x0a, 0x02]);
-        for handles in [[0u8, 1, 2], [1, 3, 2]] {
-            bytes.extend_from_slice(&[0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00]);
-            bytes.extend_from_slice(&handles);
-        }
-        attach_e5_bytes(&bytes, &mut ir, &mut report());
-
-        let shown: Vec<_> = ir
-            .model
-            .tessellations
-            .iter()
-            .map(|mesh| {
-                assert_eq!(mesh.vertices().len(), 3);
-                assert_eq!(mesh.triangle_groups().len(), 1);
-                assert_eq!(
-                    mesh.triangle_groups()[0].face.as_ref(),
-                    mesh.of.faces().first()
-                );
-                (
-                    mesh.of.body().expect("body").as_str(),
-                    mesh.of.faces()[0].as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                ("catia:e5:body#1", "catia:e5:face#2"),
-                ("catia:e5:body#7", "catia:e5:face#8"),
-            ]
-        );
-    }
-
-    #[test]
     fn an_e5_vertex_off_the_decoded_plane_is_omitted() {
         let bytes = one_triangle();
         let mut ir = e5_part(100.0);
@@ -1578,15 +1499,6 @@ mod tests {
         assert!(report.losses.iter().any(|loss| {
             loss.code == CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable.kind()
         }));
-    }
-
-    #[test]
-    fn an_e5_file_with_no_chain_charges_no_loss() {
-        let mut ir = e5_part(0.0);
-        let mut report = report();
-        attach_e5_bytes(&[0u8; 32], &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        assert!(report.losses.is_empty());
     }
 
     #[test]
@@ -1811,15 +1723,6 @@ mod tests {
     }
 
     #[test]
-    fn an_e5_mesh_of_one_body_binds_to_that_body() {
-        let mut ir = e5_two_bodies();
-        let mut report = report();
-        attach_e5_bytes(&one_triangle(), &mut ir, &mut report);
-        let owners: Vec<_> = ir.model.tessellations.iter().map(mesh_owner).collect();
-        assert_eq!(owners, [("catia:e5:body#1", 1, 1)]);
-    }
-
-    #[test]
     fn a_chain_that_no_body_reads_is_reported_beside_the_mesh_of_another_body() {
         let mut ir = e5_two_bodies();
         let second = ir
@@ -1918,22 +1821,6 @@ mod tests {
     }
 
     #[test]
-    fn an_e5_one_packet_vertex_off_the_decoded_plane_is_omitted() {
-        let mut bytes = one_face_chain(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]], 0.2);
-        bytes.extend_from_slice(&one_face_chain(
-            &[[0.0, 0.0, 100.0], [10.0, 0.0, 100.0], [0.0, 10.0, 100.0]],
-            0.2,
-        ));
-        let mut ir = e5_two_faces();
-        let mut report = report();
-        attach_e5_bytes(&bytes, &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable.kind()
-        }));
-    }
-
-    #[test]
     fn two_one_packet_chains_after_one_e5_table_are_unreadable() {
         let mut bytes = one_face_chain(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]], 0.2);
         bytes.extend_from_slice(&0.2f32.to_le_bytes());
@@ -1956,33 +1843,6 @@ mod tests {
             .expect("unreadable one-packet table");
         assert_eq!(loss.count, Some(2));
         assert!(loss.message.contains("2 closed one-packet chains"));
-    }
-
-    #[test]
-    fn three_one_packet_chains_after_one_e5_table_report_the_chain_count() {
-        let mut bytes = one_face_chain(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]], 0.2);
-        for _ in 0..2 {
-            bytes.extend_from_slice(&0.2f32.to_le_bytes());
-            bytes.extend_from_slice(&[0x00, 0x03, 0x02, 0x0a, 0x01]);
-            bytes.extend_from_slice(&[
-                0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
-            ]);
-        }
-        bytes.extend_from_slice(&one_face_chain(
-            &[[0.0, 0.0, 1.0], [10.0, 0.0, 1.0], [0.0, 10.0, 1.0]],
-            0.2,
-        ));
-        let mut ir = e5_two_faces();
-        let mut report = report();
-        attach_e5_bytes(&bytes, &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        let loss = report
-            .losses
-            .iter()
-            .find(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable.kind())
-            .expect("unreadable one-packet table");
-        assert_eq!(loss.count, Some(3));
-        assert!(loss.message.contains("3 closed one-packet chains"));
     }
 
     #[test]

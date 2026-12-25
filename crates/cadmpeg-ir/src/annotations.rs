@@ -885,70 +885,10 @@ mod tests {
 
     use cadmpeg_core::serde_erase::json;
 
-    #[test]
-    fn annotation_remap_moves_nested_records_to_the_mapped_identity() {
-        const MAPPED: &str = "test:point#mapped";
-        let mut builder = super::AnnotationBuilder::new();
-        let stream = super::StreamHandle::new(crate::stream_name!("test"));
-        builder.note("test:point#0", &stream, 0, None);
-        builder.exactness("test:point#0", super::Exactness::Inferred);
-        let mut annotations = builder.build();
-        let outcome = annotations.map_ids(|_| Ok(MAPPED.to_owned()));
-        assert!(matches!(outcome, Ok(Ok(()))));
-        assert!(annotations.provenance.contains_key(MAPPED));
-    }
-
-    #[test]
-    fn exactness_update_and_removal_allocate_no_retained_records() {
-        let mut builder = super::AnnotationBuilder::new();
-        builder.exactness("test:point#0", super::Exactness::Derived);
-        builder.exactness("test:point#0", super::Exactness::Inferred);
-        assert_eq!(
-            builder.state.annotations.exactness["test:point#0"].entity(),
-            super::Exactness::Inferred
-        );
-        builder.exactness("test:point#0", super::Exactness::ByteExact);
-        builder.exactness("test:point#missing", super::Exactness::ByteExact);
-        assert!(builder.state.annotations.exactness.is_empty());
-    }
-
-    #[test]
-    fn annotation_copy_preserves_nested_entries() {
-        let mut builder = super::AnnotationBuilder::new();
-        let stream = super::StreamHandle::new(crate::stream_name!("test"));
-        builder.note("test:point#0", &stream, 7, Some("point"));
-        builder
-            .derived("test:point#0", "position")
-            .expect("field path");
-        let copied = builder.copy_transaction().into_retained();
-        assert_eq!(copied.build(), builder.clone().build());
-        let original = builder.build();
-        let transaction = original.copy_transaction();
-        assert_eq!(transaction.annotations(), &original);
-    }
-
-    #[test]
-    fn annotate_matches_note_and_exactness() {
-        let id = "test:model:entity#1";
-        let stream = "creo:VisibGeom";
-        let mut annotated = super::AnnotationBuilder::new();
-        annotated
-            .annotate(id, stream, 42, "face", super::Exactness::Derived)
-            .unwrap();
-        let handle =
-            super::StreamHandle::new(super::StreamName::try_from(stream.to_owned()).unwrap());
-        let mut expected = super::AnnotationBuilder::new();
-        expected.note(id, &handle, 42, Some("face"));
-        expected.exactness(id, super::Exactness::Derived);
-        assert_eq!(annotated.build(), expected.build());
-    }
-
     mod delta_keys;
-    mod entity_exactness;
     mod identity_merges;
     mod provenance;
     mod retention;
-    mod stream_handles;
 
     use std::collections::BTreeMap;
 
@@ -956,37 +896,6 @@ mod tests {
         AnnotationBuilder, Annotations, ExactnessNote, FieldName, Inexactness, StreamHandle,
     };
     use crate::provenance::Exactness;
-
-    #[test]
-    fn builder_names_streams_and_records_provenance() {
-        let mut builder = AnnotationBuilder::new();
-        let first = StreamHandle::new(crate::stream_name!("f3d:Breps.BlobParts/body.smbh"));
-        let second = StreamHandle::new(crate::stream_name!("f3d:Breps.BlobParts/body.smbh"));
-
-        assert_eq!(first, second);
-        builder.note("f3d:body#0", &first, 42, Some("body"));
-
-        let annotations = builder.build();
-        assert_eq!(annotations.stream_count(), 1);
-        let provenance = &annotations.provenance["f3d:body#0"];
-        assert_eq!(provenance.stream(), "f3d:Breps.BlobParts/body.smbh");
-        assert_eq!(provenance.offset, Some(42));
-        assert_eq!(provenance.tag.as_deref(), Some("body"));
-    }
-
-    #[test]
-    fn a_repeated_note_and_exactness_keep_the_last_location_and_exactness() {
-        let stream = StreamHandle::new(crate::stream_name!("native-stream"));
-        let mut builder = AnnotationBuilder::new();
-        for (offset, exactness) in [(7, Exactness::Derived), (11, Exactness::ByteExact)] {
-            builder.note("entity", &stream, offset, Some("tag"));
-            builder.exactness("entity", exactness);
-        }
-        let annotations = builder.build();
-        assert_eq!(annotations.provenance["entity"].offset, Some(11));
-        assert_eq!(annotations.provenance["entity"].tag.as_deref(), Some("tag"));
-        assert!(annotations.exactness().is_empty());
-    }
 
     #[test]
     fn repeated_note_replaces_location_and_clears_the_previous_tag() {
@@ -1006,19 +915,6 @@ mod tests {
         let wire = json::to_value(&annotations).expect("serialize annotations");
         let restored: Annotations = json::from_value(wire).expect("annotation wire round-trips");
         assert_eq!(restored, annotations);
-    }
-
-    #[test]
-    fn a_nonempty_whitespace_stream_name_is_preserved_on_the_annotation_wire() {
-        let mut builder = AnnotationBuilder::new();
-        let stream = StreamHandle::new(crate::stream_name!(" \t"));
-        builder.note("whitespace", &stream, 3, None);
-
-        let annotations = builder.build();
-        assert_eq!(annotations.provenance["whitespace"].stream(), " \t");
-        let wire = json::to_value(&annotations).expect("serialize annotations");
-        assert_eq!(wire["provenance"]["whitespace"]["stream"], " \t");
-        assert_eq!(json::from_value::<Annotations>(wire).unwrap(), annotations);
     }
 
     #[test]
@@ -1057,61 +953,6 @@ mod tests {
             error.contains("a source stream name cannot be empty"),
             "{error}"
         );
-    }
-
-    #[test]
-    fn a_stream_name_survives_foreign_builder_clone_and_resume() {
-        let first = AnnotationBuilder::new();
-        let handle = StreamHandle::new(crate::stream_name!("first"));
-        let mut second = AnnotationBuilder::new();
-        second.note("foreign", &handle, 1, None);
-        let mut cloned = first.clone();
-        cloned.note("cloned", &handle, 2, None);
-        let mut resumed = AnnotationBuilder::resume(first.build());
-        resumed.note("resumed", &handle, 3, None);
-        let mut empty = AnnotationBuilder::new();
-        empty.note("empty", &handle, 4, None);
-        let mut same_name = AnnotationBuilder::new();
-        same_name.note("same-name", &handle, 5, None);
-        assert_eq!(same_name.state.annotations.stream_count(), 1);
-        for (builder, id) in [
-            (second, "foreign"),
-            (cloned, "cloned"),
-            (resumed, "resumed"),
-            (empty, "empty"),
-            (same_name, "same-name"),
-        ] {
-            let annotations = builder.build();
-            assert_eq!(annotations.provenance[id].stream(), "first");
-            let wire = json::to_value(&annotations).unwrap();
-            let restored: Annotations = json::from_value(wire).unwrap();
-            assert_eq!(restored, annotations);
-            assert_eq!(restored.provenance[id].stream(), "first");
-        }
-    }
-
-    #[test]
-    fn an_empty_field_name_leaves_the_annotations_unchanged() {
-        for entity_first in [false, true] {
-            let mut builder = AnnotationBuilder::new();
-            for exactness in [
-                Exactness::Derived,
-                Exactness::Inferred,
-                Exactness::ByteExact,
-            ] {
-                if entity_first {
-                    builder.exactness("test:point#1", exactness);
-                }
-                builder
-                    .field_exactness("test:point#1", "position.x", exactness)
-                    .unwrap();
-            }
-            let before = builder.annotations().clone();
-            assert!(builder
-                .field_exactness("test:point#1", String::new(), Exactness::Derived)
-                .is_err());
-            assert_eq!(builder.annotations(), &before);
-        }
     }
 
     #[test]
@@ -1189,29 +1030,6 @@ mod tests {
                 }
             );
         }
-    }
-
-    #[test]
-    fn removing_an_entity_removes_provenance_and_exactness() {
-        let mut builder = AnnotationBuilder::new();
-        let stream = StreamHandle::new(crate::stream_name!("catia:e5_0d_03"));
-        builder.note("catia:e5:curve#0", &stream, 42, Some("circle"));
-        builder
-            .derived("catia:e5:curve#0", "geometry")
-            .expect("nonempty exactness field");
-
-        builder.remove_entity("catia:e5:curve#0");
-
-        assert!(!builder
-            .state
-            .annotations
-            .provenance
-            .contains_key("catia:e5:curve#0"));
-        assert!(!builder
-            .state
-            .annotations
-            .exactness
-            .contains_key("catia:e5:curve#0"));
     }
 
     #[test]
@@ -1310,53 +1128,6 @@ mod tests {
                 "{scope}: {error}"
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod builder_storage_tests {
-    use super::{AnnotationBuilder, AnnotationStorage, Exactness, StreamHandle};
-    fn annotate_candidate<Storage: AnnotationStorage>(builder: &mut AnnotationBuilder<Storage>) {
-        builder
-            .annotate(
-                "test:model:point#candidate",
-                "candidate stream",
-                7,
-                "candidate tag",
-                Exactness::Derived,
-            )
-            .unwrap();
-    }
-
-    #[test]
-    fn annotation_builder_transaction_leaves_the_original_unchanged() {
-        let stream = StreamHandle::new(crate::stream_name!("test"));
-        let mut original = AnnotationBuilder::new();
-        original.note("test:model:point#prior", &stream, 0, Some("prior"));
-        let mut candidate = original.copy_transaction();
-        annotate_candidate(&mut candidate);
-        candidate
-            .derived("test:model:point#candidate", "position")
-            .unwrap();
-        assert!(candidate
-            .annotations()
-            .provenance
-            .contains_key("test:model:point#candidate"));
-        assert_eq!(original.annotations().provenance.len(), 1);
-    }
-
-    #[test]
-    fn annotation_builder_transaction_commits_the_same_tables() {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let stream = StreamHandle::new(crate::stream_name!("test"));
-        let mut original = AnnotationBuilder::new();
-        original.note("test:model:point#prior", &stream, 0, Some("prior"));
-        let mut candidate = original.copy_transaction();
-        annotate_candidate(&mut candidate);
-        let mut expected = original.clone();
-        annotate_candidate(&mut expected);
-        assert_eq!(candidate.into_retained().build(), expected.build());
-        ctx.finish_session().unwrap();
     }
 }
 

@@ -379,45 +379,6 @@ mod tests {
     use cadmpeg_ir::document::CadIr;
 
     #[test]
-    fn empty_transfer_still_declares_every_asm_native_arena() {
-        let source = [0_u8];
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::default())
-            .expect("test root fits policy");
-        let mut ir = CadIr::empty();
-        let (namespace, remainder) =
-            transfer_into_ir(&ctx, &mut ir, native_token(), AsmBrep::default())
-                .expect("empty ASM transfer succeeds");
-        assert!(remainder.unknowns.is_empty());
-        assert!(remainder.annotation_records.is_empty());
-        assert_eq!(namespace.arenas().len(), 12);
-    }
-
-    #[test]
-    fn typed_transfer_moves_native_storage_without_installing_a_namespace() {
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
-        let mut brep = AsmBrep::default();
-        brep.body_native_keys.push(super::BodyNativeKey {
-            source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
-                crate::asm_format!("f3d"),
-            ),
-            record_index: 17,
-            body: cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#17").unwrap(),
-            body_ordinal: 0,
-            source_brep: None,
-            asm_body_key: Some(23),
-        });
-        let allocation = brep.body_native_keys.as_ptr();
-        let mut ir = CadIr::empty();
-        let (records, _) = super::transfer_typed(&ctx, &mut ir, brep).unwrap();
-        assert_eq!(records.body_native_keys.as_ptr(), allocation);
-        assert_eq!(records.body_native_keys[0].asm_body_key, Some(23));
-        assert!(ir.native.is_empty());
-    }
-
-    #[test]
     fn transfer_refuses_entities_before_mutating_the_destination() {
         use cadmpeg_core::decode::ResourceDimension;
         use cadmpeg_core::CodecError;

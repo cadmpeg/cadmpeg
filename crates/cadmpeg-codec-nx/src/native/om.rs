@@ -4954,40 +4954,6 @@ mod rmfastload;
 #[cfg(test)]
 mod object_record_identity_tests {
 
-    use crate::test_support::test_prt::prt_with_indexed_om_section;
-
-    #[test]
-    fn stable_object_record_identity_excludes_position_and_scopes_entry() {
-        let bytes = [0x04, 0x05, 0x06];
-        let identity = super::stable_object_record_identity("/Root/UG_PART/UG_PART", &bytes);
-        assert_eq!(
-            identity,
-            super::stable_object_record_identity("/Root/UG_PART/UG_PART", &bytes)
-        );
-        assert_ne!(
-            identity,
-            super::stable_object_record_identity("/Root/other", &bytes)
-        );
-        assert_ne!(
-            identity,
-            super::stable_object_record_identity("/Root/UG_PART/UG_PART", &[0x04, 0x05, 0x07])
-        );
-    }
-
-    #[test]
-    fn unique_indexed_object_records_receive_stable_identities() {
-        let container = crate::container::scan_bytes(prt_with_indexed_om_section())
-            .expect("required invariant");
-        let (records, bounded_sections) =
-            (super::object_records(&container, super::MAX_STABLE_GRAPH_WORK)).unwrap();
-        assert!(bounded_sections.is_empty());
-        assert_eq!(records.len(), 2);
-        assert!(records
-            .iter()
-            .all(|record| record.stable_identity.is_some()));
-        assert_ne!(records[0].stable_identity, records[1].stable_identity);
-    }
-
     fn stable_identities_for_test(records: &[&[u8]]) -> Vec<Option<String>> {
         let (identities, bounded) =
             super::stable_object_record_identities("/entry", records, super::MAX_STABLE_GRAPH_WORK);

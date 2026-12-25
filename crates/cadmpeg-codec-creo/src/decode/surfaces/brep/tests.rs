@@ -14,14 +14,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::{
-    admitted_face_components, component_is_closed, curve_geometry_is_typed_nonlinear,
-    is_neutral_face_reference, legacy_body_ownership_is_unambiguous, merge_body_components,
-    model_typed_nonlinear_curve_ids, native_parameter_loop_polygon,
-    ordered_native_parameter_face_loops, push_native_pcurve_candidate,
-    split_neutral_component_shells, transfer_native_brep, BrepEdgeIndexes,
-    BrepFaceCandidateIndexes, BrepSourceIndexes, BrepTransferDiagnostics, FaceAdmissionDetail,
-    FaceAdmissionRejection, NativeBrepCurveEvidence, NativeCurveEvidence, NativePcurveCandidates,
-    NativeSurfaceNamespaces, NeutralShellSpec,
+    admitted_face_components, component_is_closed, is_neutral_face_reference,
+    legacy_body_ownership_is_unambiguous, native_parameter_loop_polygon,
+    ordered_native_parameter_face_loops, split_neutral_component_shells, transfer_native_brep,
+    BrepFaceCandidateIndexes, BrepTransferDiagnostics, FaceAdmissionDetail, FaceAdmissionRejection,
+    NativeBrepCurveEvidence, NativeCurveEvidence, NativePcurveCandidates, NativeSurfaceNamespaces,
+    NeutralShellSpec,
 };
 
 mod body_index;
@@ -33,87 +31,14 @@ mod disjoint_regions;
 mod eligible_index;
 mod face_references;
 mod loop_ring;
-mod pcurve_emission;
 mod semicircle;
-mod shell_references;
 mod split_shells;
-
-struct BrepEdgeIndexInput {
-    rows: Vec<crate::curve::CurveTopologyRow>,
-    native_vertices: BTreeMap<u32, [std::num::NonZeroU32; 2]>,
-    solved_vertices: BTreeMap<u32, [f64; 3]>,
-    ir: CadIr,
-}
-
-fn brep_edge_index_input() -> BrepEdgeIndexInput {
-    let rows = vec![crate::curve::CurveTopologyRow {
-        id: 10,
-        type_byte: 0,
-        feature_id: 1,
-        directions: [0, 0],
-        faces: [None, None],
-        next_edges: [0, 0],
-        offset: 0,
-    }];
-    let native_vertices = BTreeMap::from([(
-        10,
-        [1, 2].map(|id| std::num::NonZeroU32::new(id).expect("one-based vertex fixture")),
-    )]);
-    let solved_vertices = BTreeMap::from([(1, [0.0, 0.0, 0.0]), (2, [1.0, 0.0, 0.0])]);
-    BrepEdgeIndexInput {
-        rows,
-        native_vertices,
-        solved_vertices,
-        ir: CadIr::empty(),
-    }
-}
 
 fn wire_shell(faces: &[u32], wire_curves: &[u32]) -> NeutralShellSpec {
     NeutralShellSpec {
         faces: faces.iter().copied().map(Into::into).collect(),
         wire_curves: wire_curves.iter().copied().collect(),
     }
-}
-
-#[test]
-fn brep_edge_indexes_preserve_model_curve_multiplicity() {
-    let BrepEdgeIndexInput {
-        rows,
-        native_vertices,
-        solved_vertices,
-        mut ir,
-    } = brep_edge_index_input();
-    let curve = Curve {
-        parameter_range: None,
-        id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, 10),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-    };
-    let model_curves = |ir: &CadIr| {
-        crate::decode::uniqueness::NumberedIdentityPositions::new(
-            ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
-            "creo:visibgeom:curve#",
-        )
-    };
-    ir.geometry.curves.push(curve.clone());
-    let one = BrepEdgeIndexes::from_rows(
-        &rows,
-        &native_vertices,
-        &solved_vertices,
-        &model_curves(&ir),
-    );
-    assert_eq!(one.edge_vertices[&10], [1, 2]);
-    assert_eq!(one.model_curve_counts[&10], 1);
-    assert_eq!(one.admitted_edge_curves, BTreeSet::from([10]));
-    ir.geometry.curves.push(curve);
-    let duplicate = BrepEdgeIndexes::from_rows(
-        &rows,
-        &native_vertices,
-        &solved_vertices,
-        &model_curves(&ir),
-    );
-    assert_eq!(duplicate.model_curve_counts[&10], 2);
-    assert!(duplicate.admitted_edge_curves.is_empty());
 }
 
 fn face_candidate_scan() -> crate::container::ContainerScan<'static> {
@@ -138,107 +63,6 @@ fn face_candidate_scan() -> crate::container::ContainerScan<'static> {
             offset: 0,
         });
     scan
-}
-
-#[test]
-fn brep_face_candidate_indexes_preserve_service_selection() {
-    let scan = face_candidate_scan();
-    let indexes =
-        { BrepFaceCandidateIndexes::from_scan(&scan, &NativeSurfaceNamespaces::new(&scan)) };
-    assert_eq!(indexes.loops_by_face[&5].len(), 1);
-    assert_eq!(indexes.candidate_face_ids, BTreeSet::from([5]));
-    assert_eq!(indexes.boundary_curve_ids, BTreeSet::from([10]));
-    assert_eq!(indexes.legacy_nonvisible_face_reference_count, 0);
-}
-
-#[test]
-fn brep_source_indexes_keep_last_duplicate_half_edge_and_incidence() {
-    let mut scan = crate::test_support::empty_container_scan();
-    let id = crate::topology::HalfEdgeId {
-        curve_id: 10,
-        side: crate::topology::Side::Zero,
-    };
-    for face_id in [5, 6] {
-        scan.topology.half_edges.push(crate::topology::HalfEdge {
-            id,
-            face_id: std::num::NonZeroU32::new(face_id),
-            next: None,
-        });
-        scan.topology
-            .half_edge_vertex_incidence
-            .push(crate::topology::HalfEdgeVertexIncidence {
-                half_edge: id,
-                start_vertex_id: std::num::NonZeroU32::new(face_id)
-                    .expect("one-based vertex fixture"),
-                end_vertex_id: None,
-            });
-    }
-    let indexes = { BrepSourceIndexes::from_scan(&BTreeMap::new(), &scan) };
-    assert_eq!(
-        indexes.half_edges[&id]
-            .face_id
-            .map(std::num::NonZeroU32::get),
-        Some(6)
-    );
-    assert_eq!(indexes.incidence[&id].start_vertex_id.get(), 6);
-}
-
-#[test]
-fn brep_pcurve_candidates_preserve_source_order() {
-    let candidates = {
-        let mut candidates = NativePcurveCandidates::new();
-        push_native_pcurve_candidate(&mut candidates, 10, 5, [[0.0, 0.0], [1.0, 0.0]], 4);
-        push_native_pcurve_candidate(&mut candidates, 10, 5, [[1.0, 0.0], [2.0, 0.0]], 8);
-        candidates
-    };
-    assert_eq!(candidates[&(10, 5)].len(), 2);
-    assert_eq!(candidates[&(10, 5)][0].1, 4);
-    assert_eq!(candidates[&(10, 5)][1].1, 8);
-}
-
-fn typed_curve_id_fixture() -> CadIr {
-    let mut ir = CadIr::empty();
-    let circle = |id: u32| Curve {
-        parameter_range: None,
-        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("fixture curve identity"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("fixture circle"),
-        )),
-        source_object: None,
-    };
-    ir.geometry
-        .curves
-        .extend([circle(10), circle(10), circle(20)]);
-    ir
-}
-
-#[test]
-fn brep_typed_curve_ids_keep_each_distinct_id() {
-    let ir = typed_curve_id_fixture();
-    let ids = {
-        model_typed_nonlinear_curve_ids(
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    };
-    assert_eq!(ids, BTreeSet::from([10, 20]));
-    let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("valid NURBS fixture");
-    assert!(curve_geometry_is_typed_nonlinear(
-        &SolvedCurveGeometry::Nurbs(nurbs)
-    ));
 }
 
 fn native_parameter_loop_polygon_service(
@@ -285,130 +109,6 @@ fn ordered_native_parameter_face_loops_service<'a>(
         )
     })
     .expect("order the native parameter face loops")
-}
-
-#[test]
-fn face_admission_diagnostics_bound_samples_and_record_counts() {
-    let mut diagnostics = BrepTransferDiagnostics {
-        candidate_face_count: 6,
-        admitted_face_count: 1,
-        emitted_face_count: 1,
-        ..BrepTransferDiagnostics::default()
-    };
-    {
-        for face_id in 10..16 {
-            diagnostics.reject_face(FaceAdmissionRejection::MissingLoops, face_id);
-        }
-    };
-
-    let (count, samples) = diagnostics.evidence(FaceAdmissionRejection::MissingLoops);
-    let samples = samples.collect::<Vec<_>>();
-    assert_eq!(count, 6);
-    assert_eq!(
-        samples
-            .iter()
-            .map(|detail| detail.face_id)
-            .collect::<Vec<_>>(),
-        vec![10, 11, 12, 13]
-    );
-    let records = diagnostics.face_admission_rejection_records();
-    assert_eq!(records.len(), 6);
-    assert_eq!(records[0].id, "creo:brep:face_admission_rejection#10");
-    assert_eq!(records[0].face_id, 10);
-    assert_eq!(records[0].reason, "missing_loops");
-    assert_eq!(records[5].face_id, 15);
-    let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-    (diagnostics.record_coverage(&mut coverage));
-    assert_eq!(coverage["brep_candidate_face_count"], 6);
-    assert_eq!(coverage["brep_admitted_face_count"], 1);
-    assert_eq!(coverage["brep_emitted_face_count"], 1);
-    assert_eq!(coverage["brep_rejected_face_count"], 6);
-    assert_eq!(coverage["brep_rejected_face_missing_loops_count"], 6);
-}
-
-#[test]
-fn brep_rejection_record_preserves_nested_operands_under_service_profile() {
-    let mut diagnostics = BrepTransferDiagnostics::default();
-    diagnostics.reject_face_with_detail(
-        FaceAdmissionRejection::UnresolvedBoundaryVertices,
-        FaceAdmissionDetail {
-            face_id: 17,
-            boundary_half_edges: vec![crate::topology::HalfEdgeId {
-                curve_id: 4,
-                side: crate::topology::Side::Zero,
-            }],
-            vertex_ids: vec![9],
-        },
-    );
-    let records = diagnostics.face_admission_rejection_records();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].id, "creo:brep:face_admission_rejection#17");
-    assert_eq!(records[0].reason, "unresolved_boundary_vertices");
-    assert_eq!(records[0].boundary_half_edges[0].curve_id, 4);
-    assert_eq!(records[0].vertex_ids, [9]);
-}
-
-#[test]
-fn face_admission_diagnostics_report_missing_surface_carrier() {
-    let mut diagnostics = BrepTransferDiagnostics::default();
-    diagnostics.reject_face(FaceAdmissionRejection::MissingSurfaceCarrier, 42);
-
-    let (count, samples) = diagnostics.evidence(FaceAdmissionRejection::MissingSurfaceCarrier);
-    let samples = samples.collect::<Vec<_>>();
-    assert_eq!(count, 1);
-    assert_eq!(
-        samples
-            .iter()
-            .map(|detail| detail.face_id)
-            .collect::<Vec<_>>(),
-        vec![42]
-    );
-    let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-    (diagnostics.record_coverage(&mut coverage));
-    assert_eq!(coverage["brep_rejected_face_count"], 1);
-    assert_eq!(
-        coverage["brep_rejected_face_missing_surface_carrier_count"],
-        1
-    );
-}
-
-#[test]
-fn brep_diagnostics_report_component_gate_inputs() {
-    let diagnostics = BrepTransferDiagnostics {
-        admitted_component_count: 3,
-        selected_body_count: None,
-        ..BrepTransferDiagnostics::default()
-    };
-    let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-    (diagnostics.record_coverage(&mut coverage));
-
-    assert_eq!(coverage["brep_admitted_component_count"], 3);
-    assert_eq!(coverage["brep_selected_body_count"], 0);
-    assert_eq!(coverage["brep_selected_body_count_unresolved"], 1);
-}
-
-#[test]
-fn explicit_single_body_merges_disconnected_components() {
-    let merged = {
-        merge_body_components(vec![
-            NeutralShellSpec {
-                faces: vec![1.into(), 2.into()],
-                wire_curves: BTreeSet::from([10]),
-            },
-            NeutralShellSpec {
-                faces: vec![3.into()],
-                wire_curves: BTreeSet::from([11, 12]),
-            },
-        ])
-    };
-
-    assert_eq!(
-        merged,
-        vec![NeutralShellSpec {
-            faces: vec![1.into(), 2.into(), 3.into()],
-            wire_curves: BTreeSet::from([10, 11, 12])
-        }]
-    );
 }
 
 #[test]

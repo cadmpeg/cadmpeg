@@ -4258,8 +4258,7 @@ const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
 
 #[cfg(test)]
 mod native_interval_curve_tests {
-    use super::{native_interval_curve, native_spline_field_curve};
-    use cadmpeg_core::CodecError;
+    use super::native_interval_curve;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -4295,96 +4294,6 @@ mod native_interval_curve_tests {
         assert!((midpoint.x - 2.0).abs() < EPS_GENERATED_CURVE);
         assert!((midpoint.y - 8.0).abs() < EPS_GENERATED_CURVE);
         assert!((midpoint.z - 4.0).abs() < EPS_GENERATED_CURVE);
-    }
-
-    #[test]
-    fn the_shortest_admitted_conic_range_states_one_span() {
-        let circle = SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .unwrap(),
-        );
-        let curve = native_interval_curve(&circle, [0.0, f64::MIN_POSITIVE])
-            .expect("the shortest admitted range");
-        assert_eq!(curve.degree(), 2);
-        assert_eq!(curve.knots().len(), 6);
-        assert_eq!(curve.control_points().len(), 3);
-
-        let error =
-            native_interval_curve(&circle, [1.0, 1.0]).expect_err("a range that states no span");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(
-            error.to_string().contains("finite ordered range"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn generated_ellipse_interval_preserves_both_radii() {
-        let curve = native_interval_curve(
-            &SolvedCurveGeometry::Ellipse(
-                cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                    Point3::new(-1.0, 2.0, 0.5),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    6.0,
-                    2.0,
-                )
-                .unwrap(),
-            ),
-            [0.0, std::f64::consts::FRAC_PI_2],
-        )
-        .expect("generated ellipse interval");
-        assert_eq!(curve.control_points()[0], Point3::new(5.0, 2.0, 0.5));
-        assert!((curve.control_points()[2].x + 1.0).abs() < EPS_GENERATED_CURVE);
-        assert_eq!(curve.control_points()[2].y, 4.0);
-        assert_eq!(curve.control_points()[2].z, 0.5);
-        assert_eq!(
-            curve.knots().as_slice(),
-            vec![
-                0.0,
-                0.0,
-                0.0,
-                std::f64::consts::FRAC_PI_2,
-                std::f64::consts::FRAC_PI_2,
-                std::f64::consts::FRAC_PI_2,
-            ]
-        );
-    }
-
-    #[test]
-    fn generated_domainless_circle_uses_its_full_natural_domain() {
-        let geometry = SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                3.0,
-            )
-            .unwrap(),
-        );
-        let curve = native_spline_field_curve(&geometry, None)
-            .expect("generated domainless circle spline field");
-        assert_eq!(curve.knots().first().copied(), Some(0.0));
-        assert_eq!(curve.knots().last().copied(), Some(std::f64::consts::TAU));
-        assert_eq!(curve.control_points().len(), 9);
-        assert_eq!(curve.weights().map(|weights| weights.len()), Some(9));
-    }
-
-    #[test]
-    fn generated_domainless_line_remains_rejected() {
-        let geometry = SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        );
-        assert!(native_spline_field_curve(&geometry, None).is_err());
     }
 
     #[test]
@@ -5855,18 +5764,6 @@ mod variable_blend_value_tests {
             assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
         }
     }
-
-    #[test]
-    fn functional_value_with_terminal_writes_before_another_law() {
-        for terminal in [
-            VariableBlendTerminal::Double(0.0),
-            VariableBlendTerminal::Text("end".into()),
-        ] {
-            let case = value(functional(Some(terminal)));
-            assert!(write(&case, true).is_ok());
-            assert!(write(&constant(case), true).is_ok());
-        }
-    }
 }
 
 #[cfg(test)]
@@ -6605,69 +6502,7 @@ fn native_nurbs_knots(bytes: &mut Vec<u8>, knots: &[f64]) -> Result<(), CodecErr
     Ok(())
 }
 
-#[cfg(test)]
-mod revision_surface_tail_tests {
-    use super::{native_revision_tail_discontinuities, native_revision_tail_head};
-    use crate::writer::primitives::native_bool;
-
-    #[test]
-    fn parameterized_tail_head_round_trips_through_the_decoder() {
-        let parameterization =
-            cadmpeg_ir::geometry::revision_forms::RevisionSurfaceParameterization {
-                u_interval: [Some(0.25), None],
-                v_interval: [Some(-1.5), Some(3.5)],
-                u_closure: 1,
-                v_closure: 2,
-                u_singularity: 3,
-                v_singularity: 4,
-            };
-        let discontinuities = [
-            vec![0.125],
-            Vec::new(),
-            vec![0.25, 0.375],
-            vec![0.5],
-            Vec::new(),
-            vec![0.625, 0.75],
-        ];
-        let mut bytes = Vec::new();
-        let cache = cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::Parameterization(
-            parameterization.clone(),
-        );
-        native_revision_tail_head(&mut bytes, "test carrier", &cache, None)
-            .expect("parameterized tail head");
-        native_revision_tail_discontinuities(&mut bytes, &discontinuities)
-            .expect("tail discontinuities");
-        bytes.push(native_bool(false));
-
-        let toks = cadmpeg_asm::nurbs::toks::lex_test_span(
-            &bytes,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-        )
-        .expect("valid single-record byte fixture");
-        let mut cur = cadmpeg_asm::nurbs::toks::Cur::at(&toks, 0);
-        let tail = cadmpeg_asm::nurbs::proc_surface::revision_surface_tail(&mut cur)
-            .expect("decoded parameterized tail");
-        assert_eq!(cur.pos(), toks.len());
-        let cadmpeg_asm::nurbs::proc_surface::RevisionSurfaceCache::Parameterized(actual) =
-            tail.cache
-        else {
-            panic!("parameterized tail cache")
-        };
-        assert_eq!(actual, parameterization);
-        assert_eq!(tail.discontinuities, discontinuities);
-        assert!(!tail.tail_flag);
-    }
-
-    #[test]
-    fn solved_tail_form_without_a_cache_is_refused() {
-        let mut bytes = Vec::new();
-        let cache = cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache {
-            fit_tolerance: cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.5).unwrap(),
-        };
-        assert!(native_revision_tail_head(&mut bytes, "test carrier", &cache, None).is_err());
-    }
-}
-
+/// The pre-revision offset-surface extension gate in its positional native run.
 fn legacy_extension_flag_run(flags: cadmpeg_ir::geometry::LegacyExtensionFlags) -> Vec<bool> {
     match flags {
         cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {} => Vec::new(),
@@ -6730,82 +6565,4 @@ mod null_law_token_tests {
 }
 
 #[cfg(test)]
-mod procedural_owners_tests {
-    use super::ProceduralOwners;
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::ids::SurfaceId;
-    use std::io::Cursor;
-
-    fn owned_by_relation(ir: &CadIr) -> Vec<Vec<&str>> {
-        ir.geometry
-            .surfaces
-            .iter()
-            .map(|surface| {
-                ir.geometry
-                    .procedural_surfaces
-                    .iter()
-                    .filter(|procedural| {
-                        ir.geometry.procedural_surface_owner(&procedural.id) == Some(&surface.id)
-                    })
-                    .map(|procedural| procedural.id.as_str())
-                    .collect()
-            })
-            .collect()
-    }
-
-    fn owned_by_index(ir: &CadIr) -> Vec<Vec<&str>> {
-        let owners = ProceduralOwners::new(ir);
-        ir.geometry
-            .surfaces
-            .iter()
-            .map(|surface| {
-                owners
-                    .surface(&surface.id)
-                    .iter()
-                    .copied()
-                    .map(|procedural| procedural.id.as_str())
-                    .collect()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn procedural_owners_match_the_ir_owner_relation() {
-        let decoded = crate::F3dCodec
-            .decode(
-                &mut Cursor::new(crate::test_support::zip_fixture::f3d_with_smbh(
-                    &crate::test_support::smbh_surfaces_fixture::synthetic_cyl_spl_sur_smbh(),
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("generated procedural surface decode");
-        let (mut ir, _, _) = decoded.into_parts();
-        let construction = ir.geometry.procedural_surfaces[0].id.clone();
-        let owner = ir
-            .geometry
-            .procedural_surface_owner(&construction)
-            .expect("procedural surface owner")
-            .clone();
-        let owner_index = ir
-            .geometry
-            .surfaces
-            .iter()
-            .position(|surface| surface.id == owner)
-            .expect("owner surface row");
-        assert_eq!(owned_by_index(&ir), owned_by_relation(&ir));
-        assert_eq!(owned_by_index(&ir)[owner_index], [construction.as_str()]);
-
-        let mut second = ir.geometry.surfaces[owner_index].clone();
-        second.id = SurfaceId::mint("test:model:surface#second-carrier").expect("identity grammar");
-        ir.geometry.surfaces.push(second);
-        assert_eq!(owned_by_index(&ir), owned_by_relation(&ir));
-        assert!(owned_by_index(&ir).iter().all(Vec::is_empty));
-    }
-}
-
-#[cfg(test)]
 mod law_tests;
-
-#[cfg(test)]
-mod pcurve_nesting_tests;

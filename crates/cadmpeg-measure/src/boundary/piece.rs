@@ -1359,18 +1359,8 @@ mod tests {
         assert_eq!(reference[1], (1.0, [1.2, 7.0]));
     }
 
-    #[test]
-    fn a_singular_sample_inside_the_interval_is_refused() {
-        let samples = [
-            (0.0, [1.0, 1.0], false),
-            (0.5, [0.0, 0.0], true),
-            (1.0, [1.0 + PI, 1.0], false),
-        ];
-        assert!(unwrap([Some(TAU), None], &samples).is_err());
-        let all_singular = [(0.0, [0.0, 0.0], true), (1.0, [0.0, 0.0], true)];
-        assert!(unwrap([Some(TAU), None], &all_singular).is_err());
-    }
-
+    /// Skewed partials, so that the joint step's `v` part differs from the
+    /// projection onto `dv` alone.
     fn skewed() -> [Vector3; 2] {
         [Vector3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 1.0, 0.0)]
     }

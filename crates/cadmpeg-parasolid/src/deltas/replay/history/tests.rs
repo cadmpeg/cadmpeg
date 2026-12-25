@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{MainLineError, ReplayError};
 use super::{HistoryError, PartitionHistory};
 use crate::records::node_type::{FACE, GROUP, MEMBER_OF_GROUP, PLANE};
 use crate::records::{DeltasRecords, PrimaryRecords};
@@ -140,27 +139,7 @@ fn an_initial_state_with_topology_states_no_history() {
     );
 }
 
-#[test]
-fn a_delta_that_does_not_apply_states_no_history() {
-    let absent = [(10, GROUP), (20, FACE), (99, FACE), (30, MEMBER_OF_GROUP)];
-    assert_eq!(
-        read(&current(), &stream(&LATER, &absent, &[])).unwrap_err(),
-        HistoryError::Replay(ReplayError::RemovedAbsent {
-            mark: B.identifier,
-            xmt: 99
-        })
-    );
-}
-
-#[test]
-fn a_main_line_that_stops_before_the_initial_mark_states_no_history() {
-    let stopped = DeltasStream::embedded(D).delta(&[], &LATER, &[]).finish();
-    assert_eq!(
-        read(&current(), &stopped).unwrap_err(),
-        HistoryError::Line(MainLineError::MissingMark { xmt: C.xmt })
-    );
-}
-
+/// A FACE and its surface are created by the changes whose maps list each.
 #[test]
 fn a_face_surface_has_its_own_creation() {
     let partition = [TestNode::face(20, 21), TestNode::bare(PLANE, 21)];

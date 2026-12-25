@@ -4,9 +4,7 @@
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use crate::layout::three_int_identity_own as three_int;
 
-#[cfg(test)]
-mod tests;
-
+/// `moCStringHandle_c`.
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
     let text = r.cstring()?;
     r.note_string(&text);

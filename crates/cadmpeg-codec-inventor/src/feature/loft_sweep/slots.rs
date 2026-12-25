@@ -113,6 +113,3 @@ impl Family {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

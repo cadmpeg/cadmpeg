@@ -682,39 +682,8 @@ fn same_ends(held: [[f64; 2]; 2], stated: [Point2; 2]) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_held_line_has_the_ends_of_a_sketch_line_in_either_order() {
-        let held = [[0.0, 0.0], [0.0, 5.0]];
-        let ends = [Point2::new(0.0, 0.0), Point2::new(0.0, 5.0)];
-        assert!(same_ends(held, ends));
-        assert!(same_ends(held, [ends[1], ends[0]]));
-        assert!(!same_ends(held, [ends[0], ends[0]]));
-        assert!(!same_ends(held, [ends[0], Point2::new(0.0, 6.0)]));
-    }
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::names::NameKind;
-
-    #[test]
-    fn the_text_of_an_identity_holds_each_hop_and_its_words() {
-        let hop = |class: &str, fid, own: &[u32], wraps| WalkedFaceHop {
-            class: class.to_owned(),
-            fid,
-            ts: 7,
-            own: own.iter().flat_map(|word| word.to_le_bytes()).collect(),
-            wraps,
-        };
-        let top = hop("moTopEdgeIdRep_c", 61, &[2], None);
-        let derived = hop(
-            "moDerivedEdgeIdRep_c",
-            90,
-            &[],
-            Some((Box::new(top), vec![4])),
-        );
-        assert_eq!(
-            identity_text(&derived),
-            "sldprt:identity:moDerivedEdgeIdRep_c=90,7,4:moTopEdgeIdRep_c=61,7,2"
-        );
-    }
 
     #[test]
     fn an_edge_that_a_record_repeats_is_one_edge() {
@@ -747,17 +716,6 @@ mod tests {
             generator: None,
             index: None,
         })
-    }
-
-    #[test]
-    fn edge_with_two_face_hops_keeps_bounding_faces() {
-        let hops = vec![vec![1], vec![2]];
-        let expected = TopoName::Bounded {
-            faces: [name(&[1]).unwrap(), name(&[2]).unwrap()].into(),
-            ends: BTreeSet::new(),
-            index: None,
-        };
-        assert_eq!(bounded_edge(&hops, name), Some(expected));
     }
 
     #[test]

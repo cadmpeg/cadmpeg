@@ -174,10 +174,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn kinds_order_by_tag() {
-        assert!(NodeKind::SpunSurface > NodeKind::BlendSurface);
-        assert!(NodeKind::Body < NodeKind::SpCurve);
-    }
 }

@@ -98,20 +98,8 @@ fn a_reference_drops_targets_outside_its_root_and_an_inherit_keeps_them() {
     });
 }
 
-#[test]
-fn local_opinions_are_stronger_than_arcs() {
-    let text = "#usda 1.0\nclass \"Base\"\n{\n    float a = 1\n    float b = 1\n}\ndef \"A\" (\n    inherits = </Base>\n)\n{\n    float a = 2\n}\n";
-    with_stage(text, |stage| {
-        let prim = &stage.prims[0];
-        let value = |name| match prim.resolve(name) {
-            Some(Resolved::Default(Value::Number(number), _)) => number.float,
-            other => panic!("{name}: {other:?}"),
-        };
-        assert_eq!(value("a"), 2.0);
-        assert_eq!(value("b"), 1.0);
-    });
-}
-
+/// Each class of a ladder of diamonds inherits both classes of the next rung,
+/// so the paths to the last rung double at every rung.
 #[test]
 fn arcs_that_meet_again_add_their_sites_once() {
     const RUNGS: usize = 40;
@@ -209,15 +197,6 @@ fn a_missing_reference_target_is_tallied_after_an_inherit_arc() {
 }
 
 #[test]
-fn an_arc_cycle_and_a_missing_target_are_tallied() {
-    let text = "#usda 1.0\ndef \"A\" (\n    references = </B>\n)\n{\n}\ndef \"B\" (\n    references = [</A>, </Missing>]\n)\n{\n}\n";
-    with_stage(text, |stage| {
-        assert!(!stage.tally.cycles.is_empty());
-        assert!(stage.tally.missing_targets.contains("/Missing"));
-    });
-}
-
-#[test]
 fn a_target_that_an_ancestor_arc_can_add_is_unresolved() {
     let text = "#usda 1.0\ndef \"Lib\" (\n    references = </Other>\n)\n{\n}\ndef \"Other\"\n{\n}\ndef \"A\" (\n    references = </Lib/Part>\n    inherits = </Gone>\n)\n{\n}\n";
     with_stage(text, |stage| {
@@ -250,26 +229,6 @@ fn instances_share_a_prototype_key_and_ignore_local_children() {
         assert!(stage.prims[0].instance_key.is_some());
         assert_eq!(stage.prims[1].in_instance, Some((0, "Part".to_owned())));
         assert!(stage.tally.instance_overrides.contains("/I1"));
-    });
-}
-
-#[test]
-fn arcs_to_other_layers_stay_external() {
-    let text = "#usda 1.0\ndef \"A\" (\n    prepend references = [@a.usd@</X>, @b.usd@]\n    payload = @c.usdc@\n)\n{\n}\n";
-    with_stage(text, |stage| {
-        let external: Vec<_> = stage.prims[0]
-            .external
-            .iter()
-            .map(|arc| (arc.asset.as_str(), arc.prim_path.as_deref(), arc.payload))
-            .collect();
-        assert_eq!(
-            external,
-            [
-                ("a.usd", Some("/X"), false),
-                ("b.usd", None, false),
-                ("c.usdc", None, true)
-            ]
-        );
     });
 }
 

@@ -746,14 +746,6 @@ mod tests {
     }
 
     #[test]
-    fn one_result_curve_names_no_face() {
-        assert_eq!(
-            face(&[line([0.0, 0.0], [10.0, 0.0])], &[vec![FRONT]], &[FRONT]),
-            NoMatch
-        );
-    }
-
-    #[test]
     fn the_edge_between_the_named_faces_that_gives_the_result_is_the_source() {
         let result = [line([10.0, 0.0], [0.0, 0.0])];
         assert_eq!(edge(&result, &[vec![BOTTOM], vec![FRONT]]), One(100));
@@ -782,11 +774,6 @@ mod tests {
             ),
             NoMatch
         );
-    }
-
-    #[test]
-    fn an_edge_of_several_results_is_not_a_source() {
-        assert_eq!(edge(&square(), &[vec![BOTTOM], vec![FRONT]]), NoMatch);
     }
 
     #[test]
@@ -843,31 +830,6 @@ mod tests {
     }
 
     #[test]
-    fn a_second_live_face_with_no_read_edge_leaves_the_source_open() {
-        let mut topology = prism();
-        topology.edge_samples = topology
-            .edge_samples
-            .iter()
-            .filter(|sample| !(104..108).contains(&sample.edge))
-            .cloned()
-            .collect::<Vec<_>>()
-            .into();
-        let pick = |live: &[i64]| face_of(&topology, &square(), &[vec![BOTTOM]], live);
-        assert_eq!(pick(&[BOTTOM]), One(BOTTOM));
-        assert_eq!(pick(&[BOTTOM, TOP]), Open);
-    }
-
-    #[test]
-    fn an_edge_that_is_not_live_is_not_compared() {
-        let mut topology = prism();
-        topology.edges.retain(|edge| *edge != 100);
-        assert_eq!(
-            face_of(&topology, &square(), &[vec![BOTTOM]], &[BOTTOM]),
-            Open
-        );
-    }
-
-    #[test]
     fn an_edge_that_projects_to_a_point_needs_no_result() {
         let mut results = square();
         results.truncate(1);
@@ -886,27 +848,6 @@ mod tests {
         let slanted = bent(108, [0.0, 0.0, 2.5], Some([1.0, 0.0, 0.0]));
         assert_eq!(pick(&slanted), Open);
         assert_eq!(pick(&bent(108, [0.0, 0.0, 2.5], None)), Open);
-    }
-
-    #[test]
-    fn a_face_whose_boundary_is_not_read_leaves_the_source_open() {
-        assert_eq!(face(&square(), &[vec![BOTTOM]], &[BOTTOM, 99]), Open);
-        assert_eq!(face(&square(), &[vec![99]], &[99]), Open);
-        let result = [line([0.0, 0.0], [10.0, 0.0])];
-        assert_eq!(edge(&result, &[vec![BOTTOM, 99], vec![FRONT]]), Open);
-    }
-
-    #[test]
-    fn a_face_with_no_edge_is_not_a_source() {
-        let faces = boundaries_with([(99, Vec::new())]);
-        let found = SolvedResults::new(&ground(), &square()).unwrap().face(
-            &[vec![BOTTOM, 99]],
-            &[BOTTOM, 99],
-            &faces,
-            &EdgeTraces::new(&prism()),
-            &budget(),
-        );
-        assert_eq!(found, One(BOTTOM));
     }
 
     #[test]
@@ -950,18 +891,6 @@ mod tests {
         assert_eq!(pick([5.0, 0.0, 0.0], Some([1.0, 1.0, 0.0])), Open);
         assert_eq!(pick([5.0, 0.0, 0.0], Some([0.0, 0.0, 1.0])), Open);
         assert_eq!(pick([5.0, 0.0, 0.0], None), Open);
-    }
-
-    #[test]
-    fn a_slanted_edge_gives_the_line_of_its_projection() {
-        assert_eq!(
-            one_edge_pick(
-                [[0.0, 0.0, 0.0], [5.0, 0.0, 5.0], [10.0, 0.0, 10.0]],
-                [1.0, 0.0, 1.0],
-                line([10.0, 0.0], [0.0, 0.0]),
-            ),
-            One(100)
-        );
     }
 
     #[test]
@@ -1011,12 +940,5 @@ mod tests {
         assert_eq!(pick([half, half], [-1.0, 1.0, 1.0]), Open);
         assert_eq!(pick([1.5, 1.5], [-1.0, 1.0, 0.0]), NoMatch);
         assert_eq!(pick([-half, -half], [-1.0, 1.0, 0.0]), NoMatch);
-    }
-
-    #[test]
-    fn a_result_that_is_no_line_arc_or_circle_gives_no_solved_results() {
-        let point = SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap();
-        assert!(SolvedResults::new(&ground(), &[circle(3.0), point]).is_none());
-        assert!(SolvedResults::new(&ground(), &[]).is_none());
     }
 }

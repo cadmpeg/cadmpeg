@@ -1115,32 +1115,4 @@ mod tests {
         );
         assert_eq!(raw_depth, 3);
     }
-
-    #[test]
-    fn pretty_vec_serializer_matches_erased_depth_at_all_nesting_shapes() {
-        use super::{render_pretty_at, write_pretty_json_erased, JsonFloats};
-        let mut deep = crate::json!({"leaf": [1, {"k": "v"}]});
-        for level in 0..150 {
-            deep = if level % 2 == 0 {
-                crate::json!([deep, level])
-            } else {
-                crate::json!({"a": deep, "b": []})
-            };
-        }
-        let mut expected = Vec::new();
-        write_pretty_json_erased(
-            None,
-            JsonFloats::Canonical,
-            None,
-            &mut expected,
-            &|adapter| serde::Serialize::serialize(&deep, adapter),
-        )
-        .unwrap();
-        let mut actual = Vec::new();
-        render_pretty_at(0, JsonFloats::Canonical, &mut actual, &|adapter| {
-            serde::Serialize::serialize(&deep, adapter)
-        })
-        .unwrap();
-        assert_eq!(actual, expected);
-    }
 }

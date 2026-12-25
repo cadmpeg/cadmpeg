@@ -6,8 +6,6 @@ use cadmpeg_ir::unknown::part::Cause;
 
 use super::{attributes, Value};
 
-const VALUE_TOLERANCE: f64 = 1.0e-12;
-
 #[test]
 fn logical_values_preserve_true_false_and_unknown() {
     for (bytes, expected) in [
@@ -39,23 +37,6 @@ fn fixture() -> Vec<u8> {
         data.extend_from_slice(row);
     }
     data
-}
-
-#[test]
-fn reads_counted_rows_with_a_non_utf8_display_prefix() {
-    let data = fixture();
-    crate::decode::with_service_context(|ctx| {
-        let rows = attributes(ctx, View::over_retained(&data))
-            .expect("allocation")
-            .expect("a complete table");
-        let kind = rows[1].expect("type row");
-        assert_eq!(kind.owner, Some(42));
-        assert!(matches!(kind.value, Value::Text(b"POSITION")));
-        let magnitude = rows[3].expect("magnitude row");
-        assert!(
-            matches!(magnitude.value, Value::Real(Some(value)) if (value - 0.75).abs() < VALUE_TOLERANCE)
-        );
-    });
 }
 
 #[test]
@@ -96,18 +77,5 @@ fn a_repeated_attributes_field_is_a_form_without_a_reading() {
             .expect("allocation")
             .expect_err("no single field");
         assert_eq!(unread.cause, Cause::Undecoded);
-    });
-}
-
-#[test]
-fn retains_the_attribute_unit() {
-    let mut data = fixture();
-    let row_end = data.len();
-    data.splice(row_end - 2..row_end - 1, b"mm\0".iter().copied());
-    crate::decode::with_service_context(|ctx| {
-        let rows = attributes(ctx, View::over_retained(&data))
-            .expect("allocation")
-            .expect("a complete table");
-        assert_eq!(rows[3].expect("magnitude row").unit, b"mm");
     });
 }

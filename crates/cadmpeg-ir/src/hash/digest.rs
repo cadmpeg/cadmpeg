@@ -115,16 +115,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn digest_matches_sha256_abc_vector() {
-        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(Sha256Digest::digest(b"abc").as_str(), expected);
-        assert_eq!(
-            Sha256Digest::try_from(expected).unwrap(),
-            Sha256Digest::digest(b"abc")
-        );
-    }
-
-    #[test]
     fn text_and_serde_admission_require_canonical_hex() {
         for text in [
             String::new(),

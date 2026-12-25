@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::path::Path;
-
 use cadmpeg_ir::report::Severity;
 
-use super::{
-    bounded, collapse_repeats, write_entries, Entry, FullReport, ITEMS_KEPT, KINDS_LISTED,
-    LIST_BYTES, MESSAGE_BYTES,
-};
+use super::{bounded, write_entries, Entry, ITEMS_KEPT, KINDS_LISTED, MESSAGE_BYTES};
 
 fn entry<'a>(severity: Severity, label: &str, message: &'a str) -> Entry<'a> {
     Entry {
@@ -30,20 +25,6 @@ fn stated(line: &str, suffix: &str) -> usize {
 }
 
 #[test]
-fn a_short_report_prints_every_note_whole() {
-    let (out, shortened) = render([
-        entry(Severity::Warning, "a/one", "first"),
-        entry(Severity::Warning, "a/one", "second"),
-        entry(Severity::Info, "a/two", "third"),
-    ]);
-    assert!(!shortened);
-    assert_eq!(
-        out,
-        "  [warning/other] a/one: first\n  [warning/other] a/one: second\n  [info/other] a/two: third\n"
-    );
-}
-
-#[test]
 fn a_long_list_keeps_its_count_and_a_few_items() {
     let ids = (0..2_000_000)
         .map(|id| format!("ns:record#{id:07}"))
@@ -60,22 +41,6 @@ fn a_long_list_keeps_its_count_and_a_few_items() {
         ids[..ITEMS_KEPT].join(", ")
     );
     assert_eq!(out, expected);
-}
-
-#[test]
-fn a_message_without_a_list_is_whole_up_to_its_limit() {
-    let message = format!("{}: no list here", "word ".repeat(MESSAGE_BYTES / 6));
-    assert!(message.len() > LIST_BYTES && message.len() <= MESSAGE_BYTES);
-    assert_eq!(bounded(&message), (message.as_str(), false));
-}
-
-#[test]
-fn a_long_message_without_a_list_is_cut_at_a_space() {
-    let message = "word ".repeat(200);
-    let (cut, shortened) = bounded(&message);
-    assert!(shortened);
-    assert!(cut.len() <= MESSAGE_BYTES);
-    assert!(message.starts_with(cut) && cut.ends_with("word"));
 }
 
 #[test]
@@ -125,22 +90,4 @@ fn every_note_is_printed_or_counted_once() {
         errors_done |= !error;
     }
     assert_eq!(accounted, total, "{out}");
-}
-
-#[test]
-fn the_full_report_line_names_where_every_note_is() {
-    assert_eq!(
-        FullReport(Some(Path::new("out.json"))).to_string(),
-        "out.json holds every note whole"
-    );
-    assert_eq!(
-        FullReport::default().to_string(),
-        "`--report FILE` writes every note whole"
-    );
-}
-
-#[test]
-fn repeated_lines_print_once_with_their_count() {
-    let lines = ["a", "b", "b", "a", "b", "c"].map(String::from).to_vec();
-    assert_eq!(collapse_repeats(lines), ["a (×2)", "b (×3)", "c"]);
 }

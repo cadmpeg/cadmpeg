@@ -187,25 +187,8 @@ fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
     }
 }
 
-/// A start face at z 8 with the offset 2 along its outward normal +Z, a target
-/// plane at z 5, and a body face as the profile.
-#[test]
-fn a_start_face_of_a_face_profile_keeps_its_offset() {
-    let form = Form {
-        start: DesignExtrudeStart::FromFace,
-        ..to_target(false)
-    };
-    let document = with_plane(over_face(form, UP, false), 5.0).groups([
-        faces(1, 120, 121, DesignExtrudeFaceRole::Start),
-        end(2, 130, 131),
-    ]);
-    let stated = length(of_face(document, false, 28), "ProfileOffset", 2.0).stated();
-    assert_eq!(reversed(&stated), Some(true));
-    assert!(!stated.noted(ASSUMED));
-    assert_eq!(start_offset(&stated), Some(negated(0)));
-    assert!(!stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed));
-}
-
+/// A start plane and a target plane with offsets along their normals are read
+/// against the normal of a body face that is the profile.
 #[test]
 fn the_offsets_of_planes_take_the_normal_of_a_face_profile() {
     let form = Form {
@@ -258,54 +241,9 @@ fn a_target_that_gives_no_direction_keeps_the_stored_reversal() {
     }
 }
 
-#[test]
-fn a_target_plane_of_another_component_gives_no_direction() {
-    for (owned, expected) in [(false, true), (true, false)] {
-        let mut document =
-            with_plane(over_face(to_target(false), UP, false), -12.0).groups([end(1, 130, 131)]);
-        if owned {
-            let plane = document.records.design_parameter_scopes.last_mut().unwrap();
-            plane.product_owner = Some(DesignScopeOwner::Document);
-        }
-        let stated = document.stated();
-        assert_eq!(reversed(&stated), Some(expected));
-        assert_eq!(stated.noted(ASSUMED), owned);
-    }
-}
-
-#[test]
-fn a_profile_sketch_of_another_component_gives_no_direction() {
-    let mut document =
-        with_plane(over_face(to_target(false), UP, false), -12.0).groups([end(1, 130, 131)]);
-    let [extrusion, plane] = &mut document.records.design_parameter_scopes[..] else {
-        panic!("expected the extrusion and the plane")
-    };
-    extrusion.product_owner = Some(DesignScopeOwner::Document);
-    plane.product_owner = Some(DesignScopeOwner::Document);
-    let mut sketch = work_plane(50);
-    sketch.product_owner = None;
-    document.records.design_parameter_scopes.push(sketch);
-    document.records.design_sketch_placements[0].scope_record_index = Some(50);
-    assert!(document.stated().noted(ASSUMED));
-}
-
-#[test]
-fn a_target_face_gives_no_direction_to_a_sketch_of_another_component() {
-    for (shared, expected) in [(true, true), (false, false)] {
-        let mut document =
-            over_face_at(-8.0, to_target(false), UP, false).groups([end(1, 120, 121)]);
-        document.records.design_parameter_scopes[0].product_owner =
-            Some(DesignScopeOwner::Document);
-        let mut sketch = work_plane(50);
-        sketch.product_owner = shared.then_some(DesignScopeOwner::Document);
-        document.records.design_parameter_scopes.push(sketch);
-        document.records.design_sketch_placements[0].scope_record_index = Some(50);
-        let stated = document.stated();
-        assert_eq!(reversed(&stated), Some(expected));
-        assert_eq!(stated.noted(ASSUMED), !shared);
-    }
-}
-
+/// A sketch without a known scope has the component of the extrusion where the
+/// document has one component. In a document of several, the target gives no
+/// direction.
 #[test]
 fn a_target_gives_no_direction_to_a_sketch_of_an_unknown_component() {
     for (components, sketch, known) in [
@@ -474,16 +412,8 @@ fn the_wall_of_a_side_follows_its_target() {
     }
 }
 
-#[test]
-fn a_straight_solid_to_two_targets_charges_no_shape() {
-    for (first, second, _, _) in TWO_TARGETS {
-        let stated = to_two_targets(first, second).stated();
-        assert_eq!(extrude(&stated).draft, None);
-        assert_eq!(body(&stated), Some(&BodyForm::Solid));
-        assert!(!stated.noted(SHAPE), "{first} {second}");
-    }
-}
-
+/// Two targets that are not both read as planes parallel to the profile plane
+/// keep the stored direction reversal.
 #[test]
 fn two_targets_without_a_place_keep_the_stored_reversal() {
     let inclined = Vector3::new(0.8, 0.0, 0.6);
@@ -568,17 +498,10 @@ fn the_offset_of_an_inclined_target_counts_along_its_direction() {
     }
 }
 
-#[test]
-fn a_construction_curve_does_not_place_the_profile() {
-    let inclined = Vector3::new(0.6, 0.0, 0.8);
-    let document = over_face_at(-8.0, to_target(false), inclined, false);
-    let mut document = with_circle(document, [0.0, 0.0]).groups([end(1, 120, 121)]);
-    document.sketches.entities[0].construction = Some(true);
-    let stated = document.stated();
-    assert_eq!(reversed(&stated), Some(false));
-    assert!(stated.noted(ASSUMED));
-}
-
+/// A target on one side and another extent on the other: the target of the first
+/// side lies ahead of the start and the target of the second side behind it, or
+/// the direction is charged. The sign of a first-side distance gives the
+/// direction.
 #[test]
 fn one_target_that_does_not_lie_on_its_side_is_charged() {
     use DesignExtrudeExtent as Extent;

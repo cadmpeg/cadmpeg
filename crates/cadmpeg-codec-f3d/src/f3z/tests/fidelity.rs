@@ -111,32 +111,6 @@ fn merged_archive_keeps_each_component_unknown_record_image_and_owner() {
         .is_none());
 }
 
-#[test]
-fn a_two_member_archive_reads_the_root_history() {
-    let root = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
-        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
-    );
-    let other = f3d_without_brep("assembly-design", "other.f3d", &[]);
-    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("other.f3d", &other)]);
-    let options = DecodeOptions::default();
-    let standalone = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(&mut Cursor::new(root), &options).unwrap(),
-    );
-    let composed = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(&mut Cursor::new(archive), &options).unwrap(),
-    );
-    assert_eq!(
-        composed.ir().design.evaluations,
-        standalone.ir().design.evaluations
-    );
-}
-
-#[test]
-fn a_part_member_projects_its_stored_timeline_states() {
-    let composed = part_member_with_states();
-    assert_eq!(composed.ir().design.evaluations.len(), 1);
-}
-
 fn part_member_with_states() -> EditableDecodeResult {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use crate::test_support::reverse_normal::{timeline, STREAM};

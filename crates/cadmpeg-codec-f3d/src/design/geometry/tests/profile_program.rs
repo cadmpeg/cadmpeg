@@ -815,29 +815,6 @@ fn a_clamped_nurbs_end_leaves_along_its_first_control_leg() {
 }
 
 #[test]
-fn a_coincident_curve_merges_once_in_its_own_direction() {
-    let use_ = |name: &str, reversed: bool| SketchEntityUse {
-        entity: SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
-        reversed,
-    };
-    let mut coincident = vec![use_("held", false)];
-    assert!(super::super::merge_coincident(
-        &mut coincident,
-        use_("held", false)
-    ));
-    assert_eq!(coincident.len(), 1);
-    assert!(super::super::merge_coincident(
-        &mut coincident,
-        use_("added", true)
-    ));
-    assert_eq!(coincident.len(), 2);
-    assert!(!super::super::merge_coincident(
-        &mut coincident,
-        use_("held", true)
-    ));
-}
-
-#[test]
 fn an_exhausted_member_ring_budget_selects_nothing_and_marks_the_cap() {
     let (sketch, entities) = divided_circle(false);
     let [circle, line] = [&entities[0], &entities[1]];

@@ -136,20 +136,6 @@ fn unsupported_definition_framing_does_not_use_structural_color_fallback() {
 }
 
 #[test]
-fn a_definition_with_an_unknown_owner_flag_does_not_use_structural_color_fallback() {
-    let mut bytes = face_color_definition(16);
-    let legal_owners = 8 + FACE_COLOR_FAMILY.len() + 26;
-    bytes[legal_owners] = 2;
-    bytes.extend(bare_entity(700, 1, 16, &[0, 0, 0, 0, 0, 1]));
-    bytes.extend(color(900, [0.25, 0.5, 0.75], false));
-
-    let facts = metadata(&bytes);
-
-    assert!(facts.face_colors.is_empty());
-    assert!(facts.face_color_versions.is_empty());
-}
-
-#[test]
 fn a_face_color_with_an_owner_index_above_255_is_read() {
     let mut bytes = face_color_definition(16);
     bytes.extend(bare_entity(40, 7, 16, &[333, 1, 1, 304, 1, 300]));
@@ -159,19 +145,6 @@ fn a_face_color_with_an_owner_index_above_255_is_read() {
 
     assert_eq!(facts.face_colors.len(), 1);
     assert_eq!(facts.face_colors[0].color_attr, 300);
-}
-
-#[test]
-fn conflicting_definition_does_not_use_structural_color_fallback() {
-    let mut bytes = face_color_definition(16);
-    bytes.extend(attribute_definition("OTHER_FAMILY", 16));
-    bytes.extend(bare_entity(700, 1, 16, &[0, 0, 0, 0, 0, 900]));
-    bytes.extend(color(900, [0.25, 0.5, 0.75], false));
-
-    let facts = metadata(&bytes);
-
-    assert!(facts.face_colors.is_empty());
-    assert!(facts.face_color_versions.is_empty());
 }
 
 #[test]

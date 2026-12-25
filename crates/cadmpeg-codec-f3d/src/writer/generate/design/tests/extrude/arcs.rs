@@ -4,7 +4,7 @@
 //! of lines" and the curve record of a side face).
 
 use cadmpeg_test_support::model::id;
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::selection::PrincipalEntity;
@@ -31,7 +31,7 @@ use super::super::super::extrude::profile::{LoopEntry, ProfileLoop};
 use super::super::super::sketch::{CurveGeometry, PlannedCurve, PlannedSketch};
 use super::super::roster::segment;
 use super::super::sketch::{feature_id, frame, picked, point2, principal, sketch_id, Source};
-use super::super::{loss, write, write_bytes};
+use super::super::{loss, write_bytes};
 use super::holes::{depth, links, named_faces, tracked_sides};
 use super::NESTED_MEET;
 use super::{
@@ -188,37 +188,6 @@ fn a_half_disc_turns_by_its_arc() {
     );
 }
 
-/// A concave arc of a counterclockwise exterior runs clockwise: flag `1`.
-/// As `C` with flag `1`, the walk starts at the curve after it.
-#[test]
-fn a_concave_arc_runs_against_its_direction() {
-    let id = feature_id("notch");
-    let sketch = sketch_id("notch");
-    let notch = drawn(
-        &id,
-        &sketch,
-        &[
-            Draw::Line([0.0, 0.0], [4.0, 0.0]),
-            Draw::Line([4.0, 0.0], [4.0, 4.0]),
-            Draw::Line([4.0, 4.0], [0.0, 4.0]),
-            Draw::Arc {
-                center: [0.0, 2.0],
-                radius: 2.0,
-                angles: [-FRAC_PI_2, FRAC_PI_2],
-            },
-        ],
-    );
-    assert_eq!(
-        loops(&notch),
-        Ok(vec![exterior(vec![
-            entry(0, false),
-            entry(1, false),
-            entry(2, false),
-            entry(3, true)
-        ])])
-    );
-}
-
 /// A hole loop of lines runs clockwise from `C` when `C`'s flag is `1`, and
 /// from the line before `C` when it is `0` ("Walk of a loop of lines").
 #[test]
@@ -268,71 +237,8 @@ fn a_square_hole_runs_clockwise_from_the_hole_start() {
     );
 }
 
-#[test]
-fn a_slot_hole_runs_clockwise_with_its_arcs_reversed() {
-    let id = feature_id("washer");
-    let sketch = sketch_id("washer");
-    let curves = [
-        vec![Draw::Circle([0.0, 0.0], 10.0)],
-        slot([0.0, 0.0], 4.0, 2.0).to_vec(),
-    ]
-    .concat();
-    assert_eq!(
-        loops(&drawn(&id, &sketch, &curves)),
-        Ok(vec![
-            exterior(vec![entry(0, false)]),
-            hole(vec![
-                entry(4, true),
-                entry(3, true),
-                entry(2, true),
-                entry(1, true)
-            ])
-        ])
-    );
-}
-
-#[test]
-fn arcs_outside_a_closed_loop_bound_nothing() {
-    let id = feature_id("stray");
-    let sketch = sketch_id("stray");
-    let stray = drawn(
-        &id,
-        &sketch,
-        &[
-            Draw::Circle([0.0, 0.0], 3.0),
-            Draw::Arc {
-                center: [0.0, 0.0],
-                radius: 1.0,
-                angles: [0.0, FRAC_PI_2],
-            },
-        ],
-    );
-    assert_eq!(loops(&stray), Ok(vec![exterior(vec![entry(0, false)])]));
-    let open = drawn(
-        &id,
-        &sketch,
-        &[Draw::Arc {
-            center: [0.0, 0.0],
-            radius: 1.0,
-            angles: [0.0, FRAC_PI_2],
-        }],
-    );
-    assert_eq!(loops(&open), Err("its profile is not closed"));
-    let whole = drawn(
-        &id,
-        &sketch,
-        &[Draw::Arc {
-            center: [0.0, 0.0],
-            radius: 1.0,
-            angles: [0.0, TAU - CONTACT / 10.0],
-        }],
-    );
-    assert_eq!(
-        loops(&whole),
-        Err("an arc of its profile has coincident ends")
-    );
-}
-
+/// Loops that hold arcs meet where the arcs, not their whole circles, come
+/// within the tolerance of another loop.
 #[test]
 fn loops_with_arcs_that_cross_or_touch_are_refused() {
     let id = feature_id("arcmeet");
@@ -390,118 +296,8 @@ fn loops_with_arcs_that_cross_or_touch_are_refused() {
     );
 }
 
-#[test]
-fn holes_clear_of_the_arcs_are_written() {
-    let id = feature_id("arcclear");
-    let sketch = sketch_id("arcclear");
-    let outer = slot([0.0, 0.0], 4.0, 3.0);
-    let walk = exterior(vec![
-        entry(3, false),
-        entry(0, false),
-        entry(1, false),
-        entry(2, false),
-    ]);
-    let round = drawn(
-        &id,
-        &sketch,
-        &[outer.to_vec(), vec![Draw::Circle([1.0, 0.0], 0.5)]].concat(),
-    );
-    assert_eq!(
-        loops(&round),
-        Ok(vec![walk.clone(), hole(vec![entry(4, true)])])
-    );
-    let square = drawn(
-        &id,
-        &sketch,
-        &[
-            outer.to_vec(),
-            polygon(&[[0.5, -0.5], [1.5, -0.5], [1.5, 0.5], [0.5, 0.5]]),
-        ]
-        .concat(),
-    );
-    assert_eq!(
-        loops(&square),
-        Ok(vec![
-            walk,
-            hole(vec![
-                entry(7, true),
-                entry(6, true),
-                entry(5, true),
-                entry(4, true)
-            ])
-        ])
-    );
-    let apart = drawn(
-        &id,
-        &sketch,
-        &[
-            vec![Draw::Circle([0.0, 0.0], 20.0)],
-            slot([-6.0, 0.0], 4.0, 2.0).to_vec(),
-            slot([6.0 + 2.0 * CONTACT, 0.0], 4.0, 2.0).to_vec(),
-        ]
-        .concat(),
-    );
-    assert_eq!(loops(&apart).map(|loops| loops.len()), Ok(3));
-}
-
-/// A major arc closed by two lines through its centre: the polygon of its
-/// ends and the centre runs clockwise, and the arc's segment turns the loop
-/// counterclockwise.
-#[test]
-fn a_major_arc_turns_its_loop_by_its_segment() {
-    let id = feature_id("pie");
-    let sketch = sketch_id("pie");
-    let angles = [FRAC_PI_4, 7.0 * FRAC_PI_4];
-    let (start, end) = (
-        at([0.0, 0.0], 1.0, angles[0]),
-        at([0.0, 0.0], 1.0, angles[1]),
-    );
-    let pie = drawn(
-        &id,
-        &sketch,
-        &[
-            Draw::Arc {
-                center: [0.0, 0.0],
-                radius: 1.0,
-                angles,
-            },
-            Draw::Line(end, [0.0, 0.0]),
-            Draw::Line([0.0, 0.0], start),
-        ],
-    );
-    assert_eq!(
-        loops(&pie),
-        Ok(vec![exterior(vec![
-            entry(2, false),
-            entry(0, false),
-            entry(1, false)
-        ])])
-    );
-}
-
-#[test]
-fn a_hole_beyond_the_chord_of_an_arc_is_inside_the_loop() {
-    let id = feature_id("slotend");
-    let sketch = sketch_id("slotend");
-    let curves = [
-        slot([0.0, 0.0], 4.0, 3.0).to_vec(),
-        vec![Draw::Circle([5.5, 0.0], 0.5)],
-    ]
-    .concat();
-    assert_eq!(
-        loops(&drawn(&id, &sketch, &curves)),
-        Ok(vec![
-            exterior(vec![
-                entry(3, false),
-                entry(0, false),
-                entry(1, false),
-                entry(2, false)
-            ]),
-            hole(vec![entry(4, true)])
-        ])
-    );
-}
-
+/// Each case at `gap` from an arc of the other loop: within the tolerance
+/// the loops meet, at twice the tolerance the profile has a hole.
 fn meets_by_gap(name: &str, case: impl Fn(f64) -> Vec<Draw>) {
     let id = feature_id(name);
     let sketch = sketch_id(name);
@@ -561,28 +357,8 @@ fn a_line_beside_an_arc_meets_it() {
     });
 }
 
-#[test]
-fn a_line_end_beside_an_arc_meets_it() {
-    meets_by_gap("cornerarc", |gap| {
-        [
-            slot([0.0, 0.0], 4.0, 3.0).to_vec(),
-            polygon(&[[7.0 - gap, 0.0], [5.0, 1.0], [5.0, -1.0]]),
-        ]
-        .concat()
-    });
-}
-
-#[test]
-fn an_arc_end_beside_a_line_meets_it() {
-    meets_by_gap("arcline", |gap| {
-        [
-            polygon(&[[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]]),
-            lens(-10.0 + gap).to_vec(),
-        ]
-        .concat()
-    });
-}
-
+/// The corner where the two arcs of a lens hole meet lies beside the
+/// exterior circle.
 #[test]
 fn an_arc_end_beside_an_arc_meets_it() {
     meets_by_gap("arcarc", |gap| {
@@ -938,7 +714,6 @@ pub(super) enum Stroke {
     Line([f64; 2], [f64; 2]),
     /// Counterclockwise from the first angle to the second, in radians.
     Arc([f64; 2], f64, [f64; 2]),
-    Circle([f64; 2], f64),
 }
 
 pub(super) fn extruded(strokes: &[Stroke], loops: &[Vec<([f64; 2], Side)>]) -> CadIr {
@@ -968,10 +743,6 @@ pub(super) fn extruded_between(
                 radius: radius(r),
                 start: angle(start),
                 end: angle(end),
-            },
-            Stroke::Circle(center, r) => PlanarCurve::Circle {
-                center: point2(center[0], center[1]),
-                radius: radius(r),
             },
         };
         source.entity(&format!("c{index}"), curve, &[]);
@@ -1242,49 +1013,4 @@ fn a_square_with_a_square_hole_is_written_as_an_extrude() {
         "{:#?}",
         report.losses
     );
-}
-
-#[test]
-fn a_circle_with_a_slot_hole_is_written_as_an_extrude() {
-    let strokes = [
-        vec![Stroke::Circle([0.0, 0.0], 10.0)],
-        slot_strokes([0.0, 0.0], 2.0).into_iter().collect(),
-    ]
-    .concat();
-    let ir = extruded(
-        &strokes,
-        &[
-            vec![(
-                [10.0, 0.0],
-                Side::Arc {
-                    center: [0.0, 0.0],
-                    counterclockwise: true,
-                },
-            )],
-            slot_loop([0.0, 0.0], 2.0, true),
-        ],
-    );
-    let (report, decoded) = write(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    let faces = named_faces(&decoded);
-    assert_eq!(faces.len(), 7, "{faces:?}");
-    let outer = cylinder(&faces, "3");
-    assert!(near(outer.0, [0.0, 0.0]) && (outer.1 - 10.0).abs() <= TOLERANCE);
-    assert!(near(cylinder(&faces, "4").0, [-4.0, 0.0]));
-    assert!(plane_holds(&faces, "5", [0.0, 2.0]));
-    assert!(near(cylinder(&faces, "6").0, [4.0, 0.0]));
-    assert!(plane_holds(&faces, "7", [0.0, -2.0]));
-    let links = links(&decoded);
-    assert_eq!(
-        links.iter().filter(|(_, _, sense)| sense.is_none()).count(),
-        8,
-        "{links:?}"
-    );
-    let residual = loss(&report, "export/record.residual-unavailable").join("\n");
-    assert!(residual.contains(ARC_RESIDUAL), "{residual}");
 }

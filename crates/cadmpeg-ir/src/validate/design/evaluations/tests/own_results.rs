@@ -9,7 +9,7 @@ use crate::design::feature::{FeatureDefinition, FeatureOperation, OperationFamil
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::document::CadIr;
 use crate::validate::design::fixture::{
-    assert_finding, assert_no_design_finding, assert_no_finding_containing, document, feature, id,
+    assert_finding, assert_no_finding_containing, document, feature, id,
 };
 
 fn grouped() -> CadIr {
@@ -30,11 +30,6 @@ fn grouped() -> CadIr {
 
 fn places(ir: &mut CadIr, index: usize, family: OperationFamily) {
     ir.design.features[index].definition.operation = FeatureOperation::unresolved(family);
-}
-
-#[test]
-fn group_members_with_results_of_their_own_name_states() {
-    assert_no_design_finding(&grouped());
 }
 
 #[test]

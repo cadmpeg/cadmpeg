@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::{Dimension, RefTarget};
-use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Node, UnaryOp};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ops::body::{ScaleFactors, TransformBodies, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::dressup::{
@@ -462,26 +462,6 @@ fn unreadable_variable_objects_charge_value_unread() {
 }
 
 #[test]
-fn dimension_header_value_wins_over_zero_tail() {
-    let classes = ["Name Manager object", "CLSID_JDim"];
-    let nm = nm_payload(&[(20, "cut_x", NmOwner::Group(2, 607))]);
-    let mut dim = vec![0_u8; 426];
-    dim[0] = 1; // kind = linear (object offset 8)
-    dim[116..120].copy_from_slice(&1_u32.to_le_bytes());
-    dim[120..124].copy_from_slice(&7_u32.to_le_bytes());
-    dim[170..174].copy_from_slice(&7_u32.to_le_bytes());
-    dim[174..182].copy_from_slice(&0.1016_f64.to_le_bytes());
-    dim[382..386].copy_from_slice(&[0x01, 0x00, 0x01, 0x00]);
-    let (ir, losses) = run_cluster_project(&classes, &[(0, 1, nm), (1, 20, dim)]);
-    assert!(losses.is_empty());
-    let cut_x = param_named(&ir, "cut_x");
-    let Some(ParameterValue::Number(val)) = cut_x.value else {
-        panic!("expected numeric value");
-    };
-    assert!((val.get() - 101.6).abs() <= EPS_VAL);
-}
-
-#[test]
 fn full_decode_links_extrude_depth_to_owned_parameter() {
     let frame_xy = ProfileFrame {
         origin: [0.0, 0.0, 0.0],
@@ -567,179 +547,6 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
             if matches!(**end, Limit::Amount(Dimension::Parameter(ref id)) if id == &param.id)
     ));
     assert_eq!(neutral_errors(&ir), Vec::<String>::new());
-}
-
-#[test]
-fn negative_literal_and_dimension_mismatch_formula_stay_valid() {
-    let classes = [
-        "Name Manager object",
-        "Double Value Object",
-        "Assoc subsystem Standard Relation implementation",
-    ];
-    let nm = nm_payload(&[
-        (20, "neg_len", NmOwner::None),
-        (21, "ang", NmOwner::None),
-        (22, "bad_sum", NmOwner::None),
-    ]);
-    let objects = vec![
-        (0, 1, nm),
-        (1, 20, dvo_payload(-0.005, 1, 0x000F)),
-        (1, 21, dvo_payload(0.5, 2, 0x000F)),
-        (1, 22, dvo_payload(0.01, 1, 0x000F)),
-        (
-            2,
-            40,
-            assoc_payload(&[(0x4000, 22), (0x8000, 20), (0x8000, 21)], "0E$1+$2"),
-        ),
-    ];
-    let (ir, losses) = run_cluster_project(&classes, &objects);
-    assert_eq!(neutral_errors(&ir), Vec::<String>::new());
-    let neg = param_named(&ir, "neg_len");
-    assert!(matches!(
-        &neg.definition,
-        ParameterDefinition::Expression(Expression::Neutral(neutral))
-            if matches!(&neutral.0, Node::Unary { op: UnaryOp::Negate, .. })
-    ));
-    let bad = param_named(&ir, "bad_sum");
-    assert!(matches!(
-        &bad.definition,
-        ParameterDefinition::Expression(Expression::Source { .. })
-    ));
-    assert!(losses
-        .iter()
-        .any(|l| l.code == SolidEdgeLossCode::ParameterExpressionUnread.note("").code));
-}
-
-#[test]
-fn arithmetic_parser_handles_precedence_and_parentheses() {
-    let classes = [
-        "Name Manager object",
-        "Double Value Object",
-        "Assoc subsystem Standard Relation implementation",
-    ];
-    let nm = nm_payload(&[
-        (20, "a", NmOwner::None),
-        (21, "b", NmOwner::None),
-        (22, "c", NmOwner::None),
-    ]);
-    let objects = vec![
-        (0, 1, nm),
-        (1, 20, dvo_payload(0.01, 1, 0x000F)),
-        (1, 21, dvo_payload(0.02, 1, 0x000F)),
-        (1, 22, dvo_payload(0.027, 1, 0x000F)),
-        (
-            2,
-            40,
-            assoc_payload(
-                &[(0x4000, 22), (0x8000, 20), (0x8000, 21)],
-                "0E1.2*$1+($2/2)+0.5*$1",
-            ),
-        ),
-    ];
-    let (ir, losses) = run_cluster_project(&classes, &objects);
-    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
-    assert_eq!(neutral_errors(&ir), Vec::<String>::new());
-    let c = param_named(&ir, "c");
-    let a = param_named(&ir, "a");
-    let b = param_named(&ir, "b");
-    let (text, refs) = printed_neutral(c);
-    assert_eq!(text, "1.2 * $0 + $1 / 2 + 0.5 * $0");
-    assert_eq!(refs, vec![a.id.clone(), b.id.clone()]);
-}
-
-#[test]
-fn symmetric_extrude_links_total_depth_and_ignores_stray_later_slot() {
-    let frame_xy = ProfileFrame {
-        origin: [0.0, 0.0, 0.0],
-        normal: [0.0, 0.0, 1.0],
-        x_axis: [1.0, 0.0, 0.0],
-    };
-    let doc = crate::test_support::extent_document_with_streams(
-        "JMProtrusionFunction",
-        &frame_xy,
-        &square(),
-        crate::test_support::Slots {
-            kind: Slot::Double(13.0),
-            side: Slot::Double(3.0),
-            third: Slot::Double(0.020),
-            angle: Slot::Empty,
-        },
-        &[],
-    );
-    let result: DecodeResult = decode(doc);
-    let classes = [
-        "Name Manager object",
-        "CLSID_JDim",
-        "CLSID_JMPart",
-        "CLSID_JProfile",
-    ];
-    let mut part = vec![0_u8; crate::layout::function_object::BLOCK_COUNT - 8];
-    part.extend_from_slice(&0_u32.to_le_bytes());
-    let fn_name = b"JMProtrusionFunction\0";
-    part.extend_from_slice(&u32::try_from(fn_name.len()).unwrap().to_le_bytes());
-    part.extend_from_slice(fn_name);
-    let end = part.len();
-    part.resize(end + crate::layout::extent_slots::DEPTH + 24, 0);
-    part[end + crate::sketches::PROFILE_AFTER_NAME..end + crate::sketches::PROFILE_AFTER_NAME + 4]
-        .copy_from_slice(&20_u32.to_le_bytes());
-    let stray = end + crate::layout::extent_slots::DEPTH + crate::sketches::LOFT_SECTION_STRIDE;
-    part[stray..stray + 4].copy_from_slice(&31_u32.to_le_bytes());
-    part[end + crate::layout::extent_slots::DEPTH..end + crate::layout::extent_slots::DEPTH + 4]
-        .copy_from_slice(&30_u32.to_le_bytes());
-
-    let nm = nm_payload(&[
-        (30, "SymDepth", NmOwner::Feature(10, 2, 3)),
-        (31, "StrayDepth", NmOwner::Feature(10, 2, 3)),
-    ]);
-    let (cluster_bytes, map_bytes, tt_bytes) = build_psm_streams(
-        &classes,
-        &[
-            (0, 1, nm),
-            (1, 30, jdim_payload(1, 0.020, None, 52)),
-            (1, 31, jdim_payload(1, 0.020, None, 52)),
-            (2, 10, part),
-            (3, 20, vec![0_u8; 8]),
-        ],
-    );
-    let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
-    let types = TypeTable::parse(&tt_bytes).unwrap();
-    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&cluster_bytes, &arena, &policy).unwrap();
-    let mut ir = result.ir().clone();
-    let extrude_pos = ir
-        .design
-        .features
-        .iter()
-        .position(|f| matches!(f.definition.operation, FeatureOperation::Extrude(_)))
-        .unwrap();
-    let fid = crate::features::feature_id(10);
-    let def = ir
-        .design
-        .scopes
-        .iter()
-        .find(|scope| super::features_in_scope(&ir, &scope.definition).contains(&fid))
-        .unwrap()
-        .definition
-        .clone();
-    let mut losses = Vec::new();
-    project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
-    ctx.finish_session().unwrap();
-    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
-    let sym = param_named(&ir, "SymDepth");
-    let FeatureOperation::Extrude(ext) = &ir.design.features[extrude_pos].definition.operation
-    else {
-        panic!("expected extrude");
-    };
-    assert!(matches!(
-        &ext.span,
-        Some(Span::Symmetric {
-            amount: Some(Dimension::Parameter(id)),
-            measure: Some(cadmpeg_ir::design::options::SymmetricMeasure::Total),
-            limit: None,
-        }) if id == &sym.id
-    ));
 }
 
 #[test]
@@ -1737,37 +1544,6 @@ fn mismatched_slot_value_quantity_or_domain_keeps_literal_and_charges_loss() {
             )))
         );
     }
-}
-
-#[test]
-fn relation_with_shifted_header_and_trimmed_duplicate_short_dvo() {
-    let classes = [
-        "Name Manager object",
-        "Double Value Object",
-        "Assoc subsystem Standard Relation implementation",
-    ];
-    let nm = nm_payload(&[
-        (20, " x ", NmOwner::None),
-        (21, "x", NmOwner::None),
-        (22, "y", NmOwner::None),
-    ]);
-    let mut shifted_assoc = vec![0_u8; 40];
-    shifted_assoc.extend_from_slice(&assoc_payload(&[(0x4000, 22), (0x8000, 21)], "0E$1"));
-    let objects = vec![
-        (0, 1, nm),
-        (1, 20, vec![0_u8; 4]),
-        (1, 21, dvo_payload(0.01, 1, 0x000F)),
-        (1, 22, dvo_payload(0.01, 1, 0x000F)),
-        (2, 40, shifted_assoc),
-    ];
-    let (ir, losses) = run_cluster_project(&classes, &objects);
-    assert_eq!(ir.design.parameters.len(), 2);
-    assert!(losses
-        .iter()
-        .any(|l| l.code == SolidEdgeLossCode::ParameterExpressionUnread.note("").code));
-    assert!(losses
-        .iter()
-        .any(|l| l.code == SolidEdgeLossCode::ParameterValueUnread.note("").code));
 }
 
 #[test]

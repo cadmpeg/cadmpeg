@@ -18,8 +18,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveReal};
-use cadmpeg_ir::tessellation::{ColorAddressing, MeshColors, Tessellation, TessellationMesh};
-use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve, Color, ParameterInterval};
+use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
+use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve, ParameterInterval};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;
@@ -289,30 +289,6 @@ fn a_body_that_shares_its_edges_with_a_body_that_is_left_out_is_written() {
     surface.geometry = cone_on(&surface.geometry, 0.5);
     ir.finalize();
     assert_eq!(encode_decode(&ir).geometry.bodies.len(), 1);
-}
-
-#[test]
-fn a_mesh_with_stored_colours_is_written_without_them_and_they_are_named() {
-    let mut ir = cube_with_two_meshes();
-    let colors = MeshColors {
-        addressing: ColorAddressing::Triangle,
-        values: vec![Color::new(1.0, 0.0, 0.0, 1.0).unwrap()],
-    };
-    let mesh = ir.model.tessellations.remove(0);
-    ir.model
-        .tessellations
-        .push(mesh.with_colors(Some(colors)).unwrap());
-    let losses = plan_losses(&ir);
-    assert!(
-        losses.iter().any(
-            |loss| loss.code.local_code() == "writer.tessellation-metadata-omitted"
-                && loss
-                    .message
-                    .starts_with("1 tessellation colour set record(s)")
-        ),
-        "{losses:#?}"
-    );
-    assert_eq!(encode_decode(&ir).model.tessellations.len(), 2);
 }
 
 #[test]

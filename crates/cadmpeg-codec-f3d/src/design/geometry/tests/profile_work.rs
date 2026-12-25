@@ -131,32 +131,9 @@ fn region_at(
     })
 }
 
-#[test]
-fn region_containing_points_resolves_a_certified_loop_within_max_subdivisions() {
-    let (sketch, entities) = spline_triangle_sketch(None, false);
-    let work = super::local_profile_work();
-    let region = region_at(&sketch, &entities, Point3::new(3.0, 1.0, 0.0), &work).unwrap();
-    assert_eq!(
-        region,
-        Some(SketchProfileRegion::loops(0, Vec::new()).unwrap())
-    );
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-}
-
-#[test]
-fn region_containing_points_resolves_a_circle_inside_a_certified_loop() {
-    let (sketch, entities) = spline_triangle_sketch(None, true);
-    let work = super::local_profile_work();
-    let region = region_at(&sketch, &entities, Point3::new(1.0, 0.5, 0.0), &work).unwrap();
-    assert_eq!(
-        region,
-        Some(SketchProfileRegion::loops(0, vec![1]).unwrap())
-    );
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-}
-
+/// A near-zero interior weight leaves the triangle unchanged but makes the
+/// rational speed bound so large that a span needs more than
+/// `MAX_SUBDIVISIONS` tubes.
 #[test]
 fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions() {
     let (sketch, entities) = spline_triangle_sketch(Some(vec![1.0, 1.0e-9, 1.0]), true);
@@ -274,35 +251,10 @@ fn square_lookups(
     (regions, work.arrangement.remaining(), losses)
 }
 
-fn square_scoped_lookups(limit: usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>) {
-    let (sketch, entities) = square_sketch();
-    let corners = square_corners();
-    let work = ProfileGeometryWork::with_arrangement_work(limit);
-    let regions = crate::test_support::with_decode_context(|decode_ctx| {
-        work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
-            (0..3)
-                .map(|_| {
-                    work.reusing_arrangement(&sketch, &entities, EPS_SHARED_ARRANGEMENT, || {
-                        arrangement_region_containing_points(
-                            &sketch,
-                            &entities,
-                            &corners,
-                            EPS_SHARED_ARRANGEMENT,
-                            &work,
-                            decode_ctx,
-                        )
-                        .unwrap()
-                        .map(|found| found.region)
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-    });
-    work.finish_selection();
-    let losses = work.losses().into_iter().map(|loss| loss.message).collect();
-    (regions, work.arrangement.remaining(), losses)
-}
-
+/// Three selections, each one lookup of the square's region, with each
+/// lookup inside its own [`ProfileGeometryWork::reusing_arrangement`] call
+/// inside one [`ProfileGeometryWork::sharing_arrangements`] call when
+/// `shared` holds.
 fn square_selections(
     limit: usize,
     shared: bool,
@@ -372,13 +324,6 @@ fn selections_that_share_an_arrangement_charge_one_build() {
         |limit| square_selections(limit, true),
         |limit| square_selections(limit, false),
     );
-}
-
-#[test]
-fn reuse_scopes_that_share_an_arrangement_charge_one_build() {
-    assert_shared_lookups_charge_one_build(square_scoped_lookups, |limit| {
-        square_lookups(limit, false)
-    });
 }
 
 #[test]

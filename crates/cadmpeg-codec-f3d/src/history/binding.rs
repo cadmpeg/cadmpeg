@@ -9,8 +9,6 @@ use crate::history_records::CachedRecordArchive;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_asm::brep::attributes::{attribute_next, attribute_owner};
 use cadmpeg_asm::history::DeltaStateView;
-#[cfg(test)]
-use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
@@ -36,59 +34,6 @@ pub(crate) struct Statistics {
     pub(crate) decoded_records: usize,
     pub(crate) full_records: usize,
     pub(crate) elapsed: Duration,
-}
-
-#[cfg(test)]
-pub(crate) fn bind(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    states: &mut [AsmDeltaState],
-    bytes: &[u8],
-    width: RefWidth,
-    work: &WorkBudget,
-) -> Result<Statistics, cadmpeg_core::CodecError> {
-    let Some(archive) = super::decode_record_archive(ctx, states, bytes, width)? else {
-        return Ok(Statistics::default());
-    };
-    let views = super::delta_state_views(states);
-    let Some(active_count) = super::archived_active_record_count(states)?
-        .or_else(|| super::insert_only_active_record_count(states))
-        .and_then(|n| i64::try_from(n).ok())
-    else {
-        return Ok(Statistics::default());
-    };
-    let archived_ids = views
-        .iter()
-        .flat_map(|state| &state.records)
-        .filter_map(|r| r.revision_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let subtypes = super::history_bodies::archive_subtypes(
-        &archive,
-        cadmpeg_asm::asm_header::parse(bytes).and_then(|h| h.metadata.save_format_version),
-    );
-    let cached = CachedRecordArchive {
-        archive,
-        active_count,
-        archived_ids,
-        subtypes,
-    };
-    let views = views
-        .into_iter()
-        .map(|v| DeltaStateView {
-            records: Vec::new(),
-            ..v
-        })
-        .collect::<Vec<_>>();
-    bind_with_views(
-        ctx,
-        states,
-        &views,
-        bytes,
-        &cached,
-        work,
-        cadmpeg_core::parallelism(),
-    )
 }
 
 pub(super) fn bind_with_views(
@@ -449,11 +394,6 @@ fn sorted_is_subset(sub: &[SlotId], sup: &[SlotId]) -> bool {
 fn slice_is_subset_mark(sub: &[SlotId], sup: &MarkSet<SlotId>) -> bool {
     sub.iter().all(|&id| sup.contains(id))
 }
-
-#[cfg(test)]
-type Part = (i64, i64);
-#[cfg(test)]
-type Parts = FastSet<Part>;
 
 struct BuiltPart {
     anchor: SlotId,
@@ -3852,28 +3792,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         }
     }
 
-    #[cfg(test)]
-    fn keeps_container_links(&self, revisions: &Slots, versions: &FastMap<i64, i64>) -> bool {
-        let ids: Vec<SlotId> = revisions
-            .iter()
-            .filter_map(|&s| self.interner.get(s))
-            .collect();
-        if ids.len() != revisions.len() {
-            return revisions.iter().all(|&slot| {
-                let next = versions
-                    .revision_of(slot)
-                    .and_then(|id| self.archive.get(id));
-                next.is_none_or(|record| {
-                    !matches!(
-                        record.head(),
-                        "body" | "lump" | "region" | "shell" | "subshell"
-                    )
-                })
-            });
-        }
-        self.keeps_container_links_ids(&ids, versions)
-    }
-
     fn keeps_container_links_ids<V: SlotVersions>(
         &self,
         revisions: &[SlotId],
@@ -4203,15 +4121,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         } else {
             InertClass::Inert
         }
-    }
-
-    #[cfg(test)]
-    fn prepare_incremental(
-        &mut self,
-        all: &Slots,
-        versions: &FastMap<i64, i64>,
-    ) -> Option<PreparedIncremental> {
-        self.prepare_incremental_versions(all, versions)
     }
 
     fn prepare_incremental_versions<V: SlotVersions>(

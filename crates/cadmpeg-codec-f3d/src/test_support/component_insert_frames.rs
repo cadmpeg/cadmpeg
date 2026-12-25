@@ -83,8 +83,6 @@ pub(crate) const IDENTITY: u64 = 0x1122_3344_5566_7788;
 #[derive(Clone, Copy)]
 pub(crate) enum Head {
     TenZero,
-    FourteenZero,
-    Marked,
     MarkedShifted,
 }
 
@@ -96,10 +94,8 @@ pub(crate) struct Form {
     pub(crate) class_tag: [u8; 3],
 }
 
-pub(crate) fn identity_carrier() -> Vec<u8> {
-    compact_placement(1, None)
-}
-
+/// The placement that the 404-byte frame names: the equal transform before
+/// the occurrence-role GUID and the placement marker.
 pub(crate) fn shifted_matrix_carrier() -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"298", 10);
@@ -151,8 +147,6 @@ pub(crate) fn fixture(
     let mut prologue = Vec::new();
     let head: &[u8] = match form.head {
         Head::TenZero => &[0; 10],
-        Head::FourteenZero => &[0; 14],
-        Head::Marked => &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
         Head::MarkedShifted => &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
     };
     prologue.extend_from_slice(head);
@@ -288,12 +282,7 @@ pub(crate) fn exact(
     .unwrap()
 }
 
-pub(crate) fn header_length() -> usize {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"298", 10);
-    bytes.len()
-}
-
+/// The byte length of the LP-UTF16 occurrence role.
 pub(crate) const LP_ROLE_LENGTH: usize = 4 + 2 * ROLE.len();
 
 pub(crate) fn compact_carrier_matrix_at(carrier: &[u8]) -> usize {

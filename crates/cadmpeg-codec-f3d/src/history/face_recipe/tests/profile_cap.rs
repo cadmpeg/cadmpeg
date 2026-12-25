@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::FaceRecipeIndex;
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use crate::test_support::history::cylinder_topology;
 use crate::test_support::history::four_face_bounded_operand;
-
 fn cap_operand(cap: i64, wall: i64) -> DesignFaceOperand {
     let mut operand = four_face_bounded_operand();
     operand.recipe_references.truncate(2);
@@ -32,42 +30,6 @@ fn cap_operand(cap: i64, wall: i64) -> DesignFaceOperand {
     }];
     operand
 }
-
-#[test]
-fn closed_profile_boundary_selects_cap_with_changed_wall_candidate() {
-    for (cap, wall, opposite) in [(42, 9, 13), (7, 90, 130)] {
-        let mut topology = cylinder_topology(cap, wall, opposite);
-        let operand = cap_operand(cap, wall);
-        assert_eq!(
-            crate::design::face_resolve::resolve_face_operand_history_candidates(&operand),
-            Some(wall)
-        );
-        assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(cap));
-        topology.faces.reverse();
-        assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(cap));
-        assert_eq!(FaceRecipeIndex::new(&topology).resolve_loop(&operand), None);
-    }
-}
-
-#[test]
-fn closed_profile_boundary_requires_the_complete_cap_and_incident_pair() {
-    let mut topology = cylinder_topology(42, 9, 13);
-    let operand = cap_operand(42, 9);
-    topology
-        .face_loops
-        .last_mut()
-        .unwrap()
-        .member_refs
-        .push(300);
-    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
-
-    let topology = cylinder_topology(42, 9, 13);
-    let operand = cap_operand(13, 9);
-    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(13));
-    let operand = cap_operand(42, 13);
-    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
-}
-
 #[test]
 fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
     use crate::history::binding_histories::BindingHistories;

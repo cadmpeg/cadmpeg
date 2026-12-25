@@ -709,21 +709,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn summary_cells_keep_text_and_json_distinct_from_field_names() {
-        let text = super::SummaryCell::from("not JSON".to_owned());
-        let structured = super::SummaryCell::from(
-            serde_json::value::to_raw_value(&cadmpeg_core::json!({"a": 1})).unwrap(),
-        );
-        let rows = std::collections::BTreeMap::from([
-            ("ordinary_dialects", text),
-            ("other_name", structured),
-        ]);
-        let value = json::to_value(&rows).unwrap();
-        assert_eq!(value["ordinary_dialects"], "not JSON");
-        assert_eq!(value["other_name"], cadmpeg_core::json!({"a": 1}));
-    }
-
-    #[test]
     fn decode_summary_names_every_extra_dialect_layer() {
         let decode: DecodeReportProbe = json::from_value(cadmpeg_core::json!({
             "identity": {

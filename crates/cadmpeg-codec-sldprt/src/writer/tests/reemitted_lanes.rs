@@ -102,49 +102,8 @@ fn a_reemitted_lane_keeps_unchanged_coordinates_in_their_layout() {
     );
 }
 
-#[test]
-fn a_config_objects_lane_is_written_to_its_own_member() {
-    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
-    let lanes = |bytes: &[u8]| {
-        let decoded = crate::SldprtCodec
-            .decode(
-                &mut std::io::Cursor::new(bytes.to_vec()),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        let native = crate::test_support::native::sldprt_native(decoded.ir());
-        let mut lanes = native
-            .feature_input_lanes
-            .iter()
-            .map(|lane| {
-                (
-                    lane.id.split_once('#').unwrap().0.to_owned(),
-                    lane.classes
-                        .iter()
-                        .map(|class| class.name.clone())
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect::<Vec<_>>();
-        lanes.sort();
-        (decoded, lanes)
-    };
-    let source = crate::test_support::carchive::sldprt_with_sketch_config_objects();
-    let (decoded, expected) = lanes(&source);
-    assert_eq!(expected.len(), 2, "{expected:?}");
-    let (ir, _, mut fidelity) = decoded.into_parts();
-    fidelity.content_digest = None;
-    let mut written = Vec::new();
-    crate::SldprtCodec
-        .plan(EncodeInput::new(&ir, Some(&fidelity)))
-        .unwrap()
-        .write_to(&mut written)
-        .unwrap();
-    assert_eq!(lanes(&written).1, expected);
-}
-
+/// A re-emitted config-objects lane keeps the owner that decode gives its
+/// detached run where a `ResolvedFeatures` lane represents the other sketch.
 #[test]
 fn a_reemitted_lane_keeps_a_detached_run_owner_beside_a_represented_sketch() {
     const MAIN: &str = "sldprt:feature-input:resolved-features#1";

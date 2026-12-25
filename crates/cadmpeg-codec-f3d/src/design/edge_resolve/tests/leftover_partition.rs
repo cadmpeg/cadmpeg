@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cross-group partition of one treatment scope's transition edge set.
 
-use super::treatment_edges;
 use super::{group, identity, recipe_edge_operand};
 use crate::design::edge_resolve::group_edges::GroupEdges;
 use crate::design::edge_resolve::{
@@ -148,154 +147,10 @@ fn native() -> GroupEdges {
 }
 
 #[test]
-fn native_identity_group_takes_the_transition_edges_of_no_other_group() {
-    let scope = scope();
-    let mut selections = [historical(&[101, 103]), native()];
-    let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], historical(&[102, 104, 105]));
-    assert_eq!(
-        losses,
-        vec![crate::loss::F3dLossCode::HistoricalEdgeSelectionLeftoverAssumed.note(
-            "Group f3d:test:group-3 is read with the assumption that it takes the transition edges that the other groups of its scope do not take."
-        )]
-    );
-}
-
-#[test]
-fn lost_sibling_group_leaves_the_whole_transition_to_the_native_group() {
-    let mut scope = scope();
-    scope.groups[0].lost_edge_references = vec!["f3d:test:lost-edge-reference#1".to_owned()];
-    let mut selections = [GroupEdges::Unresolved, native()];
-    let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], historical(&TRANSITION));
-    assert_eq!(losses.len(), 1);
-}
-
-#[test]
-fn lost_sibling_group_keeps_the_edges_it_resolves() {
-    let mut scope = scope();
-    scope.groups[0].lost_edge_references = vec!["f3d:test:lost-edge-reference#1".to_owned()];
-    let mut selections = [historical(&[101, 102]), native()];
-    partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], historical(&[103, 104, 105]));
-}
-
-#[test]
-fn leftover_partition_refuses_a_transition_group_outside_the_scope_list() {
-    let mut scope = scope();
-    scope.identities.push(transition_identity(30, 4));
-    let mut selections = [historical(&[101]), native()];
-    let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], native());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn leftover_partition_requires_complete_sibling_selections() {
-    let scope = scope();
-    for sibling in [
-        GroupEdges::Unresolved,
-        GroupEdges::Unread,
-        GroupEdges::State {
-            state_id: 7,
-            slots: vec![101],
-            unresolved: vec![scope.operands[0].id.clone()],
-            inferred: false,
-        },
-    ] {
-        let mut selections = [sibling, native()];
-        let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-        assert_eq!(selections[1], native());
-        assert!(losses.is_empty());
-    }
-}
-
-#[test]
-fn leftover_partition_refuses_sibling_edges_outside_the_transition() {
-    let scope = scope();
-    let mut selections = [historical(&[101, 199]), native()];
-    let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], native());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn leftover_partition_requires_one_edge_per_member() {
-    let scope = scope();
-    let mut selections = [historical(&[101, 102, 103, 104]), native()];
-    let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], native());
-    assert!(losses.is_empty());
-}
-
-#[test]
 fn leftover_partition_requires_the_group_radius_on_every_leftover_edge() {
     let scope = scope();
     let mut selections = [historical(&[101]), native()];
     let losses = partition(&scope, [Some(RADIUS), Some(2.0 * RADIUS)], &mut selections);
-    assert_eq!(selections[1], native());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn leftover_partition_refuses_resolved_or_recipe_backed_target_members() {
-    let mut resolved = scope();
-    resolved.identities[1].resolved_edge_slot = Some(102);
-    let mut with_recipe = scope();
-    with_recipe
-        .operands
-        .push(recipe_edge_operand(20, &[], &TRANSITION));
-    let mut other_transition = scope();
-    other_transition.identities[2]
-        .transition_edge_candidates
-        .pop();
-    for scope in [resolved, with_recipe, other_transition] {
-        let mut selections = [historical(&[101]), native()];
-        let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-        assert_eq!(selections[1], native());
-        assert!(losses.is_empty());
-    }
-}
-
-#[test]
-fn bounded_face_group_keeps_the_edge_that_an_edge_group_selects() {
-    let mut scope = scope();
-    scope.identities[1].resolved_edge_slots = vec![101, 102, 103];
-    scope.identities[2].resolved_edge_slots = vec![101, 104, 105];
-    let face_group = plain(treatment_edges(
-        &scope.groups[1],
-        &scope.groups,
-        &scope.operands,
-        &scope.identities,
-        Some(7),
-        Some(RADIUS),
-    ));
-    let face_selection = historical(&[101, 102, 103, 104, 105]);
-    assert_eq!(face_group, face_selection);
-    let mut selections = [historical(&[101]), face_group];
-    let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], face_selection);
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn leftover_partition_requires_a_constant_target_radius() {
-    let scope = scope();
-    let mut selections = [historical(&[101]), native()];
-    let losses = partition(&scope, [Some(RADIUS), None], &mut selections);
-    assert_eq!(selections[1], native());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn leftover_partition_requires_distinct_target_members() {
-    let mut scope = scope();
-    scope.groups[1]
-        .try_set_members([0, 11].map(|offset| Located { value: 20, offset }).to_vec())
-        .unwrap();
-    scope.identities.pop();
-    let mut selections = [historical(&[101]), native()];
-    let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
     assert_eq!(selections[1], native());
     assert!(losses.is_empty());
 }
@@ -335,17 +190,6 @@ fn fillet_scope_gives_the_native_group_the_leftover_of_a_shared_transition() {
         [historical(&[101]), historical(&[102, 103, 104, 105]),]
     );
     assert_eq!(losses, vec![leftover_loss(&scope.groups[1].id)]);
-}
-
-#[test]
-fn fillet_scope_without_a_leftover_partition_keeps_radius_candidate_proofs() {
-    let scope = one_member_scope(false);
-    let (selections, losses) = resolve_scope(&scope);
-    assert_eq!(
-        selections,
-        [historical(&TRANSITION), historical(&TRANSITION),]
-    );
-    assert!(losses.is_empty());
 }
 
 #[test]

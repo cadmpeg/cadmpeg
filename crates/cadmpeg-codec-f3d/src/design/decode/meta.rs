@@ -97,44 +97,6 @@ impl<'a> StreamTypes<'a> {
             Self::Cached { .. } => None,
         }
     }
-    #[cfg(test)]
-    pub(crate) fn remove(&mut self, key: impl std::borrow::Borrow<u64>) -> Option<(&'a str, u32)> {
-        let key = key.borrow();
-        if let Self::Cached { types, by_entity } = self {
-            let owned = by_entity
-                .iter()
-                .filter_map(|(&id, &(ord, version))| {
-                    Some((id, (types.get(ord)?.type_guid.as_str(), version)))
-                })
-                .collect();
-            *self = Self::Owned(owned);
-        }
-        match self {
-            Self::Owned(map) => map.remove(key),
-            Self::Cached { .. } => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn get_mut(
-        &mut self,
-        key: impl std::borrow::Borrow<u64>,
-    ) -> Option<&mut (&'a str, u32)> {
-        let key = key.borrow();
-        if let Self::Cached { types, by_entity } = self {
-            let owned = by_entity
-                .iter()
-                .filter_map(|(&id, &(ord, version))| {
-                    Some((id, (types.get(ord)?.type_guid.as_str(), version)))
-                })
-                .collect();
-            *self = Self::Owned(owned);
-        }
-        match self {
-            Self::Owned(map) => map.get_mut(key),
-            Self::Cached { .. } => None,
-        }
-    }
 }
 
 #[cfg(test)]
