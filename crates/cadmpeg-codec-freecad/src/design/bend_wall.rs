@@ -705,7 +705,7 @@ fn position(records: &TopologyRecords<'_>, id: &str) -> Option<Point3> {
 }
 
 impl<'a> StoredShapes<'a> {
-    fn new(
+    pub(super) fn new(
         ir: &'a CadIr,
         properties: &'a [PropertyRecord],
         occurrences: &'a [TopologyOccurrence],

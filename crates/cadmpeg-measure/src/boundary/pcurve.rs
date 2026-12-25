@@ -493,14 +493,7 @@ impl<'ir> UseFrame<'_, 'ir> {
         let mut spans = Vec::with_capacity(uses.len());
         for use_ in uses {
             let pcurve = self.pcurve(use_)?;
-            let range = match use_
-                .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-                .or_else(|| {
-                    pcurve
-                        .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                }) {
+            let range = match pcurve.stated_range_of(use_) {
                 Some(range) => Some(range),
                 None => pcurve.geometry.trim_range(eval.ctx)?,
             };

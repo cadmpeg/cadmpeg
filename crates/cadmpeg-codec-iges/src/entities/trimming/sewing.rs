@@ -390,7 +390,7 @@ impl<'entry> SewingWorkspace<'entry> {
             let Some(pcurve) = self.pcurves.get(&pcurve_use.pcurve) else {
                 return Ok(None);
             };
-            let Some(range) = pcurve_use_range(pcurve_use, pcurve) else {
+            let Some(range) = pcurve.range_of(pcurve_use) else {
                 return Ok(None);
             };
             parts.push(LiftedPart {
@@ -422,24 +422,6 @@ impl<'entry> SewingWorkspace<'entry> {
             (Some(edge), Some(coedge)) => self.edge_track(carrier_index, edge, coedge),
             _ => Ok(None),
         }
-    }
-}
-
-fn pcurve_use_range(pcurve_use: &PcurveUse, pcurve: &Pcurve) -> Option<[f64; 2]> {
-    if let Some(range) = pcurve_use.parameter_range {
-        return Some(range.endpoints());
-    }
-    if let Some(range) = pcurve.metadata.parameter_range() {
-        return Some(range.get());
-    }
-    match &pcurve.geometry {
-        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            nurbs.degree(),
-            nurbs.knots(),
-            nurbs.pole_rows().count(),
-        )
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
-        _ => None,
     }
 }
 
@@ -880,7 +862,7 @@ fn partition_pcurves(
         let Some(pcurve) = ws.pcurves.get(&pcurve_use.pcurve) else {
             return Ok(None);
         };
-        let Some(range) = pcurve_use_range(pcurve_use, pcurve) else {
+        let Some(range) = pcurve.range_of(pcurve_use) else {
             return Ok(None);
         };
         let pcurve = &pcurve.geometry;
@@ -1434,7 +1416,7 @@ fn measure_shared_edge_deviation(
             let Some((pcurve_use, pcurve)) = pcurve else {
                 continue;
             };
-            let Some(range) = pcurve_use_range(pcurve_use, pcurve) else {
+            let Some(range) = pcurve.range_of(pcurve_use) else {
                 continue;
             };
             if let Some(point) = carrier.lifted(ctx, &pcurve.geometry, range[at])? {
@@ -1745,7 +1727,7 @@ fn flip_face_orientation(ws: &mut SewingWorkspace<'_>, face_idx: usize) {
     let unstated = |use_: &PcurveUse| {
         let range = pcurves
             .get(&use_.pcurve)
-            .and_then(|pcurve| pcurve_use_range(use_, pcurve));
+            .and_then(|pcurve| pcurve.range_of(use_));
         Ok::<_, Infallible>(range.and_then(|range| DirectedParameterRange::new(range).ok()))
     };
     for loop_id in &slot.loop_ids {
@@ -1805,7 +1787,7 @@ fn component_signed_volume(
                 }
                 for pu in &ce.pcurves {
                     if let Some(pc) = ws.pcurves.get(&pu.pcurve) {
-                        if let Some([u0, u1]) = pcurve_use_range(pu, pc) {
+                        if let Some([u0, u1]) = pc.range_of(pu) {
                             let um = 0.5 * (u0 + u1);
                             if let Some(uv) =
                                 finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
