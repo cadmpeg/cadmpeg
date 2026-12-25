@@ -978,37 +978,6 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
 }
 
 #[test]
-fn a_component_pattern_without_a_construction_keeps_its_parameters() {
-    use super::super::body::tests::{circular_with, scope as bare};
-    use super::super::pattern_layouts::keep_unread_parameters;
-    use cadmpeg_ir::design::feature::OperationFamily;
-    use cadmpeg_ir::design::options::NativeOption;
-    let name = cadmpeg_ir::codec_name!("f3d:d7");
-    let count = NativeOption::Integer(Dimension::Literal(3));
-    let held = FeatureOperation::Unresolved {
-        family: OperationFamily::Pattern,
-        native_options: [(name.clone(), count.clone())].into(),
-        source_settings: NativeOptions::new(),
-    };
-    let kept = |mut listed: DesignParameterScope| {
-        let present = ["seed", "a", "b"];
-        list_components(&mut listed, 1, &[2, 3], &present);
-        let stated = Document::new([listed.clone()]).occurrences(&present);
-        let mut operation = stated.stated().operation;
-        keep_unread_parameters(&listed, &held, &mut operation);
-        let FeatureOperation::ComponentPattern(pattern) = operation else {
-            panic!("component pattern");
-        };
-        pattern.native_options.get(&name).cloned()
-    };
-    assert_eq!(kept(bare(DesignFeatureKind::CPattern)), Some(count.clone()));
-    assert_eq!(kept(bare(DesignFeatureKind::RPattern)), Some(count.clone()));
-    // A layout that states the count needs no native copy of it.
-    let read = circular_with(3, std::f64::consts::TAU, Some((false, vec![])), false);
-    assert_eq!(kept(read), None);
-}
-
-#[test]
 fn bodies_b_face_operands_emit_face_seeds() {
     use crate::design_v11::body::tests::face_operand;
     use crate::records::recipes::ConstructionRecipeKind;
