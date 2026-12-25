@@ -84,3 +84,44 @@ fn a_seed_scope_that_is_no_feature_leaves_its_faces_as_seeds_with_a_loss() {
     };
     assert_eq!(names(faces), [101]);
 }
+
+#[test]
+fn a_body_seed_group_of_a_mirror_whose_members_all_name_scopes_seeds_those_features() {
+    let seed = |record| {
+        let mut seed = scope_at(DesignFeatureKind::Extrude, record);
+        seed.try_edit(|draft| draft.history_state_id = Some(i64::from(record)))
+            .unwrap();
+        seed
+    };
+    let seeds = |identities: [u64; 2]| {
+        let stated = Document::new([scope(DesignFeatureKind::Mirror), seed(40), seed(50)])
+            .groups([group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)])
+            .entities([
+                entity(101, identities[0], None),
+                entity(102, identities[1], None),
+            ])
+            .stated();
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("expected a pattern")
+        };
+        pattern.seeds
+    };
+    let PatternSeeds::Features { features, .. } = seeds([50, 40]) else {
+        panic!("expected feature seeds")
+    };
+    let targets = picks(&features)
+        .iter()
+        .map(|pick| pick.target.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        [50, 40].map(|record| {
+            PickTarget::FeatureResult(crate::record_ids::neutral_feature_id(&seed(record)))
+        })
+    );
+    // One member names no scope of the design.
+    let PatternSeeds::Bodies { bodies, .. } = seeds([50, 60]) else {
+        panic!("expected body seeds")
+    };
+    assert_eq!(names(&bodies), [101, 102]);
+}
