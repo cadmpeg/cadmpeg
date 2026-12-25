@@ -33,11 +33,6 @@ pub(super) struct Bend<'a> {
     pub(super) beyond: Vector3,
 }
 
-/// The part of `vector` across the unit direction `along`.
-fn across(vector: Vector3, along: Vector3) -> Vector3 {
-    vector - along.scale(vector.dot(along))
-}
-
 impl<'a> StoredShapes<'a> {
     fn cylinder(&self, face: &str) -> Option<CylinderSurface> {
         match self.surface(face)?.as_ref() {
@@ -80,12 +75,15 @@ impl<'a> StoredShapes<'a> {
         };
         let normal = self.plane_normal(plane)?;
         let cylinder = self.cylinder(face)?;
-        let axis = *cylinder.frame().axis().as_raw();
+        let direction = *cylinder.frame().axis();
+        let axis = *direction.as_raw();
         let origin = cylinder.origin().get();
         let radius = cylinder.radius().get();
         let line = self.ends(edge)?;
         let along = line[1].vector_from(line[0]).unit()?;
-        let start = across(line[0].vector_from(origin), axis).unit()?;
+        let start = direction
+            .perpendicular_part(line[0].vector_from(origin))
+            .unit()?;
         if along.cross(axis).norm() > EPS_PERPENDICULAR
             || start.cross(normal).norm() > EPS_PERPENDICULAR
         {
@@ -97,7 +95,7 @@ impl<'a> StoredShapes<'a> {
             let Some(candidate) = self.cylinder(candidate) else {
                 continue;
             };
-            let offset = across(candidate.origin().get().vector_from(origin), axis);
+            let offset = direction.perpendicular_part(candidate.origin().get().vector_from(origin));
             let found = candidate.radius().get();
             if candidate.frame().axis().as_raw().cross(axis).norm() > EPS_PERPENDICULAR
                 || offset.norm() > EPS_VERTEX_MM
@@ -115,7 +113,7 @@ impl<'a> StoredShapes<'a> {
         let side = axis.cross(start);
         let mut turn = None;
         for vertex in self.face_vertices(face) {
-            let radial = across(vertex.vector_from(origin), axis);
+            let radial = direction.perpendicular_part(vertex.vector_from(origin));
             let angle = radial.dot(side).atan2(radial.dot(start));
             if angle.abs() <= EPS_TURN {
                 continue;

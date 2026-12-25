@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
 
+use super::{read_f32, read_u32};
 use crate::layout::{default_styles as ds_layout, display_style_record_header as hdr};
 
 /// Closing byte of every style record.
@@ -331,15 +332,6 @@ fn skip_counted_block(bytes: &[u8], at: usize) -> Result<usize, String> {
         .and_then(|v| v.checked_add(len))
         .filter(|&limit| limit <= bytes.len())
         .ok_or_else(|| format!("truncated counted block of {len} bytes at {at}"))
-}
-
-fn read_u32(bytes: &[u8], at: usize) -> Result<u32, String> {
-    View::u32_le_at(bytes, at).ok_or_else(|| format!("truncated u32 at {at}"))
-}
-
-fn read_f32(bytes: &[u8], at: usize) -> Result<f32, String> {
-    let bits = read_u32(bytes, at)?;
-    Ok(f32::from_bits(bits))
 }
 
 fn decode_utf16le_trimmed(bytes: &[u8]) -> String {

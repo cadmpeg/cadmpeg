@@ -16,6 +16,7 @@ use cadmpeg_ir::design::ops::{
         Spacing,
     },
 };
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::reference::ReferenceRule;
 
@@ -84,7 +85,7 @@ pub(in crate::design_v11::operations) fn from_record(
                 seeds
                     .iter()
                     .map(|seed| match seed {
-                        Seed::Feature(id) => Ok(selections::picked(
+                        Seed::Feature(id) => Ok(Picked::new(
                             cadmpeg_ir::design::selection::PickTarget::FeatureResult(id.clone()),
                         )),
                         Seed::Bodies(_) => Err("the pattern mixes seed kinds"),

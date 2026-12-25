@@ -27,8 +27,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-    PcurveUse, Region, Sense, Shell,
+    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
+    LoopBoundary, LoopRing, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
@@ -1046,6 +1046,116 @@ fn sphere_lune_with_pole_uses(sweep: f64) -> CadIr {
         LoopBoundary::Ring(LoopRing::new(coedges, vertex_uses).expect("a ring"));
     ir.finalize();
     ir
+}
+
+/// [`sphere_lune_with_pole_uses`] whose loop runs along an edge without a curve
+/// at each pole. The south edge runs against its loop.
+fn sphere_lune_with_pole_edges(sweep: f64) -> CadIr {
+    let mut ir = sphere_lune_with_pole_uses(sweep);
+    let half = PI / 2.0;
+    let against = parameter_line(&mut ir, "against", [sweep, -half], [-1.0, 0.0], sweep);
+    let mut ring = Vec::new();
+    let mut uses = ir.geometry.loops[0].anchored_vertex_uses().to_vec();
+    uses[1].pcurves = vec![against];
+    for (use_, (key, sense)) in uses
+        .into_iter()
+        .zip([("north", Sense::Forward), ("south", Sense::Reversed)])
+    {
+        ir.geometry.edges.push(Edge {
+            id: id(EdgeId::mint, "edge", key),
+            carrier: EdgeCarrier::unbounded(None),
+            ends: Some(EdgeEnds::new(use_.vertex.clone(), use_.vertex)),
+            tolerance: None,
+        });
+        ir.geometry.coedges.push(Coedge {
+            id: id(CoedgeId::mint, "coedge", key),
+            owner_loop: id(LoopId::mint, "loop", "face"),
+            edge: id(EdgeId::mint, "edge", key),
+            radial_next: id(CoedgeId::mint, "coedge", key),
+            sense,
+            pcurves: use_.pcurves,
+            use_curve: None,
+        });
+        ring.extend([use_.after, id(CoedgeId::mint, "coedge", key)]);
+    }
+    ir.geometry
+        .pcurves
+        .retain(|pcurve| pcurve.id != id(PcurveId::mint, "pcurve", "south"));
+    ir.geometry.loops[0]
+        .replace_ring(ring, Vec::new())
+        .expect("a ring");
+    ir.finalize();
+    ir
+}
+
+#[test]
+fn an_edge_without_a_curve_at_a_pole_is_written_as_a_use_of_its_vertex() {
+    for stretch in [MIRROR_STRETCH, UNMOVED] {
+        let read = read_back(sphere_lune_with_pole_edges(SECTOR), stretch);
+        assert_eq!(read.geometry.loops[0].anchored_vertex_uses().len(), 2);
+        assert_lune_boundary(&read, stretch);
+    }
+}
+
+#[test]
+fn a_pole_edge_whose_parameter_curve_states_no_interval_keeps_its_face() {
+    let mut ir = sphere_lune_with_pole_edges(SECTOR);
+    let north = ir
+        .geometry
+        .pcurves
+        .iter_mut()
+        .find(|pcurve| pcurve.id == id(PcurveId::mint, "pcurve", "north"))
+        .expect("the north line");
+    north.metadata = PcurveMetadata::general(None, None, None);
+    let (losses, read) = written_under(ir, UNMOVED, &[]);
+    assert!(charged(&losses, "iges/writer.face-omitted").is_empty());
+    assert_eq!(charged(&losses, "iges/writer.pcurve-omitted").len(), 1);
+    let [loop_] = &read.geometry.loops[..] else {
+        panic!("one loop reads back");
+    };
+    let pcurves = loop_
+        .anchored_vertex_uses()
+        .iter()
+        .map(|use_| use_.pcurves.len())
+        .collect::<Vec<_>>();
+    assert_eq!(pcurves, [0, 1]);
+}
+
+/// A sphere cap whose one edge states no curve and runs around the sphere at the
+/// latitude `latitude`, from its one vertex back to it.
+fn cap_within_an_edge_without_a_curve(latitude: f64) -> CadIr {
+    let sphere = SphereSurface::try_new(
+        origin(),
+        z_axis(),
+        Vector3::new(1.0, 0.0, 0.0),
+        SPHERE_RADIUS,
+    );
+    let mut sheet = Sheet::new(SolvedSurfaceGeometry::Sphere(sphere.expect("a sphere")));
+    let [height, radius] = [latitude.sin(), latitude.cos()].map(|share| SPHERE_RADIUS * share);
+    push_vertex(&mut sheet.ir, "rim", Point3::new(radius, 0.0, height));
+    let rim = id(VertexId::mint, "vertex", "rim");
+    sheet.ir.geometry.edges.push(Edge {
+        id: id(EdgeId::mint, "edge", "rim"),
+        carrier: EdgeCarrier::unbounded(None),
+        ends: Some(EdgeEnds::new(rim.clone(), rim)),
+        tolerance: None,
+    });
+    let mut ir = sheet.finished(&[("rim", Sense::Forward)]);
+    let line = parameter_line(&mut ir, "rim", [0.0, latitude], [1.0, 0.0], TAU);
+    ir.geometry.coedges[0].pcurves = vec![line];
+    ir.finalize();
+    ir
+}
+
+/// A closed edge whose curve is not known has the form of a pole edge. Its
+/// parameter curve leaves the vertex, so it is no pole and its face is left out.
+#[test]
+fn a_closed_edge_without_a_curve_away_from_a_pole_leaves_its_face_out() {
+    let (losses, read) = written_under(cap_within_an_edge_without_a_curve(0.5), UNMOVED, &[]);
+    let omitted = charged(&losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), 1, "{losses:#?}");
+    assert!(omitted[0].contains("carrier-less edge"), "{omitted:#?}");
+    assert!(read.geometry.faces.is_empty());
 }
 
 /// The parameter-space start and end of each parameter curve use on the

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::products::ProductDefinition;
@@ -161,10 +162,7 @@ fn changed_histories(
     let mut holders = HashMap::<&BodyId, Option<&ProductDefinitionId>>::new();
     for definition in definitions {
         for body in &definition.bodies {
-            holders
-                .entry(body)
-                .and_modify(|holder| *holder = holder.filter(|held| **held == definition.id))
-                .or_insert(Some(&definition.id));
+            insert_consistent(&mut holders, body, &definition.id);
         }
     }
     let document = crate::ids::archive_product_definition_id();
@@ -568,14 +566,7 @@ fn read(
             .entry(&definition.id)
             .or_insert_with(|| definition.bodies.iter().collect::<BTreeSet<_>>());
         for body in &definition.bodies {
-            owners_by_body
-                .entry(body)
-                .and_modify(|slot| {
-                    if *slot != Some(&definition.id) {
-                        *slot = None;
-                    }
-                })
-                .or_insert(Some(&definition.id));
+            insert_consistent(&mut owners_by_body, body, &definition.id);
         }
     }
     let bodies_of = |owner: &ProductDefinitionId| {
@@ -1044,12 +1035,7 @@ fn stored_frame_groups<'a>(
             continue;
         };
         groups.insert(feature.scope, group);
-        by_record
-            .entry(record(feature))
-            .and_modify(|slot: &mut Option<&ProductDefinitionId>| {
-                *slot = slot.filter(|held| *held == group);
-            })
-            .or_insert(Some(group));
+        insert_consistent(&mut by_record, record(feature), group);
     }
     for feature in features {
         let Some(group) = by_record.get(&record(feature)).copied().flatten() else {
