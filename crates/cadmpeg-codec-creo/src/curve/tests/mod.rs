@@ -24,7 +24,6 @@ mod rows;
 mod scan;
 mod seam;
 
-/// One equation that solves for `x`.
 fn single_unknown_block(left: &str, right: &str, dependency: &str) -> CurveExpressionSolveBlock {
     CurveExpressionSolveBlock {
         equations: vec![CurveExpressionEquation {
@@ -83,7 +82,6 @@ fn evaluate_expression_program(
     evaluate_expression_program_details(lines, model_name, external_symbols).assignments
 }
 
-/// Evaluates source lines that name no model and no external symbols.
 fn evaluate_source<T: AsRef<str>>(source: &[T]) -> CurveExpressionEvaluation {
     evaluate_expression_program_details(
         &expression_lines(source),

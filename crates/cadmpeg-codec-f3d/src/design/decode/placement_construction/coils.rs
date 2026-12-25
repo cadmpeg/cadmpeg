@@ -66,8 +66,6 @@ fn resolved_placement<'a>(
         return None;
     }
     let references = scope.reference_members().len();
-    // Each candidate is the ordinal of the support selection, the ordinal of
-    // the placement construction, and the type version of that construction.
     let candidates: &[(usize, usize, u32)] = if scope.coil_has_short_compact_prologue() {
         &[(2, 3, 9), (0, 1, 16)]
     } else if matches!(scope.frame_length(), 426 | 1186) && references == 8 {

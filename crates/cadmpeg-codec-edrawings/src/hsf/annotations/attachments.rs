@@ -26,15 +26,10 @@ use super::super::emit::MAX_LISTED;
 use super::super::tree::latin1;
 use crate::loss::EdrawingsLossCode;
 
-/// Name of the attachment manifest member.
 const ATTACHMENTS_XML: &str = "attachments.xml";
-/// Name of the nested attachment archive member.
 const ATTACHMENTS_ZIP: &str = "Attachments.zip";
-/// Suffix of markup archive members.
 const MARKUP_SUFFIX: &str = ".markup";
-/// Operation name for entity admission.
 const ADMIT_ATTACHMENT: &str = "edrawings_attachment";
-/// Operation name for retained embedded attachment bytes.
 const RETAIN_ATTACHMENT: &str = "edrawings_attachment_bytes";
 
 /// High half (0x80..=0xFF) of code page 437 in Unicode order, matching the
@@ -58,7 +53,6 @@ const CP437_HIGH: [char; 128] = [
     '\u{00b0}', '\u{2219}', '\u{00b7}', '\u{221a}', '\u{207f}', '\u{00b2}', '\u{25a0}', '\u{00a0}',
 ];
 
-/// One `<Attachment .../>` entry from `attachments.xml`.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AttachmentDecl {
     kind: Option<String>,
@@ -67,7 +61,6 @@ struct AttachmentDecl {
     preview_image: Option<String>,
 }
 
-/// Pre-indexed archive entries for O(log n) exact and normalized lookup.
 struct EntryIndex<'b> {
     exact: BTreeMap<&'b str, &'b EntryRecord>,
     normalized: BTreeMap<String, Option<&'b EntryRecord>>,

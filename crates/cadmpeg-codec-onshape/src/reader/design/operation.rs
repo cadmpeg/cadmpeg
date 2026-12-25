@@ -52,8 +52,6 @@ mod surface;
 
 use picks::selection;
 
-/// The side assumption a one-side split makes, or `None` when the split
-/// keeps both sides.
 pub(super) fn split_side_assumed(source: &Source<'_>) -> Option<&'static str> {
     let one_side = crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
         && source.peek_flag("keepBothSides").is_ok_and(|both| !both);
@@ -97,32 +95,21 @@ pub(super) fn retained_split_tools(source: &Source<'_>, context: &Context<'_, '_
         .collect()
 }
 
-/// A full turn within this many radians is a full revolve.
 const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
 
-/// What the design states before a feature.
 pub(super) struct Context<'c, 'a> {
     pub(super) sources: &'c super::Sources<'a>,
-    /// The sketches the design states.
     pub(super) sketches: &'c BTreeSet<&'c str>,
-    /// The sketch of each sketch entity the design states.
     pub(super) entities: &'c std::collections::BTreeMap<&'c str, &'c str>,
-    /// The sketches of the earlier timeline members.
     pub(super) preceding: &'c BTreeSet<String>,
-    /// The earlier projected features that are not suppressed.
     pub(super) seeds: &'c BTreeSet<String>,
-    /// The parameter each feature owns for an input, by the feature and the
-    /// input's `FeatureScript` role.
     pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,
-    /// The sketch entities the design states.
     pub(super) curves: &'c [SketchEntity<Planar>],
-    /// The sketch arrangements built so far.
     pub(super) arrangements: &'c cadmpeg_ir::design::regions::Arrangements,
     pub(super) topology: &'c crate::reader::topology::Inputs<'a>,
 }
 
 impl Context<'_, '_> {
-    /// Whether a stored deterministic id names a sketch the design states.
     pub(super) fn states_sketch(&self, native: &str) -> bool {
         self.sketches
             .contains(crate::reader::id("sketch", native).as_str())
@@ -164,14 +151,11 @@ impl Context<'_, '_> {
     }
 }
 
-/// The operation a feature falls back to, with the refusal of its typed
-/// operation.
 pub(super) struct Fallback {
     pub(super) operation: FeatureOperation,
     pub(super) refusal: Option<Box<(Refusal, OnshapeLossCode)>>,
 }
 
-/// The sketch the Part Studio holds of `source`, when that feature owns one.
 fn sketch(source: &Source<'_>, context: &Context<'_, '_>) -> Option<Reading<FeatureOperation>> {
     let sketches = context.topology.sketches.borrow();
     let sketch = sketches.iter().find(|sketch| sketch.owner == source.id)?;
@@ -182,8 +166,6 @@ fn sketch(source: &Source<'_>, context: &Context<'_, '_>) -> Option<Reading<Feat
     })
 }
 
-/// The family of the Onshape standard feature type `kind`
-/// (`FeatureScript` standard library).
 fn family(kind: &str) -> Option<OperationFamily> {
     Some(match kind {
         "newSketch" => OperationFamily::Sketch,
@@ -217,9 +199,6 @@ fn family(kind: &str) -> Option<OperationFamily> {
     })
 }
 
-/// The design operation of a thin extrude, admitted where every sketch
-/// entity its profile picks is a stated entity of a sketch earlier in the
-/// timeline.
 fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let mut picks = Vec::with_capacity(thin.curves.len());
     for entity in &thin.curves {
@@ -262,7 +241,6 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     })))
 }
 
-/// A reading the decoder applies, and the loss code that names it.
 pub(super) fn mirror_plane_unresolved(
     source: &Source<'_>,
     operation: &FeatureOperation,
@@ -295,8 +273,6 @@ pub(super) fn mirror_plane_unresolved(
 
 pub(super) type Assumption = (OnshapeLossCode, &'static str);
 
-/// The design operation of `source` and the assumption it states, or the
-/// operation it falls back to.
 pub(super) fn project<'a>(
     source: &Source<'a>,
     context: &Context<'_, 'a>,
@@ -312,7 +288,6 @@ pub(super) fn project<'a>(
     projected
 }
 
-/// Preserve rollback geometry at the feature that owns the freeze boundary.
 fn keep_snapshot(operation: &mut FeatureOperation, snapshot: &Value) {
     let (FeatureOperation::Native { native_options, .. }
     | FeatureOperation::Unresolved { native_options, .. }
@@ -529,7 +504,6 @@ fn read<'a>(
     }
 }
 
-/// Refuse a parameter list that repeats an id.
 fn distinct_parameters(record: &Value) -> crate::reader::Mapping<()> {
     let mut seen = BTreeSet::new();
     for parameter in crate::reader::rows(record, "parameters")? {
@@ -540,14 +514,10 @@ fn distinct_parameters(record: &Value) -> crate::reader::Mapping<()> {
     Ok(())
 }
 
-/// The dimension of `value`, bound to the parameter `parameter` where the
-/// feature owns one for it.
 fn bound<Q>(parameter: Option<ParameterId>, value: Q) -> Dimension<Q> {
     parameter.map_or(Dimension::Literal(value), Dimension::Parameter)
 }
 
-/// A native operation of the Onshape feature type of `source`, or of the kind
-/// `onshape:feature` where that type holds only white space.
 fn native(source: &Source<'_>, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::new(
@@ -561,8 +531,6 @@ fn native(source: &Source<'_>, native_options: NativeOptions) -> FeatureOperatio
     }
 }
 
-/// The operation of `family` with the stored parameters of `source`, or a
-/// native operation where Onshape's type has no family.
 fn family_operation(source: &Source<'_>, family: Option<OperationFamily>) -> FeatureOperation {
     match family {
         Some(family) => FeatureOperation::Unresolved {
@@ -729,8 +697,6 @@ fn signed_length(
     )
 }
 
-/// The second end of an extrusion, measured against its travel. The stored direction flag is
-/// relative to the profile normal, against which `reversed` turns the travel.
 fn second_end(
     source: &Source<'_>,
     parameter: Option<ParameterId>,
@@ -967,7 +933,6 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         ExtrudeOrigin::ProfilePlane
     };
     let boolean = if matches!(body, BodyForm::Sheet) {
-        // An extrusion that stores no operation makes a new body.
         surface::boolean(source, source.tag("surfaceOperationType").or(Some("NEW")))?
     } else {
         boolean(source)?
@@ -1196,8 +1161,6 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     })))
 }
 
-/// The revolve axis: its resolved line, and a `Coincident` pick of the
-/// sketch line it was read from, which runs along it.
 fn axis_construction(axis: &Axis) -> Reading<Construction<kinds::Axis>> {
     let direction = FiniteVector3::new(axis.direction.into())
         .and_then(UnitVector3::normalized_nonzero)
@@ -1386,8 +1349,6 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         body: Some(BodyForm::Solid),
         boolean: Some(boolean(source)?),
     };
-    // `ccw` is not shown to be a right-hand twist about the path, so the
-    // typed member stays absent and the twist parameters stay unread.
     if !(can_twist && source.peek_flag("hasTwist")?) {
         source
             .usage
@@ -1651,7 +1612,6 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
             "{array}: at least two profile sections are required"
         )));
     }
-    // Each section and guide states its own id and parameters in this record.
     let mut record = source.record.clone();
     let mut sections = Vec::new();
     for (index, item) in items.iter().enumerate() {

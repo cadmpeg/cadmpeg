@@ -37,47 +37,33 @@ use cadmpeg_ir::units::FiniteVector;
 pub(crate) mod array_layout;
 pub(crate) mod copies;
 
-/// Elements one restored link array may contain. A larger count is malformed.
 // resource-cap: MAX_LINK_ARRAY_ELEMENTS = 2
 const MAX_LINK_ARRAY_ELEMENTS: usize = 1_000_000;
 
-/// The product records of a document, and the product objects among them
-/// whose placement, scale, or element placements are stored in a form the
-/// decoder cannot read.
 pub(crate) struct ProductNodes {
     pub(crate) records: Vec<ProductNodeRecord>,
     pub(crate) unplaced: HashSet<String>,
-    /// The links given up for a member or element list stored in a form the
-    /// decoder cannot read.
     pub(crate) unresolved: Vec<UnresolvedLink>,
     /// The links whose `LinkedObject` is stored in a form the decoder cannot
     /// read.
     unknown_prototypes: HashSet<String>,
     /// Removed link elements, keyed to the link whose carrier gave them up.
     dropped_elements: HashMap<String, String>,
-    /// The give-ups of placement values, charged by [`transfer_neutral`]
-    /// once it knows the occurrences each leaves with no transform.
     pub(crate) deferred: Vec<Deferred>,
-    /// The mirrors [`copies::transfer`] states as reflected products.
     pub(crate) mirrors: Vec<copies::ComponentMirror>,
-    /// The arrays whose numbers give the placement of each of their copies.
     pub(crate) patterns: Vec<array_layout::CopyPattern>,
 }
 
-/// A link with no product record, and the placement it stores.
 pub(crate) struct UnresolvedLink {
     pub(crate) object: String,
     pub(crate) placement: Option<FiniteFrame>,
 }
 
-/// The give-up of a value of object `object` that a transform composes.
 pub(crate) struct Deferred {
     object: String,
     record: GivenUpRecord,
 }
 
-/// A link given up for a member or element list stored in a form the
-/// decoder cannot read, and the properties given up with it.
 struct DroppedLink<'a> {
     object: &'a ObjectRecord,
     /// The objects its stored `ElementList` names, as far as it reads.
@@ -85,7 +71,6 @@ struct DroppedLink<'a> {
     given_up: Vec<(&'a PropertyRecord, CodecError)>,
 }
 
-/// A property value of one object.
 enum Stored<'a, T> {
     Absent,
     Read(T),
@@ -101,7 +86,6 @@ impl<T> Stored<'_, T> {
         }
     }
 
-    /// The value read, with an unreadable property reported to `losses`.
     fn reported(self, losses: &mut Vec<LossNote>) -> Result<Option<T>, CodecError> {
         match self {
             Self::Absent => Ok(None),
@@ -113,8 +97,6 @@ impl<T> Stored<'_, T> {
         }
     }
 
-    /// The value read, with the give-up of an unreadable property kept in
-    /// `deferred`.
     fn deferred(self, deferred: &mut Vec<Deferred>) -> Result<Option<T>, CodecError> {
         match self {
             Self::Absent => Ok(None),
@@ -130,7 +112,6 @@ impl<T> Stored<'_, T> {
     }
 }
 
-/// Reads property `name` of an object whose properties are `owned`.
 fn stored<'a, T>(
     owned: &[&'a PropertyRecord],
     name: &str,
@@ -157,7 +138,6 @@ pub(crate) fn give_up(
     Ok(())
 }
 
-/// The give-up of property `property` for `error`, which [`give_up`] reports.
 fn given_up(
     property: &PropertyRecord,
     error: CodecError,
@@ -263,8 +243,6 @@ pub(crate) fn transfer(
             (None, None, None)
         };
         let placed = object_placement(&owned, losses, &mut deferred)?;
-        // A link built without its member or element list places the wrong
-        // objects.
         if occurrence && !membership.is_empty() {
             unresolved.push(UnresolvedLink {
                 object: object.id().to_owned(),
@@ -307,7 +285,6 @@ pub(crate) fn transfer(
                     .loss(),
             );
         }
-        // A container keeps its placement and lists no member.
         for (property, error) in membership {
             let listed = linked_object_names(property.links());
             let listed = if listed.is_empty() {
@@ -511,10 +488,6 @@ fn dropped_element_names(
         .collect())
 }
 
-/// Gives up each link of `dropped` with the `App::LinkElement` objects it
-/// holds: those its stored `ElementList` names and those whose `_LinkOwner`
-/// is its persisted id, other than the elements a kept link lists. Their
-/// records leave `output`; each give-up is kept in `deferred`.
 fn drop_link_elements(
     objects: &[ObjectRecord],
     by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -590,8 +563,6 @@ fn drop_link_elements(
     Ok(removed)
 }
 
-/// The target of link property `name` of type `expected_type` and root
-/// element `root`, with an unreadable property kept in `unreadable`.
 fn linked_target<'a>(
     owned: &[&'a PropertyRecord],
     (name, expected_type, root): (&str, &str, &str),
@@ -612,7 +583,6 @@ fn linked_target<'a>(
     .flatten()
 }
 
-/// The persisted id of the link that holds link element `property`'s owner.
 fn link_owner(property: &PropertyRecord) -> Result<i64, CodecError> {
     let value = single_value(property, "App::PropertyInteger", "_LinkOwner", "Integer")?;
     value
@@ -627,9 +597,6 @@ fn link_owner(property: &PropertyRecord) -> Result<i64, CodecError> {
         })
 }
 
-/// The value of `value`, a placement value of a link, with the give-up of an
-/// unreadable property kept in `deferred` and the link marked not
-/// `placeable`.
 fn placement_value<T>(
     value: Stored<'_, T>,
     placeable: &mut bool,
@@ -641,7 +608,6 @@ fn placement_value<T>(
     value.deferred(deferred)
 }
 
-/// The value of `value`, with an unreadable property kept in `unreadable`.
 fn sole<'a, T>(
     value: Stored<'a, T>,
     unreadable: &mut Vec<(&'a PropertyRecord, CodecError)>,
@@ -656,7 +622,6 @@ fn sole<'a, T>(
     }
 }
 
-/// The placement of an object whose properties are `owned`.
 enum Placed<'a> {
     Unstated,
     At(&'a PropertyRecord, FiniteFrame),
@@ -664,12 +629,6 @@ enum Placed<'a> {
     Unknown,
 }
 
-/// The placement an object whose properties are `owned` stores. Each
-/// unreadable `LinkTransform` is reported to `losses`; the give-up of each
-/// unreadable placement property is kept in `deferred`. `FreeCAD` places an
-/// object at its `LinkPlacement` where it has one, and `Placement` is an
-/// alias of it, so either stands for the other where one is unreadable.
-/// `LinkTransform` selects no carrier.
 fn object_placement<'a>(
     owned: &[&'a PropertyRecord],
     losses: &mut Vec<LossNote>,
@@ -745,8 +704,6 @@ fn product_record_index(
     Ok(index)
 }
 
-/// The neutral product records of a document, and the container occurrence
-/// each occurrence sits in, which placement composition walks.
 #[derive(Default)]
 pub(crate) struct Products {
     pub(crate) definitions: Vec<ProductDefinition>,
@@ -754,7 +711,6 @@ pub(crate) struct Products {
     pub(crate) parents: HashMap<OccurrenceId, OccurrenceId>,
 }
 
-/// The records [`transfer_neutral`] projects.
 pub(crate) struct Sources<'a> {
     pub(crate) nodes: &'a ProductNodes,
     pub(crate) joints: &'a [JointRecord],
@@ -765,19 +721,6 @@ pub(crate) struct Sources<'a> {
     pub(crate) tessellations: &'a [Tessellation],
 }
 
-/// Project the lossless native product records into reusable definitions and
-/// the occurrences each places. The document is the root definition: it
-/// places the objects no container holds. The link state of an `App::Link`
-/// stays in its native record. An occurrence whose placement depends on a
-/// value the decoder cannot read states no transform.
-///
-/// The give-ups in `deferred` are reported to `losses`, each naming the
-/// occurrences it leaves with no transform.
-///
-/// # Errors
-///
-/// A product structure the decoder cannot project: duplicate product records
-/// or a link array above its element limit. A resource refusal.
 pub(crate) fn transfer_neutral(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,
@@ -797,7 +740,6 @@ pub(crate) fn transfer_neutral(
     products
 }
 
-/// The consequence that occurrences `occurrences` state no transform.
 fn no_transform(occurrences: &[OccurrenceId]) -> String {
     let named = NamedCount::of(occurrences);
     if occurrences.len() == 1 {
@@ -807,9 +749,6 @@ fn no_transform(occurrences: &[OccurrenceId]) -> String {
     }
 }
 
-/// The objects a decode projects as product components, and the indexes that
-/// select them. [`project`] makes a definition of each component; a decode
-/// below `Design` reads it to find the shapes no definition can own.
 struct Components<'a> {
     record_by_object: HashMap<&'a str, &'a ProductNodeRecord>,
     object_by_id: HashMap<&'a str, &'a ObjectRecord>,
@@ -835,8 +774,6 @@ impl<'a> Components<'a> {
             .iter()
             .map(|object| (object.id().as_str(), object))
             .collect::<HashMap<_, _>>();
-        // An assembly lists its joints and its joint group among its members;
-        // they constrain the components and are not components themselves.
         let constraint_objects = joints
             .iter()
             .map(JointRecord::object)
@@ -847,16 +784,11 @@ impl<'a> Components<'a> {
                     .map(|object| object.id().as_str()),
             )
             .collect::<HashSet<_>>();
-        // A datum is reference geometry, a feature and not a component (§6.2):
-        // a container that lists it does not place it, and its `Shape` is its
-        // display shape, which no definition owns.
         let datum_objects = objects
             .iter()
             .filter(|object| crate::design::is_datum_object(&object.type_name))
             .map(|object| object.id().as_str())
             .collect::<HashSet<_>>();
-        // Links place their own occurrences, also where the decoder gave up
-        // their record.
         let link_objects = objects
             .iter()
             .filter(|object| product_kind(&object.type_name) == Some(ProductKind::Occurrence))
@@ -865,9 +797,6 @@ impl<'a> Components<'a> {
         let dropped_link =
             |object: &str| link_objects.contains(object) && !record_by_object.contains_key(object);
         let mut component_objects = Vec::new();
-        // Components placed by a container of their own; the rest are reached
-        // only as a link's prototype and are placed by those links. An object a
-        // `PartDesign::Body` holds is placed only through the Body.
         let mut placed_objects = HashSet::new();
         let mut link_prototypes = HashSet::new();
         for record in records {
@@ -954,8 +883,6 @@ impl<'a> Components<'a> {
     }
 }
 
-/// The properties of each owner, and the owners in the order their first
-/// property is stored.
 fn properties_by_owner(
     properties: &[PropertyRecord],
 ) -> (HashMap<&str, Vec<&PropertyRecord>>, Vec<&str>) {
@@ -992,9 +919,6 @@ pub(crate) fn definition_shape_owners<'a>(
         .collect())
 }
 
-/// The body of [`transfer_neutral`]. Each occurrence that states no transform
-/// because a value of an object is unknown joins that object's list in
-/// `unplaced_by`.
 fn project(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,
@@ -1039,8 +963,6 @@ fn project(
             }
             continue;
         }
-        // `transfer` read and gave up the placement of a product object it
-        // states no record for.
         if object_by_id
             .get(owner)
             .is_some_and(|object| product_kind(&object.type_name).is_some())
@@ -1064,8 +986,6 @@ fn project(
         .iter()
         .map(|property| (property.id.as_str(), property))
         .collect::<HashMap<_, _>>();
-    // An object's shape is its `Shape` property. Other payloads, such as a PartDesign
-    // feature's `AddSubShape`, are not bodies of its definition.
     let mut body_owners = HashMap::new();
     for payload in payloads {
         if let Some(property) = property_by_id
@@ -1102,7 +1022,6 @@ fn project(
             }
         }
     }
-    // A copy-on-change group shows its children only through itself.
     let copy_on_change_groups = records
         .iter()
         .filter_map(ProductNodeRecord::copy_on_change_group)
@@ -1163,7 +1082,6 @@ fn project(
     let mut charged_links = HashSet::new();
     let mut transforms = HashMap::new();
     let mut occurrences = Vec::new();
-    // The container object of each occurrence, parallel to `occurrences`.
     let mut containers: Vec<Option<&str>> = Vec::new();
     let mut externals = BTreeMap::<String, ProductDefinition>::new();
     for record in records
@@ -1181,8 +1099,6 @@ fn project(
         if listing.is_empty() {
             continue;
         }
-        // The definition of an array places its copies, and the occurrence of
-        // that definition carries the placement of the array.
         let is_product = matches!(record.node, ProductNode::Array(_));
         let own_placement = record
             .local_transform()
@@ -1213,8 +1129,6 @@ fn project(
             let element_object = (is_array && expanded)
                 .then(|| record.element_objects().get(index))
                 .flatten();
-            // `None` where the element's placement is stored in a form the
-            // decoder cannot read.
             let element_transform = match element_object {
                 Some(object) if unplaced.contains(object.as_str()) => None,
                 Some(object) => Some(
@@ -1244,7 +1158,6 @@ fn project(
                         Stored::Absent => Some([1.0; 3]),
                         Stored::Read(scale) => Some(scale.map_or([1.0; 3], FiniteVector::get)),
                         Stored::Unreadable(property, error) => {
-                            // `transfer` reports the scale of a link element.
                             if !restore_uniform {
                                 deferred.push(Deferred {
                                     object: property.owner.clone(),
@@ -1294,8 +1207,6 @@ fn project(
                 ) => {
                     let scale = link_scale_transform(record.scale().unwrap_or([1.0; 3]))?;
                     let element_scale = link_scale_transform(element_scale)?;
-                    // A link that follows its object's placement is placed at
-                    // its own placement composed after the object's.
                     let composed = own_placement
                         .compose(scale)
                         .and_then(|transform| transform.compose(element_transform))
@@ -1444,9 +1355,6 @@ fn project(
         });
     }
 
-    // Definition bodies, instance bodies, and an object's mesh are in their
-    // object's frame, so a link prototype with geometry needs its own occurrence
-    // unless it is shown only through a listing object.
     let tessellation_ids = tessellations
         .iter()
         .map(|tessellation| tessellation.id.as_str())
@@ -1550,8 +1458,6 @@ fn project(
         }
         ordinals
     };
-    // Each container's definition, and the document for the rest, lists its
-    // occurrences in member order.
     let mut order = (0..occurrences.len()).collect::<Vec<_>>();
     order.sort_by_key(|&index| (ordinals[index], index));
     let mut root = None::<ProductDefinition>;
@@ -1589,8 +1495,6 @@ fn project(
     })
 }
 
-/// The root definition: the document, which places the objects no container
-/// holds.
 pub(crate) fn document_definition_id() -> Result<ProductDefinitionId, CodecError> {
     ProductDefinitionId::mint(crate::native::model_id(
         "product_definition",
@@ -1600,7 +1504,6 @@ pub(crate) fn document_definition_id() -> Result<ProductDefinitionId, CodecError
     .map_err(CodecError::malformed)
 }
 
-/// The definition of the document a link names, one per document and object.
 fn external_definition(
     externals: &mut BTreeMap<String, ProductDefinition>,
     document: ExternalDocument,
@@ -1631,11 +1534,6 @@ fn definition_source_name(definition: &ProductDefinition) -> Option<String> {
     }
 }
 
-/// Removes the shape payload's root location from the bodies of each product definition
-/// that an occurrence uses.
-///
-/// The occurrences carry the object's placement, which is that root location. A definition
-/// with no occurrence keeps the root location on its bodies.
 pub(crate) fn localize_definition_bodies(
     definitions: &[ProductDefinition],
     occurrences: &[Occurrence],
@@ -1650,8 +1548,6 @@ pub(crate) fn localize_definition_bodies(
     }
 }
 
-/// The bodies of each product definition that an occurrence uses, whose
-/// placement the occurrences carry.
 pub(crate) fn localized_bodies<'a>(
     definitions: &'a [ProductDefinition],
     occurrences: &[Occurrence],
@@ -1667,8 +1563,6 @@ pub(crate) fn localized_bodies<'a>(
         .collect()
 }
 
-/// The placements of the objects of a document, and the objects whose
-/// placement is stored in a form the decoder cannot read.
 struct Placements<'a> {
     placed: &'a HashMap<&'a str, Transform>,
     unplaced: &'a HashSet<&'a str>,
@@ -1686,7 +1580,6 @@ struct Links<'a> {
     deferred: &'a mut Vec<Deferred>,
 }
 
-/// The placement a link composes after its own.
 #[derive(Clone)]
 enum Prototype {
     At(Transform),
@@ -1694,10 +1587,6 @@ enum Prototype {
     Unknown(String),
 }
 
-/// The placement link `record` composes after its own: its linked object's,
-/// after the one that object follows in turn. Unknown where one of them is
-/// stored in a form the decoder cannot read or does not compose, or the
-/// chain reaches a link of a cycle.
 fn linked_prototype_transform(
     ctx: &DecodeContext<'_>,
     record: &ProductNodeRecord,
@@ -1707,7 +1596,6 @@ fn linked_prototype_transform(
 ) -> Result<Prototype, CodecError> {
     let _depth = ctx.enter_nested("resolve FCStd nested link transform")?;
     if let Some((value, depth)) = links.transforms.get(&record.object) {
-        // Walk the chain normally if this caller may exceed the nesting limit.
         if *depth <= ctx.nesting_headroom() {
             links.depth = *depth;
             return Ok(value.clone());
@@ -1743,7 +1631,6 @@ fn compose_prototype(
     }
 
     let target_record = records.get(prototype).copied();
-    // The copies of an array hold what it follows.
     let nested: Result<Prototype, CodecError> = target_record
         .filter(|target| !matches!(target.node, ProductNode::Array(_)))
         .map_or(Ok(Prototype::At(Transform::identity())), |target| {
@@ -1788,8 +1675,6 @@ fn compose_prototype(
     }
 }
 
-/// The id of the occurrence `child` of object `object` in `container`, a
-/// container other than the first that lists the object.
 fn listed_occurrence_id(
     object: &str,
     child: &str,
@@ -1804,15 +1689,11 @@ fn listed_occurrence_id(
     .map_err(CodecError::malformed)
 }
 
-/// Whether occurrence `id` places its object in a container other than the
-/// first that lists the object.
 pub(crate) fn is_listing_copy(id: &str) -> bool {
     id.rsplit_once(':')
         .is_some_and(|(_, child)| child.contains('/'))
 }
 
-/// Whether `occurrence` is a copy that the definition of an array places, and
-/// not the array.
 pub(crate) fn is_array_copy(
     occurrence: &Occurrence,
     parents: &HashMap<OccurrenceId, OccurrenceId>,
@@ -1826,8 +1707,6 @@ pub(crate) fn is_array_copy(
         })
 }
 
-/// Whether the decoder builds the occurrences of `record`: those of a link
-/// that is no element of another, and the copies of an array.
 fn places_occurrences(record: &ProductNodeRecord, element_objects: &HashSet<&str>) -> bool {
     match record.node {
         ProductNode::Occurrence(_) => !element_objects.contains(record.object.as_str()),
@@ -1836,8 +1715,6 @@ fn places_occurrences(record: &ProductNodeRecord, element_objects: &HashSet<&str
     }
 }
 
-/// The containers that place the occurrences of `record`: those that list a
-/// link, and the array itself for the copies of a placed array.
 fn listing<'a>(record: &'a ProductNodeRecord, parents: &ParentMap<'a>) -> Vec<Option<&'a str>> {
     let containers = parents.containers(&record.object);
     if matches!(record.node, ProductNode::Array(_)) && !containers.is_empty() {
@@ -1846,13 +1723,6 @@ fn listing<'a>(record: &'a ProductNodeRecord, parents: &ParentMap<'a>) -> Vec<Op
     containers
 }
 
-/// The coordinate-system group of each object, and the link groups that
-/// list it.
-///
-/// `FreeCAD` holds an object in one coordinate-system group: an `App::Part`,
-/// an assembly, or a `PartDesign::Body`. Where several list it, the first in
-/// document order holds it. An `App::LinkGroup` lists objects that a group
-/// also holds, and shows each again at its own placement.
 pub(crate) struct ParentMap<'a> {
     coordinate: HashMap<&'a str, &'a str>,
     parts: HashSet<&'a str>,
@@ -1962,7 +1832,6 @@ impl<'a> ParentMap<'a> {
         map
     }
 
-    /// The coordinate-system group that holds `object`.
     pub(crate) fn coordinate(&self, object: &str) -> Option<&'a str> {
         self.coordinate.get(object).copied()
     }
@@ -1973,11 +1842,6 @@ impl<'a> ParentMap<'a> {
             || self.link_groups.contains_key(object)
     }
 
-    /// The product containers that place `object`, first its `App::Part` or
-    /// assembly, then each link group that lists it; `[None]` for the
-    /// document root. A Body-held object has no root placement.
-    /// A copy-on-change group holds a link's copies hidden,
-    /// so it places an object only where no other container lists it.
     pub(crate) fn containers(&self, object: &str) -> Vec<Option<&'a str>> {
         let mut found = self
             .coordinate(object)
@@ -2034,11 +1898,6 @@ fn listed_link_element_objects<'a>(
     listed_elements
 }
 
-/// Whether link `record` shows its array elements as objects: its stored
-/// `ShowElement`, `FreeCAD`'s default of true where it stores none, and,
-/// where it stores one the decoder cannot read, whether it lists element
-/// objects, which `FreeCAD` keeps only while it shows them. An array has no
-/// element objects.
 fn show_element(record: &ProductNodeRecord, properties: &[&PropertyRecord]) -> bool {
     if matches!(record.node, ProductNode::Array(_)) {
         return false;
@@ -2090,10 +1949,6 @@ fn occurrence_count(
     Ok(count)
 }
 
-/// Link occurrences that [`transfer_neutral`] builds from these records.
-///
-/// The decoder admits this count against the entity ceiling before it builds
-/// any occurrence.
 pub(crate) fn link_occurrence_count(
     records: &[ProductNodeRecord],
     objects: &[ObjectRecord],
@@ -2339,7 +2194,6 @@ fn bool_value(property: &PropertyRecord, name: &str) -> Result<bool, CodecError>
     })
 }
 
-/// The `ElementCount` of a link array.
 fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
     let value = single_value(
         property,
@@ -2390,9 +2244,6 @@ fn copy_on_change_value(property: &PropertyRecord) -> Result<NativeCopyOnChangeP
     })
 }
 
-/// The scale of an object whose properties are `owned`: its `ScaleVector`,
-/// or its uniform `Scale` where it stores no `ScaleVector` or, with
-/// `restore_uniform`, a uniform one.
 fn scale_property<'a>(
     owned: &[&'a PropertyRecord],
     restore_uniform: bool,
@@ -2501,8 +2352,6 @@ pub(crate) fn product_cycle_nodes<'a>(
     keyed_cycles(placed).members().collect()
 }
 
-/// The links on a cycle of links that follow their linked objects, which
-/// [`transfer_neutral`] gives up.
 fn followed_link_cycle_nodes<'a>(
     nodes: &HashMap<&'a str, &'a ProductNodeRecord>,
 ) -> HashSet<&'a str> {

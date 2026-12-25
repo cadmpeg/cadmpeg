@@ -196,16 +196,12 @@ pub(super) fn output_document(
     Ok((out, released))
 }
 
-/// What the outputs of an encode set hold of its document: the first output
-/// that holds each record, by its position, and what each written output
-/// left out, by its position.
 #[derive(Default)]
 pub(super) struct Holdings {
     held: BTreeMap<String, usize>,
     outputs: BTreeMap<usize, Output>,
 }
 
-/// What the removals that planned one output left out of it.
 struct Output {
     /// The records each record named that the output left out.
     needs: BTreeMap<String, BTreeSet<String>>,
@@ -213,7 +209,6 @@ struct Output {
     partial: BTreeSet<String>,
 }
 
-/// How an entry of `export:record.unheld` stands to the output it names.
 #[derive(Clone, Copy)]
 enum Unheld {
     /// The output left the record out.
@@ -223,10 +218,6 @@ enum Unheld {
 }
 
 impl Holdings {
-    /// Adds `document`, the document of the written output at `output`, and
-    /// what planning it `released`. A record that the removals marked, or
-    /// whose delta they changed, is a partial copy where `document` still
-    /// holds it: a seed removed after another removal marked it is gone.
     pub(super) fn add(&mut self, output: usize, document: &CadIr, released: Released) {
         let holds = record_ids(document);
         let partial = released
@@ -295,11 +286,6 @@ impl Holdings {
         .collect()
     }
 
-    /// The entry of `record` at the output at `output`, whose removals
-    /// `left` states and which left it out or holds it in part: its id,
-    /// that output's name, and each record of another output that it needs
-    /// there, with that output's name. A record it needs that no output
-    /// holds stands for the records that one needs in the same output.
     fn entry(
         &self,
         record: &str,
@@ -341,7 +327,6 @@ impl Holdings {
     }
 }
 
-/// The id of each record of `ir`, native records included.
 fn record_ids(ir: &CadIr) -> BTreeSet<String> {
     ir.arenas()
         .record_ids()
@@ -358,7 +343,6 @@ fn record_ids(ir: &CadIr) -> BTreeSet<String> {
         .collect()
 }
 
-/// The ids of the geometry, product definitions, and occurrences of `ir`.
 fn identities(ir: &CadIr) -> BTreeSet<&str> {
     ir.geometry
         .identities()
@@ -378,7 +362,6 @@ fn identities(ir: &CadIr) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Which output holds a record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
     /// The output whose definitions a stated owner names.
@@ -389,14 +372,8 @@ enum Reach {
     Unowned,
 }
 
-/// The id of each record of an arena with the definition of its scope.
 type ScopedRecords<'a> = Vec<(&'a str, Option<&'a ProductDefinitionId>)>;
 
-/// The id of each record of a design with the definition of its scope, by
-/// arena. A container and a feature belong to the scope whose root holds
-/// them, at any depth; a sketch to the scope of its owner, and its entities
-/// and constraints with it; a spreadsheet to the scope of the feature that
-/// is it. A feature that no container holds has no scope.
 fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
     let Design {
         scopes,

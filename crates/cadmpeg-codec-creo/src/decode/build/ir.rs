@@ -44,11 +44,8 @@ pub(in super::super) struct BuiltIr {
     pub(in super::super) unknowns: Vec<UnknownRecord>,
     pub(in super::super) coverage: cadmpeg_ir::report::decode::Coverage,
     pub(in super::super) brep_diagnostics: BrepTransferDiagnostics,
-    /// Whether the decoder read geometry beyond unread carriers.
     pub(in super::super) transferred_geometry: bool,
     pub(in super::super) transfer_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The source parts the build gives up, for the decode to commit after it
-    /// attaches the retained records that contain them.
     pub(in super::super) given_up: Vec<GivenUpPart>,
 }
 
@@ -77,7 +74,6 @@ pub(in super::super) fn build_container_ir(
     })
 }
 
-/// How many stored rows name each entity.
 fn entity_row_counts(entity_ids: impl Iterator<Item = u32>) -> BTreeMap<u32, usize> {
     let mut counts = BTreeMap::new();
     for entity_id in entity_ids {
@@ -86,8 +82,6 @@ fn entity_row_counts(entity_ids: impl Iterator<Item = u32>) -> BTreeMap<u32, usi
     counts
 }
 
-/// The curve and source-object identities of one reference row. A row that
-/// shares its entity with another row is told apart by its offset.
 fn reference_curve_identity(
     namespace: &cadmpeg_ir::ids::IdentityNamespace,
     family: &str,
@@ -433,7 +427,6 @@ fn transfer_display_tessellations(
             };
             TessellationMesh::ShadedStrips { strips }
         } else {
-            // An absent normal lane is an unshaded strip set.
             let Some(strips) = admitted_display_strips(positions, strip.strip_lengths()) else {
                 return Err(display_strip_error(
                     strip.offset,
@@ -513,9 +506,6 @@ fn transfer_placed_plane_surfaces_into_ir(
     )
 }
 
-/// Places the planes of positional and outline candidates. A complete
-/// first-instance prototype chart takes precedence over the neutral chart of
-/// an outline that places the same plane; the prototype stage places it.
 fn transfer_placed_planes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -605,7 +595,6 @@ fn transfer_placed_planes(
     Ok(())
 }
 
-/// Build source metadata, preserved geometry records, and transferred entities.
 pub(in super::super) fn build_ir(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -621,8 +610,6 @@ pub(in super::super) fn build_ir(
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
     let mut source_carriers = SourceUnitCarriers::new(length_scale_mm);
-    // The native arenas restate scanned records for a design-depth reader; no
-    // stage of the decode reads them back, so a geometry decode omits them.
     let native_arenas = ctx.depth() >= DecodeDepth::Design;
     if native_arenas {
         emit_legacy_arenas(ctx, token, scan, &mut ir, &mut annotations)?;

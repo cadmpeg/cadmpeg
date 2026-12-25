@@ -305,8 +305,6 @@ impl fmt::Display for ArenaHome {
     }
 }
 
-/// A procedural carrier's retained cache, written as the carrier's `solved`
-/// geometry arm.
 struct SolvedGeometryWire<'a, T>(&'a T);
 
 impl<T: Serialize> Serialize for SolvedGeometryWire<'_, T> {
@@ -708,14 +706,10 @@ macro_rules! declare_home_arenas {
                 0 $(+ self.$field.len())*
             }
 
-            /// Whether every arena is in increasing order of id, as
-            /// [`Self::finalize`] leaves it.
             pub(crate) fn is_finalized(&self) -> bool {
                 true $(&& arena_is_ordered(&self.$field))*
             }
 
-            /// The first arena whose records do not state their ids in
-            /// strictly increasing order.
             pub(crate) fn unordered_arena(&self) -> Option<&'static str> {
                 $(if !arena_is_strictly_ordered(&self.$field) {
                     return Some(stringify!($field));
@@ -723,9 +717,6 @@ macro_rules! declare_home_arenas {
                 None
             }
 
-            /// States one record of each id in each sorted arena whose copies
-            /// hold one value, and returns each id whose copies differ, whose
-            /// copies `differing` keeps.
             pub(crate) fn repeated_ids(&mut self, home: &'static str, differing: DifferingCopies) -> Vec<RepeatedId> {
                 let mut repeated = Vec::new();
                 $(drop_repeated_copies(
@@ -791,7 +782,6 @@ macro_rules! declare_home_arenas {
                 $(self.$field.append(&mut other.$field);)*
             }
 
-            /// Keeps the records whose id `keep` selects.
             pub(crate) fn retain_records(&mut self, keep: &dyn Fn(&str) -> bool) {
                 $(self.$field.retain(|record| {
                     keep(crate::schema::ArenaRecord::record_identity(record))
@@ -831,8 +821,6 @@ macro_rules! declare_home_rewrite {
 macro_rules! declare_home_rescope {
     ($home:ident, $($field:ident: $ty:ty;)*) => {
         impl $home {
-            /// Moves the identities that the records hold, as
-            /// [`member::rescoped`](crate::codec::member::rescoped) does.
             pub(crate) fn rescope_arenas(
                 &mut self,
                 ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -930,11 +918,8 @@ macro_rules! declare_topology {
                     .map_err(serde::de::Error::custom)
             }
 
-            /// The members of the `geometry` home.
             const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
 
-            /// Reads the `geometry` home arena by arena, and gives up each
-            /// procedural construction its carrier refuses.
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 let wire = TopologyReadWire {
                     $($field: home.arena_keeping_spans(stringify!($field), model_read_id!($field, $ty)),)*
@@ -949,8 +934,6 @@ macro_rules! declare_topology {
                 }
             }
 
-            /// Attaches each procedural construction of `wire` to its
-            /// carrier, and hands each one its carrier refuses to `refused`.
             fn from_read_wire<E>(
                 mut wire: TopologyReadWire,
                 refused: &mut dyn FnMut(&str, &str, String) -> Result<(), E>,
@@ -1120,12 +1103,10 @@ macro_rules! declare_model {
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
-            /// Moves every arena from another model.
             pub(crate) fn append(&mut self, mut other: Self) {
                 self.append_arenas(&mut other);
             }
 
-            /// The records of this model whose identities `ids` holds.
             pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
                 self.repro_select_arenas(ids)
             }
@@ -1198,10 +1179,8 @@ macro_rules! declare_design {
         }
 
         impl Design {
-            /// The members of the `design` home.
             const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field),)* "names"];
 
-            /// Reads the `design` home arena by arena.
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
@@ -1209,18 +1188,15 @@ macro_rules! declare_design {
                 }
             }
 
-            /// Moves every arena and every name from another design.
             pub(crate) fn append(&mut self, mut other: Self) {
                 self.append_arenas(&mut other);
                 self.names.entries_mut().append(other.names.entries_mut());
             }
 
-            /// Whether every design arena and the current name table are empty.
             pub(crate) fn is_empty(&self) -> bool {
                 $(self.$field.is_empty() &&)* self.names.entries().is_empty()
             }
 
-            /// Borrow every arena in canonical identity order.
             pub(crate) fn sorted(&self) -> SortedDesign<'_> {
                 SortedDesign {
                     $($field: sorted_rows(&self.$field, |value| value),)*
@@ -1228,8 +1204,6 @@ macro_rules! declare_design {
                 }
             }
 
-            /// The records of this design whose identity `ids` holds, and the
-            /// names of the entities `ids` holds.
             pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
                 let mut selected = self.repro_select_arenas(ids);
                 selected.names = self
@@ -1288,34 +1262,28 @@ macro_rules! declare_process {
         }
 
         impl Process {
-            /// The members of the `process` home.
             const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
 
-            /// Reads the `process` home arena by arena.
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
                 }
             }
 
-            /// Moves every arena from another process.
             pub(crate) fn append(&mut self, mut other: Self) {
                 self.append_arenas(&mut other);
             }
 
-            /// Whether every process arena is empty.
             pub(crate) fn is_empty(&self) -> bool {
                 $(self.$field.is_empty() &&)* true
             }
 
-            /// Borrow every arena in canonical identity order.
             pub(crate) fn sorted(&self) -> SortedProcess<'_> {
                 SortedProcess {
                     $($field: sorted_rows(&self.$field, |value| value),)*
                 }
             }
 
-            /// The records of this process whose identity `ids` holds.
             pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
                 self.repro_select_arenas(ids)
             }
@@ -1327,7 +1295,6 @@ macro_rules! declare_process {
 macro_rules! declare_document_arenas {
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         impl<'a> Arenas<'a> {
-            /// Returns the identity at one canonical arena slot.
             pub(crate) fn identity_at(
                 self,
                 kind: crate::schema::EntityKind,
@@ -1343,7 +1310,6 @@ macro_rules! declare_document_arenas {
                 None
             }
 
-            /// Total number of admitted neutral entities across all arenas.
             pub(crate) fn entity_count(self) -> usize {
                 self.geometry.entity_count()
                     + self.model.entity_count()
@@ -1376,8 +1342,6 @@ macro_rules! declare_document_arenas {
         }
 
         impl CadIr {
-            /// The canonical JSON text of the records of `id` in the arena
-            /// `field` of `home`, or `None` where the arena holds none.
             pub(crate) fn record_text(&self, home: &str, field: &str, id: &str) -> Option<String> {
                 use crate::schema::ArenaRecord;
                 $(if home == stringify!($home) && field == stringify!($field) {
@@ -1390,8 +1354,6 @@ macro_rules! declare_document_arenas {
                 None
             }
 
-            /// Removes every record of `id` from the arena `field` of `home`,
-            /// returning the number removed.
             pub(crate) fn remove_records(&mut self, home: &str, field: &str, id: &str) -> usize {
                 use crate::schema::ArenaRecord;
                 $(if home == stringify!($home) && field == stringify!($field) {
@@ -1443,9 +1405,6 @@ macro_rules! declare_document_arenas {
                 references
             }
 
-            /// The number of records that hold `id`, as
-            /// [`Self::references_from`] counts them. Each arena is in
-            /// identity order.
             pub(crate) fn copies_of(&self, id: &str) -> usize {
                 let mut copies = 0;
                 $({
@@ -1472,8 +1431,6 @@ macro_rules! declare_document_arenas {
                 copies
             }
 
-            /// The holder the records of `id` in `arena` are, where they name
-            /// an id of `gone`. The arena is in identity order.
             pub(crate) fn holder(
                 &self,
                 native_links: crate::give_up::NativeLinks,
@@ -1506,8 +1463,6 @@ macro_rules! declare_document_arenas {
                 None
             }
 
-            /// Removes every record of `arena` whose id is in `ids`,
-            /// returning the number removed of each id.
             pub(crate) fn remove_ids(
                 &mut self,
                 arena: &crate::give_up::Arena,
@@ -1532,10 +1487,6 @@ macro_rules! declare_document_arenas {
                 removed
             }
 
-            /// Rewrites the JSON of each record of `id` in `arena` by
-            /// `rewrite`, and replaces the records where `rewrite` accepts
-            /// each and each reads back. Returns whether it replaced them.
-            /// The arena is in identity order.
             pub(crate) fn rewrite_records(
                 &mut self,
                 arena: &crate::give_up::Arena,
@@ -1633,8 +1584,6 @@ fn sort_arena<T: crate::schema::ArenaRecord>(rows: &mut [T]) {
     }
 }
 
-// Public arenas can change between calls. Check their current order instead
-// of retaining a flag that direct mutations could leave stale.
 fn arena_is_ordered<T: crate::schema::ArenaRecord>(values: &[T]) -> bool {
     values
         .windows(2)
@@ -1647,18 +1596,13 @@ fn arena_is_strictly_ordered<T: crate::schema::ArenaRecord>(values: &[T]) -> boo
         .all(|pair| pair[0].record_identity() < pair[1].record_identity())
 }
 
-/// An id a sorted arena held more than once, in copies that differ.
 #[derive(Debug)]
 pub(crate) struct RepeatedId {
-    /// The arena.
     pub(crate) arena: crate::give_up::Arena,
-    /// The repeated id.
     pub(crate) id: String,
-    /// The number of copies the decoder emitted.
     pub(crate) copies: usize,
 }
 
-/// What [`drop_repeated_copies`] keeps of an id whose copies differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DifferingCopies {
     /// Every copy, for the decode wrapper's give-up (§2.8).
@@ -1667,9 +1611,6 @@ pub(crate) enum DifferingCopies {
     First,
 }
 
-/// States one record for each id of a sorted arena whose copies hold one
-/// value, and records in `repeated` each id whose copies differ, keeping of
-/// it the copies `differing` names.
 pub(crate) fn drop_repeated_copies<T: PartialEq>(
     records: &mut Vec<T>,
     id: impl Fn(&T) -> &str,
@@ -1777,7 +1718,6 @@ macro_rules! declare_arena_name {
         }
 
         impl ArenaName {
-            /// The kind of the records of the arena `field` of `home`.
             pub(crate) fn record_kind(home: &str, field: &str) -> Option<crate::schema::EntityKind> {
                 $(if home == stringify!($home) && field == stringify!($field) {
                     return Some(<$ty as crate::schema::ArenaRecord>::KIND);
@@ -1787,7 +1727,6 @@ macro_rules! declare_arena_name {
         }
 
         impl<'a> Arenas<'a> {
-            /// Each record of an arena of `class`, as the give-up names it.
             pub(crate) fn seeds_of(self, class: ArenaClass) -> Vec<crate::give_up::Seed> {
                 let mut seeds = Vec::new();
                 $(if arena_class!($class) == class {
@@ -1799,8 +1738,6 @@ macro_rules! declare_arena_name {
                 seeds
             }
 
-            /// The ids of the records of each arena, by the arena's name, with
-            /// the kind of its records.
             pub(crate) fn record_ids(self) -> BTreeMap<ArenaName, (crate::schema::EntityKind, std::collections::BTreeSet<&'a str>)> {
                 let mut ids = BTreeMap::new();
                 $(ids.insert(
@@ -1813,8 +1750,6 @@ macro_rules! declare_arena_name {
                 ids
             }
 
-            /// Each record whose canonical JSON, written alone, is refused,
-            /// with the refusal.
             pub(crate) fn unwritable(self) -> Vec<(crate::give_up::Seed, crate::hash::finite_json::CanonicalJsonError)> {
                 let mut unwritable = Vec::new();
                 $(for record in &self.$home.$field {
@@ -1831,7 +1766,6 @@ macro_rules! declare_arena_name {
                 unwritable
             }
 
-            /// The first registered arena of `class` that holds a record.
             pub(crate) fn populated_arena(self, class: ArenaClass) -> Option<ArenaName> {
                 $(if arena_class!($class) == class && !self.$home.$field.is_empty() {
                     return Some(arena_name!($field, $class, $home));
@@ -1839,8 +1773,6 @@ macro_rules! declare_arena_name {
                 None
             }
 
-            /// Every registered arena of `class` that holds a record, in
-            /// registry order.
             pub(crate) fn populated_arenas(self, class: ArenaClass) -> Vec<ArenaName> {
                 let mut arenas = Vec::new();
                 $(if arena_class!($class) == class && !self.$home.$field.is_empty() {
@@ -1849,8 +1781,6 @@ macro_rules! declare_arena_name {
                 arenas
             }
 
-            /// The ids of the records of the arenas of `class`. A design
-            /// scope's identity is its definition's, a model id.
             pub(crate) fn identities_of(self, class: ArenaClass) -> std::collections::HashSet<&'a str> {
                 let mut ids = std::collections::HashSet::new();
                 $(if arena_class!($class) == class
@@ -1861,8 +1791,6 @@ macro_rules! declare_arena_name {
                 ids
             }
 
-            /// Every registered arena of a class `scope` holds that holds a
-            /// record naming an id of `targets` other than its own.
             pub(crate) fn naming(
                 self,
                 scope: ContentScope,
@@ -1916,11 +1844,8 @@ macro_rules! count_arenas {
     };
 }
 
-/// The number of arenas of the `geometry` and `model` homes. Their kinds
-/// take the first canonical indices.
 pub(crate) const MODEL_ARENA_COUNT: usize = arena_registry!(count_arenas);
 
-/// The number of records of each model arena of `ir`, by kind index.
 pub(crate) fn arena_lengths(ir: &CadIr) -> [usize; MODEL_ARENA_COUNT] {
     macro_rules! lengths {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {[$(ir.$home.$field.len()),*]};
@@ -2040,10 +1965,8 @@ macro_rules! declare_model_wire {
         }
 
         impl Model {
-            /// The members of the `model` home.
             const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
 
-            /// Reads the `model` home arena by arena.
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
                     $($field: home.arena(stringify!($field), model_read_id!($field, $ty)),)*
@@ -2069,7 +1992,6 @@ macro_rules! declare_model_wire {
 
 every_arena_registry!(declare_homes);
 
-/// Borrowed geometry and topology arenas for an embedded semantic record.
 #[cfg(test)]
 pub(crate) struct GeometrySnapshot<'a> {
     geometry: &'a Topology,
@@ -2080,8 +2002,6 @@ pub(crate) struct GeometrySnapshot<'a> {
 }
 
 impl Topology {
-    /// Index owners for a borrowed geometry serialization view that embeds
-    /// `model`'s tessellations.
     #[must_use]
     #[cfg(test)]
     pub(crate) fn geometry_snapshot<'a>(
@@ -2646,12 +2566,6 @@ impl Topology {
     }
 }
 
-/// Accept only the supported `ir_version`.
-///
-/// The version stays a [`serde_json::Value`] so a missing member and a
-/// non-string one are both reported as an unsupported version rather than as a
-/// missing-field or type error. This is the single version gate: both
-/// [`Deserialize`] for [`CadIr`] and [`CadIr::from_json`] call it.
 fn check_ir_version<E: serde::de::Error>(version: Option<&serde_json::Value>) -> Result<(), E> {
     if version.and_then(serde_json::Value::as_str) != Some(IR_VERSION) {
         return Err(E::custom(legacy::unsupported_version(version)));
@@ -2693,8 +2607,6 @@ fn ir_version_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     })
 }
 
-/// The neutral arenas of one document, borrowed: its current geometry, its
-/// model, its design, and its process.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Arenas<'a> {
     pub(crate) geometry: &'a Topology,
@@ -2878,7 +2790,6 @@ impl Serialize for ProcessWrite<'_> {
     }
 }
 
-/// How [`CadIr::serialize_wire`] writes the native records.
 #[derive(Clone, Copy)]
 enum NativeText<'a, 'input> {
     /// Each record through its own `Serialize`, for any serializer.
@@ -2888,8 +2799,6 @@ enum NativeText<'a, 'input> {
     Stored(crate::hash::finite_json::admission::CanonicalAdmission<'a, 'input>),
 }
 
-/// What the `native` member of [`CadIrWriteWire`] writes: the same JSON value
-/// either way.
 enum NativeWrite<'a> {
     /// Each record through its own `Serialize`, for any serializer.
     Records(&'a Native),
@@ -3037,8 +2946,6 @@ impl CadIrReadWire {
         Ok(self.into())
     }
 
-    /// Refuses an arena whose records do not state their ids in strictly
-    /// increasing order.
     fn check_arena_order(&self) -> Result<(), String> {
         let unordered = [
             (
@@ -3061,8 +2968,6 @@ impl CadIrReadWire {
         }
     }
 
-    /// Walks every chain of state bases, through the process states and the
-    /// evaluations they rest on, under the state chain ceiling.
     fn admit_state_chains(&self) -> Result<(), String> {
         admit_state_chains(&self.design, &self.process, Cycles::Refuse)
     }
@@ -3081,8 +2986,6 @@ pub(crate) fn check_state_chain_limit(
     result.map_err(cadmpeg_core::CodecError::malformed)
 }
 
-/// Walks every chain of state bases of `design` and `process` under the
-/// state chain ceiling.
 fn admit_state_chains(design: &Design, process: &Process, cycles: Cycles) -> Result<(), String> {
     let evaluations = ArenaChains::of_evaluations(&design.evaluations);
     evaluations.admit("evaluation", cycles)?;
@@ -3407,7 +3310,6 @@ impl CadIr {
         self.arenas().populated_arena(class)
     }
 
-    /// Borrow the document's neutral arenas.
     pub(crate) const fn arenas(&self) -> Arenas<'_> {
         Arenas {
             geometry: &self.geometry,
@@ -3500,8 +3402,6 @@ impl CadIr {
         wire.admit()
     }
 
-    /// Whether every arena of the document's homes and native namespaces is
-    /// in non-decreasing order of id, as [`Self::finalize`] leaves it.
     pub(crate) fn is_finalized(&self) -> bool {
         self.geometry.is_finalized()
             && self.model.is_finalized()
@@ -3510,11 +3410,6 @@ impl CadIr {
             && self.native.is_finalized()
     }
 
-    /// Sorts every arena of the document's homes and native namespaces by
-    /// id, keeping the arena order of the copies of one id, then states one
-    /// record of each id whose copies hold one value. Returns each id whose
-    /// copies differ, whose copies `differing` keeps. The arenas of a state's
-    /// delta are left as they are.
     pub(crate) fn repeated_ids(&mut self, differing: DifferingCopies) -> Vec<RepeatedId> {
         self.repeated_ids_on(differing, cadmpeg_core::parallelism())
     }
@@ -3573,7 +3468,6 @@ impl CadIr {
                 }
             }
         }
-        // The largest scans start first; the findings return in arena order.
         let mut jobs = jobs.into_iter().enumerate().collect::<Vec<_>>();
         jobs.sort_by_key(|(_, (len, _))| std::cmp::Reverse(*len));
         let mut found = Schedule::at_once(workers).map_owned(jobs, |(at, (_, scan))| (at, scan()));
@@ -3584,8 +3478,6 @@ impl CadIr {
             .collect()
     }
 
-    /// Whether every arena of the document's homes and native namespaces
-    /// states its ids once each, in increasing order.
     pub(crate) fn ids_in_order(&self) -> bool {
         self.geometry.unordered_arena().is_none()
             && self.model.unordered_arena().is_none()
@@ -3613,7 +3505,6 @@ impl CadIr {
         (kept, seeds)
     }
 
-    /// The record at `place`, as the give-up names it.
     pub(crate) fn record_at(&self, place: &crate::bounds::Place) -> Option<crate::give_up::Seed> {
         use crate::bounds::Place;
         use crate::give_up::{Arena, Seed};
@@ -3758,7 +3649,6 @@ impl SourceMeta {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_ir_version, serde_json::Value, "ir_version");
 cadmpeg_core::named_optional_field!(deserialize_source, SourceMeta, "source");
 cadmpeg_core::named_optional_field!(deserialize_up_axis, UpAxis, "up_axis");

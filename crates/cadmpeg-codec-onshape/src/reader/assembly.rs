@@ -26,7 +26,6 @@ pub(in crate::reader) mod mates;
 
 const ASSEMBLY_DEPTH: usize = 64;
 
-/// The rows of an optional array field of a source record.
 enum Rows<'v> {
     /// The field is absent or holds an array within the row limit.
     Read(&'v [Value]),
@@ -46,8 +45,6 @@ fn split_rows<'v>(row: &'v Value, field: &str) -> Rows<'v> {
 const MATE_NOTES_PER_LEVEL: usize = 16;
 const MATE_NOTE_LIMIT: usize = 256;
 
-/// The root element of an assembly bundle: `root_element`, or the first
-/// assembly element where the manifest names none.
 pub(super) fn root_element<'v>(manifest: &'v Value, elements: &'v [Value]) -> Option<&'v str> {
     match manifest.get("root_element") {
         None | Some(Value::Null) => elements
@@ -110,7 +107,6 @@ pub(super) fn read<'a>(
             }
         }
         let stated = element.get("id").and_then(Value::as_str);
-        // The give-up of the root names an invalid root id.
         if element.get("type").and_then(Value::as_str) == Some("ASSEMBLY")
             && !stated.is_some_and(element_id)
             && (stated.is_none() || stated != root_id)
@@ -515,9 +511,6 @@ pub(super) fn read<'a>(
     Ok(model)
 }
 
-/// One definition owns each body. A part definition lists the bodies its
-/// instances bind, so the Part Studio definitions in front of `studios` list
-/// only the bodies no part binds.
 fn release_bound_bodies(definitions: &mut [ProductDefinition], studios: usize) {
     let (studio, structure) = definitions.split_at_mut(studios.min(definitions.len()));
     let bound: BTreeSet<&BodyId> = structure
@@ -608,8 +601,6 @@ impl Rehome {
         })
     }
 
-    /// `part` with the ids that its records have in the bundle's document,
-    /// in the order of those ids.
     pub(super) fn apply(
         &self,
         ctx: &DecodeContext<'_>,
@@ -620,8 +611,6 @@ impl Rehome {
         Ok(part)
     }
 
-    /// The id that the record `text` has in the bundle's document, where it
-    /// is another one.
     pub(super) fn identity(&self, text: &str) -> Option<String> {
         let is_definition = self.definition.as_deref() == Some(text);
         if is_definition && self.target_definition.is_some() {
@@ -637,8 +626,6 @@ impl Rehome {
         }
     }
 
-    /// The name that a stream of the studio's file has in the bundle's
-    /// document. A studio with no source file has the streams of the bundle.
     fn stream(&self, name: &str) -> Option<String> {
         let key = self.key.as_ref()?;
         component::key(name).is_none().then(|| {
@@ -648,8 +635,6 @@ impl Rehome {
     }
 }
 
-/// Takes from `part` the components that the document already holds, by the
-/// `File` definitions in `existing`, with all their records and losses.
 pub(super) fn strip_existing_components(
     part: &mut Decoded,
     existing: &BTreeSet<ProductDefinitionId>,
@@ -676,8 +661,6 @@ pub(super) fn strip_existing_components(
         .retain(|loss| !paths.iter().any(|path| loss.message.starts_with(path)));
 }
 
-/// The head of each loss message of the captured studio whose STEP export is
-/// at `path`.
 pub(super) fn component_label(path: &str) -> String {
     format!("{path}: ")
 }
@@ -721,8 +704,6 @@ struct Structure<'a, 'ctx> {
     mate_exhausted: bool,
 }
 impl Structure<'_, '_> {
-    /// Each mate whose native paths every placement resolves, with those
-    /// paths as occurrence ids of the definition that lists the mate.
     fn resolved_mates(&mut self) -> Vec<crate::reader::design::assembly::StatedMate> {
         let mates = std::mem::take(&mut self.mates);
         let mut stated = Vec::with_capacity(mates.len());
@@ -745,8 +726,6 @@ impl Structure<'_, '_> {
         stated
     }
 
-    /// The occurrence paths of the connectors of `mate`, and the definition
-    /// that lists it where that is not the root.
     fn mate_paths(
         &self,
         mate: &mates::Mate,
@@ -766,7 +745,6 @@ impl Structure<'_, '_> {
                     .clone(),
             )
         };
-        // A path starts at the definition that lists the mate.
         let local = |path: &[String]| {
             (mate.listed.len() + 1..=path.len())
                 .map(|level| {
@@ -780,8 +758,6 @@ impl Structure<'_, '_> {
         Some(([local(first)?, local(second)?], component))
     }
 }
-/// The bundle member prefix of a Part Studio element: a fetched external
-/// studio is already named by its `external/<n>` prefix.
 fn studio_prefix(eid: &str) -> String {
     if eid.starts_with("external/") {
         eid.to_owned()
@@ -818,7 +794,6 @@ fn representation_name(
         .or_else(|| name.and_then(|s| NonBlankString::new(s.trim().to_owned())))
         .or_else(|| NonBlankString::new(body.as_str()))
         .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()))?;
-    // Each reserved name also tracks its next untried suffix as a base.
     if names.is_empty() {
         for existing in product.representations.iter().flatten() {
             names.insert(existing.name.as_str().to_owned(), 2);
@@ -902,8 +877,6 @@ impl Structure<'_, '_> {
         }
         Ok(())
     }
-    /// Maps the assembly `assembly`, the source record at `source`, at the
-    /// occurrence path `path`.
     fn level(
         &mut self,
         assembly: &Value,
@@ -990,8 +963,6 @@ impl Structure<'_, '_> {
                 Ok(occurrence) => {
                     product.occurrences.push(occurrence);
                     kept.insert(native, instance);
-                    // A later instance that holds the path of a given-up one
-                    // keeps the mates that name the path.
                     self.given_up.remove(&child);
                 }
                 Err(Error::Decode(reason)) => {
@@ -1015,8 +986,6 @@ impl Structure<'_, '_> {
         Ok(pid)
     }
 
-    /// Maps the instance `instance`, whose id is `native`, at the occurrence
-    /// path `path`.
     fn instance(
         &mut self,
         instance: &Value,
@@ -1213,8 +1182,6 @@ impl Structure<'_, '_> {
             eid
         };
         if let Some(body) = matched {
-            // Spellings of one part reference that bind the same final body
-            // place the definition that lists it first.
             if let Some((owner, representation)) = self.claimed.get(body) {
                 return Ok((owner.clone(), representation.clone()));
             }
@@ -1278,7 +1245,6 @@ impl Structure<'_, '_> {
             } else {
                 fetched.or(captured).unwrap_or(eid)
             };
-            // A local final body is keyed by the name of its part record, a fetched one by part id.
             let bound = if local_document {
                 name.and_then(|name| self.bodies.get(&(eid.to_owned(), name.to_owned())))
             } else {
@@ -1333,8 +1299,6 @@ impl Structure<'_, '_> {
         Ok((pid, None))
     }
 
-    /// The document, its state and the element that an instance of a target
-    /// outside the pinned bundle names.
     fn external(&self, instance: &Value) -> ExternalDocument {
         let (document, element) = self.index.studio_key(instance);
         ExternalDocument {

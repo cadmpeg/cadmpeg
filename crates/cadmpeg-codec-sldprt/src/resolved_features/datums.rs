@@ -23,20 +23,14 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
-/// A plane's origin, normal and u axis.
 pub(crate) type PlaneFrame = (Point3, Vector3, Vector3);
 
-/// A coordinate system's origin and its x, y and z axes.
 pub(crate) type AxesFrame = (Point3, Vector3, Vector3, Vector3);
 
-/// The datums of a part by the id of their history record, in millimetres.
 #[derive(Debug, Default)]
 pub(crate) struct Datums {
     pub(crate) planes: HashMap<String, Plane>,
-    /// The offset of each plane whose `D1` is a length.
     pub(crate) offsets: HashMap<String, Offset>,
-    /// The frame of each plane: the stored one, else the one its offset
-    /// places.
     pub(crate) placed: HashMap<String, PlaneFrame>,
     pub(crate) axes: HashMap<String, Axis>,
     pub(crate) points: HashMap<String, Point3>,
@@ -47,28 +41,16 @@ pub(crate) struct Datums {
 /// What the object of a reference plane stores (`sldprt.md` §2).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Plane {
-    /// Whether the object declares plane-data classes, every one of them
-    /// written in place with no references.
     pub(crate) fixed: bool,
     pub(crate) frame: Option<PlaneFrame>,
-    /// Whether the decoder constructs the origin and u axis of `frame` from
-    /// the plane's mid-plane constraint.
     pub(crate) constructed: bool,
-    /// The point and unit normal at the head of the plane-data object.
     pub(crate) head: Option<(Point3, Vector3)>,
-    /// The distance its `D1` parameter object stores, else the one that its
-    /// bare `D1` display shows.
     pub(crate) d1: Option<Length>,
-    /// Whether `d1` is the display's.
     pub(crate) displayed: bool,
-    /// The frame of the plane it is offset from, stored beside its own.
     pub(crate) support: Option<PlaneFrame>,
-    /// The id of the history record of the plane it names.
     pub(crate) source: Option<String>,
     pub(crate) face: Option<PlaneFace>,
-    /// The id of the history record that owns the face it names.
     pub(crate) face_owner: Option<String>,
-    /// How the frame of a plane-data object written as a class token reads.
     pub(crate) frame_form: PlaneDataForm,
 }
 
@@ -84,8 +66,6 @@ pub(crate) enum PlaneDataForm {
     MatrixAssumed,
 }
 
-/// A face that the object of a reference plane names, in the lane `lane` at
-/// the byte `at`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlaneFace {
     pub(crate) lane: String,
@@ -102,16 +82,13 @@ pub(crate) enum PlaneFaceIdentity {
 }
 
 impl Plane {
-    /// The normal and the u axis of the frame that the object stores.
     pub(crate) fn axes(&self) -> Option<(Vector3, Vector3)> {
         self.frame.map(|(_, normal, u_axis)| (normal, u_axis))
     }
 }
 
-/// The distance of a plane from the plane or face it is offset from.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Offset {
-    /// The distance along the reference's normal.
     pub(crate) distance: Length,
     pub(crate) reference: Option<OffsetReference>,
 }
@@ -125,28 +102,16 @@ pub(crate) enum OffsetReference {
     Face(PlaneFace),
 }
 
-/// What the object of a reference axis stores.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Axis {
     pub(crate) line: Option<(Point3, Vector3)>,
-    /// The source ids of the two planes it is the intersection of.
     pub(crate) planes: Option<[u32; 2]>,
 }
 
-/// The offset reference planes whose stored records give the decoder no side
-/// or no distance.
 #[derive(Debug, Default)]
 pub(crate) struct OffsetSideReport {
-    /// Planes at a nonzero `D1` whose side neither a stored frame nor the
-    /// point and normal of their plane-data object states, and planes at a
-    /// nonzero `D1` from a face whose plane the decoder does not read.
     pub(crate) unstated: NamedCount,
-    /// Planes that store a frame, or a point and normal, other than the plane
-    /// placed from their source plane and `D1`, each with what differs and
-    /// the side the plane keeps.
     pub(crate) contradicted: NamedCount,
-    /// Planes whose distance is the `D1` display: the decoder reads no stored
-    /// value that the display shows.
     pub(crate) displayed: NamedCount,
 }
 
@@ -198,8 +163,6 @@ impl OffsetSideReport {
 }
 
 impl Datums {
-    /// The loss of the reference planes whose frame is the matrix reading of
-    /// a token-written plane-data object that the fixed form reads otherwise.
     pub(crate) fn plane_form_losses(&self) -> Vec<LossNote> {
         let mut planes = self
             .planes
@@ -226,8 +189,6 @@ impl Datums {
         ]
     }
 
-    /// The datums that `lanes` store. `length_unit` is the unit the part
-    /// states, in which a bare `D1` display reads.
     pub(crate) fn read(
         ctx: &DecodeContext<'_>,
         histories: &[FeatureHistory],
@@ -242,8 +203,6 @@ impl Datums {
         })
     }
 
-    /// Write the distance of each offset plane over the `D1` display of its
-    /// record, so that the parameters read the same value.
     pub(crate) fn state_distances(&self, histories: &mut [FeatureHistory]) {
         for feature in histories
             .iter_mut()
@@ -259,8 +218,6 @@ impl Datums {
         }
     }
 
-    /// Read what takes the evaluated parameters of `histories`: the offset of
-    /// each plane, and the axes, whose planes can be offset.
     pub(crate) fn place(
         &mut self,
         histories: &[FeatureHistory],
@@ -288,8 +245,6 @@ impl Datums {
     }
 }
 
-/// The distance of the plane of `feature` from its reference: the one `plane`
-/// stores, else the length that its record's `D1` states.
 pub(super) fn plane_distance(feature: &Feature, plane: Option<&Plane>) -> Option<Length> {
     plane.and_then(|plane| plane.d1).or_else(|| {
         feature
@@ -299,11 +254,7 @@ pub(super) fn plane_distance(feature: &Feature, plane: Option<&Plane>) -> Option
     })
 }
 
-/// How far the cosine between the stored normal of an offset plane and the
-/// normal of its source plane can lie below one.
 const EPS_OFFSET_AXES_NORMAL: f64 = 1.0e-8;
-/// The largest sine of the angle between a stored u axis and the plane it is
-/// an axis of.
 const EPS_OFFSET_AXES_U: f64 = 1.0e-9;
 
 /// The frame of the plane at `distance` from the plane `source`, along its
@@ -332,8 +283,6 @@ pub(crate) fn offset_frame(
     )
 }
 
-/// Gives each plane of `frames` without a frame the one that `step` makes from
-/// the frame of the plane `parent` names, once that plane has one.
 pub(crate) fn place_chains<F: Copy>(
     frames: &mut [Option<F>],
     parent: impl Fn(usize) -> Option<usize>,
@@ -368,9 +317,6 @@ fn same_scalar(left: f64, right: f64) -> bool {
     (left - right).abs() <= OFFSET_FRAME_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
 
-/// Where a plane lies relative to `source`, when the two normals are parallel
-/// within `sine`: its signed distance along the normal of `source`, and the
-/// length of the displacement of its point within `source`.
 pub(super) fn parallel_plane_offset(
     source: (Point3, Vector3),
     plane: (Point3, Vector3),
@@ -386,7 +332,6 @@ pub(super) fn parallel_plane_offset(
     Some((signed, normal.perpendicular_part(displacement).norm()))
 }
 
-/// Whether two frames are of one plane.
 pub(crate) fn same_plane(
     (origin, normal, _): PlaneFrame,
     (other, other_normal, _): PlaneFrame,
@@ -436,7 +381,6 @@ fn stored_offset_side(
     StoredOffsetSide::Contradicted("parallel at a distance other than D1")
 }
 
-/// The plane an offset plane is offset from, by its node.
 #[derive(Clone, Debug)]
 enum Reference {
     Node(usize),
@@ -444,7 +388,6 @@ enum Reference {
     Face(PlaneFace),
 }
 
-/// A record of the feature tree, and the plane it is.
 struct Node<'a> {
     record: &'a Feature,
     label: String,
@@ -471,7 +414,6 @@ impl Node<'_> {
         self.plane?.support
     }
 
-    /// The point and normal of the stored frame, else of the plane-data head.
     fn stored(&self) -> Option<(Point3, Vector3)> {
         let plane = self.plane?;
         plane
@@ -480,10 +422,6 @@ impl Node<'_> {
             .or(plane.head)
     }
 
-    /// The signed distance of the plane from its reference `source`, at
-    /// `distance` from it: the side its stored frame states, else the side
-    /// the point and normal of its plane-data object state, else the sign of
-    /// `D1`. Adds what the records do not state to `report`.
     fn side(
         &self,
         source: (Point3, Vector3),
@@ -597,8 +535,6 @@ impl<'a> Nodes<'a> {
         for node in &nodes {
             references.push(node.plane.and_then(|plane| {
                 if let Some(source) = &plane.source {
-                    // An offset plane is offset from a plane, so a named record
-                    // of another class is no reference.
                     return index
                         .get(source.as_str())
                         .copied()
@@ -621,10 +557,6 @@ impl<'a> Nodes<'a> {
         Ok(Self(nodes))
     }
 
-    /// Bind each offset plane to the plane it is offset from, and give its
-    /// distance the side its stored records state. Returns the planes whose
-    /// records state no side, contradict the placed plane, or store no
-    /// distance.
     fn resolve(&mut self) -> OffsetSideReport {
         let mut report = OffsetSideReport::default();
         for node in &self.0 {
@@ -632,9 +564,6 @@ impl<'a> Nodes<'a> {
                 report.displayed.push(&node.label);
             }
         }
-        // A zero-distance offset from a named plane is that plane again. Only
-        // that chain is one plane: planes that coincide without it stay
-        // distinct candidates.
         let aliases = self
             .0
             .iter()
@@ -668,8 +597,6 @@ impl<'a> Nodes<'a> {
         let mut placed = (0..self.0.len())
             .filter(|index| frames.contains_key(index))
             .collect::<Vec<_>>();
-        // A plane is bound only against every plane that can be placed without
-        // it, so the binding does not depend on the listing order.
         while !placed.is_empty() {
             let mut next = 0;
             while let Some(&reference) = placed.get(next) {
@@ -729,8 +656,6 @@ impl<'a> Nodes<'a> {
         report
     }
 
-    /// Whether the offset plane `index` can be offset from the plane it
-    /// names: a plane before it, or a later one that its stored frames show.
     fn compatible(&self, index: usize) -> bool {
         let node = &self.0[index];
         let Some((distance, Some(Reference::Node(named)))) = node.offset else {
@@ -766,7 +691,6 @@ impl<'a> Nodes<'a> {
                 .is_none_or(|support| same_plane(support, frame)))
     }
 
-    /// The offset planes placed on each node, by that node.
     fn dependents(&self) -> HashMap<usize, Vec<usize>> {
         let mut dependents = HashMap::<usize, Vec<usize>>::new();
         for (index, node) in self.0.iter().enumerate() {
@@ -777,8 +701,6 @@ impl<'a> Nodes<'a> {
         dependents
     }
 
-    /// The offset planes that name no plane and whose stored frames can show
-    /// one.
     fn unbound(&self) -> Vec<UnboundPlane> {
         self.0
             .iter()
@@ -798,8 +720,6 @@ impl<'a> Nodes<'a> {
             .collect()
     }
 
-    /// The signed distance of `plane` from the placed plane `candidate`, when
-    /// its stored frames show it to be offset from that plane.
     fn binding_distance(
         &self,
         plane: &UnboundPlane,
@@ -822,9 +742,6 @@ impl<'a> Nodes<'a> {
             .then(|| plane.distance.copysign(signed))
     }
 
-    /// Places the offset plane `index` from the plane `reference` that it
-    /// names, on the side its stored records state. False when it has a frame
-    /// already or `reference` has none.
     fn place(
         &mut self,
         index: usize,
@@ -848,7 +765,6 @@ impl<'a> Nodes<'a> {
         true
     }
 
-    /// The offset of each offset plane, by record id.
     fn offsets(&self) -> HashMap<String, Offset> {
         self.0
             .iter()
@@ -872,8 +788,6 @@ impl<'a> Nodes<'a> {
             .collect()
     }
 
-    /// The frame of each node that is a plane: the stored one, else the one
-    /// its offset places.
     fn placements(&self) -> Vec<Option<PlaneFrame>> {
         let mut frames = self
             .0
@@ -903,8 +817,6 @@ impl<'a> Nodes<'a> {
     }
 }
 
-/// An offset plane that names no plane, with the planes that its stored frames
-/// show it to be offset from.
 struct UnboundPlane {
     index: usize,
     /// The magnitude of its stored distance.
@@ -923,8 +835,6 @@ impl UnboundPlane {
         }
     }
 
-    /// The only plane that the stored frames show, and the signed distance from
-    /// it.
     fn binding(&self) -> Option<(usize, Length)> {
         let mut found = self.found.iter();
         let (&plane, &(_, distance)) = found.next()?;
@@ -935,8 +845,6 @@ impl UnboundPlane {
     }
 }
 
-/// The plane that the chain of zero-distance offsets `aliases` makes of the
-/// node `index`.
 fn root(mut index: usize, aliases: &HashMap<usize, usize>) -> usize {
     let mut visited = HashSet::new();
     while visited.insert(index) {

@@ -75,8 +75,6 @@ use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_protein_with_generated_surface_stitch,
 };
 
-/// Covering fixture set as `(golden name, full .f3d bytes)`, built once per
-/// test binary.
 fn fixtures() -> &'static [(&'static str, Vec<u8>)] {
     static FIXTURES: LazyLock<Vec<(&'static str, Vec<u8>)>> = LazyLock::new(build_fixtures);
     &FIXTURES
@@ -338,8 +336,6 @@ fn build_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// A table whose parameter and feature columns name records that the
-/// geometry-only fixture lacks, beside a property column.
 fn golden_configuration_document() -> Vec<u8> {
     use crate::test_support::configuration_table::{
         bool_cell, expression_cell, object_target, property_target, string_cell, table_document,
@@ -393,8 +389,6 @@ fn update_requested() -> bool {
     std::env::var_os("UPDATE_GOLDEN").is_some()
 }
 
-/// Whether the caller asked to rewrite the frozen `tests/golden/fixtures/*.f3d`
-/// inputs from the builders (`UPDATE_GOLDEN_FIXTURES=1`).
 fn fixture_update_requested() -> bool {
     std::env::var_os("UPDATE_GOLDEN_FIXTURES").is_some()
 }
@@ -471,7 +465,6 @@ fn inspect_snapshot(bytes: &[u8]) -> String {
     text
 }
 
-/// Encodes an unedited decode result via the verbatim-replay branch.
 fn replay_outcome(decoded: Option<&DecodeResult>) -> Option<Result<Vec<u8>, String>> {
     let result = decoded?;
     let mut out = Vec::new();
@@ -497,8 +490,6 @@ fn replay_outcome(decoded: Option<&DecodeResult>) -> Option<Result<Vec<u8>, Stri
     Some(outcome)
 }
 
-/// The generate lane's bytes, and its losses one per line as
-/// `code severity message`.
 fn generate_outcome(decoded: Option<&DecodeResult>) -> (Option<Result<Vec<u8>, String>>, String) {
     let Some(result) = decoded else {
         return (None, String::new());
@@ -572,18 +563,12 @@ fn first_byte_diff(expected: &[u8], actual: &[u8]) -> String {
     )
 }
 
-/// Writes one golden, creating its branch directory.
-///
-/// Reached only where a comparison rejected the committed golden, so a
-/// regeneration over a clean tree writes nothing.
 fn write_golden(path: &Path, bytes: &[u8]) {
     std::fs::create_dir_all(path.parent().expect("golden path has a parent"))
         .expect("create golden dir");
     std::fs::write(path, bytes).unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
 }
 
-/// Reports the comparison of `actual` with the golden at `path`; in update mode,
-/// rewrites a rejected golden instead.
 fn settle(
     update: bool,
     path: &Path,
@@ -625,9 +610,6 @@ fn compare_bytes(update: bool, path: &Path, actual: &[u8], failures: &mut Vec<St
     settle(update, path, actual, verdict, failures);
 }
 
-/// Serializes the document a generated container decodes to, with every
-/// `*_sha256` attribute elided. Those digests cover written bytes that move
-/// under platform libm while the geometry still agrees within tolerance.
 fn generated_container_snapshot(bytes: &[u8]) -> String {
     let mut ir = match decode_result(bytes) {
         Ok(result) => result.into_parts().0,
@@ -646,8 +628,6 @@ fn generated_container_snapshot(bytes: &[u8]) -> String {
     ir.to_canonical_json().expect("serialize canonical ir")
 }
 
-/// Compares produced bytes against a golden container by the document each
-/// decodes to, tolerating last-place disagreement in decoded numbers.
 fn compare_decoded_bytes(update: bool, path: &Path, actual: &[u8], failures: &mut Vec<String>) {
     let verdict = std::fs::read(path).map(|expected| {
         if expected == actual {
@@ -676,7 +656,6 @@ fn remove_if_exists(path: &Path) {
     }
 }
 
-/// How a lane's produced bytes are held to their golden.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ByteComparison {
     /// The bytes must match the golden exactly.
@@ -845,9 +824,6 @@ fn golden_output_is_deterministic() {
     }
 }
 
-/// Every committed fixture replays its retained bytes back to itself. A
-/// fixture whose decode keeps bytes it did not decode replays too, and its
-/// report carries `export:source.carried`.
 #[test]
 fn fixtures_replay_verbatim() {
     let mut marked = Vec::new();
@@ -884,19 +860,12 @@ fn fixtures_read_as_edited_are_patched() {
     }
 }
 
-/// How far the mutation lane moves a point, in millimetres.
 const MUTATION_MM: f64 = 1.0;
 
-/// Fixtures whose measures the mutation lane compares across the patch
-/// writer: every fixture with a point except `design_copy_paste`, whose
-/// occurrences place its bodies.
 const MEASURED_FIXTURE_FLOOR: usize = 60;
 
-/// Fixtures with no point for the mutation lane to move.
 const FIXTURES_WITHOUT_POINTS: [&str; 1] = ["container_metadata_only"];
 
-/// Serializes the neutral geometry and model plus unit and tolerance
-/// declarations.
 fn neutral_document(ir: &CadIr) -> String {
     snapshot_text(&cadmpeg_core::json!({
         "geometry": json::to_value(&ir.geometry).expect("serialize geometry"),
@@ -969,7 +938,6 @@ fn with_widened_tolerances(
     (expected, widened)
 }
 
-/// An edit to a decoded document survives the patch writer.
 #[test]
 fn an_edit_survives_the_patch_writer() {
     let mut edited_count = 0usize;
@@ -1023,8 +991,6 @@ fn an_edit_survives_the_patch_writer() {
                             "fixture `{name}`: the patched container decodes to a different document: {mismatch}"
                         );
                     }
-                    // The decode states each opened gap as its vertex's
-                    // tolerance, which enters the measures' model tolerance.
                     if let Some(report) =
                         measures_decide(name, &expected).expect("the fixture is measured")
                     {
@@ -1064,7 +1030,6 @@ fn an_edit_survives_the_patch_writer() {
     );
 }
 
-/// Every committed fixture must still match its builder bytes.
 #[test]
 fn golden_fixtures_match_builders() {
     if fixture_update_requested() {
@@ -1088,11 +1053,6 @@ fn golden_fixtures_match_builders() {
     );
 }
 
-/// Every key the wire-shape cut deleted is now refused where it used to sit.
-///
-/// The skin construction is exercised on the document route through the
-/// synthetic `skin_surface` fixture; the vector offset roles are refused
-/// by the type that owns them.
 #[test]
 fn the_deleted_wire_keys_are_refused_at_the_level_they_were_deleted_from() {
     use cadmpeg_ir::geometry::procedural_curves::VectorOffsetRoles;
@@ -1136,9 +1096,6 @@ fn the_deleted_wire_keys_are_refused_at_the_level_they_were_deleted_from() {
     assert!(error.contains("labels"), "{error}");
 }
 
-/// A construction that owns a revision-gated cache form states its
-/// solved-cache fit tolerance there, so the procedural record cannot state it
-/// a second time.
 #[test]
 fn a_revision_cached_surface_refuses_a_record_level_cache_fit_tolerance() {
     let decoded = F3dCodec
@@ -1172,8 +1129,6 @@ fn a_revision_cached_surface_refuses_a_record_level_cache_fit_tolerance() {
     assert!(error.contains("cache_fit_tolerance"), "{error}");
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. Every committed input the codec admits is cut to geometry depth.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let inputs = fixtures()

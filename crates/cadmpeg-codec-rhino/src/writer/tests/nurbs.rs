@@ -143,9 +143,6 @@ fn a_pcurve_with_a_reversed_wrapper_is_written_along_its_use() {
     assert_explicit_nurbs_pcurves_round_trip(&explicit_nurbs_pcurve_sheet(true));
 }
 
-/// A sheet whose edge 1 has a NURBS pcurve on each of its coedges. Where
-/// `wrapped`, the pcurve of the reversed coedge runs along the edge, states
-/// a reversed wrapper, and its use runs it backwards.
 fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
     let mut ir = adjacent_quad_sheet();
     ir.geometry.edges[1].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
@@ -695,9 +692,6 @@ fn nurbs_surface_patch_without_boundary_pcurves_omits_the_face_and_names_it() {
     );
 }
 
-/// The archive's pole lane states the figure `check_nurbs_surface` proved
-/// when the surface was admitted. The in-memory grid is never narrowed a
-/// second time at the write site.
 #[test]
 fn the_nurbs_surface_pole_lane_is_the_admitted_count() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -726,9 +720,6 @@ fn the_nurbs_surface_pole_lane_is_the_admitted_count() {
 
     let payload = super::super::nurbs_surface_payload(&surface, pole_count)
         .expect("finite homogeneous poles");
-    // 0x10 version byte, eight i32 header lanes, six f64 bounding-box
-    // coordinates, then each of the two knot lanes as one i32 count and two
-    // interior f64 knots.
     let lane = 1 + 8 * 4 + 6 * 8 + 2 * (4 + 2 * 8);
     assert_eq!(
         cadmpeg_core::decode::View::i32_le_at(&payload, lane),
@@ -767,9 +758,6 @@ fn admitted_degree_zero_nurbs_are_writer_limits() {
     ));
 }
 
-/// The finding for a degree-one trim over `domain` on a unit bilinear surface.
-/// The edge runs through `control_points` and the pcurve through `uv`, from
-/// (1, 0, 0) back to the origin.
 fn large_domain_trim_finding(
     domain: [f64; 2],
     knots: Vec<f64>,

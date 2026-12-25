@@ -387,7 +387,6 @@ impl fmt::Display for LossTaxonomy {
     }
 }
 
-/// Namespace for shared (non-codec-local) loss codes.
 pub(crate) const SHARED_LOSS_NAMESPACE: &str = "shared";
 
 /// Machine-readable loss code on the decode/export wire.
@@ -731,7 +730,6 @@ pub fn withdraw(losses: &mut Vec<LossNote>, code: &LossKind, subject: impl fmt::
     losses.retain(|loss| loss.code != *code || loss.subject.as_deref() != Some(subject.as_str()));
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_strict_floor, Severity, "strict_floor");
 cadmpeg_core::named_optional_field!(deserialize_provenance, SourceProvenance, "provenance");
 cadmpeg_core::named_optional_field!(deserialize_count, u64, "count");

@@ -17,7 +17,6 @@ cadmpeg_core::named_optional_field!(
     "tangency_weight_owner_record_index"
 );
 
-/// Operation data of a `Fillet` scope: fixed scalar lanes or the fillet sets of its prefix.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct DesignFilletScope {
     pub(crate) fixed: Option<DesignFixedFilletParameters>,
@@ -25,8 +24,6 @@ pub(crate) struct DesignFilletScope {
 }
 
 impl DesignFilletScope {
-    /// The payload of one decoded `Fillet` scope; a set list takes precedence
-    /// over fixed scalar lanes.
     pub(crate) fn admit(
         fixed: Option<DesignFixedFilletParameters>,
         sets: Option<DesignFilletSetList>,
@@ -246,7 +243,6 @@ pub(crate) struct DesignFilletMidpointOwners {
 }
 
 impl DesignFilletSetLaw {
-    /// Each owner of the law with the source kind of its parameter.
     pub(crate) fn owner_roles(&self) -> impl Iterator<Item = (u32, &'static str)> + '_ {
         let (fixed, middle) = match self {
             Self::Constant {
@@ -295,8 +291,6 @@ impl DesignFilletSetLaw {
             }))
     }
 
-    /// The radius law of the parameters that the owners of this law own, where
-    /// `parameter` gives the parameter record of an owner record.
     pub(crate) fn radius_law(
         &self,
         parameter: impl Fn(u32) -> Option<u32>,

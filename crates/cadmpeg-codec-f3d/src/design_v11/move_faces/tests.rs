@@ -14,8 +14,6 @@ use cadmpeg_ir::report::loss::LossNote;
 const TRANSFORM_RECORD: u32 = 200;
 const GROUP_RECORD: u32 = 100;
 
-/// A Move Face scope whose ordered reference table is `table`, marking
-/// `GROUP_RECORD` as its face group and `TRANSFORM_RECORD` as its transform.
 fn move_scope(rows: [[f64; 4]; 4], table: &[u32]) -> DesignParameterScope {
     let mut scope = scope(DesignFeatureKind::MoveFace);
     scope
@@ -98,7 +96,6 @@ fn a_pure_translation_states_its_direction_and_distance_in_millimetres() {
 
 #[test]
 fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
-    // A quarter turn about the z axis through the point (1, 0, 0) cm.
     let rows = [
         [0.0, -1.0, 0.0, 1.0],
         [1.0, 0.0, 0.0, -1.0],
@@ -136,8 +133,6 @@ fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
 
 #[test]
 fn a_half_turn_about_a_negative_axis_states_its_axis_and_angle() {
-    // 180 degrees about -Z through the point (1, 2, 0) cm, with the sine that
-    // `sin(PI)` leaves.
     let (sine, cosine) = std::f64::consts::PI.sin_cos();
     let rows = [
         [cosine, sine, 0.0, 2.0],
@@ -162,7 +157,6 @@ fn a_half_turn_about_a_negative_axis_states_its_axis_and_angle() {
 
 #[test]
 fn a_motion_that_is_neither_a_translation_nor_a_turn_stays_a_fixed_matrix() {
-    // A turn about the z axis whose translation has a component along the axis.
     let rows = [
         [0.0, -1.0, 0.0, 0.0],
         [1.0, 0.0, 0.0, 0.0],

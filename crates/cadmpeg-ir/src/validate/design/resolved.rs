@@ -54,7 +54,6 @@ macro_rules! topology_arenas {
 
 macro_rules! declare_arenas {
     ($($field:ident: $arena:ident,)*) => {
-        /// A `Topology` arena.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub(super) enum Arena {
             $($arena,)*
@@ -74,7 +73,6 @@ macro_rules! declare_arenas {
             }
         }
 
-        /// Each record of `topology`: its arena, identity, and index.
         pub(super) fn records(topology: &Topology) -> Vec<(Arena, &str, usize)> {
             let mut records = Vec::new();
             $(for (at, record) in topology.$field.iter().enumerate() {
@@ -83,7 +81,6 @@ macro_rules! declare_arenas {
             records
         }
 
-        /// Reserves exact arena capacity in `into` for every record in `records`.
         fn reserve_arenas(into: &mut Topology, records: &[Located<'_>]) {
             #[derive(Default)]
             struct Counts {
@@ -101,7 +98,6 @@ macro_rules! declare_arenas {
         }
 
         impl Located<'_> {
-            /// Appends a copy of the record to its arena of `into`.
             fn copy_into(self, into: &mut Topology) {
                 match self.arena {
                     $(Arena::$arena => into
@@ -140,8 +136,6 @@ impl Arena {
         }
     }
 
-    /// The name kind of an entity of this arena; a subdivision cage and a
-    /// record no `EntityRef` names have none.
     pub(super) const fn name_kind(self) -> Option<NameKind> {
         match self {
             Self::Body => Some(NameKind::Body),
@@ -161,8 +155,6 @@ impl fmt::Display for Arena {
     }
 }
 
-/// A topology record of a state: the `Topology` that holds it, its index
-/// there, and its slot in the [`RefGraph`] of the walk.
 #[derive(Clone, Copy)]
 struct Located<'a> {
     arena: Arena,
@@ -171,15 +163,11 @@ struct Located<'a> {
     slot: u32,
 }
 
-/// The records that a current state's bodies reach (as `RefGraph` slots), and
-/// their name entries.
 struct ExtentSlots<'a> {
     slots: Vec<u32>,
     names: BTreeMap<&'a EntityRef, &'a NameEntry>,
 }
 
-/// What the bottom of a chain of bases reads: `'a` borrows the document and
-/// `'g` the reference graph of the walk.
 type SlotNames<'a> = HashMap<u32, Vec<(&'a EntityRef, &'a NameEntry)>>;
 
 struct Resolver<'a, 'g, 'c> {
@@ -286,12 +274,8 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
     }
 }
 
-/// The regions and faces one worker reads at a time.
 const CHILD_CHUNK: usize = 2048;
 
-/// Build CSR mapping geometry `Body` slots -> `Region` slots and `Shell`
-/// slots -> `Face` slots (D29), preserving arena order and keeping the first
-/// slot on duplicate ids.
 fn build_derived_children_csr(
     geom: &Topology,
     graph: &RefGraph<'_>,
@@ -362,11 +346,6 @@ fn build_derived_children_csr(
 }
 
 impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
-    /// The state a chain of bases ends on: nothing, or the extent of a
-    /// scope's current state at a position, its bodies and the records of the
-    /// current geometry they reach, through references and through the
-    /// derived child lists, their name entries, and its poses. `None` where
-    /// the scope has no current state there.
     fn bottom(&self, checks: bool, bottom: Bottom<'_>) -> Option<State<'g>> {
         let Bottom::Current(scope, position) = bottom else {
             return Some(State::empty(self.graph));
@@ -391,8 +370,6 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
         ))
     }
 
-    /// The topology records (as `RefGraph` slots) that `bodies` reach through
-    /// the derived child lists and references, with their name entries.
     fn geometry_extent<'b>(
         &self,
         bodies: impl IntoIterator<Item = &'b BodyId>,
@@ -457,9 +434,6 @@ impl IdentitySet for HashSet<&str, FastBuildHasher> {
     }
 }
 
-/// Whether a reference to `target` from a state leaves it: the state does
-/// not hold `target` (`held` false), and `target` is a record of a
-/// `Topology` of the document or no record of it.
 pub(crate) fn leaves_state(
     held: bool,
     target: &str,
@@ -479,7 +453,6 @@ fn arenas(topology: &Topology) -> HashMap<&str, Arena, FastBuildHasher> {
     arenas
 }
 
-/// The `Topology` of each delta of `deltas`.
 fn delta_records<'a>(
     deltas: impl Iterator<Item = &'a crate::design::evaluation::StateDelta>,
 ) -> impl Iterator<Item = &'a Topology> {
@@ -632,9 +605,6 @@ pub(super) fn check_resolved_states(
         };
         let mut committed = 0;
         if bottoms.len() == 1 && workers > 1 && roots.len() > 1 {
-            // Each fork keeps a copy of the bottom. Bound the copies across all
-            // current bases by the amount of new topology. The empty bottom has
-            // only one group of roots.
             let changed = roots
                 .iter()
                 .filter_map(|&at| evaluations[at].content.as_ref())
@@ -648,8 +618,6 @@ pub(super) fn check_resolved_states(
             };
             let width = copies.min(workers).min(roots.len()).max(1);
             let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
-            // Each batch checks its states' rules on threads in proportion to
-            // the new topology below its roots.
             let weighted = batches
                 .iter()
                 .map(|&batch| (batch, below_roots(evaluations, &children, batch)))
@@ -793,8 +761,6 @@ impl<'g> WalkBottom<'_, 'g, '_> {
     }
 }
 
-/// The vertices and edges that the deltas of `roots` and of every
-/// evaluation above them state, and one for each such evaluation.
 fn below_roots(evaluations: &[Evaluation], children: &[Vec<usize>], roots: &[usize]) -> usize {
     let mut stack = roots.to_vec();
     let mut weight = 0;
@@ -837,7 +803,6 @@ fn apply_evaluation<'a>(
     Ok(applied)
 }
 
-/// Every name entry of the current geometry names an entity of it.
 fn check_current_names(
     ir: &crate::document::CadIr,
     geometry: &HashMap<&str, Arena, FastBuildHasher>,
@@ -859,9 +824,6 @@ fn check_current_names(
     }
 }
 
-/// The resolved state's name, owner, member, instance-body, and pose entries
-/// name what the state holds; instance-body and pose paths resolve from
-/// `root`, the definition of the state's scope.
 fn check_entries(
     index: &DesignRecords<'_>,
     state: &State<'_>,
@@ -949,10 +911,6 @@ fn check_entries(
     }
 }
 
-/// Each record of the resolved state references only topology records of the
-/// state: a reference to an id that the state does not hold is reported
-/// unless the id is a record of the document outside every `Topology`, which
-/// the reference checks resolve.
 fn check_closure(state: &State<'_>, evaluation: &str, findings: &mut Vec<Finding>) {
     for (id, target) in &state.open {
         super::error(
@@ -1222,7 +1180,6 @@ mod multi_scope_tests {
         assert!(ok_1 && ok_n);
         assert_eq!(findings_1, findings_n);
 
-        // Tighter recursion/refusal depth budget: 1T and 8T must match identically.
         let (ref_ok_1, ref_findings_1) = run(1, 1);
         let (ref_ok_n, ref_findings_n) = run(8, 1);
         assert_eq!(ref_ok_1, ref_ok_n);

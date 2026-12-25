@@ -38,10 +38,8 @@ use crate::loss::SldprtLossCode;
 use crate::records;
 pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
-/// What the operations pick in other documents.
 #[derive(Default)]
 pub(super) struct Foreign {
-    /// The assemblies that the picks run through, by id.
     pub(super) definitions: BTreeMap<ProductDefinitionId, ProductDefinition>,
     /// The feature of each such pick.
     picked: Vec<FeatureId>,
@@ -49,7 +47,6 @@ pub(super) struct Foreign {
     configured: Vec<FeatureId>,
 }
 
-/// What the readers of a part's operations state besides the operations.
 #[derive(Default)]
 pub(super) struct Out {
     datums: datum::Losses,
@@ -81,11 +78,8 @@ pub(super) struct Out {
     /// The chamfers whose edges are the edge references of their mark
     /// records.
     chamfer_record_edges: Vec<FeatureId>,
-    /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
-    /// The kind of each parameter that an operand binds.
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
-    /// The parameters a fillet bound as its conic ratio.
     pub(super) conic_ratio: Vec<ParameterId>,
     /// The fillets that name no `D1` among several dimensions.
     fillet_radii: Vec<FeatureId>,
@@ -137,7 +131,6 @@ pub(super) struct Out {
     centroid_centers: Vec<FeatureId>,
     /// The scales whose center word `1` is read as the model origin.
     origin_centers: Vec<FeatureId>,
-    /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     /// The planar surfaces whose boundary the two defining component paths of
     /// their interval supply.
@@ -147,8 +140,6 @@ pub(super) struct Out {
 }
 
 impl Out {
-    /// The sketches that an extrude or a revolve picks, with the feature and
-    /// name of each pick.
     pub(super) fn picked_sketches(&self) -> Vec<(FeatureId, Option<String>, SketchId)> {
         self.extrudes
             .profiles
@@ -159,8 +150,6 @@ impl Out {
             .collect()
     }
 
-    /// The extrudes whose `Sketch` pick's closed regions differ from the
-    /// stored profile loops, with their name and how they differ.
     pub(super) fn extrude_profiles_differ(
         &self,
     ) -> Vec<(FeatureId, Option<String>, Vec<Difference>)> {
@@ -516,13 +505,11 @@ impl Out {
         notes
     }
 
-    /// The operands that no record states, by feature.
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
         self.unread.clone()
     }
 }
 
-/// Whether the class of `record` adds the material that its solid sweeps.
 pub(super) fn adds_material(record: &records::Feature) -> bool {
     matches!(
         record.input_class.as_deref(),
@@ -530,7 +517,6 @@ pub(super) fn adds_material(record: &records::Feature) -> bool {
     )
 }
 
-/// The note of the operands `unread` that the operations do not state, by operand.
 pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
     let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
     for (feature, operand) in unread {
@@ -554,7 +540,6 @@ pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossN
     })
 }
 
-/// A feature, its record, and what its operands are read from.
 pub(super) struct Reader<'a> {
     feature: &'a Feature,
     record: &'a records::Feature,
@@ -566,8 +551,6 @@ pub(super) struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// State that the record holds `operand`, which the operation does not
-    /// state.
     fn unread(&mut self, operand: &'static str) {
         let unread = (self.feature.id.clone(), operand);
         if self.out.unread.last() != Some(&unread) {
@@ -575,8 +558,6 @@ impl Reader<'_> {
         }
     }
 
-    /// State that a fillet names no `D1` among several dimensions, so the one
-    /// dimension that is not the conic ratio supplies the radius.
     fn radius_from_remaining(&mut self) {
         self.out.fillet_radii.push(self.feature.id.clone());
     }
@@ -590,15 +571,11 @@ impl Reader<'_> {
             .insert(self.record.id.clone());
     }
 
-    /// State that the operation's field at `path` holds what no record of the
-    /// feature stores.
     fn inferred(&mut self, path: &'static str) {
         self.out.inferred.push((self.feature.id.clone(), path));
     }
 }
 
-/// State the operation of each `Unresolved` feature whose record a reader
-/// reads, and mark the feature where an operand stays unread.
 pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut out = Out::default();
     let claimed = context
@@ -690,7 +667,6 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     out
 }
 
-/// What the records of the break corners of `features` state.
 pub(super) fn break_corners(
     features: &[Feature],
     context: &Context<'_>,
@@ -726,7 +702,6 @@ pub(super) fn break_corners(
     stated
 }
 
-/// Preserve the ordering of features named in an untyped operation's native paths.
 fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {
     for face in context.read.faces(record) {
         for native in face.producers.iter().map(String::as_str).chain(face.owner) {
@@ -741,9 +716,6 @@ fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Fe
     }
 }
 
-/// The operation of `family` that the record states; `None` for a sketch,
-/// which `sketch::project` states, and for a datum whose record states neither
-/// a reference nor a value.
 fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation> {
     if let Some(form) = source::SourceForm::of(reader.record) {
         return Some(source::read(form, reader));

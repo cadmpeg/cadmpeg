@@ -148,8 +148,6 @@ struct Label {
     offset: u64,
 }
 
-/// A document with the derived base scopes [`SCOPE`] and [`OTHER`], each with
-/// one stored feature, where the tail of [`SCOPE`] stores `label`.
 fn derived_document(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     label: Option<&'static str>,
@@ -175,8 +173,6 @@ fn derived_document(
     ir
 }
 
-/// The followed derive record of [`SCOPE`] with the source elements
-/// `elements`, two of which are bodies.
 fn followed(elements: Vec<u64>) -> Followed {
     let derive = DesignExternalDerive {
         record_index: 5,
@@ -281,7 +277,6 @@ fn the_timeline_item_of_a_derive_takes_the_label_of_its_scope_before_the_record_
             Some("f3d:Design/BulkStream.dat:design-feature-timeline#1"),
         );
         item.id = FeatureId::mint("f3d:design:timeline-item#1:5").unwrap();
-        // The scope of the derive has no feature of its own.
         ir.design.features = vec![item];
         apply(
             &ctx,

@@ -21,24 +21,14 @@ use crate::records::feature::geometric_relationship::{
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// Records of one constraint: the relation, its owner, and per side a group,
-/// a point-data record, and the selection of each.
 const CONSTRAINT_RECORDS: usize = 10;
-/// The relation codes of a linear relation record.
 const LINEAR_CODES: [u8; 3] = [3, 5, 6];
-/// The values of the flip word of a linear relation record.
 const FLIP_WORDS: [u32; 2] = [1, 2];
-/// The flip word of a flipped linear relation.
 const FLIPPED_WORD: u32 = 1;
-/// The identity flag of an operand locator.
 const IDENTITY_FLAG: u8 = 1;
-/// Length in bytes of a table entry: a marked scope reference, the zero
-/// flag byte, and a 4×4 matrix of f64 values.
 const ENTRY_LEN: usize = 11 + 1 + 16 * size_of::<f64>();
-/// The `direction` value of every point-data record of a constraint.
 const UNSET_DIRECTION: f64 = -1.0;
 
-/// Byte offsets of the references of a relation record.
 struct RelationOffsets {
     owner: usize,
     first_point: usize,
@@ -84,7 +74,6 @@ struct Reader<'a, 't> {
     types: &'t crate::design::decode::meta::StreamTypes<'t>,
 }
 
-/// A point-data record read from its frame.
 struct PointRead {
     selection: u32,
     /// The construction rule of the point.
@@ -97,7 +86,6 @@ struct PointRead {
     identity: Vec<u8>,
 }
 
-/// One side of a constraint, with the tables its records name.
 struct Side {
     record: DesignGeometricSide,
     /// The operation tables of the group's two locators and of the point's.
@@ -118,7 +106,6 @@ impl<'a> Reader<'a, '_> {
             })
     }
 
-    /// The bytes of a record from its indexed header to its paired header.
     fn frame(&self, index: u32) -> Option<&'a [u8]> {
         let (start, paired) = self.records.frames(index).next()?;
         Some(self.source.child(start, paired)?.window())
@@ -149,7 +136,6 @@ impl<'a> Reader<'a, '_> {
         (table != 0 && self.has_type(table, TABLE_TYPE, 4)).then_some(table)
     }
 
-    /// The asset and context UUID bytes of a face-recipe selection.
     fn selection_identity(&self, index: u32) -> Option<Vec<u8>> {
         let bytes = self.frame(index)?;
         if !self.has_type(index, SELECTION_TYPE, 3) {
@@ -166,7 +152,6 @@ impl<'a> Reader<'a, '_> {
         Some([asset, context].concat())
     }
 
-    /// The selection and the two locator tables of a construction group.
     fn group(&self, index: u32) -> Option<(u32, [u32; 2], Vec<u8>)> {
         let bytes = self.frame(index)?;
         if !self.has_type(index, GROUP_TYPE, 1)
@@ -183,8 +168,6 @@ impl<'a> Reader<'a, '_> {
         Some((selection, tables, self.selection_identity(selection)?))
     }
 
-    /// The position, rule, selection, and locator tables of a point-data
-    /// record.
     fn point(&self, index: u32) -> Option<PointRead> {
         let bytes = self.frame(index)?;
         if !self.has_type(index, POINT_TYPE, 3)
@@ -237,7 +220,6 @@ impl<'a> Reader<'a, '_> {
         })
     }
 
-    /// One constraint, with the locators and tables of its two operands.
     fn constraint(
         &self,
         relation: u32,
@@ -306,7 +288,6 @@ impl<'a> Reader<'a, '_> {
         ))
     }
 
-    /// The pose that an operation table stores for `scope_index`.
     fn pose(&self, table: u32, scope_index: u32) -> Option<[[f64; 4]; 4]> {
         let bytes = self.open_frame(table)?;
         let mut found = None;
@@ -371,7 +352,6 @@ pub(super) fn read(
     {
         return None;
     }
-    // The ten records of each constraint account for every table member once.
     let claimed = constraints
         .iter()
         .flat_map(|constraint| {

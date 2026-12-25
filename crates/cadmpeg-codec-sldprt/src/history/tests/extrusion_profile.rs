@@ -524,8 +524,6 @@ fn explicit_extrusion_end_conditions_are_stated() {
     }
 }
 
-/// The one dimension of a two-sided extrude is the depth of its first side,
-/// whatever its name. A dimension named for the second side is not.
 #[test]
 fn a_two_sided_extrusion_gives_its_one_depth_to_the_first_side() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -840,9 +838,6 @@ fn decode_projects_feature_input_extrusion_operations() {
         );
     }
 
-    // The Keywords type token outranks form code 6, which states no
-    // operation, and form codes 1 and 5, whose subtraction is only their likely
-    // reading.
     for (code, kind, expected) in [
         (
             6,

@@ -19,10 +19,6 @@ use cadmpeg_ir::report::{
 };
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one `.sldprt` transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`SldprtLossCode::code`]) is the stable contract.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SldprtLossCode {
@@ -1212,7 +1208,6 @@ pub(crate) enum SldprtLossCode {
 }
 
 impl SldprtLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -1667,7 +1662,6 @@ impl SldprtLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -2499,7 +2493,6 @@ impl SldprtLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
@@ -2519,22 +2512,12 @@ impl SldprtLossCode {
         }
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `sldprt/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
 
-/// One refused spline lane, named by the record that stated it.
-///
-/// `record` names the instance: the attribute id, coedge id, edge id or face
-/// attribute of the record whose lanes do not pair, followed by the pairing's
-/// own refusal. The B-rep model carries the absence of one carrier, so the
-/// refusal is a loss and the decode continues.
 pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
     let message = format!(
         "{record}; the carrier is not emitted and the entities that reference it fall back \
@@ -2566,7 +2549,6 @@ mod tests {
         );
     }
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = SldprtLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -2984,7 +2966,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -3002,7 +2983,6 @@ mod tests {
         }
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in SldprtLossCode::ALL {

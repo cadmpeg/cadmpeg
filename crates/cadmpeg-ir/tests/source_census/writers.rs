@@ -11,48 +11,31 @@ use crate::{
     is_test_module, is_test_path, parse_source, serde_string, write_spelling, WriteSpelling,
 };
 
-/// The writing declaration of a read type the routing attributes do not name.
-///
-/// A read-only wire whose owner states `try_from` or `from` is paired by that
-/// attribute, and a type that derives `Serialize` writes its own keys. What is
-/// left is a wire named in a hand-written reader, a hand-written writer, or
-/// an enum variant. Each entry gives the file, reading type, writing type,
-/// and optional writing variant. The writing type resolves from the reading
-/// type's own module.
 const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
-    // `PolylineCurve` writes through `PolylineCurveWriteWire` in its
-    // hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry/sampled.rs",
         "PolylineCurveWire",
         "PolylineCurveWriteWire",
         None,
     ),
-    // `CadIr` writes through `CadIrWriteWire` in its hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/document.rs",
         "CadIrReadWire",
         "CadIrWriteWire",
         None,
     ),
-    // `SourceFidelity` writes through `SourceFidelityWriteWire` in its
-    // hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/source_fidelity.rs",
         "SourceFidelityWire",
         "SourceFidelityWriteWire",
         None,
     ),
-    // Each of these is read by a hand-written `Deserialize` impl for the type
-    // named beside it, which derives `Serialize` and writes the keys.
     (
         "crates/cadmpeg-ir/src/geometry/sampled.rs",
         "PolygonalSurfaceWire",
         "PolygonalSurface",
         None,
     ),
-    // `NurbsSurface` writes through `NurbsSurfaceInner` in its hand-written
-    // `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry/nurbs.rs",
         "NurbsSurfaceWire",
@@ -65,8 +48,6 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         "TextStyle",
         None,
     ),
-    // `TSplineSubtransform` writes its `Inline` form by delegating to
-    // `InlineTSplineSubtransform`, which derives `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry.rs",
         "TSplineSubtransformWire",
@@ -103,7 +84,6 @@ impl From<Declaration> for WritingDeclaration {
     }
 }
 
-/// One key whose writing declaration is hand-written code.
 pub(crate) struct HandWrittenKey {
     pub(crate) path: &'static str,
     pub(crate) scope: &'static [&'static str],
@@ -113,11 +93,6 @@ pub(crate) struct HandWrittenKey {
     pub(crate) spelling: WriteSpelling,
 }
 
-/// Keys whose writing declaration is hand-written code, with the spelling read
-/// at that code.
-///
-/// `WireMembers` serializes a map by hand: it writes `free_vertex` only for
-/// the `Vertex` variant, so the key is left out for every other state.
 pub(crate) const HAND_WRITTEN_KEYS: &[HandWrittenKey] = &[HandWrittenKey {
     path: "crates/cadmpeg-asm/src/brep/records.rs",
     scope: &["brep", "records"],
@@ -127,8 +102,6 @@ pub(crate) const HAND_WRITTEN_KEYS: &[HandWrittenKey] = &[HandWrittenKey {
     spelling: WriteSpelling::Omitted,
 }];
 
-/// Every declaration of the three wire crates, indexed for writer resolution
-/// by its module path: two modules' same-named types are two declarations.
 pub(crate) struct WireIndex {
     pub(crate) declarations: Declarations,
     /// Per declaration that derives `Serialize`, the `None` spelling of each
@@ -159,12 +132,10 @@ pub(crate) struct WireIndex {
 }
 
 impl WireIndex {
-    /// Whether `declaration` derives `Serialize`.
     pub(crate) fn derives_serialize(&self, declaration: &Declaration) -> bool {
         self.writes_own_keys.contains(declaration)
     }
 
-    /// The writing declaration for the type `reader`, or why there is none.
     pub(crate) fn writing_declaration(
         &self,
         reader: &Declaration,
@@ -213,7 +184,6 @@ impl WireIndex {
         ))
     }
 
-    /// The writer [`WRITING_DECLARATIONS`] states for `reader`, if listed.
     fn listed_writer(&self, reader: &Declaration) -> Option<Result<WritingDeclaration, String>> {
         WRITING_DECLARATIONS
             .iter()
@@ -228,7 +198,6 @@ impl WireIndex {
             })
     }
 
-    /// How the writing declaration `writer` spells `None` at `key`.
     pub(crate) fn spelling(
         &self,
         writer: &WritingDeclaration,
@@ -264,8 +233,6 @@ impl WireIndex {
     }
 }
 
-/// Reads every declaration of the three wire crates under `root` into a
-/// [`WireIndex`].
 pub(crate) fn wire_index(root: &Path) -> WireIndex {
     let mut index = WireIndex {
         declarations: Declarations::read(root),
@@ -312,7 +279,6 @@ pub(crate) fn wire_index(root: &Path) -> WireIndex {
     index
 }
 
-/// Records every struct and enum among `items`, recursing into inline modules.
 fn index_declarations(
     items: &[syn::Item],
     relative: &str,

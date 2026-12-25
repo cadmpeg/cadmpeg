@@ -11,8 +11,6 @@ const FIRST: &str = "synthetic:source:record#inline";
 const SECOND: &str = "synthetic:source:record#digest";
 const DIGEST: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
-// These objects are maps whose keys name records, fields, or declared measures.
-// Their values are still visited through the complete sidecar reader.
 const MAP_PATHS: &[&str] = &[
     "/fidelity/file_digests",
     "/fidelity/codec_digests",

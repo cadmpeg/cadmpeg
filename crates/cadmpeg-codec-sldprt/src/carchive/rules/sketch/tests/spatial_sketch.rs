@@ -4,12 +4,8 @@ use super::super::{record, sketch, skip_record_gap};
 use super::attribute_record;
 use crate::carchive::reader::Stop;
 
-/// The file version the records are read in.
 const VERSION: u32 = 16000;
 
-/// A point record of two coordinates: the head, a null object pointer, the selector, nine bytes, f64 `1`, eight
-/// zero bytes, the coordinate mask `1e 00`, two f64, two u16, three null pointers, i32 `-2`, 42 bytes and the
-/// u32 identifier.
 fn point_record() -> Vec<u8> {
     let mut bytes = attribute_record();
     bytes.extend(1_u32.to_le_bytes());
@@ -34,7 +30,6 @@ fn point_record() -> Vec<u8> {
     bytes
 }
 
-/// A point record, `zeros` zero bytes, the u32 `third`, the u32 `index` and a second point record.
 fn two_records(zeros: usize, third: u32, index: u32) -> (Vec<u8>, usize, usize) {
     let mut bytes = point_record();
     let first_end = bytes.len();
@@ -46,7 +41,6 @@ fn two_records(zeros: usize, third: u32, index: u32) -> (Vec<u8>, usize, usize) 
     (bytes, first_end, second)
 }
 
-/// Where reading one record at the start of `bytes` ends, and where the gap skip after it ends.
 fn ends_of_first(bytes: &[u8]) -> Result<(usize, usize), Stop> {
     read_with(bytes, Some(VERSION), |reader| {
         record(reader)?;
@@ -92,7 +86,6 @@ fn a_short_zero_run_before_the_u32_leaves_the_gap_unread() {
     assert_eq!(ends_of_first(&bytes), Ok((first_end, first_end)));
 }
 
-/// The start of an `sgSketch` body: the record count, three u16 and the u32 index of the first record.
 fn sketch_head(count: u32, first: u16, second: u16, third: u16) -> Vec<u8> {
     let mut bytes = count.to_le_bytes().to_vec();
     bytes.extend(first.to_le_bytes());
@@ -102,14 +95,12 @@ fn sketch_head(count: u32, first: u16, second: u16, third: u16) -> Vec<u8> {
     bytes
 }
 
-/// Reads an `sgSketch` body from the start of `bytes`.
 fn read_sketch(bytes: &[u8]) -> Result<(), Stop> {
     read_with(bytes, Some(VERSION), |reader| sketch(reader).map(|_| ()))
 }
 
 #[test]
 fn the_first_word_after_a_sketchs_record_count_is_zero_or_one() {
-    // The head is accepted and the read goes on to the bytes after the records, which end the input.
     for (first, second) in [(0, 0), (1, 0), (0, 2), (1, 5)] {
         let result = read_sketch(&sketch_head(0, first, second, 0));
         assert!(

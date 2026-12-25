@@ -27,15 +27,12 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
-/// The entity suffix of the Sketch.
 const OWNER: u32 = 172;
 
 fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
     SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
 }
 
-/// A Sketch of `shapes` with the curve identities 1, 2, ... and no profile
-/// loop.
 fn sketch_of(
     shapes: Vec<SketchGeometry>,
 ) -> (
@@ -66,8 +63,6 @@ fn sketch_of(
     ([placement], [sketch], entities, curves)
 }
 
-/// The profile group `record` of the scope `scope` with the one member
-/// `member`.
 fn profile_group(scope: u32, record: u32, member: u32) -> DesignConstructionOperandGroup {
     let mut group = group();
     group.id = format!("{STREAM}:construction-group#{record}");
@@ -83,8 +78,6 @@ fn profile_group(scope: u32, record: u32, member: u32) -> DesignConstructionOper
     group
 }
 
-/// The selection of `group` of the half of a disc that the circle 1 and the
-/// coincident lines 2 and 3 bound.
 fn half_disc(group: &DesignConstructionOperandGroup) -> DesignProfileCurveSelection {
     let member = group.members()[0].value;
     let mut selection = loop_selection(member, 0, &[1, 2, 3], true);
@@ -98,9 +91,6 @@ fn half_disc(group: &DesignConstructionOperandGroup) -> DesignProfileCurveSelect
     selection
 }
 
-/// Both halves of the disc have the curves of the selection, so its traversal
-/// flags decide. The assumption stays with the Loft: no flag is left open for
-/// the selection that a later binder closes.
 #[test]
 fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
     let (placements, sketches, entities, curves) = sketch_of(vec![
@@ -160,8 +150,6 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
     assert!(!work.assumed_flags().contains(&true));
 }
 
-/// A rectangle with one rounded corner. The ring lists its four lines and a
-/// second line along the first, and leaves the corner arc out.
 #[test]
 fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
     let (placements, sketches, sketch_entities, curves) = sketch_of(vec![

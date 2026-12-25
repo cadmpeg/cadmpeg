@@ -37,11 +37,8 @@ fn parse_test_extensions(
     settings::parse_layer_extensions(payload, descriptor, archive, parent_id)
 }
 
-/// Header and checksum bytes surrounding a fixture table body.
 const TABLE_FRAMING: usize = 8;
 
-/// A table whose body is the first `len` bytes of a chunk framed by
-/// [`TABLE_FRAMING`] bytes.
 fn metadata_table(
     typecode: u32,
     len: usize,
@@ -478,7 +475,6 @@ fn parses_settings_attributes_prefix_nested_records_and_future_minor_suffix() {
     .expect("attributes");
 }
 
-/// Parses one settings table record into `value`.
 fn parse_setting(
     data: &[u8],
     record: &crate::container::Record,
@@ -534,8 +530,6 @@ fn top_level_mesh_settings_use_outer_boundary_for_future_minor_suffix() {
     .expect("analysis mesh settings");
 }
 
-/// Each refused tolerance names the first byte of the value it refuses, which
-/// is the field's own offset and not the one that follows it.
 #[test]
 fn nonfinite_unit_tolerances_are_refused_at_the_value_first_byte() {
     for (index, label) in [
@@ -568,7 +562,6 @@ fn nonfinite_unit_tolerances_are_refused_at_the_value_first_byte() {
     }
 }
 
-/// A group refusal names the first byte of the group, not the byte after it.
 #[test]
 fn a_nonfinite_point_component_is_refused_at_the_point_first_byte() {
     let mut bytes = vec![0xa5, 0xa5, 0xa5];
@@ -584,8 +577,6 @@ fn a_nonfinite_point_component_is_refused_at_the_point_first_byte() {
     );
 }
 
-/// The interval reader hands back the finite endpoints it admitted and refuses a
-/// nonfinite endpoint at the interval's first byte.
 #[test]
 fn an_interval_holds_its_admitted_finite_endpoints() {
     let interval_bytes = |values: [f64; 2]| {
@@ -608,8 +599,6 @@ fn an_interval_holds_its_admitted_finite_endpoints() {
     );
 }
 
-/// The point, vector and transform readers hand back the finite values they
-/// admitted, and the plane reader keeps the admitted coordinates of its parts.
 #[test]
 fn point_vector_plane_and_transform_readers_hold_their_admitted_values() {
     let mut bytes = vec![0xa5];
@@ -654,8 +643,6 @@ fn point_vector_plane_and_transform_readers_hold_their_admitted_values() {
     );
 }
 
-/// The mesh-parameters route reads each value through the shared reader, so its
-/// refusal names the value's first byte.
 #[test]
 fn nonfinite_mesh_tolerance_is_refused_at_the_value_first_byte() {
     let archive = ArchiveVersion::V8;
@@ -825,7 +812,7 @@ fn parses_layer_class_wrapper_and_rendering_chunk() {
     section_style.extend(&model_attributes);
     section_style.push(0);
     payload.push(35);
-    #[allow(clippy::single_range_in_vec_init)] // The range is one checksum child.
+    #[allow(clippy::single_range_in_vec_init)]
     payload.extend(crc_chunk_excluding(
         archive,
         0x4000_8000,
@@ -959,7 +946,6 @@ fn parses_layer_class_wrapper_and_rendering_chunk() {
     assert_eq!(future.opaque_records.len(), 1);
 }
 
-/// Marker of the diagnostic raised for an unstamped layer record.
 const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were not read";
 
 fn layer_metadata_with_extension(extension: &[u8]) -> settings::DocumentMetadata {
@@ -973,13 +959,6 @@ fn layer_metadata_with_extension(extension: &[u8]) -> settings::DocumentMetadata
     metadata
 }
 
-/// Parses one layer record, with the writer-version stamp under test control.
-///
-/// A `Some` stamp is delivered the way an archive delivers it: a short
-/// writer-version record in a properties table ahead of the layer table. The
-/// payload follows the stamp: a stamped archive carries the parent link and the
-/// expanded flag that the stamped reading consumes, an unstamped one does not,
-/// so each arm parses a record its own reading admits.
 fn layer_metadata(
     extension: &[u8],
     writer_version: Option<i64>,
@@ -1076,11 +1055,8 @@ fn layer_fixture(
     (data, tables)
 }
 
-/// The layer parent link rests on the stamp, so the loss follows the stamp.
 #[test]
 fn unstamped_layer_charges_the_parent_link_stamp_loss() {
-    // A single zero closes the extension-item chain, so both arms read a whole
-    // record and the difference between them is only the stamp.
     let (unstamped_metadata, unstamped) = layer_metadata(&[0], None);
     assert_eq!(unstamped_metadata.layers.len(), 1, "{unstamped:?}");
     assert_eq!(
@@ -1104,7 +1080,6 @@ fn unstamped_layer_charges_the_parent_link_stamp_loss() {
         unstamped_metadata.losses
     );
 
-    // The stamped arm must read a layer, or its silence proves nothing.
     let (stamped_metadata, stamped) = layer_metadata(&[0], Some(200_912_010));
     assert_eq!(stamped_metadata.layers.len(), 1, "{stamped:?}");
     assert_eq!(
@@ -1231,8 +1206,6 @@ fn layer_description_uses_opennurbs_trim_set() {
 
 #[test]
 fn layer_out_of_order_id_leaves_value_at_boundary() {
-    // Item 33 follows item 34. The source cascade consumes the ID and closes
-    // the class-data scan; the following byte is not a linetype payload.
     let metadata = layer_metadata_with_extension(&[34, 1, 33, 0xaa]);
     assert_eq!(metadata.layers.len(), 1);
     assert_eq!(metadata.layers[0].extension_items, vec![34]);

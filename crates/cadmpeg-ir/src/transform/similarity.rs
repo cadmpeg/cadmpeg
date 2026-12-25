@@ -8,10 +8,8 @@ use crate::math::{power_of_two_bound, power_of_two_product, scale_power_of_two, 
 use crate::scalar::PositiveReal;
 use crate::units::{FiniteVector3, ProperRigidTransform};
 
-/// The largest [`Transform::rigid_deviation`] of a rigid transform.
 pub(super) const EPS_RIGID: f64 = 1.0e-9;
 
-/// The dot products of the three linear columns: the matrix `LᵀL`.
 struct Gram {
     /// `x·x`, `y·y` and `z·z`.
     squares: [f64; 3],
@@ -29,7 +27,6 @@ impl Gram {
         }
     }
 
-    /// The largest entry of `|LᵀL − square · I|`.
     fn deviation_from(&self, square: f64) -> f64 {
         self.squares
             .iter()
@@ -45,8 +42,6 @@ impl Gram {
         x + ((y - x) + (z - x)) / 3.0
     }
 
-    /// The largest eigenvalue, by the trigonometric solution of the
-    /// characteristic cubic.
     fn largest_eigenvalue(&self) -> f64 {
         let mean = self.mean_square();
         let [xy, xz, yz] = self.products;
@@ -167,7 +162,6 @@ impl Transform {
                 *value /= scale.get();
             }
         }
-        // The fit limits the deviation of the quotient.
         let rigid = Self::affine(rows)?.nearest_rigid(f64::INFINITY)?;
         Some((rigid, scale))
     }
@@ -185,9 +179,6 @@ impl Transform {
         Some(self.nearest_rigid(tolerance).map_or(self, Self::from))
     }
 
-    /// The Gram matrix of the linear part divided by `2^exponent`, which puts
-    /// its largest coefficient in `[0.5, 1)`, and that exponent. A zero linear
-    /// part has none.
     fn scaled_gram(self) -> Option<(Gram, i32)> {
         let largest = self
             .rows

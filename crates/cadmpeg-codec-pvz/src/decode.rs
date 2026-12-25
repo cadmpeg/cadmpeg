@@ -28,9 +28,7 @@ use crate::ol::PackageResidue;
 use crate::package::Package;
 use crate::pvs::Structure;
 
-/// Source attribute naming the structure member.
 const ATTRIBUTE_STRUCTURE_MEMBER: &str = "structure_member";
-/// Most occurrences one package decodes to.
 // resource-cap: MAX_OCCURRENCES = 4
 pub(crate) const MAX_OCCURRENCES: usize = 100_000;
 
@@ -104,8 +102,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     })
 }
 
-/// Gives up the geometry member `name`, keeping its stored bytes, linked to
-/// the first product definition that names it.
 fn give_up_member(
     ctx: &DecodeContext<'_>,
     package: &Package<'_>,
@@ -126,15 +122,12 @@ fn give_up_member(
     ctx.give_up_part(part, Cause::Unreadable, error)
 }
 
-/// One expanded geometry member and its name in the package.
 #[derive(Clone, Copy)]
 struct MemberView<'n, 'm> {
     name: &'n str,
     view: View<'m>,
 }
 
-/// Decodes the product structure and the geometry members it names.
-/// Returns whether any geometry was transferred.
 fn decode_model(
     ctx: &DecodeContext<'_>,
     package: &Package<'_>,
@@ -342,7 +335,6 @@ fn exact_geometry(
     }
 }
 
-/// The names, quoted and comma-separated.
 fn quoted(names: &[&str]) -> String {
     names
         .iter()

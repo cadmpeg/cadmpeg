@@ -23,7 +23,6 @@ use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::{attrib, entity};
 
-/// The opaque record slot of a surface carrier, solved or cached.
 pub(crate) fn surface_opaque_record(
     geometry: &mut SurfaceGeometry,
 ) -> Option<&mut Option<cadmpeg_ir::ids::UnknownId>> {
@@ -37,7 +36,6 @@ pub(crate) fn surface_opaque_record(
     }
 }
 
-/// The opaque record slot of a curve carrier, solved or cached.
 pub(crate) fn curve_opaque_record(
     geometry: &mut CurveGeometry,
 ) -> Option<&mut Option<cadmpeg_ir::ids::UnknownId>> {
@@ -51,92 +49,47 @@ pub(crate) fn curve_opaque_record(
     }
 }
 
-/// A resolved face color retains the stream that admitted its source row.
-///
-/// Alternate configuration sites are merged into one B-rep, so the selected
-/// site cannot serve as a provenance owner for every color row.
 #[derive(Debug, Clone)]
 pub(crate) struct OwnedFaceColor {
     pub(crate) value: entity::FaceColor,
     pub(crate) source_stream: cadmpeg_ir::StreamName,
-    /// Site qualifier applied when this color came from an unselected site.
-    /// A color attribute is only site-local, so an unbound color still needs
-    /// this qualifier after alternate sites are merged.
     pub(crate) site_key: Option<String>,
 }
 
-/// Transfer limitations found while transferring one site.
 #[derive(Default, Clone)]
 pub(crate) struct Stats {
-    /// Framed top-level model entity records across the selected stream site.
     pub(crate) source_entity_records: usize,
-    /// Face-color bindings withheld because current records conflict.
     pub(crate) unresolved_face_colors: usize,
-    /// Referenced POINT identities withheld because complete records conflict.
     pub(crate) unresolved_topology_points: usize,
-    /// Referenced LOOP identities withheld because complete records conflict.
     pub(crate) unresolved_topology_loops: usize,
     pub(crate) unresolved_topology_fins: usize,
     pub(crate) unresolved_topology_vertices: usize,
-    /// Canonical edges withheld when a partner FIN contradicts the ring order
-    /// or an unwalked boundary-dummy canonical lacks partner corroboration.
     pub(crate) withheld_fin_partners: usize,
-    /// Vertexless ring edges withheld by the strict admission gate.
     pub(crate) withheld_ring_edges: usize,
-    /// Rings withheld because a FIN forward link is not reciprocal.
     pub(crate) withheld_fin_links: usize,
-    /// Faces withheld with their surface because no loop of the face decodes.
     pub(crate) withheld_faces: usize,
-    /// Faces withheld with their surface because a vertex loop of the face
-    /// names no resolved vertex.
     pub(crate) withheld_vertex_loop_faces: usize,
-    /// Faces withheld with their surface because a loop of the face holds an
-    /// ambiguous FIN.
     pub(crate) withheld_ambiguous_fin_faces: usize,
-    /// Canonical faces that no explicit body record claims.
     pub(crate) unclaimed_faces: usize,
-    /// Faces on a support surface this codec does not type; emitted with an
-    /// unknown-geometry carrier.
     pub(crate) unknown_surface_faces: usize,
-    /// Hidden procedural support surfaces whose carrier geometry remains opaque.
     pub(crate) unknown_procedural_supports: usize,
-    /// Edges whose support curve is an untyped carrier (emitted with no curve).
     pub(crate) unknown_curve_edges: usize,
-    /// Tolerant edges emitted with no curve, because their fin geometry is not read.
     pub(crate) tolerant_edges_without_curve: usize,
-    /// Pcurves withheld because geometric inverse selection was ambiguous.
     pub(crate) ambiguous_pcurve_parameters: usize,
-    /// Edges left without a range because their curve's records disagree on
-    /// orientation.
     pub(crate) marker_conflict_edges: usize,
-    /// NURBS edge carriers whose vertex range is off their bound surface.
     pub(crate) off_surface_nurbs_pcurves: usize,
-    /// Coedges whose derived pcurve stopped at `SURFACE_SOLVER_LOCAL_WORK`.
     pub(crate) surface_solver_capped: NamedCount,
-    /// No explicit body record was available, so one body hierarchy was derived.
     pub(crate) synthetic_body_grouping: bool,
-    /// Where the derived bodies take their kind.
     pub(crate) derived_kind: DerivedKind,
 }
 
-/// Where the bodies of the derived hierarchies take their kind, over one
-/// graph or over merged graphs.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct DerivedKind {
-    /// BODY records that do not link up with the faces agree on one kind,
-    /// which the derived body takes.
     pub(crate) agreed: bool,
-    /// BODY records that do not link up with the faces state more than one
-    /// kind, so the derived body is classified from its faces.
     pub(crate) disagree: bool,
-    /// No BODY record names a region, so the derived body is classified from
-    /// its faces.
     pub(crate) absent: bool,
 }
 
-/// Append the site qualifier to one typed identity's key.
-///
-/// The admitted tail preserves the key grammar.
 fn qualified<T>(id: &T, site: &cadmpeg_ir::ids::IdentityKeyTail) -> T
 where
     T: AsRef<cadmpeg_ir::ids::Identity> + From<cadmpeg_ir::ids::Identity>,
@@ -257,8 +210,6 @@ pub(crate) fn unique_face_colors(
     (out, unresolved)
 }
 
-/// Bind the host face facts (colours, native identities, keys, atoms) onto the
-/// emitted faces.
 pub(crate) fn bind_face_facts(
     faces: &[cadmpeg_ir::topology::Face],
     extras: &mut HostExtras,
@@ -309,8 +260,6 @@ pub(crate) fn bind_face_facts(
     }
 }
 
-/// Bind the host body facts (native identities, modifiers) onto the emitted
-/// bodies.
 pub(crate) fn bind_body_facts(
     bodies: &[cadmpeg_ir::topology::Body],
     extras: &mut HostExtras,
@@ -355,7 +304,6 @@ pub(crate) fn bind_body_facts(
     }
 }
 
-/// The host facts one decoded site reports beside the driver's IR.
 #[derive(Default)]
 pub(crate) struct HostExtras {
     pub(crate) unknowns: Vec<UnknownRecord>,
@@ -373,11 +321,8 @@ pub(crate) struct HostExtras {
     pub(crate) stats: Stats,
 }
 
-/// The B-rep of one or more decoded sites: the topology and carriers the
-/// shared driver emits, and the `SolidWorks` facts bound to them.
 #[derive(Default, Clone)]
 pub(crate) struct Brep {
-    /// Source locations for decoded entities.
     pub(crate) annotations: Annotations,
     pub(crate) bodies: Vec<Body>,
     pub(crate) regions: Vec<Region>,
@@ -393,39 +338,28 @@ pub(crate) struct Brep {
     pub(crate) curves: Vec<Curve>,
     pub(crate) procedural_curves: Vec<ProceduralCurve>,
     pub(crate) pcurves: Vec<Pcurve>,
-    /// Shaded meshes emitted by the Parasolid XT driver (such as decoded MESH
-    /// BREP bodies).
     pub(crate) tessellations: Vec<cadmpeg_ir::tessellation::Tessellation>,
-    /// Attributes and groups the driver transfers from the streams.
     pub(crate) attributes: Vec<cadmpeg_ir::attributes::SourceAttribute>,
-    /// Records whose carrier kind this codec does not type, retained as
-    /// opaque payloads.
     pub(crate) unknowns: Vec<UnknownRecord>,
     pub(crate) face_colors: Vec<OwnedFaceColor>,
     pub(crate) face_atoms: Vec<attrib::FaceAtom>,
     pub(crate) native_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
     pub(crate) face_keys: Vec<(FaceId, u32)>,
     pub(crate) native_body_identities: Vec<attrib::NativeIdentity<BodyId>>,
-    /// The linear precision of each decoded site whose bodies state one: the
-    /// largest that its admitted bodies state.
     pub(crate) body_linear_precisions: Vec<cadmpeg_ir::scalar::PositiveLength>,
     /// Source-local sequence-to-attribute links carried by face bridge
     /// records. The decode boundary retains this map only for the active
     /// source because SWIFT identifiers resolve in that source namespace.
     pub(crate) face_bridge_sequences: Vec<(u32, u32)>,
-    /// Source-local sequence-to-attribute links carried by edge-use records.
     pub(crate) edge_use_sequences: Vec<(u32, u32)>,
-    /// Source-local sequence-to-attribute links carried by vertex-use records.
     pub(crate) vertex_use_sequences: Vec<(u32, u32)>,
     pub(crate) body_modifiers: Vec<attrib::BodyModifier>,
     pub(crate) losses: Vec<LossNote>,
-    /// The stream parts the decode gave up.
     pub(crate) given_up: Vec<GivenUpPart>,
     pub(crate) stats: Stats,
 }
 
 impl Brep {
-    /// The B-rep of one site from the driver's result and the host facts.
     pub(crate) fn from_site(
         decode: cadmpeg_parasolid::xt::XtDecode,
         extras: HostExtras,
@@ -473,7 +407,6 @@ impl Brep {
         }
     }
 
-    /// The losses of the decode.
     pub(crate) fn take_losses(&mut self) -> Vec<LossNote> {
         std::mem::take(&mut self.losses)
     }
@@ -507,16 +440,11 @@ impl Brep {
         })
     }
 
-    /// Qualify every document-arena identity and internal reference by one
-    /// site key.
     pub(crate) fn qualify_ids(
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         site: &str,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        // The site qualifier is admitted once, here, as a key tail. Appending
-        // an admitted tail to an admitted key cannot leave the grammar, so no
-        // identity below is rebuilt from text.
         let tail =
             cadmpeg_ir::ids::IdentityKeyTail::try_new(format!("@{site}")).map_err(|error| {
                 cadmpeg_core::CodecError::malformed(format_args!(

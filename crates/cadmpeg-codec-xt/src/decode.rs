@@ -39,16 +39,13 @@ use crate::loss::{assembly_loss, completion_losses, project_issue_loss, xt_loss,
 use crate::open::open;
 use crate::FORMAT;
 
-/// The transmit-file identity and annotation profiles.
 const PROFILES: XtProfiles<'static> = XtProfiles::new(
     &ParasolidIdentityProfile::new(FORMAT),
     &ParasolidAnnotationProfile,
 );
 
-/// The per-stream label attribute and GROUP identities carry.
 const STREAM_LABEL: &str = "stream";
 
-/// Decode one transmit file.
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let decode_digest = Sha256Digest::digest(root.window());
     let opened = open(root)?;
@@ -229,13 +226,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     ))
 }
 
-/// The loss of a stream whose nodes frame but decode no carriers.
 fn framed_without_carriers() -> LossNote {
     XtLossCode::GeometryFramedWithoutCarriers
         .note("the transmit stream framed but its nodes decoded no surfaces, points, or faces")
 }
 
-/// The decode result of one transmit file.
 fn decoded(
     ctx: &DecodeContext<'_>,
     ir: CadIr,
@@ -252,8 +247,6 @@ fn decoded(
     }
 }
 
-/// States the root definition of the file: the one the assembly pass states
-/// for its root occurrences, which owns every body no part definition owns.
 fn state_root(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
     let id = PROFILES
         .identity
@@ -268,7 +261,6 @@ fn state_root(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError>
     Ok(())
 }
 
-/// The transmit-file host state one shared XT decode reads.
 struct XtFileHost<'s> {
     /// The stream bytes as the file stores them, in either form.
     source_stream: &'s [u8],
@@ -291,7 +283,6 @@ struct XtFileHost<'s> {
 }
 
 impl XtFileHost<'_> {
-    /// The per-stream labels of the attribute and GROUP identities.
     fn labels() -> BTreeMap<usize, String> {
         BTreeMap::from([(0, STREAM_LABEL.to_owned())])
     }
@@ -388,7 +379,6 @@ impl XtHostHooks for XtFileHost<'_> {
         _stream: &XtStream<'_>,
         unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        // The file stores one stream, so one record retains its bytes.
         if unknown.data().is_some() || self.source_stream_retained {
             return Ok(());
         }
@@ -402,8 +392,6 @@ impl XtHostHooks for XtFileHost<'_> {
     }
 }
 
-/// The losses of a `form` stream that stops at `file_byte`, before its
-/// terminator.
 fn stop_losses(
     code: XtLossCode,
     form: &str,
@@ -424,8 +412,6 @@ fn stop_losses(
     losses
 }
 
-/// The losses of one text stream read: where it stopped before its
-/// terminator, and the token readings that apply an assumed encoding.
 fn text_losses(stream: &TextStream<'_>) -> Vec<LossNote> {
     let mut losses = stream.stop.map_or_else(Vec::new, |stop| {
         stop_losses(

@@ -11,7 +11,6 @@ const AGGREGATE_GROUP: u32 = 240;
 const EDGE_GROUP: u32 = 251;
 const KINDS: [&str; 5] = ["HemAngle", "HemGap", "HemLength", "HemRadius", "HemSetback"];
 
-/// A hem frame from its indexed header to its reference count.
 #[derive(Clone, Copy)]
 struct Hem {
     header_shift: usize,
@@ -84,8 +83,6 @@ impl Hem {
         self.read_bytes(&self.bytes())
     }
 
-    /// Read `bytes`, filled up to the length `len` of the primary frame, by
-    /// that length.
     fn read_fixed(self, bytes: &[u8], len: usize) -> Option<DesignHemOperation> {
         let mut bytes = bytes.to_vec();
         bytes.resize(len + self.header_shift, 0);
@@ -287,8 +284,6 @@ fn a_hem_frame_of_a_fixed_length_reads_where_its_grammar_does_not_close() {
                 ..hem.read_bytes(&bytes).expect("hem operation")
             };
             let base = super::OPERATION + header_shift + thickness;
-            // The zero run, the result count, the result trailer, the
-            // separator, the second zero run and the group count.
             for offset in [8, 14, 29, 33, 48, 60] {
                 let mut other = bytes.clone();
                 other[base + offset] ^= 2;

@@ -12,8 +12,6 @@ use serde_json::Value;
 
 use super::operation::picks;
 
-/// The native options of the stored parameters `rows`. Parameters that repeat
-/// an id are one list, in stored order.
 pub(super) fn stored<'a>(rows: impl IntoIterator<Item = &'a Value>) -> NativeOptions {
     let mut values = BTreeMap::<&str, Vec<NativeOption>>::new();
     for row in rows {
@@ -71,7 +69,6 @@ fn name(key: &str) -> Option<CodecName> {
     )
 }
 
-/// The one value of `values`, or their list.
 fn list(mut values: Vec<NativeOption>) -> Option<NativeOption> {
     match values.len() {
         0 => None,
@@ -121,8 +118,6 @@ fn value(row: &Value) -> Option<NativeOption> {
     }
 }
 
-/// The ids the query `query` stores, or else its text, or else the feature it
-/// names.
 fn query(query: &Value) -> Option<NativeOption> {
     let ids: Vec<_> = query
         .get("deterministicIds")

@@ -23,7 +23,6 @@ fn real(value: f64) -> Option<ParameterReading> {
     FiniteReal::new(value).map(ParameterReading::Real)
 }
 
-/// A section dimension of a type with a reading.
 fn read(key: u32, dimension_type: u32, reading: Option<ParameterReading>) -> Parameter {
     let mut parameter = dimension(key, DimensionValue::Undefined);
     parameter.reading = reading;
@@ -33,7 +32,6 @@ fn read(key: u32, dimension_type: u32, reading: Option<ParameterReading>) -> Par
     parameter
 }
 
-/// An assignment whose dependencies are `targets`.
 fn depends(mut parameter: Parameter, targets: &[&Parameter]) -> Parameter {
     parameter.dependencies = targets.iter().map(|target| target.id.clone()).collect();
     parameter
@@ -85,7 +83,6 @@ fn project_in(parameter: &Parameter, length_unit: UnitSymbol) -> DesignParameter
     projected.into_iter().next().expect("one parameter")
 }
 
-/// The design parameter of the last of `parameters`.
 fn project_last(parameters: &[&Parameter]) -> DesignParameter {
     let owned = parameters
         .iter()
@@ -171,8 +168,6 @@ fn a_section_dimension_is_the_literal_of_its_stored_number() {
     );
 }
 
-/// A dimension whose type gives no unit states its stored number, and no kind
-/// and no tree.
 #[test]
 fn a_dimension_of_a_type_with_no_unit_states_no_kind() {
     let parameter = read(5, 99, real(3.0));
@@ -195,7 +190,6 @@ fn a_dimension_of_a_type_with_no_unit_states_no_kind() {
     assert_eq!((unread.kind, unread.value), (None, None));
 }
 
-/// A relation that is one reference to a parameter of no kind stays text.
 #[test]
 fn a_reference_between_parameters_of_no_kind_is_no_tree() {
     let target = assignment(1, "x", "a+1", None);
@@ -503,9 +497,6 @@ fn a_relation_that_states_every_dependency_has_no_note() {
     assert!(losses.is_empty(), "{losses:?}");
 }
 
-/// A section dimension takes its row in its definition's dimension table,
-/// and the dimensions of an owner fed by two tables state no position.
-/// The position the projection gives each of `parameters`.
 fn positions(parameters: &[Parameter]) -> Vec<Option<u32>> {
     let (projected, _) = project_all(parameters, UnitSymbol::Mm);
     projected

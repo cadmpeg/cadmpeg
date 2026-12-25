@@ -37,16 +37,8 @@ use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 use crate::feature::definitions::DimensionUnit;
 use crate::loss::CreoLossCode;
 
-/// Relative agreement a literal in its unit needs with the stored value.
 const LITERAL_AGREEMENT: f64 = 1e-12;
 
-/// States every parameter of the file as a parameter of `definition`, whose
-/// lengths are authored in `length_unit`, and adds to `losses` the note naming
-/// those whose text names a parameter of a cycle. A section dimension takes
-/// its row in its definition's dimension table as its position, where the
-/// section dimensions of its owner come from one table. Curve-program
-/// parameters keep the order of their assignments when they form the owner's
-/// only source list.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -107,15 +99,11 @@ pub(super) fn project(
     Ok(())
 }
 
-/// What an expression needs of a parameter it references.
 struct Target<'a> {
     name: &'a str,
     kind: Option<ValueKind>,
 }
 
-/// The row of each section dimension of `parameters` in its definition's
-/// dimension table, or the order of a curve program's parameter assignments,
-/// where the parameters of its owner come from one source list.
 fn positions<'a>(
     parameters: &'a [Parameter],
     owners: &Owners<'_>,
@@ -266,11 +254,6 @@ fn project_parameter(
     }
 }
 
-/// The quantity a section dimension measures, or the quantity of a relation's
-/// value. A relation without a value has the quantity of the unit it declares
-/// for its target. A temperature has no quantity of the vocabulary. `None` is
-/// a dimension whose type gives no unit, and a relation with no value and no
-/// declared unit.
 fn kind(parameter: &Parameter) -> Option<ValueKind> {
     if let ParameterSource::Dimension { dimension, .. } = &parameter.source {
         if dimension.unit() == DimensionUnit::SchemaDefined {
@@ -334,8 +317,6 @@ fn quantity_of(kind: Option<&ValueKind>) -> Option<Quantity> {
     }
 }
 
-/// The unit a relation declares for its target, where it is one symbol of
-/// the vocabulary.
 fn declared_unit(parameter: &Parameter) -> Option<Unit> {
     match &parameter.source {
         ParameterSource::Dimension { .. } => None,
@@ -351,9 +332,6 @@ fn quantity(unit: &Unit) -> Option<Quantity> {
     unit.canonical().map(|(_, quantity)| quantity)
 }
 
-/// The literal of a number the file stores with no text: a length in the
-/// definition's authoring unit, an angle in the stored radian, a real with no
-/// unit. A number the decoder does not read is text of which nothing is read.
 fn stored_number(reading: Option<&ParameterReading>, length_unit: UnitSymbol) -> Expression {
     let literal = match reading {
         Some(ParameterReading::Length(value)) => Node::stored(value.get(), length_unit.into()),
@@ -367,7 +345,6 @@ fn stored_number(reading: Option<&ParameterReading>, length_unit: UnitSymbol) ->
     )
 }
 
-/// The expression of a relation's text.
 fn relation(
     parameter: &Parameter,
     text: &str,
@@ -403,10 +380,6 @@ fn reference(parameter: &ParameterId) -> ParameterRef {
     }
 }
 
-/// A literal whose unit the file states, written in brackets or declared
-/// for the relation's target, and whose value in that unit is the stored
-/// value. A bare literal with no declared unit stays source text: which
-/// unit Creo reads it in is under review (interim, errata H3).
 fn literal(
     text: &str,
     kind: Option<&ValueKind>,
@@ -455,8 +428,6 @@ fn agrees(literal: f64, stored: f64) -> bool {
     (literal - stored).abs() <= LITERAL_AGREEMENT * literal.abs().max(stored.abs())
 }
 
-/// The places in the relation text of each parameter the decoder resolved as
-/// the relation's dependency, matched without case as Creo matches names.
 fn named(
     text: &str,
     dependencies: &[ParameterId],

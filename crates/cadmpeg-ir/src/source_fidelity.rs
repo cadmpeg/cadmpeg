@@ -22,7 +22,6 @@ use cadmpeg_core::CodecError;
 
 mod member;
 
-/// Retained-byte operation for one appended native unknown record.
 const ATTACH_UNKNOWN_RECORD: &str = "attach native unknown record";
 
 /// The `sidecar.stale` loss: a reader ignored a decode sidecar that does not
@@ -73,8 +72,6 @@ impl Serialize for DecodeSidecar {
     }
 }
 
-/// The sidecar that binds `report` and `fidelity` to the CADIR bytes whose
-/// SHA-256 is `ir_sha256`, as a [`DecodeSidecar`] that holds them writes it.
 struct BoundSidecar<'a, R: ?Sized> {
     ir_sha256: &'a Sha256Digest,
     report: &'a R,
@@ -709,7 +706,6 @@ pub const fn arena_class_name(class: ArenaClass) -> &'static str {
     }
 }
 
-/// Returns the sidecar wire names of `classes`, comma-separated, for a message.
 pub(crate) fn class_list(classes: &BTreeSet<ArenaClass>) -> String {
     classes
         .iter()
@@ -731,8 +727,6 @@ struct SourceFidelityWriteWire<'a> {
     retained_records: RetainedWrite<'a>,
 }
 
-/// What a write of a source fidelity states: its fields, with `annotations`
-/// and with the retained records other than those of `left_out`.
 #[derive(Clone, Copy)]
 struct FidelityWrite<'a> {
     fidelity: &'a SourceFidelity,
@@ -741,7 +735,6 @@ struct FidelityWrite<'a> {
 }
 
 impl<'a> FidelityWrite<'a> {
-    /// The write of `fidelity` as it stands.
     fn of(fidelity: &'a SourceFidelity) -> Self {
         Self {
             fidelity,
@@ -894,8 +887,6 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
     Ok(())
 }
 
-/// Retained inline records larger than this stream base64 directly to the
-/// writer instead of buffering the encoded payload in memory.
 const STREAM_RETAINED_THRESHOLD: u64 = 4 << 20;
 
 fn write_retained_records_streaming(
@@ -960,9 +951,6 @@ fn write_retained_records_streaming(
     Ok(())
 }
 
-/// Writes map entries at `entry_level`, rendering chunks of `chunk_size`
-/// entries on up to `workers` threads. `is_last` states that no entry of the
-/// map follows `entries`.
 fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
     writer: &mut dyn std::io::Write,
     entry_level: usize,
@@ -1186,8 +1174,6 @@ fn write_map_parallel<K: Serialize + Sync, V: Serialize + Sync>(
     Ok(())
 }
 
-/// The retained records a write states: each of `records` other than those
-/// of `left_out`.
 #[derive(Clone, Copy)]
 struct RetainedWrite<'a> {
     records: &'a BTreeMap<UnknownId, RetainedSourceRecord>,
@@ -1217,7 +1203,6 @@ impl Serialize for RetainedWrite<'_> {
     }
 }
 
-/// The union of the untyped classes of `records`.
 fn unrepresented<'a>(
     records: impl Iterator<Item = &'a RetainedSourceRecord>,
 ) -> BTreeSet<ArenaClass> {
@@ -1495,9 +1480,6 @@ impl SourceFidelity {
             .into());
         }
 
-        // The native product text of each appended record bypasses the record
-        // serializer, so count it here, before either destination changes. The
-        // codec that copied the source bytes counted them at the copy.
         for record in &native_records {
             if retained.contains_key(record.id()) {
                 ctx.retain_bytes(u64_from_index(record.text_len()), ATTACH_UNKNOWN_RECORD)?;
@@ -1556,8 +1538,6 @@ mod tests {
         SourceFidelity::new(root_digest())
     }
 
-    /// The text of a fidelity of [`root_digest`] holding `records`, the text of
-    /// its `retained_records` object, none of them untyped.
     fn fidelity_text(records: &str) -> String {
         format!(
             r#"{{"decode_digest":"{}","file_digests":{{}},
@@ -1599,9 +1579,6 @@ mod tests {
             Some(&record(&[1]))
         );
 
-        // A record id is a map key, so a document cannot carry two records
-        // under one id. `serde_json` hands both to the visitor, so the reader
-        // refuses the second by name rather than keeping the last.
         let error = serde_json::from_str::<SourceFidelity>(&fidelity_text(
             r#"{
                  "synthetic:source:record#a":{"stream":"source","offset":0,

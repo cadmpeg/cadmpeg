@@ -38,7 +38,6 @@ pub(super) struct DecodeBudget {
     /// The decompressed and retained byte allowances at the current input size.
     decompression_allowance: Cell<u64>,
     retained_allowance: Cell<u64>,
-    /// The pool account of a forked context.
     pub(super) fork: Option<Rc<ForkAccount>>,
 }
 
@@ -71,13 +70,11 @@ impl DecodeBudget {
         self.xml_notes.borrow_mut().clone_from(&state.xml_notes);
     }
 
-    /// Records what an XML parse left unread.
     pub(super) fn note_xml(&self, note: XmlNote) {
         self.record(super::transaction::Event::Xml(note));
         self.merge_xml(note);
     }
 
-    /// Adds `note` to the note of its operation and cause.
     pub(super) fn merge_xml(&self, note: XmlNote) {
         let mut notes = self.xml_notes.borrow_mut();
         let held = notes
@@ -131,7 +128,6 @@ impl DecodeBudget {
         }
     }
 
-    /// Returns the policy applied to this budget.
     pub(super) fn policy(&self) -> &DecodePolicy {
         &self.policy
     }
@@ -170,7 +166,6 @@ impl DecodeBudget {
         ));
     }
 
-    /// The counters of the pooled dimensions.
     pub(super) fn pooled(&self) -> [u64; 3] {
         [
             self.decompressed.get(),
@@ -179,9 +174,6 @@ impl DecodeBudget {
         ]
     }
 
-    /// What the pooled dimensions can still charge: the decompressed bytes
-    /// under the total ceiling, which bounds every decompressed charge, the
-    /// retained bytes under their allowance, and the entities.
     pub(super) fn headroom(&self) -> [u64; 3] {
         let [decompressed, retained, entities] = self.pooled();
         [
@@ -200,8 +192,6 @@ impl DecodeBudget {
         })
     }
 
-    /// Draws `amount` of `dimension` from the pool of a forked context.
-    /// A fork that cannot draw it is fused and does not commit.
     fn draw(&self, dimension: ResourceDimension, amount: u64) -> Result<(), ResourceLimit> {
         match &self.fork {
             Some(fork) if !fork.draw(dimension, amount) => {
@@ -211,7 +201,6 @@ impl DecodeBudget {
         }
     }
 
-    /// Draws the growth of the pooled counters from `before` to `after`.
     pub(super) fn draw_growth(&self, before: [u64; 3], after: [u64; 3]) -> bool {
         POOLED
             .into_iter()
@@ -223,9 +212,6 @@ impl DecodeBudget {
             })
     }
 
-    /// Fuses a forked context whose session has what `held` reads from the
-    /// fork's account and the fork lacks. Returns the refusal, or `None`
-    /// outside a fork or where the session lacks it too.
     pub(super) fn abandon_fork_if(
         &self,
         held: impl FnOnce(&ForkAccount) -> bool,
@@ -242,7 +228,6 @@ impl DecodeBudget {
         self.fuse.get()
     }
 
-    /// The smaller of a policy ceiling and `base + per_input_byte * input`.
     pub(super) fn proportional_allowance(
         &self,
         ceiling: u64,
@@ -295,9 +280,6 @@ impl DecodeBudget {
         .map_err(Into::into)
     }
 
-    /// Charges bytes that a parse holds or spends against the caller's
-    /// ceiling on the bytes expanded in all, with no allowance that scales
-    /// with the input.
     pub(super) fn charge_expanded(
         &self,
         amount: u64,
@@ -375,18 +357,11 @@ impl DecodeBudget {
         ))
     }
 
-    /// Fuses the session with `resource` and returns it.
     pub(super) fn refuse_resource(&self, resource: ResourceLimit) -> ResourceLimit {
         self.fuse.set(Some(resource));
         resource
     }
 
-    /// Clears the fuse when it is `expected` and Part-scoped, so the next part
-    /// can run. Charges stay: a given-up part's usage is never refunded.
-    ///
-    /// # Errors
-    ///
-    /// Returns the fuse in force when it is another refusal.
     pub(super) fn recover_part(&self, expected: ResourceLimit) -> Result<(), ResourceLimit> {
         match self.fuse.get() {
             Some(actual) if actual == expected && actual.scope == LimitScope::Part => {
@@ -411,8 +386,6 @@ impl DecodeBudget {
             .into()
     }
 
-    /// Charges bytes that decoded output keeps for the rest of the session:
-    /// native record text, arena buffers, and retained source byte copies.
     pub(super) fn retain_bytes(
         &self,
         bytes: u64,
@@ -427,7 +400,6 @@ impl DecodeBudget {
         )
     }
 
-    /// Retained bytes the session can still charge before `retain_bytes` refuses.
     pub(super) fn retained_bytes_available(&self) -> u64 {
         let available = self.retained_available();
         self.record(super::transaction::Event::Available(available));
@@ -445,7 +417,6 @@ impl DecodeBudget {
         }
     }
 
-    /// Reports an allocator refusal for `requested` bytes or slots.
     pub(super) fn retained_allocation_failed(
         &self,
         requested: u64,
@@ -533,9 +504,6 @@ impl DecodeBudget {
         Ok(())
     }
 
-    /// The nesting levels [`Self::enter_nested`] admits below the current
-    /// depth before it refuses, without charging any: none once the budget
-    /// is fused.
     pub(super) fn nesting_headroom(&self) -> u64 {
         if self.fuse.get().is_some() {
             return 0;
@@ -594,8 +562,6 @@ pub struct WorkBudget {
     recursion_depth: Cell<usize>,
 }
 
-/// Remaining units of one counter, and the counter or the shared pool that
-/// pays for its work.
 #[derive(Debug)]
 struct WorkAccount {
     remaining: Cell<Option<usize>>,
@@ -612,7 +578,6 @@ pub struct AtomicWorkPool {
     workers: usize,
 }
 
-/// Most units that one counter holds in reserve from its pool.
 const WORK_CHUNK: usize = 1 << 12;
 
 impl AtomicWorkPool {
@@ -630,8 +595,6 @@ impl AtomicWorkPool {
         self.remaining.load(Ordering::Relaxed)
     }
 
-    /// Takes `need` units and a reserve, and returns the reserve; `None`,
-    /// taking nothing, where the pool has less than `need`.
     fn take(&self, need: usize) -> Option<usize> {
         let mut current = self.remaining.load(Ordering::Relaxed);
         loop {
@@ -650,8 +613,6 @@ impl AtomicWorkPool {
     }
 }
 
-/// The draws of one counter on its pool: the pool and the units the counter
-/// holds in reserve, which return to the pool when the counter drops.
 #[derive(Debug)]
 struct PoolDraw {
     pool: Arc<AtomicWorkPool>,
@@ -750,7 +711,6 @@ impl WorkBudget {
         })
     }
 
-    /// This counter and every counter it was drawn from.
     fn chain(&self) -> impl Iterator<Item = &WorkAccount> {
         std::iter::once(&*self.account).chain(self.ancestors())
     }
@@ -1063,10 +1023,6 @@ mod tests {
         assert_eq!(pool.remaining(), 0);
     }
 
-    /// Items charge counters drawn from one pool on worker threads, then
-    /// commit their consumption to the session's counter in item order;
-    /// from the first item that ran out, the items run again on the
-    /// session's counter. The outcome is that of running them in order.
     #[test]
     fn pooled_work_committed_in_order_matches_the_items_run_in_order() {
         let costs: Vec<usize> = (0..40).map(|item| item * 7 % 13 + 1).collect();
@@ -1216,7 +1172,6 @@ mod tests {
 
     #[test]
     fn work_budget_debit_fast_path_matches_general_chain() {
-        // Depth 0: standalone budget.
         let root = WorkBudget::new(5);
         assert!(root.charge_by(3));
         assert_eq!(root.remaining(), 2);
@@ -1224,7 +1179,6 @@ mod tests {
         assert!(root.exhausted());
         assert!(!root.charge());
 
-        // Depth 1: child charging parent, including parent exhaustion without exhausting parent.
         let parent = WorkBudget::new(5);
         let child_a = parent.charging_slice(10);
         let child_b = parent.charging_slice(4);
@@ -1241,7 +1195,6 @@ mod tests {
         assert!(!parent.charge());
         assert!(!child_a.charge());
 
-        // Depth 2: grandchild falls back to debit_slow and charges all ancestors.
         let root2 = WorkBudget::new(7);
         let mid2 = root2.charging_slice(6);
         let leaf2 = mid2.charging_slice(5);
@@ -1254,7 +1207,6 @@ mod tests {
         assert!(!mid2.exhausted());
         assert!(!root2.exhausted());
 
-        // Pool-backed chain: pool cap applies across siblings and depth >= 1.
         let pool = Arc::new(AtomicWorkPool::new(4, 2));
         let pooled = WorkBudget::drawing_from(&pool, 10);
         let pooled_child = pooled.charging_slice(10);

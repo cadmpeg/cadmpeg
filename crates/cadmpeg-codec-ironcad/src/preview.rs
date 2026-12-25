@@ -11,13 +11,10 @@ use cadmpeg_ir::CadIr;
 use crate::container;
 use crate::layout::preview_bitmap_header as header;
 
-/// The stream that holds the scene preview.
 pub(crate) const PREVIEW: &str = "Preview";
 
-/// Colour-table entries of an 8-bit preview.
 const PALETTE_ENTRIES: u64 = 256;
 
-/// Bytes of one colour-table entry.
 const PALETTE_ENTRY_LEN: u64 = 4;
 
 /// The first check of §1.3 that a `Preview` stream fails.
@@ -41,7 +38,6 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
-    /// The check, as the pending note names it.
     pub(crate) fn check(self) -> &'static str {
         match self {
             Self::Truncated => "the stream is shorter than the 54-byte bitmap header",
@@ -63,7 +59,6 @@ impl Refusal {
     }
 }
 
-/// The fields of the 54-byte bitmap header that the checks read.
 struct Fields {
     signature: [u8; 2],
     file_size: u32,
@@ -202,8 +197,6 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// The document preview asset that holds `bytes`, whose bytes and entity the
-/// caller has admitted.
 pub(crate) fn asset(bytes: &[u8]) -> Result<Asset, CodecError> {
     Asset::try_new(
         AssetId::compose(

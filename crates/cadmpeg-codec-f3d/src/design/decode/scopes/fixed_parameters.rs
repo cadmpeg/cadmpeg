@@ -175,7 +175,6 @@ fn exact_ordered_fixed_extrude_lanes(
     })
 }
 
-/// Lane owners that a one-sided reference-aware Extrude prologue names.
 struct ReferenceAwareLaneOwners {
     /// Nullable slot zero: the start offset.
     profile_offset: Option<u32>,
@@ -287,8 +286,6 @@ fn reference_aware_lane_owners(
     })
 }
 
-/// The source kind of the parameter that the owner at `record_index` in
-/// `scope` references.
 fn linked_source_kind<'a>(
     scope: &DesignParameterScope,
     record_index: u32,
@@ -596,8 +593,6 @@ pub(super) fn exact_fixed_chamfer_parameters(
     })
 }
 
-/// The one positive angle owner of a `Revolve` scope at `local_ordinal`: zero
-/// for travel in the revolution direction, one for the opposite side.
 pub(super) fn unique_revolve_angle_owner<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
@@ -613,8 +608,6 @@ pub(super) fn unique_revolve_angle_owner<'a>(
     )
 }
 
-/// The angle owner at local ordinal zero that a referenced-angle `Revolve`
-/// scope names; its angle can be negative.
 pub(super) fn referenced_revolve_angle_owner<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
@@ -623,8 +616,6 @@ pub(super) fn referenced_revolve_angle_owner<'a>(
     revolve_angle_owner(scope, parameter_owners, Some(record_index), 0, |_| true)
 }
 
-/// The angle owner at local ordinal one that a `Revolve` scope to both sides
-/// names; its angle can be negative.
 pub(super) fn two_sides_revolve_angle_owner<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
@@ -633,8 +624,6 @@ pub(super) fn two_sides_revolve_angle_owner<'a>(
     revolve_angle_owner(scope, parameter_owners, Some(record_index), 1, |_| true)
 }
 
-/// The zero-valued owner at local ordinal zero that a to-object `Revolve`
-/// scope names.
 pub(super) fn to_object_revolve_owner<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],

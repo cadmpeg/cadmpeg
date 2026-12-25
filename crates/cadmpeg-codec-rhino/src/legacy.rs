@@ -76,7 +76,6 @@ const TCODE_LINEAR_DIMENSION: u32 = 0x0020_0006;
 const TCODE_ANGULAR_DIMENSION: u32 = 0x0020_0007;
 const TCODE_RADIAL_DIMENSION: u32 = 0x0020_0008;
 const TCODE_ANNOTATION_LEADER: u32 = 0x0020_0005;
-/// Byte length of the CRC16 a V1 legacy wrapper shares with its final stuff child.
 const SHARED_CRC16_LEN: usize = 2;
 const TCODE_RHINOIO_OBJECT_NURBS_CURVE: u32 = 0x0002_0008;
 const TCODE_RHINOIO_OBJECT_NURBS_SURFACE: u32 = 0x0002_0009;
@@ -660,13 +659,6 @@ fn child_with_type(
     typecode: u32,
 ) -> Result<Option<crate::chunks::Chunk>, CodecError> {
     let mut offset = range.start;
-    // A V1 legacy wrapper and its final stuff child share the wrapper CRC16, so
-    // the scan runs to two bytes past the wrapper body. `chunk_at` refuses a
-    // chunk that ends past its parent, so every admitted `range.end` is inside
-    // `data`; the subtraction states that and refuses the case it excludes
-    // rather than folding it onto the archive length. The bound below extends a
-    // fixed format constant over a proven buffer length; it shortens no extent
-    // the archive states.
     let available = data
         .len()
         .checked_sub(range.end)
@@ -2061,8 +2053,6 @@ fn legacy_mesh(
         }
         faces.push(face);
     }
-    // An unshaded mesh is stated by absence: the V1 header says whether the
-    // record carries a normal lane at all.
     let mut normals = if has_normals {
         Some(Vec::<Vector3>::new())
     } else {
@@ -2292,9 +2282,6 @@ pub(crate) fn decode_v1(
         offset = comment.next_offset();
     }
 
-    // The flat legacy grammar is the strategy `rhino:archive-1` declares, so
-    // this path admits the document on its own row. It reads no properties
-    // table, so no openNURBS writer-version stamp is declared.
     let primary = ArchiveVersion::V1.classify(None);
 
     let mut ir = CadIr::decoded(crate::container::source_meta(
@@ -3087,14 +3074,10 @@ mod tests {
     }
 
     fn v1_plane() -> Vec<u8> {
-        [
-            0.0_f64, 0.0, 0.0, // origin
-            1.0, 0.0, 0.0, // x axis
-            0.0, 1.0, 0.0, // y axis
-        ]
-        .into_iter()
-        .flat_map(f64::to_le_bytes)
-        .collect()
+        [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect()
     }
 
     fn v1_string(value: &str) -> Vec<u8> {
@@ -3306,7 +3289,6 @@ mod tests {
         body.extend(&curve);
         body.extend(1_i32.to_le_bytes());
         body.extend(&surface);
-        // One vertex: index, point, edge-index array, tolerance.
         body.extend(1_i32.to_le_bytes());
         body.extend(0_i32.to_le_bytes());
         for value in [0.0_f64, 0.0, 0.0] {
@@ -3316,8 +3298,6 @@ mod tests {
         body.extend(0_i32.to_le_bytes());
         body.extend(0.0_f64.to_le_bytes());
 
-        // One edge: index, C3 index, domain, two vertex indices, trim array,
-        // tolerance.
         body.extend(1_i32.to_le_bytes());
         body.extend(0_i32.to_le_bytes());
         body.extend(0_i32.to_le_bytes());
@@ -3329,8 +3309,6 @@ mod tests {
         body.extend(0_i32.to_le_bytes());
         body.extend(0.0_f64.to_le_bytes());
 
-        // One trim: index, C2 index, domain, edge, vertices, flags, iso,
-        // loop, tolerances, old points, and redundant tolerances.
         body.extend(1_i32.to_le_bytes());
         body.extend(0_i32.to_le_bytes());
         body.extend(0.0_f64.to_le_bytes());
@@ -3355,7 +3333,6 @@ mod tests {
             body.extend(value.to_le_bytes());
         }
 
-        // One outer loop: index, trim array, loop type, face index.
         body.extend(1_i32.to_le_bytes());
         body.extend(0_i32.to_le_bytes());
         body.extend(1_i32.to_le_bytes());
@@ -3363,7 +3340,6 @@ mod tests {
         body.extend(1_i32.to_le_bytes());
         body.extend(0_i32.to_le_bytes());
 
-        // One face: index, loop array, surface index, reversal flag.
         body.extend(1_i32.to_le_bytes());
         body.extend(0_i32.to_le_bytes());
         body.extend(1_i32.to_le_bytes());
@@ -3496,7 +3472,6 @@ mod tests {
         )
     }
 
-    /// The sealed result of a version 1 archive that decodes.
     #[track_caller]
     fn sealed_v1(data: &[u8], expectation: &str) -> cadmpeg_ir::codec::DecodeResult {
         crate::decode::seal_for_test(decode_v1(data).expect(expectation), false)
@@ -3903,9 +3878,6 @@ mod tests {
             EditableDecodeResult::from(sealed_v1(&bytes, "framed malformed direct V1 record"));
         assert_eq!(result.ir().geometry.points.len(), 1);
         let retained = &result.source_fidelity().retained_records();
-        // `53b52e008` retains the source boundary of a V1 record the decode
-        // transfers as well as one it refuses, so the point chunk is here
-        // beside the malformed annotation record and the digest of its part.
         assert_eq!(retained.len(), 3);
         let (malformed_id, malformed) = retained
             .iter()
@@ -4190,8 +4162,6 @@ mod tests {
         };
         let boundary = chunk_at(&source, *offset, source.len(), ArchiveVersion::V1, false)
             .expect("framed boundary");
-        // The boundary starts with its trim count, then its role. An inner
-        // boundary with no outer boundary fails after topology was staged.
         let role_offset = boundary.body().start + 4;
         source[role_offset..role_offset + 4].copy_from_slice(&1_i32.to_le_bytes());
         for typecode in [

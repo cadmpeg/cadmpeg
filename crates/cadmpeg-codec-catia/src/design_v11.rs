@@ -49,30 +49,18 @@ mod sketches;
 mod tree;
 mod unbuilt;
 
-/// The codec records a part's design layer is built from.
 pub(crate) struct Records<'a, 'n> {
     pub(crate) named: &'a NamedRecords<'n>,
     pub(crate) reports: &'a NamingReports,
-    /// The elements that the reports tag, by the entity of the result.
     pub(crate) elements: &'a BTreeMap<u32, Vec<StoredElement>>,
-    /// The display symbol of each entity of the part.
     pub(crate) symbols: &'a BTreeMap<u32, Symbol>,
     pub(crate) parameters: &'a [Parameter],
-    /// The rules and the laws that set parameters.
     pub(crate) programs: &'a [Program],
-    /// The design table whose rows configure the part.
     pub(crate) table: Option<&'a Table>,
     pub(crate) constraints: &'a [ConstraintRecord],
     pub(crate) operations: &'a [OperationRecord],
 }
 
-/// Project the decoded design records of `ir` into its v11 design layer, and
-/// add to `losses` what the projection drops. Returns the faces that the
-/// part's selection records name.
-///
-/// A part whose decode reads no feature tree and transfers no feature or
-/// parameter states no design record. The scope's bodies are stated
-/// unproduced once the root lists them ([`state_unproduced`]).
 pub(crate) fn project<'n>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -192,11 +180,6 @@ pub(crate) fn project<'n>(
     Ok(selected)
 }
 
-/// Add the parameters that features own to the document's `parameters`. A
-/// parameter that a relation reads or drives is in both: it keeps its
-/// definition and takes the place that its first owner gives it. `owners` holds
-/// the features of the values that no feature lists. A `user` parameter has no
-/// owner. The parameters without an owner keep their order.
 fn state_owned(
     parameters: &mut Vec<DesignParameter>,
     user: &BTreeSet<&ParameterId>,
@@ -239,11 +222,6 @@ fn state_owned(
     parameters.extend(stated.into_values());
 }
 
-/// Mark each stated parameter's definition, kind and stored value derived.
-///
-/// # Errors
-///
-/// A resource refusal while the overrides are stated.
 pub(crate) fn mark_parameter_exactness(
     ir: &CadIr,
     annotations: &mut AnnotationBuilder,
@@ -261,11 +239,6 @@ pub(crate) fn mark_parameter_exactness(
     Ok(())
 }
 
-/// Marks the Boolean the projection infers for a body's first solid feature.
-///
-/// # Errors
-///
-/// A resource refusal while the overrides are stated.
 pub(crate) fn mark_inferred_booleans(
     ir: &CadIr,
     annotations: &mut AnnotationBuilder,
@@ -307,8 +280,6 @@ pub(crate) fn state_unproduced(
     Ok(losses)
 }
 
-/// The losses of the stored results: those whose body follows from the count of
-/// solids, `by_count`, and those that name no body.
 fn stored_losses(ir: &CadIr, by_count: &[FeatureId]) -> Vec<LossNote> {
     let by_count = by_count
         .iter()
@@ -350,7 +321,6 @@ fn stored_losses(ir: &CadIr, by_count: &[FeatureId]) -> Vec<LossNote> {
     .collect()
 }
 
-/// The id of the document's root definition.
 pub(crate) fn root_definition_id() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("catia", "model", "product-definition"),

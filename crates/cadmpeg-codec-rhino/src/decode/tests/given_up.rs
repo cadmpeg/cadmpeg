@@ -11,8 +11,6 @@ use cadmpeg_ir::unknown::part::Cause;
 
 const HOLDER: &str = "rhino:object:record#000000";
 
-/// Decodes the one object of `scan` after `occupy` puts into the document a
-/// record that holds an id the object's decode takes.
 fn decode_against(
     scan: &crate::container::Scan<'_>,
     occupy: impl FnOnce(&mut DecodeContext<'_>, cadmpeg_ir::ids::IdentityKey),
@@ -34,8 +32,6 @@ fn decode_against(
     })
 }
 
-/// The one object record of `scan` is given up as undecoded, and its charge
-/// states `reason`.
 #[track_caller]
 fn assert_object_given_up(
     scan: &crate::container::Scan<'_>,
@@ -173,7 +169,6 @@ fn a_design_that_is_not_built_leaves_the_arenas_empty_and_charges_one_loss() {
         )
         .expect("transaction");
         context.decode_geometry().expect("the cage decodes");
-        // The document has no root product before `commit` installs it.
         let charged = context.report.typed_losses.len();
         context.state_design().expect("the failure is a loss");
         let design = &context.session.document().design;

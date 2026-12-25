@@ -101,17 +101,14 @@ fn a_block_without_a_direction_two_record_reads_when_direction_one_has_count_one
     }
 
     let payload = super::instance_references::payload_with_references(3, 1);
-    // The payload names another direction-one record.
     let mut other_record = payload.clone();
     other_record[123] = 21;
     assert!(construction(&other_record).distribution().is_none());
-    // The payload states no V displacement.
     let mut no_displacement = payload;
     no_displacement[63..87].fill(0);
     assert!(construction(&no_displacement).distribution().is_none());
 }
 
-/// The spacing direction record `20` renumbered to `30`, with selection `33`.
 fn second_direction_frame() -> Vec<u8> {
     let mut bytes = super::spacing_direction_frame();
     for offset in [7, 123, 185, 199, 228] {
@@ -131,7 +128,6 @@ fn an_unassigned_only_record_is_charged_as_the_record_of_direction_two() {
             draft.layout_fixture_frame();
         })
         .unwrap();
-    // The direction records of the pattern, and whether the last one is charged.
     let stated = |bytes: &[u8], first_count: f64| {
         let records = indexed_record_offsets_for_test(bytes);
         let owners = [
@@ -169,19 +165,15 @@ fn an_unassigned_only_record_is_charged_as_the_record_of_direction_two() {
         bytes
     };
 
-    // No payload, with direction one at count one and at zero distance.
     let alone = super::spacing_direction_frame();
     assert_eq!(stated(&alone, 1.0), (vec![20], true));
     assert_eq!(stated(&alone, 5.0), (vec![20], true));
-    // Two direction records: the second one is that of direction two.
     let mut two = alone;
     two.extend(second_direction_frame());
     assert_eq!(stated(&two, 1.0), (vec![30], false));
 
-    // The payload names the record as that of direction one and carries V.
     let payload = super::instance_references::payload_with_references(3, 1);
     assert_eq!(stated(&with_payload(&payload), 1.0), (vec![20], false));
-    // The payload carries no V displacement.
     let mut no_displacement = payload.clone();
     no_displacement[63..87].fill(0);
     assert_eq!(
@@ -191,7 +183,6 @@ fn an_unassigned_only_record_is_charged_as_the_record_of_direction_two() {
     let mut zero_distance = super::distribution_payload(0, None, 1);
     zero_distance[63..87].fill(0);
     assert_eq!(stated(&with_payload(&zero_distance), 5.0), (vec![20], true));
-    // The block names the record as that of direction two.
     let mut named = payload;
     named[123] = 21;
     let mut reference = Vec::new();

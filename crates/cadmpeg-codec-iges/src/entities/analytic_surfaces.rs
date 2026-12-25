@@ -107,7 +107,6 @@ enum AnalyticDirectionError {
 }
 
 impl AnalyticDirectionError {
-    /// The direction entity that has no Directory Entry in the projection.
     fn needs(&self) -> Option<u32> {
         match self {
             Self::Pointed {
@@ -118,10 +117,6 @@ impl AnalyticDirectionError {
         }
     }
 
-    /// The cause of the give-up of the surface: a direction that the
-    /// surface's placement collapses is a form the decoder does not decode,
-    /// and a pointer or Direction Entity that breaks the format is
-    /// unreadable.
     fn cause(&self) -> Cause {
         match self {
             Self::MissingPointer(_) | Self::Pointed { .. } => Cause::Unreadable,

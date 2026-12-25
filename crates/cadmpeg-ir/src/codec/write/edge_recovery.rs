@@ -556,8 +556,6 @@ fn existing_curve(
     }
 }
 
-/// The direction in which a range runs along the edge, where exactly one order
-/// of its ends meets the vertices.
 fn edge_direction(images: [Point3; 2], ends: [Point3; 2], tolerance: f64) -> Option<Sense> {
     EndMisses::new(images, ends).within(tolerance)?.sense()
 }
@@ -727,7 +725,6 @@ fn planar_line_range(
 // resource-cap: MAX_CERTIFIED_SPANS = N
 const MAX_CERTIFIED_SPANS: usize = 4096;
 
-/// A pcurve lifted onto its surface as an edge carrier.
 enum Composition {
     /// A carrier that is exact or within the fit limit everywhere.
     Solved(SolvedCurveGeometry, [f64; 2]),
@@ -749,7 +746,6 @@ fn certified_composition(
     else {
         return Composition::Unbounded;
     };
-    // A straight segment on a NURBS surface has a tighter residual hull bound.
     let segment = match (candidate.geometry, surface) {
         (PcurveGeometry::Line(line), SolvedSurfaceGeometry::Nurbs(nurbs)) => Some((line, nurbs)),
         _ => None,
@@ -855,7 +851,6 @@ fn certified_composition(
     }
 }
 
-/// The straight edge between the ends of a candidate.
 fn chord(
     candidate: &PcurveCandidate<'_>,
     index: &ModelIndex<'_>,
@@ -875,8 +870,6 @@ fn chord(
     Some((SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]))
 }
 
-/// The curve of a straight pcurve along which one parameter of `surface` is
-/// constant.
 fn exact_isocurve(
     candidate: &PcurveCandidate<'_>,
     line: &LinePcurve,

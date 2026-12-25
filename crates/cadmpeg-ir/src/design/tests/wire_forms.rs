@@ -107,11 +107,9 @@ fn an_omitted_optional_field_refuses_null_and_unknown_fields_are_refused() {
     assert_eq!(to_value(&state), json!({"of": tool}));
     refuses::<StateRef>(&json!({"configuration": null, "of": tool}).to_string());
     refuses::<StateRef>(&json!({"of": tool, "colour": 3}).to_string());
-    // An internally tagged enum.
     refuses::<Boolean>(r#"{"kind": "apply", "op": {"kind": "cut"}, "targets": null}"#);
     refuses::<Boolean>(r#"{"kind": "apply", "op": {"kind": "cut"}, "extra": 1}"#);
     refuses::<Boolean>(r#"{"kind": "new_body", "extra": 1}"#);
-    // An adjacently tagged enum.
     refuses::<TopoName>(
         r#"{"kind": "root", "value": {"container": "test:design:container#1"}, "extra": 1}"#,
     );
@@ -141,8 +139,6 @@ fn a_set_refuses_a_repeated_member_and_an_unsorted_array() {
     );
 }
 
-/// Every `Option` field is omitted for `None` and refuses `null`, and every
-/// list, map, and set field is always written and refuses omission.
 #[test]
 fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
     let merged = TopoName::Merged {
@@ -162,10 +158,6 @@ fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
     );
 }
 
-/// `side` and `piece` are separate keys. Each may be present alone, both may
-/// be present, and neither key is written when absent. An omitted `side`
-/// reads as absence. An explicit null is refused, and under a permissive
-/// read it is repaired to absence, on the same rule as `piece`.
 #[test]
 fn a_split_states_side_and_piece_as_separate_keys() {
     const NULL_RULE: &str = "this key states a value or is left out; it does not state null";
@@ -249,8 +241,6 @@ fn a_split_states_side_and_piece_as_separate_keys() {
     );
 }
 
-/// "A number has one zero: −0 equals 0, a float zero is written `0.0`, and a
-/// writer never writes −0."
 #[test]
 fn negative_zero_is_never_written() {
     for zero in [0.0, -0.0] {
@@ -263,8 +253,6 @@ fn negative_zero_is_never_written() {
     assert_eq!(json::to_string(&read_back).unwrap(), "0.0");
 }
 
-/// "A `symbol` is the wire name of a `UnitSymbol` variant". Every variant's
-/// wire name has no underscore and is the symbol the text prints.
 #[test]
 fn a_unit_symbol_has_one_spelling() {
     for &symbol in UnitSymbol::ALL {
@@ -277,10 +265,6 @@ fn a_unit_symbol_has_one_spelling() {
     }
 }
 
-/// Members are distinct by identity, `(target, context, native, domain)`; two
-/// picks that differ only in their witness are one member. Equality reads the
-/// whole pick and order reads only its key, so a pick has no order of its own
-/// and every sort and set of picks goes through the key.
 #[test]
 fn members_are_distinct_by_identity_not_by_witness() {
     let pick = fixtures::picks_full().remove(1);
@@ -424,8 +408,6 @@ fn a_native_pick_with_no_name_is_identified_by_its_witness() {
     );
 }
 
-/// A carrier written through another form orders as written: a circle
-/// compares its `axis` before its `radius`, the order of its wire fields.
 #[test]
 fn a_witness_carrier_orders_by_its_written_fields() {
     let circle = |axis_z: f64, radius: f64| Witness {
@@ -450,8 +432,6 @@ fn a_witness_carrier_orders_by_its_written_fields() {
     assert_eq!(set.as_slice()[0].witness.as_ref(), Some(&down));
 }
 
-/// An unordered member list sorts by `(target, context, native, domain)` and
-/// reads only in that order; an ordered one keeps source order.
 #[test]
 fn unordered_members_sort_by_identity_and_ordered_members_keep_order() {
     let mut late = picked(1);
@@ -483,8 +463,6 @@ fn unordered_members_sort_by_identity_and_ordered_members_keep_order() {
     assert!(refuses::<Members<Picked, Ordered>>(&doubled).contains("twice"));
 }
 
-/// A witness body is the document's `Topology`: it writes the document's
-/// form, and reading it attaches each procedural carrier to its owner.
 #[test]
 fn a_witness_body_is_the_document_topology() {
     let body = fixtures::witness_body();
@@ -627,8 +605,6 @@ fn unit_system_omits_an_unstated_angle_and_refuses_null() {
     refuses::<UnitSystem>(r#"{"length":"in","angle":null}"#);
 }
 
-/// A boundary use states its direction and its ends only where the source
-/// gives them, and refuses `null` for either.
 #[test]
 fn a_boundary_use_omits_an_unstated_direction_and_fragment_ends() {
     let whole = BoundaryUse::whole(id("sketch-entity", 1));
@@ -656,7 +632,6 @@ fn a_boundary_use_omits_an_unstated_direction_and_fragment_ends() {
     refuses::<BoundaryUse>(&fragment(json!([point])));
 }
 
-/// A loop of a sketch's inventory is `unread` with no value, or its boundary.
 #[test]
 fn a_sketch_loop_is_unread_or_a_boundary() {
     assert_eq!(to_value(&SketchLoop::Unread), json!({"kind": "unread"}));
@@ -677,7 +652,6 @@ fn a_sketch_loop_is_unread_or_a_boundary() {
     refuses::<SketchLoop>(r#"{"kind": "boundary", "value": [], "extra": 1}"#);
 }
 
-/// A region picked by loop index writes every index list, also an empty one.
 #[test]
 fn a_loop_region_pick_names_its_loops_by_index() {
     let sketch = id::<crate::design::ids::SketchId>("sketch", 1);
@@ -704,8 +678,6 @@ fn a_loop_region_pick_names_its_loops_by_index() {
     );
 }
 
-/// `Picked.resolution` records alias and structured unresolved evidence, and
-/// rejects null fields or extra payloads.
 #[test]
 fn a_pick_resolution_keeps_structured_alias_and_unresolved_forms() {
     let edge = EntityRef::Edge(id("edge", 1));

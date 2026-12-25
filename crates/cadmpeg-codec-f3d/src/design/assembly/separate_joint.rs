@@ -11,13 +11,10 @@ use crate::records::feature::scope_joint::OperandContainer;
 use crate::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The joint record that a scope states at another index than the one before
-/// it.
 pub(crate) fn reference(scope: &DesignParameterScope) -> Option<&Located<u32>> {
     scope.assembly_alignment()?.joint_reference.as_ref()
 }
 
-/// The index of the joint record that binds to a scope.
 pub(crate) fn joint_record(scope: &DesignParameterScope) -> Option<u32> {
     reference(scope).map_or_else(
         || scope.record_index.checked_sub(1),

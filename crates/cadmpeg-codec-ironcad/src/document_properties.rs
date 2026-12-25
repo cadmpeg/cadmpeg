@@ -23,10 +23,8 @@ use cadmpeg_ir::CadIr;
 use crate::container;
 use crate::loss::IronCadLossCode;
 
-/// The stream that holds the summary-information property set.
 pub(crate) const SUMMARY_INFORMATION: &str = "\u{5}SummaryInformation";
 
-/// The stream that holds the document-summary and user-defined property sets.
 pub(crate) const DOCUMENT_SUMMARY_INFORMATION: &str = "\u{5}DocumentSummaryInformation";
 
 const PID_LAST_AUTHOR: u32 = 8;
@@ -44,27 +42,18 @@ const USER_PROPERTIES: [(&str, u16, &str); 8] = [
     ("File Name With Full Path", VT_LPWSTR, "file_path"),
 ];
 
-/// The most `ironcad/property.unread` notes that name a part of one stream.
 const UNREAD_NOTES: usize = 32;
 
-/// The most characters of a property name that a note shows.
 const NOTE_NAME_CHARS: usize = 64;
 
-/// What one property-set stream states.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Properties {
-    /// The source attributes, by key, in stored order, then `locale`.
     pub(crate) attributes: Vec<(&'static str, String)>,
-    /// One clause for each of the first `UNREAD_NOTES` parts of the stream
-    /// that are not read.
     pub(crate) unread: Vec<String>,
-    /// The number of other parts of the stream that are not read.
     pub(crate) unread_more: usize,
 }
 
 impl Properties {
-    /// Records the clause of a part that is not read, or counts the part once
-    /// `UNREAD_NOTES` clauses are recorded.
     fn skip(&mut self, clause: impl FnOnce() -> String) {
         if self.unread.len() < UNREAD_NOTES {
             self.unread.push(clause());
@@ -74,38 +63,27 @@ impl Properties {
     }
 }
 
-/// The reason a property-set stream or a section does not read.
 pub(crate) type Refusal = &'static str;
 
-/// The refusal of a stream whose strings the retained-byte budget left by the
-/// scene cannot hold.
 pub(crate) const OVER_BUDGET: Refusal =
     "the retained_bytes budget left by the scene cannot hold its properties";
 
-/// The text of `stored`, after taking its stored byte length from the `left`
-/// bytes that the strings of the stream may still take.
 fn text(stored: StoredText<'_>, left: &mut u64) -> Result<String, Refusal> {
     let bytes = stored.view.window().len();
     *left = left.checked_sub(u64_from_index(bytes)).ok_or(OVER_BUDGET)?;
     stored.decode().map_err(Fault::reason)
 }
 
-/// The type of the property value at `offset` of `section`.
 fn kind(section: &Section<'_>, offset: u32) -> Result<u16, Fault> {
     ValueHeader::read(&mut section.value_at(offset)?).map(|header| header.type_code)
 }
 
-/// The value of type `kind` of the property at `offset` of `section`.
 fn value<'a>(section: &Section<'a>, offset: u32, kind: u16) -> Result<Value<'a>, Fault> {
     let mut cursor = section.value_at(offset)?;
     ValueHeader::read(&mut cursor)?;
     Value::read(&mut cursor, kind, CODE_PAGE_UTF16)
 }
 
-/// The name of each property identifier of the dictionary at `offset` of
-/// `section`, or `None` for an identifier that the dictionary names more than
-/// once, up to the first entry that does not read, and the reason that entry
-/// does not read.
 fn dictionary(
     section: &Section<'_>,
     offset: u32,
@@ -206,9 +184,6 @@ pub(crate) fn read(
     Ok(properties)
 }
 
-/// The property entries of `section`, each identifier once, in stored order,
-/// and the number of entries that repeat an earlier identifier. Of the entries
-/// of one identifier, the first whose value type reads is kept.
 fn entries(section: &Section<'_>) -> (Vec<PropertyEntry>, usize) {
     let mut stored: Vec<PropertyEntry> = Vec::with_capacity(section.property_count());
     let mut seen = BTreeMap::new();
@@ -232,7 +207,6 @@ fn entries(section: &Section<'_>) -> (Vec<PropertyEntry>, usize) {
     (stored, repeated)
 }
 
-/// Reads the properties of the section of set `set` into `properties`.
 fn section_properties(
     section: &Section<'_>,
     fmtid: [u8; 16],
@@ -387,8 +361,6 @@ fn section_properties(
     Ok(())
 }
 
-/// Names the property `id` of type `kind` of set `set` by its dictionary
-/// name.
 fn describe(set: &str, id: u32, kind: u16, name: Option<&Option<String>>) -> String {
     match name {
         Some(Some(name)) => format!("{set} property `{}` of type {kind:#06x}", shown(name)),
@@ -399,8 +371,6 @@ fn describe(set: &str, id: u32, kind: u16, name: Option<&Option<String>>) -> Str
     }
 }
 
-/// The first `NOTE_NAME_CHARS` characters of `name`, followed by `...` when
-/// `name` is longer.
 fn shown(name: &str) -> String {
     match name.char_indices().nth(NOTE_NAME_CHARS) {
         Some((end, _)) => format!("{}...", name.get(..end).unwrap_or_default()),
@@ -408,8 +378,6 @@ fn shown(name: &str) -> String {
     }
 }
 
-/// The first `UNREAD_NOTES` of `notes` for stream `name`, then one note that
-/// counts the other parts that are not read, `more` of them beyond `notes`.
 fn capped(name: &str, mut notes: Vec<LossNote>, more: usize) -> Vec<LossNote> {
     let beyond = notes.len().max(UNREAD_NOTES) - UNREAD_NOTES;
     notes.truncate(UNREAD_NOTES);
@@ -482,8 +450,6 @@ fn project_stream(
     Ok(())
 }
 
-/// The attributes of `properties`, read from stream `name`, that `attributes`
-/// does not already state, and the notes for each value that is not stated.
 fn select(
     name: &str,
     properties: Properties,

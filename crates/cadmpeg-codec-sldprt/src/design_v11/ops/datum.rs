@@ -38,13 +38,10 @@ use crate::resolved_features::datums::{
 };
 use crate::resolved_features::terminations::WalkedFace;
 
-/// A datum's id and its name where it has one.
 type Named = (FeatureId, Option<String>);
 
-/// The datums that state less than their source, or an assumed value.
 #[derive(Default)]
 pub(super) struct Losses {
-    /// The datums whose record states no geometry that the decoder reads.
     pub(super) unread: Vec<Named>,
     /// The planes whose origin and x axis the decoder constructs.
     constructed_axis: Vec<Named>,
@@ -100,7 +97,6 @@ impl Losses {
     }
 }
 
-/// The datum that the record states.
 pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
     let (record, read) = (reader.record, reader.context.read);
     let mut element = element(record, read)?;
@@ -185,7 +181,6 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
     })))
 }
 
-/// The legacy alias names a face through the feature that owns it.
 fn bind_face_owner(element: &mut DatumElement, owner: &FeatureId) {
     let DatumElement::Plane(plane) = element else {
         return;
@@ -215,11 +210,8 @@ fn bind_face_owner(element: &mut DatumElement, owner: &FeatureId) {
     }
 }
 
-/// How far the distance between a stored plane and its reference face can lie
-/// from the stated offset, in millimetres.
 const EPS_OFFSET_FACE: f64 = 1.0e-4;
 
-/// What the solid shows of a face as the support of an offset plane.
 #[derive(Debug, PartialEq, Eq)]
 enum Support {
     /// The solid holds the face in a plane parallel to the offset plane, at
@@ -231,8 +223,6 @@ enum Support {
     Contradicted,
 }
 
-/// What the solid shows of the face of `list` as the support of the plane
-/// `placed` at `distance`.
 fn support(
     reader: &Reader<'_>,
     list: &[u32],
@@ -263,9 +253,6 @@ fn support(
     support_of(faces, placed, distance)
 }
 
-/// What `faces`, each the origin and the normal of a plane and none for a
-/// face that is not planar, show of the support of the plane `placed` at
-/// `distance`.
 fn support_of(
     faces: impl Iterator<Item = Option<(Point3, UnitVector3)>>,
     placed: Option<(Point3, UnitVector3)>,
@@ -288,11 +275,8 @@ fn support_of(
     }
 }
 
-/// The sine of the largest angle between a stored plane and the reference
-/// face it is parallel to.
 const EPS_PARALLEL_FACE: f64 = 1.0e-6;
 
-/// The datum that the datums of `read` hold for `record`.
 fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
     let datums = read.datums;
     Some(match classify(record)? {
@@ -331,7 +315,6 @@ fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
     })
 }
 
-/// The features that `element` picks.
 pub(in crate::design_v11) fn picked(element: &DatumElement) -> impl Iterator<Item = &FeatureId> {
     let inputs = match element {
         DatumElement::Plane(plane) => &plane.inputs[..],
@@ -355,7 +338,6 @@ pub(in crate::design_v11) fn picked(element: &DatumElement) -> impl Iterator<Ite
     })
 }
 
-/// Whether `element` states neither a reference nor its geometry.
 fn states_nothing(element: &DatumElement) -> bool {
     fn unread<K: ConstructionKind>(construction: &Construction<K>) -> bool {
         construction.resolved.is_none()
@@ -377,16 +359,12 @@ fn states_nothing(element: &DatumElement) -> bool {
     }
 }
 
-/// A plane `offset` from its reference. A plane that names a face is offset
-/// from that face, whatever plane the decoder finds under it.
 fn offset_plane(
     record: &records::Feature,
     plane: &Plane,
     offset: &Offset,
     read: &Read<'_>,
 ) -> Construction<kinds::Plane> {
-    // A configuration has the document's reference where it stores none of
-    // its own, or the frame of that plane.
     let document = read
         .document
         .offsets
@@ -445,7 +423,6 @@ fn offset_plane(
     }
 }
 
-/// The line of a reference axis, coincident with the two planes it names.
 fn axis(
     record: &records::Feature,
     axis: Option<&Axis>,
@@ -492,7 +469,6 @@ fn axis(
     }
 }
 
-/// The datum of the history record `record`.
 fn datum_pick(record: &str) -> Option<InputReference> {
     pick(
         PickTarget::Datum {
@@ -544,7 +520,6 @@ fn unread() -> InputReference {
     })
 }
 
-/// The plane of `frame`, where a design with these tolerances admits it.
 pub(super) fn plane_value(
     (origin, normal, u_axis): PlaneFrame,
     tolerances: &Tolerances,
@@ -561,8 +536,6 @@ fn unit(direction: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_nonzero(FiniteVector3::new(direction)?)
 }
 
-/// The coordinate system of `frame`, where a design with these tolerances
-/// admits it.
 fn frame_value((origin, x, y, z): AxesFrame, tolerances: &Tolerances) -> Option<FrameValue> {
     let frame = FrameValue {
         origin: FinitePoint3::new(origin)?,
@@ -588,7 +561,6 @@ fn following<K: ConstructionKind>(value: Option<K::Value>) -> Construction<K> {
     }
 }
 
-/// A construction with no inputs that resolves to `value`.
 pub(super) fn resolved<K: ConstructionKind>(value: K::Value) -> Construction<K> {
     Construction {
         resolved: Some(value),
@@ -614,7 +586,6 @@ mod tests {
             (vec![Some(plane(1.0))], placed, Support::Contradicted),
             (vec![Some(side)], placed, Support::Contradicted),
             (vec![None], placed, Support::Contradicted),
-            // A face that the solid holds and a plane that is unread confirm nothing.
             (vec![Some(plane(0.0))], None, Support::Contradicted),
             (Vec::new(), placed, Support::Absent),
             (Vec::new(), None, Support::Absent),

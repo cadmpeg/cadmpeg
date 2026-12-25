@@ -22,14 +22,11 @@ use cadmpeg_core::decode::unique_index;
 
 pub(crate) struct Inputs<'a> {
     pub(crate) resolution: ExtrudeFaceResolution<'a>,
-    /// What the groups select that stored caps decide.
     pub(crate) targets: &'a Targets,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
 }
 
-/// State on the operands of each start and end group that selects no face yet
-/// the face that a plane shows.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     sketches: &[Sketch],
@@ -91,8 +88,6 @@ pub(crate) fn bind(
     Ok(())
 }
 
-/// Whether neither the stored caps nor the operands of `group` show the faces
-/// that it selects.
 fn unselected(
     extrusion: &Extrusion<'_>,
     group: &DesignConstructionOperandGroup,

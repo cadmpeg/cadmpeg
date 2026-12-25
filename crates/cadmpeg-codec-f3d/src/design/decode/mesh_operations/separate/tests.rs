@@ -8,7 +8,6 @@ fn reference(target: u64) -> Vec<u8> {
     bytes
 }
 
-/// The bytes before the source group reference, with a nonzero last word.
 const SETTINGS: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
 
 fn scope() -> Vec<u8> {
@@ -206,7 +205,6 @@ fn separate_states_its_flags_and_type_where_its_other_settings_are_zero() {
             registration: Ok(0),
         },
     });
-    // The last word of the fixture's settings is not zero.
     assert!(parsed.operation().is_none());
     for (settings, expected) in [
         (&[0; 12], (0, 0, 0)),

@@ -11,22 +11,16 @@ use cadmpeg_core::decode::WorkBudget;
 use super::leading_references;
 use crate::families::object_frames::{insert_frame, ObjectFrame};
 
-/// References that the body groups of a stream of any size can read.
 const GROUP_READS_FLOOR: usize = 1 << 12;
-/// Further references for each byte of the stream.
 // resource-cap: MAX_GROUP_READS_PER_INPUT_BYTE = 4
 const MAX_GROUP_READS_PER_INPUT_BYTE: usize = 4;
 
-/// One body of an object population.
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::families) struct B5BodyGroup {
     /// Object id of the class-`5b` frame.
     pub(in crate::families) object_id: u32,
-    /// Class-`5f` faces of the group, without the faces of datum planes.
     pub(in crate::families) faces: Vec<u32>,
-    /// The population holds every roster and face that the group names.
     pub(in crate::families) complete: bool,
-    /// The visible-body list names the group.
     pub(in crate::families) shown: bool,
     /// A class-`65` roster is between the group and its faces.
     pub(in crate::families) solid: bool,
@@ -52,8 +46,6 @@ fn groups(frames: &[ObjectFrame]) -> impl Iterator<Item = &ObjectFrame> {
         .filter(|frame| frame.family == 0xb5 && frame.class == 0x5b)
 }
 
-/// Body groups selected from an object stream and the count of closed groups
-/// omitted because the visible-body list does not name them.
 pub(super) struct BodyGroups {
     pub(super) groups: Vec<B5BodyGroup>,
     pub(super) excluded: usize,

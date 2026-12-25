@@ -36,29 +36,20 @@ use serde_json::{Map, Value};
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
 
-/// The cache manifest member.
 pub(crate) const MANIFEST_MEMBER: &str = "cache/model.json";
-/// The cache payload member.
 pub(crate) const PAYLOAD_MEMBER: &str = "cache/bodies.bin";
-/// The cache format this decoder reads.
 const CACHE_FORMAT: &str = "solidcraft-model-cache/10";
 
-/// What decoding the model cache gave.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
-    /// Bodies written to the neutral topology.
     pub(crate) bodies: usize,
-    /// The losses of the cache.
     pub(crate) losses: Vec<LossNote>,
     /// The classes of the cache content that no neutral record states.
     pub(crate) unread: BTreeSet<ArenaClass>,
-    /// The bodies each feature made, by feature id.
     pub(crate) outputs: BTreeMap<u64, Vec<BodyId>>,
-    /// The bodies each component owns, by component id; 0 is the root.
     pub(crate) components: BTreeMap<u64, Vec<BodyId>>,
 }
 
-/// One model body of the final state.
 struct ModelBody<'a> {
     /// The model body's persistent key.
     key: IdentityKey,
@@ -92,10 +83,6 @@ fn list<'v>(value: &'v Value, key: &str) -> Result<&'v Vec<Value>, CodecError> {
         .ok_or_else(|| malformed(key))
 }
 
-/// Decodes the final state of the model cache into `ir`.
-///
-/// A cache that another document computed, or one that does not follow the
-/// cache format, decodes no body and is named by a loss.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     package: &Package<'_>,
@@ -242,8 +229,6 @@ pub(crate) fn decode(
     Ok(outcome)
 }
 
-/// Decodes one body slice into a scratch topology: the fuzz probe of the
-/// slice parsers and the emitter.
 pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(), CodecError> {
     if slice.window().starts_with(mesh::SIGNATURE) {
         return mesh::read(ctx, slice).map(|_| ());
@@ -266,8 +251,6 @@ pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(),
     .map(|_| ())
 }
 
-/// Names each face of the body by its persistent name, which a rebuild of
-/// the design keeps.
 fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
     for (face, name) in geometry.faces.iter_mut().zip(&body.face_names) {
         if !name.is_empty() {
@@ -276,7 +259,6 @@ fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
     }
 }
 
-/// The body of a mesh slice, whose triangles go to `tessellations`.
 fn mesh_body(
     ctx: &DecodeContext<'_>,
     body: &ModelBody<'_>,
@@ -312,7 +294,6 @@ fn mesh_body(
     })
 }
 
-/// The native record of a body slice.
 fn body_record(slice: View<'_>) -> Result<brep::Saved, CodecError> {
     if !slice.window().starts_with(value::SIGNATURE) {
         let signature = slice.window().get(..8).unwrap_or_default();
@@ -340,8 +321,6 @@ enum Selection<'a> {
     Stale,
 }
 
-/// The bodies of the final state, or `Stale` for a cache of another
-/// document.
 fn select<'a>(
     ctx: &DecodeContext<'a>,
     package: &Package<'a>,

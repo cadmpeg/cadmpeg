@@ -38,14 +38,10 @@ use crate::resolved_features::axes::{
 use crate::resolved_features::component_paths::is_profile_feature_object;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
-/// Two angles within this many radians are one angle.
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;
 
-/// A revolve, its name, the line its axis picks, and how many of its
-/// sketch's lines lie on the axis.
 type AxisPick = (FeatureId, Option<String>, Option<SketchEntityId>, usize);
 
-/// What the revolves of a part state with a loss.
 #[derive(Default)]
 pub(super) struct Losses {
     pub(super) profiles: Profiles,
@@ -183,9 +179,6 @@ impl Losses {
     }
 }
 
-/// One note of `code` naming each of `revolves` with the line its axis picks
-/// and, where several lines lie on the axis, how many. `what` says what they
-/// state.
 fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option<LossNote> {
     counted_note(
         code,
@@ -231,8 +224,6 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         .map(|(axis, end)| [from_origin(axis.origin), from_origin(end)]);
     let profile = reader.profile_record();
     let sketch = reader.profile_sketch();
-    // An axis that the profile's records give and that no line of the
-    // sketch lies on yields to the one surface axis of the solid that does.
     let derived = match (&stored, profile, &sketch) {
         (None, Some(profile), Some(sketch)) => reader
             .derived_axis(profile, sketch)
@@ -324,7 +315,6 @@ pub(in crate::design_v11) fn full_turn(angle: Option<PositiveAngle>) -> bool {
     angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
 }
 
-/// The angle of one side of a two-way revolve. A side can turn by zero.
 fn side_angle(value: f64) -> Option<Angle> {
     Angle::new(value).filter(|angle| angle.get() >= 0.0)
 }
@@ -351,7 +341,6 @@ impl<'a> Reader<'a> {
     /// never that of the second side. A first side of zero leaves the turn of
     /// the second, which has the same sense.
     fn first_side(&mut self, sensed: bool) -> Box<Limit<Angle>> {
-        // An expression whose value is not read can still hold a turn.
         let turns = |name| self.value(name, &ANGLE, PositiveAngle::new).is_some();
         if ["Angle", "D1"].into_iter().any(turns) {
             if let Some(Span::Between { end, .. }) = self.turn(sensed) {
@@ -368,8 +357,6 @@ impl<'a> Reader<'a> {
         Box::new(Limit::Unread)
     }
 
-    /// The span of a revolve, whose record stores its turn sense where it is
-    /// `sensed`. A full turn is the same solid in either sense.
     fn turn(&mut self, sensed: bool) -> Option<Span<Angle>> {
         let Some((name, angle)) = self.angle() else {
             let end = self.zero_angle();
@@ -391,8 +378,6 @@ impl<'a> Reader<'a> {
         Some(Span::one_side(end.map_or(Limit::Unread, Limit::Amount)))
     }
 
-    /// The dimension of an angle of zero. A configuration can set the angle of
-    /// a revolve to zero, and the revolve then makes no body.
     fn zero_angle(&mut self) -> Option<Dimension<Angle>> {
         let zero = |name: &&str| {
             let value = self.value(name, &ANGLE, Angle::new);
@@ -403,8 +388,6 @@ impl<'a> Reader<'a> {
         self.bind(name, &ANGLE, Angle::new(0.0))
     }
 
-    /// The dimension of the angle, `Angle` or `D1`, else the first that holds
-    /// an angle, and that angle where it is read.
     fn angle(&self) -> Option<(&'a str, Option<PositiveAngle>)> {
         let angle = |name| Some((name, self.value(name, &ANGLE, PositiveAngle::new)?.0));
         ["Angle", "D1"].into_iter().find_map(angle).or_else(|| {
@@ -413,10 +396,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The axis that the records of the profile `profile`, whose sketch is
-    /// `sketch`, give, or that the surfaces of the solid share after a full
-    /// turn, and the chord of the sketch's selected construction line where
-    /// that line is the axis.
     fn derived_axis(
         &self,
         profile: &str,
@@ -443,17 +422,6 @@ impl<'a> Reader<'a> {
         Some((axis, chord))
     }
 
-    /// The axis `axis`, which a record stores where `stored`: its value, and a
-    /// `Coincident` pick of the line of `sketch` that lies on it. The pick is
-    /// the line that `line` names by its position among the line records of
-    /// `sketch` where that line lies on the axis. Otherwise it is the one line
-    /// whose ends are the ends of the segment `line` states, else the line
-    /// whose ends are the ends of the chord `derived_chord`, else a
-    /// construction line before a profile line. A derived axis is stated only
-    /// where such a line lies on it, and no axis is stated outside the plane
-    /// of `sketch`. A chord states the axis of the construction line that the
-    /// sketch's markers mark as selected, so a derived axis that comes with a
-    /// chord `derived_chord` charges no assumption.
     fn axis(
         &mut self,
         axis: Option<&AxisValue>,
@@ -535,7 +503,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// What the axis reference of a revolve states of its axis line.
 #[derive(Clone, Copy)]
 struct StoredLine {
     /// The position of the line among the line records of the profile
@@ -545,7 +512,6 @@ struct StoredLine {
     segment: Option<[Vector3; 2]>,
 }
 
-/// A line of a sketch that lies on an axis.
 struct OnAxis<'a> {
     line: &'a SketchEntity<Planar>,
     /// The start and the end of the line in model space, in millimetres.
@@ -555,8 +521,6 @@ struct OnAxis<'a> {
 }
 
 impl OnAxis<'_> {
-    /// Whether the ends of the line are the ends of `segment`, in either
-    /// order, each within the linear resolution.
     fn spans(&self, [start, end]: [Vector3; 2]) -> bool {
         let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
         let [first, last] = self.ends;
@@ -564,14 +528,11 @@ impl OnAxis<'_> {
     }
 }
 
-/// The vector from the model origin to `point`.
 fn from_origin(point: FinitePoint3) -> Vector3 {
     let point = point.get();
     Vector3::new(point.x, point.y, point.z)
 }
 
-/// The lines of `sketch` that lie on `axis`, construction lines first. `None`
-/// where the axis lies outside the plane of the sketch.
 fn on_axis<'a>(
     axis: &AxisValue,
     sketch: &SketchId,
@@ -614,12 +575,6 @@ fn on_axis<'a>(
     Some(lines)
 }
 
-/// The line of `sketch` at `position` among its line records in stored
-/// order. Every line of the sketch has a stored record in one lane. A line
-/// without a stored record, or an entity whose curve is unsolved and that may
-/// be a line, leaves the positions unknown. A line record left out for the
-/// line it repeats counts at its own position and gives that line; a built
-/// line left out has no record and no position.
 fn line_record<'a>(
     sketch: &SketchId,
     position: u16,
@@ -656,9 +611,6 @@ fn line_record<'a>(
     lines.get(usize::from(position)).map(|(_, entity)| *entity)
 }
 
-/// Whether `entity` is a line, where its curve is known. A block instance, a
-/// text, placed or not, or a curve of a text's outline has no line record of
-/// its own.
 fn is_line(entity: &SketchEntity<Planar>) -> Option<bool> {
     let curve = match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),
@@ -675,8 +627,6 @@ fn is_line(entity: &SketchEntity<Planar>) -> Option<bool> {
     Some(matches!(curve?, PlanarCurve::Line { .. }))
 }
 
-/// The lane key and the lane offset of the stored record of the sketch
-/// entity `entity`: its marker record, or the curve-list record its id names.
 fn stored_record(entity: &SketchEntity<Planar>) -> Option<(&str, u64)> {
     let (lane, offset) = match entity.native_ref.as_ref() {
         Some(marker) => marker
@@ -695,9 +645,6 @@ fn stored_record(entity: &SketchEntity<Planar>) -> Option<(&str, u64)> {
     Some((lane, offset.parse().ok()?))
 }
 
-/// The one axis of a cylinder, cone or torus of the solid that lies in the
-/// plane of `sketch`, on a line of its profile, with every point of its
-/// profile on one side of it.
 fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
     let (origin, normal, u_axis) = context.stored.get(sketch)?.frame?;
     let frame = Frame {
@@ -757,14 +704,12 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
     found
 }
 
-/// A sketch's plane in model space.
 struct Frame {
     origin: Vector3,
     u: Option<Vector3>,
     normal: Option<Vector3>,
 }
 
-/// An infinite line: a point and a unit direction.
 struct Line {
     origin: Vector3,
     direction: Vector3,
@@ -778,9 +723,6 @@ impl Line {
 }
 
 impl Frame {
-    /// The start and the end in model space of the sketch line `entity`
-    /// where it lies on `line`, both its ends within the linear resolution of
-    /// it; `None` where it is no line or does not lie on it.
     fn on(&self, entity: &SketchEntity<Planar>, line: &Line) -> Option<[Vector3; 2]> {
         let curve = match &entity.definition {
             EntityDefinition::Free(curve) => curve,
@@ -826,9 +768,6 @@ impl Frame {
         Some(profile != Side::Both)
     }
 
-    /// Whether the sketch line `entity` lies on `line`, both its ends within
-    /// the linear resolution of it, and runs along its direction; `None` where
-    /// it is no line or does not lie on it.
     fn along(&self, entity: &SketchEntity<Planar>, line: &Line) -> Option<bool> {
         self.on(entity, line)
             .map(|[start, end]| (end - start).dot(line.direction) > 0.0)

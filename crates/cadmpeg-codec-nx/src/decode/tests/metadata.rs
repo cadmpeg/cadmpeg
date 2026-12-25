@@ -182,8 +182,6 @@ fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
     );
 }
 
-/// The charge of an object-model entry of `length` bytes given up under a
-/// caller's retained-byte ceiling of 4096 bytes.
 fn om_entry_charge(length: usize) -> String {
     use cadmpeg_ir::unknown::part::{Cause, DecodeParts, Part};
     let bytes = vec![0x5a; length];

@@ -22,7 +22,6 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_parasolid::xt::driver::XtHost;
 
-/// The material one successful geometry decode returns to the container pass.
 type GeometryDecode = (
     CadIr,
     DecodeBody,
@@ -32,16 +31,10 @@ type GeometryDecode = (
     Vec<GivenUpPart>,
 );
 
-/// The carrier records that a geometry decode which admits no carrier gave
-/// up. The metadata decode the caller falls back to reads no carrier record,
-/// so it commits these.
 pub(super) struct RefusedCarriers {
     pub(super) given_up: Vec<GivenUpPart>,
 }
 
-/// Decode analytic carriers from every Parasolid stream. Returns
-/// [`RefusedCarriers`] when no carrier of any kind passes its gate, so the
-/// caller falls back to metadata.
 pub(super) fn try_decode_geometry(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
