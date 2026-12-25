@@ -99,25 +99,14 @@ pub(super) fn output_document(
             }
         }
     }
-    let listed = |definition: &'_ ProductDefinition| -> Vec<BodyId> {
-        definition
-            .bodies
-            .iter()
-            .chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-            .cloned()
-            .collect()
-    };
-    let kept: BTreeSet<BodyId> = held
+    let kept: BTreeSet<&BodyId> = held
         .iter()
         .filter_map(|id| definitions.get(id))
-        .flat_map(|definition| listed(definition))
+        .flat_map(|definition| definition.listed_bodies())
         .collect();
-    let owned: BTreeSet<BodyId> = model.product_definitions.iter().flat_map(listed).collect();
+    let owned: BTreeSet<&BodyId> = (model.product_definitions.iter())
+        .flat_map(ProductDefinition::listed_bodies)
+        .collect();
     let removed: BTreeSet<&BodyId> = ir
         .geometry
         .bodies

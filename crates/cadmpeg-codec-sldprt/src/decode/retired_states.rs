@@ -117,14 +117,7 @@ pub(super) fn drop_unstated(
         .model
         .product_definitions
         .iter()
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|entry| &entry.bodies),
-            )
-        })
+        .flat_map(cadmpeg_ir::products::ProductDefinition::listed_bodies)
         .chain(
             // The root definition lists the unproduced bodies of a design
             // scope once the design is final, so such a body stays.
