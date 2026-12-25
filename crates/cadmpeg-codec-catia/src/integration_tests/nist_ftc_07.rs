@@ -216,7 +216,9 @@ fn nist_ftc_07_circular_edge_agrees_with_both_face_curves(decoded: &EditableDeco
 fn nist_ftc_07_transfers_all_freeform_boundary_curves(decoded: &EditableDecodeResult) {
     const ENDPOINT_TOLERANCE_MM: f64 = 2.0e-5;
     const STEP_SAMPLE_TOLERANCE_MM: f64 = 1.0e-4;
-    const PLANE_JET_EDGES: [usize; 8] = [418, 425, 436, 443, 700, 728, 753, 761];
+    const PLANE_JET_EDGES: [usize; 16] = [
+        418, 425, 436, 443, 499, 505, 507, 514, 518, 521, 523, 529, 700, 728, 753, 761,
+    ];
     // Archived CATIA measurements: ftc07-native-edges.tsv, columns xm, ym, zm.
     const NATIVE_BOUNDARY_SAMPLES_MM: [(usize, [f64; 3]); 8] = [
         (418, [-94.612_545_562, -103.517_572_058, -96.624_369_478]),
@@ -230,9 +232,9 @@ fn nist_ftc_07_transfers_all_freeform_boundary_curves(decoded: &EditableDecodeRe
     ];
     // Preserve independent STEP witnesses alongside the native CATIA samples.
     // Source: corpus/nist-pmi/step/nist_ftc_07_asme1_ap242-e2.stp; inches × 25.4.
-    // These eight plane-jet rows are unchanged from upstream 9c4e34b5d.
     // Edge → STEP spline: 418→#6008, 425→#9996, 436→#1581, 443→#1533,
-    // 700→#2798, 728→#4038, 753→#5867, 761→#6073.
+    // 499→#10913, 505→#10875, 507→#11005, 514→#10975, 518→#11374, 521→#11327,
+    // 523→#11859, 529→#11821, 700→#2798, 728→#4038, 753→#5867, 761→#6073.
     const STEP_BOUNDARY_SAMPLES_MM: [(usize, [f64; 3]); 64] = [
         (418, [-94.611_231_844, -103.516_638_909, -96.624_385_766]),
         (425, [141.074_385_766, -103.516_638_905, -69.211_231_846]),
@@ -418,15 +420,13 @@ fn nist_ftc_07_transfers_all_freeform_boundary_curves(decoded: &EditableDecodeRe
                 .get();
         let expected = Point3::new(x, y, z);
         let midpoint_error = midpoint.distance(expected);
-        if PLANE_JET_EDGES.contains(&ordinal) {
+        if let Some((_, native)) = NATIVE_BOUNDARY_SAMPLES_MM
+            .iter()
+            .find(|(edge, _)| *edge == ordinal)
+        {
             let Some(SolvedCurveGeometry::Nurbs(spline)) = curve.geometry.solved() else {
                 panic!("NURBS boundary");
             };
-            let native = NATIVE_BOUNDARY_SAMPLES_MM
-                .iter()
-                .find(|(edge, _)| *edge == ordinal)
-                .expect("native CATIA SPA witness")
-                .1;
             let native = Point3::new(native[0], native[1], native[2]);
             let witness = crate::test_support::with_service_context(|ctx| {
                 cadmpeg_ir::eval::nurbs_curve_parameter_near_point(
