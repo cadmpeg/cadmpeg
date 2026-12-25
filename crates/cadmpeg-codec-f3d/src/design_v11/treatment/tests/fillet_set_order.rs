@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// A set of the short form, which stores no tangency weight.
 fn short_set(record: u32, group: u32, owner: u32) -> Value {
     cadmpeg_core::json!({
         "record_index": record, "byte_offset": 0,
@@ -12,7 +11,6 @@ fn short_set(record: u32, group: u32, owner: u32) -> Value {
     })
 }
 
-/// Two short sets and `weights` tangency weights of the scope.
 fn short_sets(weights: &[f64]) -> Stated {
     let document = Document::new([fillet_scope(cadmpeg_core::json!({
         "form": "compact", "rolling_ball_corner": true,
@@ -60,7 +58,6 @@ fn weights_that_no_short_set_names_follow_the_order_of_the_sets_with_a_loss() {
         .all(|set| section(set).1.weight.is_none()));
 }
 
-/// A variable set whose two middle radii are at `positions`.
 fn variable_set(positions: [f64; 2]) -> Stated {
     Document::new([fillet_scope(cadmpeg_core::json!({
         "form": "current", "rolling_ball_corner": true,

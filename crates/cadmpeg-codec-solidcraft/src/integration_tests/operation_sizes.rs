@@ -8,7 +8,6 @@ use super::sketch_writer::generate;
 use super::{bound, features, literal};
 use crate::test_support::design_ir;
 
-/// A design of a 40 × 20 × 10 block and the operations `records`.
 fn block_with(params: &Value, records: &[Value]) -> Value {
     let mut features = vec![
         json!({"id": 1, "name": "Base", "suppressed": false, "type": "box", "corner": [0, 0, 0],
@@ -19,15 +18,12 @@ fn block_with(params: &Value, records: &[Value]) -> Value {
         "features": features})
 }
 
-/// The wire form of a dimension that the parameter `name` drives with the
-/// opposite sign.
 fn negated(name: &str) -> Value {
     let mut value = bound(name);
     value["kind"] = json!("negated");
     value
 }
 
-/// The neutral operations of `document`, in timeline order.
 fn operations(document: &Value) -> Vec<Value> {
     let validation = cadmpeg_ir::validate::validate_neutral(&design_ir(document)).unwrap();
     assert!(validation.is_ok(), "{:?}", validation.findings);
@@ -116,7 +112,6 @@ fn a_parameter_that_names_a_size_drives_the_operation() {
     assert_eq!(value(7)["sets"][0]["distance"], negated("size"));
     let steps = &value(8)["transformation"]["steps"];
     assert_eq!(steps[0]["value"]["angle"], bound("lean"));
-    // A compound expression has no neutral dimension but its value.
     assert_eq!(
         steps[1]["value"]["delta"],
         json!([bound("size"), negated("wide"), literal(4.0)])
@@ -139,7 +134,6 @@ fn a_parameter_that_names_a_size_drives_the_operation() {
     );
 }
 
-/// The extrude of a square in the XY plane with `extent`.
 fn extrude(params: &Value, extent: &Value) -> Value {
     json!({"format": "solidcraft/87", "name": "Prism", "units": "mm", "params": params,
         "features": [
@@ -197,7 +191,6 @@ fn a_taper_is_the_draft_of_the_extrude_and_survives_a_write() {
         draft
     };
     for (extent, expected) in [
-        // A positive stored taper widens the profile, a neutral one narrows it.
         (
             json!({"distance": "5 mm", "taper": "-0.1 rad"}),
             draft(literal(0.1), None),
@@ -223,7 +216,6 @@ fn a_taper_is_the_draft_of_the_extrude_and_survives_a_write() {
             json!({"distance": "5 mm", "distance2": "3 mm", "taper": "lean", "taper2": "0.2 rad"}),
             draft(negated("lean"), Some(literal(-0.2))),
         ),
-        // The second side takes the first taper where it states none.
         (
             json!({"distance": "5 mm", "distance2": "3 mm", "taper": "lean"}),
             draft(negated("lean"), Some(negated("lean"))),

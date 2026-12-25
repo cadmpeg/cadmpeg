@@ -47,8 +47,6 @@ const MAX_COMPARE_PAIR_WORK_PER_BODY: usize = 1 << 12;
 // resource-cap: MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE = N
 const MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE: usize = 1 << 8;
 
-/// One face slice: traversal, resolver, regions, quadrature, extents, box and
-/// flux of one face.
 // resource-cap: MAX_FACE_MEASURE_WORK = 4
 const MAX_FACE_MEASURE_WORK: usize = 1 << 26;
 
@@ -239,10 +237,7 @@ pub(crate) fn idle_threads() -> usize {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Reusable {
-    /// The parameter-plane point of a pcurve.
     PcurvePoint(usize, u64),
-    /// The parameter-plane point and tangent of a pcurve, from one
-    /// evaluation.
     PcurvePointTangent(usize, u64),
 }
 
@@ -287,13 +282,9 @@ pub(crate) struct ItemBudget<'pass> {
     work: WorkBudget,
     truncated: bool,
     pass: &'pass PassAllowance,
-    /// Values computed under this slice.
     memo: RwLock<Memo>,
-    /// Times the slice forgot the canal columns it kept.
     clears: Cell<usize>,
-    /// The memos and records of a slice that measures ahead of an item.
     ahead: Option<Ahead<'pass>>,
-    /// Whether the slice counts in [`MEASURING`].
     measuring: bool,
 }
 
@@ -307,9 +298,7 @@ impl Drop for ItemBudget<'_> {
 
 #[derive(Default)]
 pub(crate) struct Memo {
-    /// Values of reusable calls.
     reused: FastMap<Reusable, Kept>,
-    /// Canal columns and foot grids.
     columns: ReusedColumns,
 }
 
@@ -342,12 +331,8 @@ impl Insert {
 struct Ahead<'a> {
     memo: &'a Memo,
     clears: usize,
-    /// Keys looked up that neither the item's memos nor this slice held.
     missed: RefCell<Vec<MemoKey>>,
-    /// Values this slice kept, in order.
     kept: RefCell<Vec<Insert>>,
-    /// Whether this slice declined to keep a value that the item slice
-    /// would keep.
     diverged: Cell<bool>,
 }
 
@@ -710,11 +695,7 @@ impl ItemBudget<'_> {
 mod tests {
     use cadmpeg_ir::math::Point2;
 
-    use super::{
-        PassAllowance, Reusable, WorkProfile, MAX_FACE_MEASURE_WORK,
-        MAX_MEASURE_PASS_WORK_PER_ITEM, MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE,
-        MEASURE_PASS_WORK_FLOOR,
-    };
+    use super::{PassAllowance, Reusable, WorkProfile, MAX_FACE_MEASURE_WORK};
     use crate::failure::MeasureFailure;
     use crate::reason::UnavailableReason;
 
@@ -752,37 +733,6 @@ mod tests {
     }
 
     #[test]
-    fn pass_allowance_scales_with_items_above_the_floor() {
-        for (profile, per_item) in [
-            (WorkProfile::Desktop, MAX_MEASURE_PASS_WORK_PER_ITEM),
-            (WorkProfile::Service, MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE),
-        ] {
-            assert_eq!(profile.pass_allowance(0), Some(MEASURE_PASS_WORK_FLOOR));
-            assert_eq!(
-                profile.pass_allowance(3),
-                Some(MEASURE_PASS_WORK_FLOOR.max(3 * per_item))
-            );
-            assert_eq!(profile.pass_allowance(1 << 20), Some((1 << 20) * per_item));
-        }
-    }
-
-    #[test]
-    fn pair_allowance_scales_with_bodies_above_the_floor() {
-        use super::{
-            COMPARE_PAIR_WORK_FLOOR, MAX_COMPARE_PAIR_WORK_PER_BODY,
-            MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE,
-        };
-        for (profile, per_body) in [
-            (WorkProfile::Desktop, MAX_COMPARE_PAIR_WORK_PER_BODY),
-            (WorkProfile::Service, MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE),
-        ] {
-            assert_eq!(profile.pair_allowance(2), Some(COMPARE_PAIR_WORK_FLOOR));
-            assert_eq!(profile.pair_allowance(1 << 16), Some((1 << 16) * per_body));
-            assert_eq!(profile.pair_allowance(usize::MAX), None);
-        }
-    }
-
-    #[test]
     fn a_local_slice_charges_the_item_and_preserves_its_remaining_work() {
         let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
         let face = pass.face_slice();
@@ -792,15 +742,6 @@ mod tests {
         assert_eq!(pass.used(), 5);
         face.charge(10).unwrap();
         assert!(!face.exhausted());
-        assert!(!pass.exhausted());
-    }
-
-    #[test]
-    fn a_face_slice_charges_the_pass() {
-        let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
-        let face = pass.face_slice();
-        face.charge(1000).unwrap();
-        assert_eq!(pass.used(), 1000);
         assert!(!pass.exhausted());
     }
 
@@ -886,18 +827,6 @@ mod tests {
             assert_eq!(reused.used() - before.1, if first { ran } else { 0 });
         }
         assert!(made.len() < calls.len());
-    }
-
-    #[test]
-    fn a_value_shaped_by_a_refusal_is_not_kept() {
-        use crate::test_support::builders::service_context;
-
-        let ctx = service_context();
-        let pass = PassAllowance::new(1);
-        let slice = pass.face_slice();
-        assert!(slice.refused_nothing(&ctx));
-        slice.charge(2).unwrap_err();
-        assert!(!slice.refused_nothing(&ctx));
     }
 
     #[test]

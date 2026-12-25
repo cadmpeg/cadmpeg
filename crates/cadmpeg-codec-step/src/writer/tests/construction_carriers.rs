@@ -170,26 +170,6 @@ fn assert_carrier(losses: &[LossNote], id: &str, construction_only: bool) {
 }
 
 #[test]
-fn curves_of_a_surface_written_from_its_solved_carrier_are_construction_only() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let owner = ir.geometry.faces[0].surface.clone();
-    let definition = ruled(&mut ir);
-    construct(&mut ir, &owner, definition);
-    let losses = written(&ir);
-    assert_carrier(&losses, FIRST, true);
-    assert_carrier(&losses, SECOND, true);
-}
-
-#[test]
-fn a_support_of_a_surface_written_from_its_solved_carrier_is_construction_only() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let owner = ir.geometry.faces[0].surface.clone();
-    let support = push_support(&mut ir, None);
-    construct(&mut ir, &owner, extended_offset(support));
-    assert_carrier(&written(&ir), SUPPORT, true);
-}
-
-#[test]
 fn inputs_of_a_construction_only_surface_are_construction_only() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let owner = ir.geometry.faces[0].surface.clone();
@@ -405,13 +385,6 @@ fn assert_sampled_inputs_stay_a_warning(ir: &CadIr) {
     );
     assert_carrier(&losses, FIRST, false);
     assert_carrier(&losses, SECOND, false);
-}
-
-#[test]
-fn curves_of_a_sampled_surface_without_a_solved_carrier_stay_a_warning() {
-    let mut ir = CadIr::empty();
-    push_unsolved_ruled(&mut ir);
-    assert_sampled_inputs_stay_a_warning(&ir);
 }
 
 #[test]

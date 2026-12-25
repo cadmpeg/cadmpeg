@@ -49,3 +49,12 @@ pub fn assert_native_limit<T: Serialize>(record: &T, expected: impl Into<serde_j
             if limit.dimension == ResourceDimension::RetainedBytes
                 && limit.operation == "serialize native record"));
 }
+
+/// [`assert_native_limit`] for the record that `wire` deserializes to.
+pub fn assert_native_limit_of<T: Serialize + serde::de::DeserializeOwned>(
+    wire: impl Into<serde_json::Value>,
+) {
+    let wire = wire.into();
+    let record: T = json::from_value(wire.clone()).expect("valid fixture");
+    assert_native_limit(&record, wire);
+}

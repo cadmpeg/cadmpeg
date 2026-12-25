@@ -45,7 +45,6 @@ pub(super) struct MeasuredState {
 }
 
 impl MeasuredState {
-    /// The text line for this state.
     pub(super) fn line(&self) -> String {
         let at = self
             .position
@@ -59,8 +58,6 @@ impl MeasuredState {
         )
     }
 
-    /// The note that the selected state holds fewer bodies than the
-    /// document as loaded.
     pub(super) fn note(&self) -> Option<String> {
         let (document, state) = self.dropped?;
         Some(format!(
@@ -71,7 +68,6 @@ impl MeasuredState {
         ))
     }
 
-    /// The warning for a state that is not current.
     pub(super) fn warning(&self) -> Option<String> {
         if self.status == StateStatus::Current {
             return None;

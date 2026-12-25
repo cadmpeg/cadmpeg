@@ -58,15 +58,10 @@ pub(crate) fn body_type() -> TypeRegistration<'static> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum HistoryOnlyContainer<'a> {
-    /// No registered Body container.
     Absent,
-    /// A version-4 container that lists these Body entities.
     Lists(&'a [u64]),
-    /// A registered version-4 container whose frame has no membership.
     Malformed,
-    /// A container that lists these entities, registered at another version.
     OtherVersion(&'a [u64]),
-    /// An admitted empty list and a second registered container with no membership.
     ListsAndMalformed,
 }
 

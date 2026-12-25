@@ -44,11 +44,8 @@ fn a_linear_direction_follows_the_normal_of_the_face_that_its_reference_names() 
     }
 }
 
-/// A direction reference can name a reference plane, whose normal is the
-/// direction. A feature of another kind is no plane.
 #[test]
 fn a_linear_direction_follows_the_normal_of_the_plane_that_its_reference_names() {
-    // Feature 8 is the reference plane where `plane_source` holds, else a sketch.
     for plane_source in [true, false] {
         let point = |x: f64| FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap();
         let stored = Stored {

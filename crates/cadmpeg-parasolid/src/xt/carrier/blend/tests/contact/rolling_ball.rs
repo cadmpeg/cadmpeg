@@ -1026,8 +1026,6 @@ fn two_plane_blend(
     (ir, surface)
 }
 
-/// The support point `Q` at `foot` and the ball centre `C = Q + r·n` over
-/// it, with the unit normal `n = Su × Sv`.
 fn ball_over_support(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &cadmpeg_ir::document::CadIr,

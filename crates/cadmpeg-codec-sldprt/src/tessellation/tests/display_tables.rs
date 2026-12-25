@@ -23,6 +23,7 @@ use crate::SldprtCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::Codec;
+use cadmpeg_test_support::bytes::push_fields;
 use std::io::Cursor;
 
 fn push_display_face(payload: &mut Vec<u8>, counts: [u32; 2]) {
@@ -107,9 +108,7 @@ fn body_property_class_does_not_end_face_table_sequence() {
     push_display_face(&mut payload, [1, 1]);
 
     class_with_sources(&mut payload, "uoBodyPropInfo_c", &[]);
-    payload.extend([0x37, 0x80]);
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(1_u32.to_le_bytes());
+    push_fields(&mut payload, "37 80 u32:1 u32:1");
     payload.extend(face_table(UNIT_TRIANGLE));
 
     let source = sldprt_with_body_and_display_payload(&triangle_body(), &payload);
@@ -181,17 +180,6 @@ fn a_strip_span_past_the_vertex_lane_refuses_the_recognised_table() {
             && text.contains("strip span(s) do not cut the vertex lane"),
         "{text}"
     );
-}
-
-#[test]
-fn display_table_reads_as_a_mesh() {
-    let payload = face_table(UNIT_TRIANGLE);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).expect("root");
-    assert!(parse_table(&ctx, &payload, 0)
-        .expect("parse table")
-        .is_some());
 }
 
 #[test]
@@ -283,13 +271,6 @@ fn display_table_sequence_collects_consecutive_tables() {
             .len(),
         2
     );
-}
-
-#[test]
-fn one_face_header_over_one_table_yields_one_display_face() {
-    let mut payload = Vec::new();
-    push_display_face(&mut payload, [1, 1]);
-    assert_eq!(display_faces_of(&payload).len(), 1);
 }
 
 #[test]

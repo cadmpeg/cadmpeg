@@ -88,8 +88,6 @@ impl From<crate::curves::GeometryError> for CandidateError {
 #[derive(Debug)]
 enum ReferenceFailure {
     Semantic(String),
-    /// The reference payload does not parse; the product install gives up
-    /// its object record.
     GivenUp,
     Codec(cadmpeg_core::CodecError),
 }
@@ -131,18 +129,14 @@ struct ClassOutcome<'a> {
     retained: usize,
     native: Option<(RhinoLossCode, NonZeroUsize)>,
     attribute_degraded: usize,
-    /// Source orders of the framed records the decoder gave up, and why.
     failed_framed: Vec<(usize, Failure)>,
     first_object: &'a ObjectRecord,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectReference {
-    /// Exactly one record owns the UUID; the value is its source order.
     Resolved(usize),
-    /// No record owns the UUID.
     Missing,
-    /// Several records own the UUID, so no single record can be selected.
     Ambiguous,
 }
 
@@ -358,7 +352,6 @@ pub(crate) struct DecodeContext<'a> {
     retention: SourceRetention,
     mesh_budget: crate::mesh::MeshBudget,
     geometry_transferred: bool,
-    /// Transactional report buckets produced by semantic decode phases.
     report: ReportBuckets,
     instance_selection: Option<InstanceSelection>,
     instance_display: Option<InstanceDisplay>,
@@ -366,18 +359,10 @@ pub(crate) struct DecodeContext<'a> {
     definition_candidates: HashMap<crate::wire::Uuid, usize>,
     expansion_budget: ExpansionBudget,
     expansion_undo: Option<ExpansionUndo>,
-    /// Definition members that failed to decode in a rejected expansion.
     failed_members: BTreeMap<usize, Failure>,
-    /// The mesh objects committed, by tessellation id: each is a mesh body of
-    /// the root, stated with its own name, colour, and visibility once the
-    /// root exists.
     mesh_bodies: HashMap<String, MeshBody>,
-    /// The display state of each object decoded, by the key its source
-    /// associations carry.
     object_presentations: object_presentation::ObjectPresentations,
-    /// The history records whose native arena was admitted.
     history: &'a [crate::history::HistoryRecord],
-    /// The native features the decoded objects state in the design.
     pending_natives: Vec<PendingNative>,
     views: crate::views::ViewTables,
     layouts: Layouts,
@@ -508,11 +493,6 @@ impl<'a> DecodeContext<'a> {
             .unknown_links_mut(source_order)
             .expect("test link mutation")
             .map(|(_, links)| links)
-    }
-
-    #[cfg(test)]
-    fn unknown_count(&self) -> usize {
-        self.session.unknowns().len()
     }
 
     fn object_bodies(&self) -> crate::history::v11::ObjectBodies {
@@ -649,37 +629,6 @@ impl<'a> DecodeContext<'a> {
     #[cfg(test)]
     fn ir_mut(&mut self) -> &mut CadIr {
         self.session.document_mut().expect("test document mutation")
-    }
-
-    #[cfg(test)]
-    fn reject_duplicate_entity_candidate(&mut self) -> String {
-        self.session
-            .document_mut()
-            .expect("test document mutation")
-            .geometry
-            .points
-            .push(Point::new(
-                "rhino:test:point#duplicate"
-                    .try_into()
-                    .expect("valid identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-                    .expect("a finite position is a point"),
-                None,
-            ));
-        let result = self.validate_candidate(|candidate, _annotations| {
-            let point = Point::new(
-                "rhino:test:point#duplicate"
-                    .try_into()
-                    .expect("valid identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                    .expect("a finite position is a point"),
-                None,
-            );
-            candidate.geometry.points.push(point);
-        });
-        result
-            .expect_err("duplicate entity ID must fail validation")
-            .to_string()
     }
 
     pub(crate) fn mark_decoded(&mut self, source_order: usize) -> bool {
@@ -3975,7 +3924,6 @@ struct StagedBrepSurface {
 
 struct StagedBrepCurve {
     id: cadmpeg_ir::ids::CurveId,
-    /// The arcs along the parameter of the curve.
     arcs: CoordinateArcs,
 }
 
@@ -4720,8 +4668,6 @@ pub(crate) fn stage_brep(
     Ok(staged)
 }
 
-/// The loops of `face` in its order, with the roles that their types state. A
-/// slit bounds the face like an inner loop.
 fn face_loops(
     raw: &crate::brep::RawBrep,
     face: &crate::brep::ResolvedFace,

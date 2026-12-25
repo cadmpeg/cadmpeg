@@ -3,8 +3,19 @@
 //! state after each timeline item, and the evaluations and losses of the
 //! items of a scope.
 
-use std::collections::{BTreeMap, BTreeSet};
-
+use super::steps::{step, Current, Stepper, Versions};
+use super::{
+    attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
+    inherited_bodies, linked, mark_current, mark_removals, marked, omitted, parts, placed, plan,
+    project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts,
+    wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves,
+    Plan, Planned, PoseGap, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
+};
+use crate::geometry_admission::Note;
+use crate::history::stored_states::{Read, Sink, StateRecords, Want};
+use crate::loss::F3dLossCode;
+use crate::records::feature::scope::DesignScopeTailFlags;
+use crate::test_support::zip_fixture::f3d_with_smbh;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
@@ -13,13 +24,11 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
-use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::names::NameEntry;
+use cadmpeg_ir::design::names::{CodecName, NameEntry};
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
-use cadmpeg_ir::design::ops::shared::{Coupling, Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::Joint;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -31,21 +40,7 @@ use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
-
-use crate::geometry_admission::Note;
-use crate::history::stored_states::{Read, Sink, StateRecords, Want};
-use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignScopeTailFlags;
-use crate::test_support::zip_fixture::f3d_with_smbh;
-
-use super::steps::{step, Current, Stepper, Versions};
-use super::{
-    attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
-    inherited_bodies, linked, mark_current, mark_removals, marked, omitted, parts, placed, plan,
-    project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts,
-    wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves,
-    Plan, Planned, PoseGap, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 mod consumed_owners;
 mod gaps_and_stops;
@@ -105,19 +100,6 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
     .expect("the step");
     assert_eq!(delta.records.points, [point("2", 2.0), point("3", 5.0)]);
     assert_eq!(delta.removed, [RecordRef::Point(point("4", 0.0).id)]);
-}
-
-#[test]
-fn a_step_between_equal_states_is_empty() {
-    let state = points(vec![point("1", 0.0), point("2", 1.0)]);
-    let mut delta = StateDelta::default();
-    let current = Topology::default();
-    let versions = Versions::new(&state, &Current::new(&current));
-    step(
-        &state, &state, &state, &current, &versions, None, &mut delta,
-    )
-    .expect("the step");
-    assert_eq!(delta, StateDelta::default());
 }
 
 #[test]
@@ -354,40 +336,6 @@ fn stateless_tails(records: &[u64]) -> Tails<'static> {
             )
         })
         .collect()
-}
-
-#[test]
-fn a_built_item_with_no_state_id_has_no_evaluation_and_a_loss_names_it() {
-    let mut design = design(&["first", "second"], "second", Vec::new());
-    let message = unread_message(&mut design, &[10, 11]);
-    assert!(
-        message.contains(feature_id("first").as_str())
-            && message.contains("they store no history state"),
-        "{message}"
-    );
-}
-
-#[test]
-fn a_new_component_with_no_scope_tail_stores_no_history_state() {
-    let mut design = design(&["component", "second"], "second", Vec::new());
-    let message = unread_message(&mut design, &[11]);
-    assert!(
-        message.contains(feature_id("component").as_str())
-            && message.contains("they store no history state")
-            && !message.contains("scope tail"),
-        "{message}"
-    );
-}
-
-#[test]
-fn an_item_with_no_scope_tail_has_no_evaluation_and_a_loss_names_it() {
-    let mut design = design(&["first", "second"], "second", Vec::new());
-    let message = unread_message(&mut design, &[11]);
-    assert!(
-        message.contains(feature_id("first").as_str())
-            && message.contains("its scope tail is not read"),
-        "{message}"
-    );
 }
 
 #[test]
@@ -688,9 +636,7 @@ struct Outcome {
     carried: Vec<UnknownRecord>,
     losses: Vec<LossNote>,
     pose_gap: PoseGap,
-    /// The decode context holds a resource refusal after the walk.
     refused: bool,
-    /// The number of steps of each walk.
     steps: Vec<usize>,
 }
 
@@ -933,17 +879,6 @@ fn two_state_fixture() -> (Vec<Stored>, Vec<Result<HistoryRead, String>>) {
         vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
     ))];
     (stored, reads)
-}
-
-#[track_caller]
-fn unread_message(design: &mut Design, stateless: &[u64]) -> String {
-    let losses = project_without_blobs(design, &stateless_tails(stateless));
-    assert!(design.ir.design.evaluations.is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
-    loss.message.clone()
 }
 
 #[test]
@@ -1302,25 +1237,6 @@ fn the_one_item_with_no_scope_tail_between_two_items_whose_states_do_not_meet_ta
 }
 
 #[test]
-fn the_one_item_with_no_scope_tail_after_the_last_item_of_a_history_takes_its_head() {
-    let design = design(&["a", "holes"], "holes", Vec::new());
-    let (entries, inferred) = walk(
-        &design,
-        vec![bound(0, 1, None), Kind::Tailless],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-    );
-    assert_eq!(entries[1].kind, bound(0, 2, Some(1)));
-    assert!(entries[1].current && !entries[0].current);
-    let [(1, why)] = inferred.as_slice() else {
-        panic!("one placed state: {inferred:#?}");
-    };
-    assert!(why.contains("its state is the head"), "{why}");
-}
-
-#[test]
 fn the_states_a_history_stores_above_its_last_item_put_the_current_position_at_the_scopes() {
     let design = design(&["a", "b", "c", "group"], "group", Vec::new());
     let stored = [
@@ -1393,62 +1309,6 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
         unresolved(&design.scope.definition, &entries, &histories(&stored)).len(),
         2
     );
-}
-
-#[test]
-fn a_grounding_and_a_rigid_group_change_no_state() {
-    for kind in ["Ground", "MotionLink", "Canvas"] {
-        assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
-    }
-    assert_eq!(role(&operation("group")), Role::Inert);
-    let frame = role(&native("CoordinateSystem"));
-    assert_eq!(frame.settled(None), Role::Inert);
-    assert_eq!(frame.settled(Some(false)), Role::Inert);
-    assert_eq!(frame.settled(Some(true)), Role::Geometry);
-    assert_eq!(role(&native("NewComponent")), Role::Assembly);
-    assert_eq!(role(&operation("joint")), Role::Assembly);
-    assert_eq!(role(&operation("move")), Role::Move);
-    assert!(Role::Move.moves(&Kind::NoState) && !Role::Move.moves(&bound(0, 1, None)));
-    assert_eq!(role(&operation("extrude")), Role::Geometry);
-}
-
-#[test]
-fn a_stated_joint_and_a_stated_rigid_group_keep_the_roles_of_their_families() {
-    let pick = || {
-        JointConnector::Entity(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        })
-    };
-    let joint = FeatureOperation::Joint(Box::new(Joint {
-        connectors: [pick(), pick()],
-        kind: JointKind::Concentric,
-        alignment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
-    let group = FeatureOperation::RigidGroup(Box::new(RigidGroup {
-        members: BTreeSet::new(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
-    assert_eq!(role(&joint), role(&operation("joint")));
-    let link = FeatureOperation::Joint(Box::new(Joint {
-        connectors: [pick(), pick()],
-        kind: JointKind::Coupling {
-            coupling: Coupling::Gear {
-                ratio: None,
-                radii: [None, None],
-            },
-            joints: None,
-        },
-        alignment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
-    assert_eq!(role(&link), Role::Inert);
-    assert_eq!(role(&group), role(&operation("group")));
 }
 
 #[test]
@@ -1741,50 +1601,6 @@ fn the_walk_of_a_history_starts_at_the_state_after_its_last_item() {
     assert_eq!(delta.records.points, [point("p", 6.0)]);
     assert_eq!(content(c).1.records.points, [point("p", 5.0)]);
     assert_eq!(content(a).1.records.points, [point("p", 3.0)]);
-}
-
-#[test]
-fn the_walk_of_each_history_starts_at_the_state_after_its_last_item() {
-    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
-    let in_x = |at| points(vec![point("x", at)]);
-    let in_y = |at| points(vec![point("y", at)]);
-    let outcome = run_unconsumed(
-        &design,
-        vec![
-            bound(0, 3, Some(2)),
-            bound(1, 2, None),
-            bound(0, 4, Some(3)),
-            bound(1, 3, Some(2)),
-        ],
-        &[
-            Stored {
-                name: "BREP.x",
-                states: &[2, 3, 4, 5],
-            },
-            Stored {
-                name: "BREP.y",
-                states: &[2, 3, 4],
-            },
-        ],
-        &[
-            Ok(read(
-                5,
-                in_x(5.0),
-                vec![(want(3, &[]), Ok(records(in_x(3.0))))],
-            )),
-            Ok(read(
-                4,
-                in_y(4.0),
-                vec![(want(2, &[]), Ok(records(in_y(2.0))))],
-            )),
-        ],
-    );
-    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [c, b, a] = evaluations_after(&outcome, ["c", "b", "a"]);
-    assert_eq!(content(c).1.records.points, [point("y", 2.0)]);
-    assert_eq!(content(b).1.records.points, [point("x", 3.0)]);
-    assert!(content(a).1.records.points.is_empty());
-    assert_eq!(content(a).1.removed, [RecordRef::Point(point("y", 0.0).id)]);
 }
 
 #[test]

@@ -3,11 +3,6 @@
 
 use crate::scalar::{FiniteReal, NonZeroReal};
 
-/// A finite dot product with an exact-product fallback for range loss or cancellation.
-///
-/// A non-finite input, and a sum outside the finite range, leave the dot
-/// product non-finite; it then carries the plain left-to-right sum of the
-/// products.
 #[inline]
 pub(crate) fn finite_dot<const N: usize>(
     coefficients: [f64; N],
@@ -59,14 +54,8 @@ fn finite_dot_slow<const N: usize>(
     sum.finite_sum().ok_or_else(plain)
 }
 
-// The smallest exponent a finite `f64` significand carries. Every exponent
-// this module handles is biased by it, which keeps the biased value unsigned
-// and makes the product shift below a `usize` with no conversion.
 const MIN_SIGNIFICAND_EXPONENT: i32 = -1074;
 
-// Four finite factors need at most 212 significand bits. The accumulator
-// includes their entire exponent range, 64 low guard bits for rounded scaled
-// terms, and enough high carry bits for any addressable collection of terms.
 const EXACT_PRODUCT_EXPONENT: i32 = 4 * MIN_SIGNIFICAND_EXPONENT - 64;
 const EXACT_SUM_WORDS: usize = 138;
 const EXACT_SUM_WORDS_I32: i32 = 138;
@@ -369,8 +358,6 @@ fn finite_significand(value: f64) -> Option<(bool, u64, u16)> {
     if exponent_field == 0 {
         (fraction != 0).then_some((negative, fraction, 0))
     } else {
-        // A normal value's exponent is `field - 1075`, which is
-        // `field - 1` once biased by `MIN_SIGNIFICAND_EXPONENT`.
         Some((negative, (1_u64 << 52) | fraction, exponent_field - 1))
     }
 }
@@ -1087,11 +1074,8 @@ fn plain_sum<const N: usize>(
 }
 
 pub(crate) enum ProductSum {
-    /// A term is absent, or a factor is not finite. The sum has no value.
     Undefined,
-    /// The terms cancel to exactly zero.
     Zero,
-    /// The sum, in the extended exponent range.
     Value(ScaledValue),
 }
 
@@ -1104,9 +1088,6 @@ impl ProductSum {
     }
 }
 
-/// Sum products without losing a finite result to an intermediate exponent.
-/// Ordinary inputs use f64 arithmetic; range loss and cancellation replay the
-/// same terms through the exact accumulator.
 pub(crate) fn product_sum<const N: usize>(
     terms: impl Iterator<Item = Option<[f64; N]>> + Clone,
 ) -> ProductSum {
@@ -1149,7 +1130,6 @@ pub(crate) fn product_sum<const N: usize>(
 #[derive(Clone, Copy)]
 pub(crate) struct LaneProductSums<const LANES: usize> {
     sum: [f64; LANES],
-    /// The largest magnitude of a lane product.
     largest: [f64; LANES],
     /// A shared prefix left the normal range or the lane product underflowed.
     outside: [bool; LANES],
@@ -1229,7 +1209,6 @@ impl<const LANES: usize> LaneProductSums<LANES> {
     }
 }
 
-/// The smaller of two magnitudes that are not NaN.
 #[inline]
 fn smaller(left: f64, right: f64) -> f64 {
     if right < left {
@@ -1239,7 +1218,6 @@ fn smaller(left: f64, right: f64) -> f64 {
     }
 }
 
-/// The larger of two magnitudes that are not NaN.
 #[inline]
 fn larger(left: f64, right: f64) -> f64 {
     if right > left {
@@ -1251,10 +1229,7 @@ fn larger(left: f64, right: f64) -> f64 {
 
 #[derive(Clone, Copy)]
 pub(crate) enum LaneSum {
-    /// The f64 pass states the sum. `None` is an exact zero.
     Settled(Option<ScaledValue>),
-    /// A product left the normal range or the sum cancelled: `product_sum`
-    /// replays the lane's terms through [`ExactSignedSum`].
     Replay,
 }
 

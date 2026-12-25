@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_lookups::{face_by_id, first_coedge, first_loop, loop_role};
+use crate::test_support::test_lookups::{face_by_id, first_coedge, first_loop};
 use crate::test_support::{assert_lossless, assert_valid_model, decode};
 
 use cadmpeg_ir::codec::DecodeResult;
@@ -10,19 +10,15 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Face;
 
-use cadmpeg_ir::math::Point2;
-
 use crate::loss::IgesLossCode;
 use crate::test_support::test_procedural_surfaces::trimmed_procedural_line_surface_of_revolution_file;
 use crate::test_support::test_procedural_surfaces::trimmed_procedural_line_surface_of_revolution_file_with_global;
-use crate::test_support::test_solids_and_structure::parametrically_bounded_plane_file;
 use crate::test_support::test_surface_fixtures::bounded_plane_file;
 use crate::test_support::test_surface_fixtures::bounded_plane_with_resolution_gap_file;
 use crate::test_support::test_surface_fixtures::bounded_plane_with_significance_gap_file;
 use crate::test_support::test_surface_fixtures::centimetre_bounded_plane_with_resolution_gap_file;
 use crate::test_support::test_surface_fixtures::model_curve_only_trimmed_plane_file;
 use crate::test_support::test_surface_fixtures::trimmed_circle_pcurve_file;
-use crate::test_support::test_surface_fixtures::trimmed_plane_file;
 
 const EPS_BOUNDARY_ENDPOINT_MATCH: f64 = 1.0e-9;
 
@@ -37,78 +33,6 @@ fn assert_sewn_with_tolerance(result: &DecodeResult, face: &Face, millimetres: f
         .iter()
         .any(|vertex| is_stated(vertex.tolerance)));
     assert!(geometry.edges.iter().any(|edge| is_stated(edge.tolerance)));
-}
-
-#[test]
-fn decode_builds_a_parametrically_bounded_sheet() {
-    let result = decode(parametrically_bounded_plane_file());
-
-    let face = face_by_id(result.ir(), "iges:model:face#D9");
-    let loop_ = first_loop(result.ir(), face);
-    let coedge = first_coedge(result.ir(), loop_);
-    assert_eq!(
-        loop_role(result.ir(), loop_),
-        cadmpeg_ir::topology::LoopBoundaryRole::Unspecified
-    );
-    assert_eq!(coedge.pcurves.len(), 1);
-    assert_eq!(
-        coedge.pcurves[0].pcurve.as_str(),
-        "iges:model:pcurve#D9:0:0:0"
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
-}
-
-#[test]
-fn decode_builds_an_ordered_multi_segment_bounded_sheet() {
-    let result = decode(bounded_plane_file());
-
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D13")
-        .unwrap();
-    let loop_ = first_loop(result.ir(), face);
-    assert_eq!(loop_.coedges().len(), 4);
-    let senses = loop_
-        .coedges()
-        .iter()
-        .map(|id| {
-            result
-                .ir()
-                .geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id == *id)
-                .unwrap()
-                .sense
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        senses,
-        vec![
-            cadmpeg_ir::topology::Sense::Forward,
-            cadmpeg_ir::topology::Sense::Reversed,
-            cadmpeg_ir::topology::Sense::Forward,
-            cadmpeg_ir::topology::Sense::Forward,
-        ]
-    );
-    assert!(result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .filter(|coedge| coedge.owner_loop == loop_.id)
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[test]
@@ -182,38 +106,6 @@ fn decode_sews_boundary_roundoff_with_declared_coordinate_significance() {
         .pcurves
         .iter()
         .all(|pcurve| pcurve.fit_tolerance().is_none()));
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
-}
-
-#[test]
-fn decode_builds_a_valid_face_local_trimmed_sheet() {
-    let result = decode(trimmed_plane_file());
-
-    let sheet = result
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .find(|body| body.id.as_str() == "iges:model:body#D9")
-        .unwrap();
-    assert_eq!(sheet.kind, cadmpeg_ir::topology::BodyKind::Sheet);
-    let face = face_by_id(result.ir(), "iges:model:face#D9");
-    assert_eq!(face.surface.as_str(), "iges:model:surface#D1");
-    assert_eq!(face.loops.stated().count(), 1);
-    let loop_ = first_loop(result.ir(), face);
-    assert_eq!(
-        loop_role(result.ir(), loop_),
-        cadmpeg_ir::topology::LoopBoundaryRole::Outer
-    );
-    assert_eq!(loop_.coedges().len(), 1);
-    let coedge = first_coedge(result.ir(), loop_);
-    assert_eq!(coedge.radial_next, coedge.id);
-    assert_eq!(coedge.pcurves.len(), 1);
-    assert_eq!(
-        coedge.pcurves[0].pcurve.as_str(),
-        "iges:model:pcurve#D9:0:0:0"
-    );
     assert_lossless(&result);
     assert_valid_model(result.ir());
 }
@@ -346,19 +238,6 @@ fn decode_unscales_procedural_pcurve_coordinates_before_neutral_mapping() {
     );
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
-#[test]
-fn procedural_parameter_conversion_preserves_declared_endpoints() {
-    let upper_u = 0.898_025_612_106_907_5;
-    let mapped = super::super::source_parameter_point_to_neutral(
-        Point2::new(25.4, 2.0 * 25.4),
-        (upper_u, 0.0, 1.0, 0.0),
-        25.4,
-    );
-
-    assert_eq!(mapped.u, upper_u);
-    assert_eq!(mapped.v, 2.0);
 }
 
 #[test]

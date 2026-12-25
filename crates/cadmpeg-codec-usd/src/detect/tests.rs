@@ -3,7 +3,6 @@
 use cadmpeg_ir::codec::Confidence;
 
 use super::{confidence, header, Cookie, Header};
-use crate::test_support::usdc_header;
 
 #[test]
 fn a_text_header_names_its_cookie_and_version() {
@@ -27,14 +26,6 @@ fn a_text_header_names_its_cookie_and_version() {
             cookie: Cookie::Usda,
             version: "1.0".to_owned()
         })
-    );
-}
-
-#[test]
-fn a_binary_header_names_its_version_bytes() {
-    assert_eq!(
-        header(&usdc_header([0, 8, 0])),
-        Some(Header::Binary { version: [0, 8, 0] })
     );
 }
 

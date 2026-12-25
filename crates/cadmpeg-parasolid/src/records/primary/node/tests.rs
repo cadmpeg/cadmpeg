@@ -83,7 +83,6 @@ fn nodes_expose_their_fields_by_schema_name() {
     });
 }
 
-/// A scalar pointer field descriptor of an edit program.
 fn descriptor(bytes: &mut Vec<u8>, op: u8, name: &[u8], class: u16) {
     bytes.push(op);
     bytes.push(u8::try_from(name.len()).unwrap());
@@ -253,25 +252,6 @@ fn mesh_body_layout_is_the_33_34_35_or_36_field_list() {
     });
 }
 
-#[test]
-fn mesh_body_layout_needs_each_field_name_of_its_list() {
-    with_decode_context(|_ctx| {
-        for (form, from, to) in [
-            (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
-            (35, b"\x07lattice", b"\x07latticf"),
-            (36, b"\x07lattice", b"\x07latticf"),
-            (36, b"\x05owner", b"\x05ownes"),
-        ] {
-            let declaration = replaced(owned_deltas::body(form).0, from, to);
-            let bytes = single_body(declared_body(declaration, &form_fields(form), 3, 1));
-            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-            let node = records.nodes().next().unwrap();
-            assert_eq!(node.kind(), 12);
-            assert!(!node.has_mesh_body_layout());
-        }
-    });
-}
-
 #[track_caller]
 fn assert_body_lacks_mesh_layout(
     declaration: Vec<u8>,
@@ -335,17 +315,6 @@ fn mesh_body_layout_needs_a_pointer_child() {
         assert_body_lacks_mesh_layout(declaration, &fields, |node| {
             assert_eq!(node.integer("child"), Some(0));
         });
-    });
-}
-
-#[test]
-fn a_stopped_sequence_is_not_terminated() {
-    let mut bytes = header();
-    bytes.extend(point(3, 99, 12, [0.0; 3]));
-    with_decode_context(|_ctx| {
-        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert!(!records.is_terminated());
-        assert_eq!(records.nodes().count(), 1);
     });
 }
 

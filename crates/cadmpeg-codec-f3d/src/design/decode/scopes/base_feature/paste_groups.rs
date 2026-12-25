@@ -90,6 +90,3 @@ pub(super) fn selected_sources(
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

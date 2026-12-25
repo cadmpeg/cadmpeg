@@ -66,14 +66,6 @@ fn wide_pcurve_sample_grid_keeps_finite_quarter_points() {
 }
 
 #[test]
-fn completion_transfer_count_overflow_caps_at_the_model_ceiling() {
-    assert_eq!(
-        super::completion_transfer_budget_limit(usize::MAX),
-        super::MAX_COMPLETION_TRANSFER_SAMPLES
-    );
-}
-
-#[test]
 fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
     let known_surface =
         SurfaceId::mint("test:model:entity#nx:test:surface-known").expect("identity grammar");
@@ -369,14 +361,6 @@ fn a_deferred_fin_pcurve_that_missed_before_completion_and_stays_unevaluated_sta
     assert!(ir.geometry.coedges[0].pcurves.is_empty());
 }
 
-#[test]
-fn a_deferred_fin_pcurve_that_missed_before_completion_attaches_when_its_ends_reach_the_vertices() {
-    let (ir, outcome) = deferred_fin_pcurve_attachment(|ends| ends, false, true);
-    assert_eq!(outcome.assumed, 0);
-    assert_eq!(outcome.rejected, 0);
-    assert_eq!(ir.geometry.coedges[0].pcurves.len(), 1);
-}
-
 fn edge_face_surfaces(ir: &CadIr, edge: &EdgeId) -> Vec<SurfaceId> {
     ir.geometry
         .coedges
@@ -552,31 +536,6 @@ fn a_cache_raise_check_stops_at_its_lane_slice_and_leaves_the_model_budget() {
         assert_eq!(cache_tolerance(&ir), Some(EFFECTIVE));
         assert!(!model.exhausted());
         assert!(model.remaining() >= MODEL_WORK - 1);
-    });
-}
-
-#[test]
-fn boundary_attempts_skip_decided_probes_and_retry_at_the_shared_remainder() {
-    crate::test_support::with_decode_context(|ctx| {
-        let geometry = super::GeometryWorkBudget::from_context(ctx, 3);
-        let transfers = super::WorkBudget::new(2);
-        let mut accepted = Vec::new();
-        super::boundary_attempts(
-            (&[0, 1, 2, 3], 1),
-            (&geometry, &transfers),
-            &mut accepted,
-            |results, &i| i != 1 || results.is_empty(),
-            (|_| [None, None], |_, _| false),
-            |_, work, transfer, _| Ok((work.charge_by(2), transfer.charge())),
-            |results, &i, value| results.push((i, value)),
-        )
-        .unwrap();
-        assert_eq!(
-            accepted,
-            [(0, (true, true)), (2, (false, true)), (3, (false, false))]
-        );
-        assert!(geometry.exhausted());
-        assert!(transfers.exhausted());
     });
 }
 

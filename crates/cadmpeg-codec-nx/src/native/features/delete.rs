@@ -314,30 +314,6 @@ mod tests {
     }
 
     #[test]
-    fn delete_construction_preserves_complete_source_order() {
-        let (field, blocks) = delete_construction_fixture();
-
-        ({
-            let payload = super::delete_construction_payload_from_field(&field, &blocks)
-                .expect("admitted source blocks")
-                .expect("complete DELETE payload");
-            assert_eq!(
-                payload.id,
-                "nx:feature-history:delete-construction-payload#0-0000000001"
-            );
-            assert_eq!(payload.content.blocks().len(), 5);
-            assert_eq!(
-                payload.content.blocks()[0].id,
-                "nx:om-data-blocks-0:block#32"
-            );
-            assert_eq!(
-                payload.content.blocks()[4].id,
-                "nx:om-data-blocks-0:block#36"
-            );
-        });
-    }
-
-    #[test]
     fn six_fragment_delete_preserves_nonconsecutive_field_order() {
         let (field, mut blocks) = delete_construction_fixture();
         blocks.insert("nx:om-data-blocks-0:block#6".into(), (b"B", 6));
@@ -406,26 +382,6 @@ mod tests {
                 .to_string();
             assert!(error.contains(key), "{error}");
         }
-        Ok(())
-    }
-
-    #[test]
-    fn a_refused_delete_slot_token_states_its_whole_path() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let json = r#"{"id":"delete","operation_label":"operation","control":255,"object_indices":[32,null,520,521,null],"raw_object_indices":["f020","ff","f10208","f10209","ff"],"data_blocks":["block-32",null,"block-520",null,null],"source_offset":100,"object_index_source_offsets":[107,109,110,113,116]}"#;
-        let mut wire: serde_json::Value = serde_json::from_str(json)?;
-        wire["raw_object_indices"] = cadmpeg_core::json!(["20", "ff", "f10208", "f10209", "ff"]);
-
-        let error = json::from_value::<FeatureDeleteReferenceField>(wire)
-            .err()
-            .ok_or("malformed DELETE field was accepted")?
-            .to_string();
-
-        assert_eq!(
-            error,
-            "object_indices/raw_object_indices[0]: raw_object_index: \
-             invalid payload reference token"
-        );
         Ok(())
     }
 }

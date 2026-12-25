@@ -37,12 +37,6 @@ pub(crate) const EARLIER_BODY_PRESENTATION: RecordType = RecordType {
     version: BODY_PRESENTATION_TYPE_VERSION - 1,
 };
 
-pub(crate) const FEATURE_APPEARANCE: RecordType = RecordType {
-    guid: "BFB592FE-03DD-4DAA-A4AC-14D02ABB672A",
-    base: "5662F619-2281-4AD9-93DC-1FCFDA1062E7",
-    version: 0,
-};
-
 type TypeRow = (
     &'static str,
     &'static str,
@@ -273,24 +267,6 @@ pub(crate) fn f3d_with_face_entries_of_two_bodies(
     design.archive(smbh, &visuals)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct MaterialAppearance {
-    pub(crate) names_body: bool,
-    pub(crate) asset: bool,
-    pub(crate) version: u32,
-}
-
-pub(crate) fn f3d_with_material_appearance(smbh: &[u8], stated: MaterialAppearance) -> Vec<u8> {
-    let mut design = Design::generated();
-    design.replace_in_body(APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID);
-    if !stated.names_body {
-        design.replace_in_body(NODE_GUID, "BCDE0000-1111-8222-A333-444444444444");
-    }
-    design.set_body_version(stated.version);
-    let visuals: &[&str] = if stated.asset { &[BODY_VISUAL] } else { &[] };
-    design.archive(smbh, visuals)
-}
-
 pub(crate) fn f3d_with_body_entry(
     smbh: &[u8],
     version: u32,
@@ -320,19 +296,6 @@ pub(crate) fn f3d_with_body_entry(
     }
     design.insert(at, &bytes);
     design.replace_in_body(APPEARANCE_LIBRARY_ID, library);
-    design.archive(smbh, &[BODY_VISUAL])
-}
-
-pub(crate) fn f3d_with_body_libraries(
-    smbh: &[u8],
-    physical: (&str, &str),
-    visual: &str,
-) -> Vec<u8> {
-    let mut design = Design::generated();
-    let (physical, token) = physical;
-    design.replace_in_body("PrismMaterial-018", token);
-    design.replace_in_body(PHYSICAL_MATERIAL_LIBRARY_ID, physical);
-    design.replace_in_body(APPEARANCE_LIBRARY_ID, visual);
     design.archive(smbh, &[BODY_VISUAL])
 }
 

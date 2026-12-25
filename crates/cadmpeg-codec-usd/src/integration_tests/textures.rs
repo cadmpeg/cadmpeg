@@ -13,7 +13,6 @@ use crate::loss::UsdLossCode;
 use crate::test_support::{decode, decode_bytes, decode_with, encode, encode_bytes, Files};
 use crate::UsdCodec;
 
-/// Relative error of one binary32 rounding.
 const EPS_BINARY32: f64 = 1e-7;
 
 const QUAD: &str = r#"#usda 1.0
@@ -193,9 +192,6 @@ fn a_mapping_that_states_nothing_writes_no_mapping_input() {
     assert!(!written.contains("inputs:translation"), "{written}");
 }
 
-/// The `MaterialX` network states the whole mapping: read with no preview
-/// surface, it gives the scale, the rotation, the translation, and the wrap
-/// modes of the texture.
 #[test]
 fn the_materialx_network_keeps_the_mapping_of_a_texture() {
     let source = QUAD
@@ -247,7 +243,6 @@ fn the_materialx_network_keeps_the_mapping_of_a_texture() {
     );
 }
 
-/// A stretch after a turn shears the image, which no texture mapping states.
 #[test]
 fn a_mapping_that_is_read_in_part_is_reported() {
     let approximated = |source: &str| {

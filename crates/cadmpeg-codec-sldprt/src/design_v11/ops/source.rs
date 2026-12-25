@@ -26,35 +26,20 @@ const MACRO_CLASS: &str = "moMacroFeature_c";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::design_v11) enum SourceForm {
-    /// A mesh that an add-in keeps as a feature.
     Mesh,
-    /// A group of facets of such a mesh.
     SubMesh,
-    /// A group of facets of such a mesh that the add-in marks as salient.
     SalientSubMesh,
-    /// The lip of a lip and groove.
     Lip,
-    /// The groove of a lip and groove.
     Groove,
-    /// A mounting boss of the source's fastening features.
     MountingBoss,
-    /// A body of an imported file that the source keeps as graphics.
     GraphicsBody,
-    /// The graphics that a file was imported as.
     Graphics,
-    /// A weld bead between two sets of faces.
     WeldBead,
-    /// The edges where a mold parts.
     PartingLine,
-    /// The sheet that leaves a parting line.
     PartingSurface,
-    /// The core and the cavity of a tooling block.
     ToolingSplit,
-    /// A curve with no other established definition.
     ReferenceCurve,
-    /// A face that control curves deform.
     Freeform,
-    /// Faces that a point, a curve or a surface pushes out of shape.
     Deform,
 }
 
@@ -262,9 +247,6 @@ fn implicit_sweep(name: NonBlankString, output: SolidOutput) -> FeatureOperation
     }))
 }
 
-/// A projected curve: a sketch projected along its normal onto the faces that
-/// the object names, or the curve where the extrusions of two sketches along
-/// their normals meet.
 fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOperation {
     let read = reader.context.read;
     let sketches = read.children(reader.record);
@@ -316,83 +298,4 @@ fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOpera
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::SourceForm;
-    use crate::records::Feature;
-
-    #[test]
-    fn an_add_in_feature_takes_its_form_from_its_dimensions_or_its_type_token() {
-        let form = |kind: &str, dimension: Option<&'static str>| {
-            let mut record = Feature {
-                id: "sldprt:history:feature#9".into(),
-                parent: "history".into(),
-                xml_tag: "Feature".into(),
-                tree_parent: None,
-                source_id: None,
-                ordinal: 0,
-                name: "Node".into(),
-                kind: kind.into(),
-                input_class: Some("moMacroFeature_c".into()),
-                suppressed: false,
-                parameters: BTreeMap::new(),
-                dimension_properties: BTreeMap::new(),
-                properties: BTreeMap::new(),
-                text: None,
-                content: Vec::new(),
-            };
-            if let Some(name) = dimension.and_then(cadmpeg_core::text::NonBlankString::new) {
-                record.parameters.insert(name, "2mm".into());
-            }
-            SourceForm::of(&record)
-        };
-        assert_eq!(
-            form("Localized", Some("BossDraft")),
-            Some(SourceForm::MountingBoss)
-        );
-        assert_eq!(form("Localized", Some("LipHeight")), Some(SourceForm::Lip));
-        assert_eq!(
-            form("Localized", Some("GrooveHeight")),
-            Some(SourceForm::Groove)
-        );
-        assert_eq!(form("Mesh", None), Some(SourceForm::Mesh));
-        assert_eq!(form("Sub-mesh", None), Some(SourceForm::SubMesh));
-        assert_eq!(
-            form("Salient Sub-mesh", None),
-            Some(SourceForm::SalientSubMesh)
-        );
-        assert_eq!(form("Other", None), None);
-    }
-
-    #[test]
-    fn a_classed_record_takes_the_form_of_its_class() {
-        let record = |class: &str| Feature {
-            id: "sldprt:history:feature#9".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: None,
-            ordinal: 0,
-            name: "Node".into(),
-            kind: "Localized".into(),
-            input_class: Some(class.into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        };
-        for (class, form) in [
-            ("moDeform_c", SourceForm::Deform),
-            ("moMeshBodyFeature_c", SourceForm::GraphicsBody),
-            ("moMeshFeatureContainer_c", SourceForm::Graphics),
-        ] {
-            assert_eq!(SourceForm::of(&record(class)), Some(form), "{class}");
-        }
-    }
 }

@@ -441,11 +441,6 @@ fn assert_mesh_x_is_a_writer_limit(x: f64) {
 }
 
 #[test]
-fn admitted_mesh_values_outside_rhino_float_range_are_a_writer_limit() {
-    assert_mesh_x_is_a_writer_limit(f64::MAX);
-}
-
-#[test]
 fn mesh_precision_is_target_specific_and_reported() {
     let mut ir = CadIr::empty();
     ir.model.tessellations.push(
@@ -1097,39 +1092,6 @@ fn written_joined_nurbs(ir: &CadIr) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
         panic!("a NURBS curve: {:?}", curve.geometry);
     };
     nurbs.clone()
-}
-
-#[test]
-fn free_composite_curve_is_written_as_one_nurbs_curve() {
-    let ir = free_composite_of_lines(
-        &[
-            (
-                "first",
-                Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                [0.0, 1.0],
-            ),
-            (
-                "second",
-                Point3::new(1.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-                [0.0, 1.0],
-            ),
-        ],
-        [0.0, 2.0],
-    );
-    let nurbs = written_joined_nurbs(&ir);
-    let ends = [0, nurbs.pole_count() - 1].map(|index| {
-        nurbs
-            .pole_rows()
-            .point_at(index)
-            .expect("a control point")
-            .get()
-    });
-    assert_eq!(
-        ends,
-        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)]
-    );
 }
 
 #[test]

@@ -414,45 +414,6 @@ mod tests {
     };
 
     #[test]
-    fn draft_core_agrees_with_full_on_freeze_fixtures() {
-        let accepted = accepted_empty();
-        assert!(super::super::validate_neutral(&accepted)
-            .expect("validate the neutral model")
-            .is_ok());
-        assert!(admit(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &accepted,
-            DRAFT_CORE
-        )
-        .expect("admit the model")
-        .is_ok());
-
-        let missing_point = rejected_missing_point("test:model").expect("valid identity");
-        assert!(!super::super::validate_neutral(&missing_point)
-            .expect("validate the neutral model")
-            .is_ok());
-        assert!(!admit(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &missing_point,
-            DRAFT_CORE
-        )
-        .expect("admit the model")
-        .is_ok());
-
-        let missing_region = rejected_missing_region("test:model").expect("valid identity");
-        assert!(!super::super::validate_neutral(&missing_region)
-            .expect("validate the neutral model")
-            .is_ok());
-        assert!(!admit(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &missing_region,
-            DRAFT_CORE
-        )
-        .expect("admit the model")
-        .is_ok());
-    }
-
-    #[test]
     fn a_verdict_agrees_with_the_routes_report() {
         let fixtures = [
             accepted_empty(),

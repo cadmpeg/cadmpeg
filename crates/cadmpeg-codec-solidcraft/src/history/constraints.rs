@@ -28,24 +28,17 @@ use serde_json::Value;
 use super::expr::{Kind, Scope};
 use super::make;
 
-/// The entities of a sketch's points and curves, by index.
 #[derive(Debug)]
 pub(super) struct Loci {
     pub(super) points: BTreeMap<u64, SketchEntityId>,
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
-    /// The class of each curve.
     pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
-    /// The point entity at each point of a curve.
     pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
-    /// The curves that are infinite lines.
     pub(super) endless: BTreeSet<u64>,
-    /// The name that a relation has for the origin of a sketch without a
-    /// point there. No entity has it.
     origin: SketchEntityId,
 }
 
 impl Loci {
-    /// The loci of the sketch feature `key`, before its points and curves.
     pub(super) fn new(key: &str) -> Self {
         Self {
             points: BTreeMap::new(),
@@ -57,7 +50,6 @@ impl Loci {
         }
     }
 
-    /// The point at `index`: its entity, or the origin of the sketch.
     fn point(&self, index: u64) -> Option<&SketchEntityId> {
         self.points
             .get(&index)
@@ -94,10 +86,8 @@ impl SketchPlaces<Planar> for &Loci {
     }
 }
 
-/// The fields of a constraint that index a point.
 const POINT_FIELDS: [&str; 3] = ["p", "q", "center"];
 
-/// The points that the constraints of the sketch record `body` refer to.
 pub(super) fn point_operands(body: &Value) -> BTreeSet<u64> {
     body.get("constraints")
         .and_then(Value::as_array)
@@ -108,7 +98,6 @@ pub(super) fn point_operands(body: &Value) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The points that a constraint of the sketch record `body` puts on one of `curves`.
 pub(super) fn points_on(body: &Value, curves: &BTreeSet<u64>) -> BTreeSet<u64> {
     body.get("constraints")
         .and_then(Value::as_array)
@@ -125,7 +114,6 @@ pub(super) fn points_on(body: &Value, curves: &BTreeSet<u64>) -> BTreeSet<u64> {
         .collect()
 }
 
-/// A parameter that a dimension of the sketch states for itself.
 #[derive(Debug)]
 pub(super) struct DimensionParameter {
     pub(super) id: ParameterId,
@@ -155,9 +143,6 @@ pub(super) struct SketchScope<'s> {
 const ANGULAR: &[&str] = &["angle", "line_angle", "arc_sweep"];
 
 impl SketchScope<'_> {
-    /// The relations of the sketch record `body`. `origin` is the entity of
-    /// the origin point, where the sketch holds one. `placing` pairs each
-    /// infinite line with a point that it passes through.
     pub(super) fn relations(
         &self,
         body: &Value,
@@ -348,12 +333,9 @@ impl SketchScope<'_> {
     }
 }
 
-/// What the constraint `record` of `kind` states on `loci`. A coordinate
-/// distance has the sign of the difference from its first point to its second.
 fn stated<'l>(kind: &str, record: &Value, loci: &'l Loci) -> Option<StatedRelation<'l, Planar>> {
     use StatedRelation as Stated;
     let index = |field: &str| record.get(field)?.as_u64();
-    // An infinite line has no length and no middle.
     if matches!(kind, "equal" | "length" | "midpoint")
         && ["l", "a", "b"]
             .iter()

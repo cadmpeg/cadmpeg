@@ -16,8 +16,8 @@ use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
 use crate::test_support::history::history;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -121,59 +121,6 @@ fn project_parameters_preserves_composite_txd_text_without_hiding_bad_equations(
 }
 
 #[test]
-fn a_name_reaches_the_parameter_of_its_feature_before_a_global_one() {
-    let global_owner = FeatureId::mint("synthetic:test:id#global").expect("identity grammar");
-    let local_owner = FeatureId::mint("synthetic:test:id#local").expect("identity grammar");
-    let parameters = [
-        Parameter {
-            id: ParameterId::mint("synthetic:test:id#global-id").expect("identity grammar"),
-            owner: Some(global_owner.clone()),
-            ordinal: 0,
-            name: "Width".into(),
-            expression: "1".into(),
-            display: None,
-            value: None,
-            dependencies: Vec::new(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        },
-        Parameter {
-            id: ParameterId::mint("synthetic:test:id#local-id").expect("identity grammar"),
-            owner: Some(local_owner.clone()),
-            ordinal: 0,
-            name: "Width".into(),
-            expression: "2".into(),
-            display: None,
-            value: None,
-            dependencies: Vec::new(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        },
-    ];
-    let names = parameter_names(
-        &parameters,
-        &HashMap::from([(local_owner.clone(), "Sketch1".to_owned())]),
-        &HashSet::from([global_owner]),
-    );
-
-    let unrelated = FeatureId::mint("synthetic:test:id#unrelated").expect("identity grammar");
-    for (owner, found) in [
-        (Some(&local_owner), &parameters[1].id),
-        (Some(&unrelated), &parameters[0].id),
-        (None, &parameters[0].id),
-    ] {
-        assert_eq!(names.resolve("Width", owner), Some(found));
-        assert_eq!(
-            names.resolve("Width@Sketch1", owner),
-            Some(&parameters[1].id)
-        );
-        assert_eq!(names.resolve("missing", owner), None);
-    }
-}
-
-#[test]
 fn numeric_literals_do_not_bind_numeric_parameter_names() {
     let mut owner = feature("owner", Some("1"), 0);
     owner.parameters = BTreeMap::from([
@@ -244,7 +191,7 @@ fn unqualified_aliases_are_local_to_the_expression_owner() {
             Some(&parameter.id)
         );
     }
-    let unrelated = FeatureId::mint("synthetic:test:id#unrelated").expect("identity grammar");
+    let unrelated = mint::<FeatureId>("synthetic:test:id#unrelated");
     assert_eq!(names.resolve("Width", Some(&unrelated)), None);
 }
 

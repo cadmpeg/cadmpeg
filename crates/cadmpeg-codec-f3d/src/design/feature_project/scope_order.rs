@@ -18,38 +18,27 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub(crate) struct ScopeOrder<'a> {
     pub(crate) positions: HashMap<(&'a str, u32), u64>,
     pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
-    /// The position of the timeline item of each record of the timeline run:
-    /// that of an item itself, also of one without a scope, and that of its
-    /// item for a linked scope that stands after the item.
     pub(crate) items: HashMap<(&'a str, u64), u64>,
-    /// The timeline item of each linked scope that repeats the operation of
-    /// the item in another component.
     pub(crate) leaders: HashMap<(&'a str, u32), u32>,
 }
 
 impl ScopeOrder<'_> {
-    /// The position of the timeline item that `record` is or belongs to.
     pub(crate) fn item_position(&self, stream: &str, record: u32) -> Option<u64> {
         let own = *self.positions.get(&(stream, record))?;
         let item = self.items.get(&(stream, u64::from(record))).copied();
         Some(item.unwrap_or(own))
     }
 
-    /// Whether `record` stands at the position of a timeline item. A linked
-    /// scope stands after its item.
     pub(crate) fn is_item(&self, stream: &str, record: u32) -> bool {
         let own = self.positions.get(&(stream, record)).copied();
         own.is_some() && own == self.item_position(stream, record)
     }
 }
 
-/// The authored positions of the records of a timeline run.
 #[derive(Default)]
 pub(crate) struct TimelineRun {
     pub(crate) ordinals: HashMap<u64, u64>,
-    /// The position of the item of each record.
     pub(crate) items: HashMap<u64, u64>,
-    /// The item of each linked scope that repeats its operation.
     pub(crate) leaders: HashMap<u32, u32>,
 }
 
@@ -315,10 +304,6 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     })
 }
 
-/// The authored position of every record of a Design stream's timeline run:
-/// each item in run order, and directly after it the linked scopes that are
-/// features of their own and no items. `items` are the item records of the
-/// stream's timelines in order.
 pub(crate) fn timeline_item_ordinals(
     scopes: &[&DesignParameterScope],
     scopes_by_record: &HashMap<u32, &DesignParameterScope>,

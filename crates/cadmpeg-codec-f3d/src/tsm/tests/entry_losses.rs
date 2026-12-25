@@ -7,9 +7,6 @@ use crate::loss::F3dLossCode;
 
 const ENTRY: &str = "FusionAssetName[Active]/TSplines.BlobParts/TSpline.cage.tsm";
 
-/// The cages and the losses of an archive whose one cage entry holds the quad
-/// cage with the records `extra` and the grip weight `weight` at its first
-/// vertex.
 fn decode(extra: &str, weight: &str) -> (usize, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let source = format!(
         "#TS0200\n{}{extra}0g 0 0 0 {weight}\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n",

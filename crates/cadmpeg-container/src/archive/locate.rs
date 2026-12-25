@@ -124,11 +124,8 @@ pub(crate) fn candidates(tail: &[u8], start: u64) -> (Vec<Candidate>, Zip64Recor
 }
 
 pub(crate) enum Sole<T, E> {
-    /// One candidate declares a directory.
     One(T),
-    /// No candidate does, for the reason of the first one, if there is one.
     Absent(Option<E>),
-    /// More than one candidate does.
     Ambiguous,
 }
 

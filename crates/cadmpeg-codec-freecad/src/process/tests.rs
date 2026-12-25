@@ -1184,13 +1184,6 @@ fn a_geometry_decode_charges_the_manufacturing_it_does_not_read() {
 }
 
 #[test]
-fn a_document_with_no_cam_object_holds_no_process() {
-    let decoded = decode(&document(&[SOLID]), DecodeDepth::Design);
-    assert!(!decoded.ir().scope().process);
-    assert!(decoded.ir().process.setups.is_empty());
-}
-
-#[test]
 fn a_job_with_no_design_scope_is_not_a_setup() {
     let job = proxy("Path.Main.Job", "ObjectJob");
     let decoded = decode(

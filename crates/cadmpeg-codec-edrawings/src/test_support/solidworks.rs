@@ -18,16 +18,10 @@ pub(crate) fn body_path(index: usize) -> String {
 
 #[derive(Debug, Clone)]
 pub(crate) enum SwItem {
-    /// An item of the same kind as in the re-saved grammar.
     Local(Item),
-    /// An instance of a shell that lives in another body.
     Foreign {
-        /// Index of the body that holds the source shell. The body must be
-        /// defined earlier in the stream.
         body: usize,
-        /// Index of the source item within that body (over all sub-segments).
         source: usize,
-        /// The affine.
         matrix: [f32; 12],
     },
 }
@@ -46,28 +40,17 @@ pub(crate) struct SwBody {
 
 #[derive(Debug, Clone)]
 pub(crate) enum SwNode {
-    /// A part placed in the assembly.
     Leaf {
-        /// Segment name, such as `assempart7`.
         segment: String,
-        /// Display name.
         name: String,
-        /// Library bodies, in include order.
         bodies: Vec<usize>,
-        /// The absolute modelling matrix.
         matrix: [f32; 12],
-        /// A part-level colour override, `0..=1`.
         colour: Option<[f32; 3]>,
-        /// Whether the part sets `defaultvisibility=off`.
         hidden_by_default: bool,
     },
-    /// A sub-assembly.
     Sub {
-        /// Segment name, such as `subassem3`.
         segment: String,
-        /// Display name.
         name: String,
-        /// Children.
         children: Vec<SwNode>,
     },
 }
@@ -100,7 +83,6 @@ struct Writer<'a> {
     next_id: u32,
     store: Vec<(u32, Vec<u8>)>,
     defined: Vec<bool>,
-    /// Object ids of the items of each defined body.
     ids: Vec<Vec<u32>>,
 }
 

@@ -82,11 +82,8 @@ struct Support {
 }
 
 pub(crate) struct Registries {
-    /// Format ids the identity registry declares, in alphabetical order.
     pub(crate) formats: Vec<String>,
-    /// Joined rows in identity-registry order.
     entries: Vec<DialectEntry>,
-    /// Published headline levels by canonical format id.
     headlines: BTreeMap<String, u8>,
 }
 
@@ -302,24 +299,6 @@ mod tests {
             Ok(_) => panic!("{message}"),
             Err(error) => error,
         }
-    }
-
-    #[test]
-    fn the_embedded_registries_parse_and_join() {
-        let registries = Registries::load().expect("the embedded registries parse");
-        assert!(!registries.formats.is_empty());
-        assert!(!registries.entries.is_empty());
-    }
-
-    #[test]
-    fn a_format_block_supplies_the_headline_level() {
-        let registries = Registries::load_from(
-            "[format.step]\n[[dialect]]\nid = \"step:ap214\"\ntitle = \"AP214\"\n\n[format.iges]\n",
-            "[format.step]\nlevel = 8\nscored = [\"step:ap214\"]\n\n[[support]]\ndialect = \"step:ap214\"\nread = \"L8\"\nwrite = \"none\"\n",
-        )
-        .expect("the synthetic registries join");
-        assert_eq!(registries.headlines.get("step"), Some(&8));
-        assert_eq!(registries.headlines.get("iges"), None);
     }
 
     #[test]

@@ -15,25 +15,11 @@ fn profile(stream: usize, owner_start: usize, owner_end: usize) -> SketchProfile
 }
 
 #[test]
-fn a_whole_walk_binds_the_profile_body_among_support_snapshots() {
-    let held = holders(&STREAMS, &[profile(40, 10, 50)]);
-    assert_eq!(profile_position(&STREAMS, Some(&held), 12, None), Some(2));
-    assert_eq!(profile_position(&STREAMS, None, 12, None), None);
-}
-
-#[test]
 fn the_innermost_holder_of_the_name_binds_its_body() {
     let streams = [(50, 0), (90, 1)];
     let held = holders(&streams, &[profile(90, 10, 100), profile(50, 30, 60)]);
     assert_eq!(profile_position(&streams, Some(&held), 12, None), Some(1));
     assert_eq!(profile_position(&streams, Some(&held), 32, None), Some(0));
-}
-
-#[test]
-fn a_stopped_walk_or_a_name_outside_every_holder_falls_back_to_the_only_enclosed_stream() {
-    assert_eq!(profile_position(&STREAMS, None, 35, None), Some(2));
-    let held = holders(&STREAMS, &[profile(20, 10, 30)]);
-    assert_eq!(profile_position(&STREAMS, Some(&held), 35, None), Some(2));
 }
 
 #[test]

@@ -14,10 +14,6 @@ pub(crate) fn is_fatal(error: &CodecError) -> bool {
     matches!(error, CodecError::Io(_) | CodecError::ResourceLimit(_))
 }
 
-/// A Design record that a give-up names without its frame in hand: the
-/// record with record index `entity` in the archive stream `stream`, at its
-/// start offset in that stream where the caller holds it. Its id is
-/// `f3d:<stream>:design-entity#<entity>`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DesignRecord<'a> {
     stream: &'a str,
@@ -146,12 +142,6 @@ pub(crate) fn give_up_frames(
     parts.give_up(ctx)
 }
 
-/// Contains an error at one record the caller then gives up. An I/O error or
-/// a resource refusal is returned to the caller and ends the session. Every
-/// other error becomes the one loss of `record` given up for `cause`, as
-/// [`Cause::of`] refines it, whose text describes the record as `what`. The
-/// record stays in the source archive, and the caller then decodes the next
-/// record.
 pub(crate) fn recover<T>(
     result: Result<T, CodecError>,
     losses: &mut Vec<LossNote>,

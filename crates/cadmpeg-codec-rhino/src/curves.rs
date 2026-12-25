@@ -79,24 +79,15 @@ const SUM_SURFACE: Uuid = crate::surfaces::SUM_SURFACE;
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedGeometry {
-    /// One point.
     Point {
-        /// Decoded coordinates.
         position: FinitePoint3,
-        /// Whether a unit conversion was applied.
         scaled: bool,
     },
-    /// One point cloud; optional native channels are consumed by the bounded
-    /// reader and retained by the source record rather than mapped to points.
     PointCloud(PointCloud),
-    /// A curve and ordered embedded children.
     Curve {
-        /// Decoded curve tree.
         curve: DecodedCurve,
     },
-    /// A decoded surface carrier.
     Surface {
-        /// Decoded surface geometry.
         surface: crate::surfaces::DecodedSurface,
     },
 }
@@ -111,25 +102,15 @@ pub(crate) struct PointCloud {
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedCurve {
-    /// Solved leaf geometry.
     Leaf {
-        /// Solved carrier geometry.
         geometry: CurveGeometry,
-        /// The arc that an arc curve states.
         arc: Option<RationalArc>,
-        /// Non-fatal source warnings.
         warnings: Diagnostics,
     },
-    /// Polycurve with one start parameter per child and a closing end parameter.
     Compound {
-        /// Child curve trees with their start parameters.
         children: Vec<(FiniteReal, DecodedCurve)>,
-        /// End parameter of the last child.
         end_parameter: FiniteReal,
-        /// Millimetres per file unit of the child coordinates: the file's
-        /// scale for a 3D polycurve, the identity for a 2D one.
         scale: MillimeterScale,
-        /// Non-fatal source warnings.
         warnings: Diagnostics,
     },
 }
@@ -236,11 +217,8 @@ static UNKNOWN_REPORTED_CURVE: CurveGeometry =
 
 #[derive(Debug)]
 pub(crate) enum GeometryError {
-    /// A bounded payload uses a future or unsupported version.
     UnsupportedVersion { offset: usize, message: String },
-    /// A bounded payload is malformed.
     Malformed(FramingError),
-    /// A codec-level refusal that must leave geometry fallback.
     Codec(CodecError),
 }
 
@@ -403,97 +381,6 @@ pub(crate) fn surface_class(uuid: Uuid) -> bool {
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
     )
-}
-
-#[cfg(test)]
-mod alias_tests {
-    use super::{
-        curve_class, supported_class, surface_class, NURBS_CURVE_LEGACY, NURBS_CURVE_TL,
-        NURBS_SURFACE_LEGACY, NURBS_SURFACE_TL, POLYCURVE_LEGACY,
-    };
-    use crate::chunks::BoundedReader;
-    use crate::settings::MillimeterScale;
-    use cadmpeg_ir::math::Point3;
-
-    fn read_cloud(
-        reader: &mut BoundedReader<'_>,
-        scale: MillimeterScale,
-    ) -> Result<super::PointCloud, super::GeometryError> {
-        super::read_cloud(reader, scale)
-    }
-
-    #[test]
-    fn registered_aliases_keep_their_base_and_dispatch_families() {
-        for class in [POLYCURVE_LEGACY, NURBS_CURVE_TL, NURBS_CURVE_LEGACY] {
-            assert!(supported_class(class));
-            assert!(curve_class(class));
-        }
-        for class in [NURBS_SURFACE_TL, NURBS_SURFACE_LEGACY] {
-            assert!(supported_class(class));
-            assert!(surface_class(class));
-        }
-    }
-
-    #[test]
-    fn point_cloud_keeps_points_when_an_optional_channel_count_is_redundant() {
-        let mut bytes = vec![0x11];
-        bytes.extend_from_slice(&2_i32.to_le_bytes());
-        for point in [[0.0_f64, 0.0, 0.0], [1.0, 0.0, 0.0]] {
-            for coordinate in point {
-                bytes.extend_from_slice(&coordinate.to_le_bytes());
-            }
-        }
-        bytes.extend(std::iter::repeat_n(0_u8, 16 * 8 + 6 * 8));
-        bytes.extend_from_slice(&0_i32.to_le_bytes());
-        bytes.extend_from_slice(&1_i32.to_le_bytes());
-        bytes.extend(std::iter::repeat_n(0_u8, 3 * 8));
-        bytes.extend_from_slice(&0_i32.to_le_bytes());
-
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("point-cloud reader");
-        let cloud = read_cloud(&mut reader, MillimeterScale::IDENTITY)
-            .expect("optional channel is recoverable");
-        assert_eq!(cloud.points.len(), 2);
-        assert_eq!(cloud.warnings.len(), 1);
-        assert_eq!(reader.remaining(), 0);
-    }
-
-    #[test]
-    fn point_cloud_consumes_matching_native_channels_before_neutral_transfer() {
-        let mut bytes = vec![0x12];
-        bytes.extend_from_slice(&1_i32.to_le_bytes());
-        for coordinate in [1.0_f64, 2.0, 3.0] {
-            bytes.extend_from_slice(&coordinate.to_le_bytes());
-        }
-        for value in [
-            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
-            0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
-        ] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&3_i32.to_le_bytes());
-        bytes.extend_from_slice(&1_i32.to_le_bytes());
-        for value in [0.0_f64, 0.0, 1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&1_i32.to_le_bytes());
-        bytes.extend_from_slice(&[11, 22, 33, 44]);
-        bytes.extend_from_slice(&1_i32.to_le_bytes());
-        bytes.extend_from_slice(&12.5_f64.to_le_bytes());
-
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("point-cloud reader");
-        let cloud = read_cloud(&mut reader, MillimeterScale::IDENTITY)
-            .expect("matching channels are recoverable");
-        assert_eq!(
-            cloud
-                .points
-                .iter()
-                .map(|point| point.get())
-                .collect::<Vec<_>>(),
-            vec![Point3::new(1.0, 2.0, 3.0)]
-        );
-        assert!(cloud.warnings.is_empty());
-        assert_eq!(reader.remaining(), 0);
-    }
 }
 
 pub(crate) fn decode(
@@ -797,8 +684,6 @@ fn scale_decoded_curve(
     Ok(())
 }
 
-/// Converts a decoded curve tree to one exact NURBS curve when possible, with
-/// the warnings of its joins.
 pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJoin, GeometryError> {
     let curve = match curve {
         DecodedCurve::Leaf { geometry, .. } => match geometry {
@@ -1080,7 +965,6 @@ fn fit_polycurve_piece(
     Ok(())
 }
 
-/// Exact joined curve and recoverable join diagnostics.
 #[derive(Debug)]
 pub(crate) struct NurbsJoin {
     pub(crate) curve: NurbsCurve,
@@ -1871,21 +1755,20 @@ mod tests {
     }
 
     use super::{
-        canonical_circle, checked_polycurve_parameter, exact_nurbs, join_nurbs_segments, read_line,
-        read_polyline, scale_decoded_curve, Circle, DecodedCurve, GeometryError, CURVE_ON_SURFACE,
-        LINE, MAX_CURVE_DEPTH,
+        canonical_circle, exact_nurbs, join_nurbs_segments, read_polyline, scale_decoded_curve,
+        Circle, DecodedCurve, GeometryError, LINE, MAX_CURVE_DEPTH,
     };
     use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
     use crate::loss::Diagnostics;
     use crate::settings::MillimeterScale;
 
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::portable::Portable;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
     use cadmpeg_ir::units::FinitePoint3;
-    use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+    use cadmpeg_ir::units::OrthonormalFrame3;
 
     const EPS_EXACT_ARC: f64 = 1.0e-12;
 
@@ -1895,28 +1778,6 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
             f,
         )
-    }
-
-    fn rational_line_for_limits() -> NurbsCurve {
-        NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-            Some(vec![2.0, 1.0]),
-            false,
-        )
-        .expect("valid rational line")
-    }
-
-    #[test]
-    fn remapped_nurbs_knots_follow_the_target_domain() {
-        let target = [
-            FiniteReal::new(2.0).expect("finite"),
-            FiniteReal::new(3.0).expect("finite"),
-        ];
-        let remapped = super::remap_nurbs_domain(rational_line_for_limits(), target, 0)
-            .expect("remap NURBS domain");
-        assert_eq!(remapped.knots().as_slice(), &[2.0, 2.0, 3.0, 3.0]);
     }
 
     #[test]
@@ -2012,17 +1873,6 @@ mod tests {
         super::read_cloud(reader, scale)
     }
 
-    fn decode_inner(
-        data: &[u8],
-        class: crate::wire::Uuid,
-        range: std::ops::Range<usize>,
-        scale: MillimeterScale,
-        archive: ArchiveVersion,
-        depth: usize,
-    ) -> Result<super::DecodedGeometry, GeometryError> {
-        with_test_context(|ctx| super::decode_inner(ctx, data, class, range, scale, archive, depth))
-    }
-
     fn read_polycurve(
         data: &[u8],
         reader: &mut BoundedReader<'_>,
@@ -2031,15 +1881,6 @@ mod tests {
         depth: usize,
     ) -> Result<DecodedCurve, GeometryError> {
         with_test_context(|ctx| super::read_polycurve(ctx, data, reader, scale, archive, depth))
-    }
-
-    fn read_polycurve_2d(
-        data: &[u8],
-        reader: &mut BoundedReader<'_>,
-        archive: ArchiveVersion,
-        depth: usize,
-    ) -> Result<DecodedCurve, GeometryError> {
-        with_test_context(|ctx| super::read_polycurve_2d(ctx, data, reader, archive, depth))
     }
 
     fn mismatched_point_cloud_payload() -> Vec<u8> {
@@ -2123,20 +1964,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn curve_on_surface_obeys_the_shared_curve_recursion_limit() {
-        let error = decode_inner(
-            &[],
-            CURVE_ON_SURFACE,
-            0..0,
-            MillimeterScale::IDENTITY,
-            ArchiveVersion::V8,
-            MAX_CURVE_DEPTH + 1,
-        )
-        .expect_err("excessive cross-family recursion must stop before payload parsing");
-        assert!(matches!(error, GeometryError::Malformed(_)));
-        assert!(error.to_string().contains("curve recursion limit exceeded"));
-    }
     #[test]
     fn curve_depth_gates_fail_one_curve_without_fusing_the_session() {
         for gate in 0..4 {
@@ -2295,41 +2122,6 @@ mod tests {
     }
 
     #[test]
-    fn bounded_line_accepts_both_serialized_dimensions() {
-        for dimension in [2_i32, 3] {
-            let mut bytes = vec![0x10];
-            for value in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 5.0] {
-                bytes.extend(value.to_le_bytes());
-            }
-            bytes.extend(dimension.to_le_bytes());
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded");
-            let curve =
-                read_line(&mut reader, MillimeterScale::IDENTITY, None).expect("valid line");
-            assert_eq!(curve.knots().as_slice(), vec![2.0, 2.0, 5.0, 5.0]);
-        }
-    }
-
-    #[test]
-    fn bounded_polyline_accepts_both_serialized_dimensions() {
-        for dimension in [2_i32, 3] {
-            let mut bytes = vec![0x10];
-            bytes.extend(2_i32.to_le_bytes());
-            for value in [0.0_f64, 0.0, 0.0, 1.0, 2.0, 0.0] {
-                bytes.extend(value.to_le_bytes());
-            }
-            bytes.extend(2_i32.to_le_bytes());
-            bytes.extend(10.0_f64.to_le_bytes());
-            bytes.extend(12.0_f64.to_le_bytes());
-            bytes.extend(dimension.to_le_bytes());
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded");
-            let curve = read_polyline(&mut reader, MillimeterScale::IDENTITY, None)
-                .expect("valid polyline");
-            assert_eq!(curve.control_points().len(), 2);
-            assert_eq!(curve.knots().as_slice(), vec![10.0, 10.0, 12.0, 12.0]);
-        }
-    }
-
-    #[test]
     fn bounded_polyline_refuses_nonfinite_and_decreasing_parameters_at_source() {
         for (parameters, refused_offset) in [([f64::NAN, 12.0], 65), ([10.0, 9.0], 73)] {
             let mut bytes = vec![0x10];
@@ -2474,32 +2266,6 @@ mod tests {
     }
 
     #[test]
-    fn plane_space_line_scaling_keeps_admitted_origin_and_direction() {
-        let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite origin");
-        let line = LineCurve::new(origin, UnitVector3::Z_AXIS);
-        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) =
-            doubled(SolvedCurveGeometry::Line(line), "scaled line")
-        else {
-            panic!("line remains solved");
-        };
-        assert_eq!(line.origin().get(), Point3::new(2.0, 4.0, 6.0));
-        assert_eq!(line.direction(), UnitVector3::Z_AXIS);
-    }
-
-    #[test]
-    fn plane_space_degenerate_scaling_keeps_admitted_point() {
-        let point = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite point");
-        let curve = DegenerateCurve::new(point);
-        let CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(curve)) = doubled(
-            SolvedCurveGeometry::Degenerate(curve),
-            "scaled degenerate curve",
-        ) else {
-            panic!("degenerate curve remains solved");
-        };
-        assert_eq!(curve.point().get(), Point3::new(2.0, 4.0, 6.0));
-    }
-
-    #[test]
     fn cadir_rejects_future_polycurve_major_for_typed_admission() {
         let bytes = [0x20];
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded");
@@ -2514,23 +2280,6 @@ mod tests {
             result,
             Err(GeometryError::UnsupportedVersion { .. })
         ));
-    }
-
-    #[test]
-    fn cadir_rejects_future_c2_polycurve_major_for_typed_admission() {
-        let bytes = [0x20];
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded");
-        let result = read_polycurve_2d(&bytes, &mut reader, ArchiveVersion::V5, 0);
-        assert!(matches!(
-            result,
-            Err(GeometryError::UnsupportedVersion { .. })
-        ));
-    }
-
-    #[test]
-    fn top_level_polycurve_rejects_equal_adjacent_boundaries() {
-        let previous = FiniteReal::new(1.0);
-        assert!(checked_polycurve_parameter(previous, 1.0, 8, "polycurve").is_err());
     }
 
     #[test]

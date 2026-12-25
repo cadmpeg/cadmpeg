@@ -16,9 +16,6 @@ struct Envelope {
 }
 
 impl Envelope {
-    /// Reads `<lower angle> <lower height> 12 <upper height>`, two corners, and
-    /// an optional entity reference. `run` reads a repeated scalar at an offset
-    /// after the previous value, as the value, its count and its end.
     fn read(
         body: &[u8],
         run: impl Fn(usize, Option<f64>) -> Option<(f64, usize, usize)>,
@@ -87,14 +84,11 @@ impl Envelope {
         (self.axial[1] - self.axial[0]).abs()
     }
 
-    /// Whether the envelope is the whole body, or a compound close follows it.
     fn is_closed(&self, body: &[u8]) -> bool {
         body.get(self.end)
             .is_none_or(|byte| *byte == psb::token::COMPOUND_CLOSE)
     }
 
-    /// Whether the frame lies on the model axes and its patch fills the box of
-    /// the two corners.
     fn agrees(&self, frame: &PositionalCylinderFrame) -> bool {
         let axis = frame.frame().axis();
         let u = frame.frame().ref_direction();
@@ -124,8 +118,6 @@ impl Envelope {
             })
     }
 
-    /// The frame that the compound after the envelope states, absent when its
-    /// patch is not the envelope, and the offset of the close of that compound.
     fn inline_frame(
         &self,
         body: &[u8],
@@ -149,18 +141,14 @@ impl Envelope {
     }
 }
 
-/// The parts of a cylinder frame that a compact rotation and its radius state.
 struct RotationRadiusSplit {
     origin: [f64; 3],
     axis: [f64; 3],
     reference: [f64; 3],
     radius: f64,
-    /// Offset of the compound close after the radius.
     close: usize,
 }
 
-/// Every split of `body` from `start` into a compact plane rotation, an inline
-/// radius and a compound close.
 fn rotation_radius_splits<'a>(
     body: &'a [u8],
     cache: &'a scalar::ScalarCache,
@@ -187,8 +175,6 @@ fn rotation_radius_splits<'a>(
     })
 }
 
-/// The frame and the end of a cylinder row that states its rotation and its
-/// radius after the envelope.
 pub(super) fn inline_body(
     body: &[u8],
     cache: &scalar::ScalarCache,
@@ -223,8 +209,6 @@ pub(super) fn named_frame(
     )
 }
 
-/// The angular and the axial bounds that the envelope of a cylinder row states
-/// for `frame`.
 pub(crate) fn parameter_bounds(
     body: &[u8],
     frame: PositionalCylinderFrame,

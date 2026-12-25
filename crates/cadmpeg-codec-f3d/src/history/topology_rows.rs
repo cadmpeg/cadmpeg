@@ -17,7 +17,6 @@ use std::collections::BTreeMap;
 
 const EPS_CONE_SLOPE: f64 = 1.0e-9;
 
-/// The surface that the one row of `face` binds to it.
 pub(super) fn surface_of_face(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
     sole(
         topology
@@ -28,7 +27,6 @@ pub(super) fn surface_of_face(topology: &AsmHistoricalTopology, face: i64) -> Op
     .map(|binding| binding.carrier)
 }
 
-/// The one plane row of `surface`.
 pub(super) fn plane_of_surface(
     topology: &AsmHistoricalTopology,
     surface: i64,
@@ -41,7 +39,6 @@ pub(super) fn plane_of_surface(
     )
 }
 
-/// The one plane row of the one surface of `face`.
 pub(super) fn plane_of_face(
     topology: &AsmHistoricalTopology,
     face: i64,

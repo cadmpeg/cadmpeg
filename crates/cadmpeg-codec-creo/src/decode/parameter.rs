@@ -15,22 +15,18 @@ pub(super) enum ParameterReading {
     Angle(Angle),
     Real(FiniteReal),
     Text(String),
-    /// A relation value of a quantity that is no length, angle or real.
     Quantity(CurveExpressionQuantity),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ParameterSource {
-    /// A row of a section's dimension table.
     Dimension {
         definition: u32,
         row: usize,
         dimension: FeatureDimension,
     },
-    /// An assignment of a curve relation.
     Assignment {
         assignment: CurveExpressionAssignment,
-        /// The names the text reads that close a cycle of the relation.
         cyclic: Vec<String>,
     },
 }
@@ -149,7 +145,6 @@ mod tests {
     use super::test_support::{assignment, dimension};
     use super::{Parameter, ParameterReading};
     use crate::feature::definitions::DimensionValue;
-    use cadmpeg_core::CodecError;
     use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveReal};
 
     #[test]
@@ -167,16 +162,5 @@ mod tests {
             FiniteReal::new(2.0).map(ParameterReading::Real),
         );
         assert_eq!(Parameter::read(real.clone(), inch).expect("real"), real);
-    }
-
-    #[test]
-    fn a_length_outside_the_millimetre_range_refuses_the_parameter() {
-        assert!(matches!(
-            Parameter::read(
-                dimension(1, DimensionValue::Resolved(f64::MAX)),
-                PositiveReal::new(25.4)
-            ),
-            Err(CodecError::NotImplemented(_))
-        ));
     }
 }

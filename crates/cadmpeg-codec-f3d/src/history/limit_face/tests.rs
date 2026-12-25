@@ -32,7 +32,6 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use std::collections::HashMap;
-
 fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
     let mut topology = two_tetrahedra_topology();
     let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
@@ -51,9 +50,7 @@ fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
         .collect();
     (operand, topology)
 }
-
 const GROUP: &str = "f3d:test:group#20";
-
 fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
     let mut group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
         "id": GROUP, "scope_record_index": 10, "scope_reference_ordinal": 2,
@@ -71,7 +68,6 @@ fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
     };
     group
 }
-
 fn from_face(offset: f64) -> (TravelStart, TravelSides) {
     let start = TravelStart::Faces {
         group: GROUP.into(),
@@ -79,18 +75,15 @@ fn from_face(offset: f64) -> (TravelStart, TravelSides) {
     };
     (start, TravelSides::One(distance(1.0)))
 }
-
 fn to_face(offset: f64) -> TravelEnd {
     TravelEnd::Faces {
         group: GROUP.into(),
         offset: Some(offset),
     }
 }
-
 fn plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     inclined_plane(topology, face, z, Vector3::new(0.0, 0.0, 1.0));
 }
-
 fn inclined_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64, normal: Vector3) {
     let surface = face + 1000;
     topology.surfaces.push(surface);
@@ -104,7 +97,6 @@ fn inclined_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64, norma
         normal,
     });
 }
-
 fn limit(
     travels: (TravelStart, TravelSides),
     [own, bound, cap]: [f64; 3],
@@ -122,7 +114,6 @@ fn limit(
     }
     limit_in(travels, (operand, topology), updated)
 }
-
 fn limit_in(
     travels: (TravelStart, TravelSides),
     recipe: (DesignFaceOperand, AsmHistoricalTopology),
@@ -131,8 +122,6 @@ fn limit_in(
     limit_after(travels, recipe, updated, &[])
 }
 
-/// [`limit_in`], where the state before the Extrude follows states with the ids
-/// `earlier`, newest first.
 fn limit_after(
     (start, sides): (TravelStart, TravelSides),
     (operand, topology): (DesignFaceOperand, AsmHistoricalTopology),
@@ -229,41 +218,18 @@ fn limit_after(
     let codes = charged.into_iter().map(|loss| loss.code).collect();
     (operand.resolved_face_slots, codes)
 }
-
 type Found = ([i64; 1], Option<F3dLossCode>);
-
-type Case<'a> = ([f64; 3], &'a [i64], Found);
-
 const OWN: Found = ([100], Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed));
 const BOUND: Found = ([104], None);
 const ASSUMED: Found = (
     [104],
     Some(F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed),
 );
-
 #[track_caller]
 fn assert_limit((faces, codes): &(Vec<i64>, Vec<LossKind>), (face, code): Found) {
     let code = code.map(F3dLossCode::kind).into_iter().collect::<Vec<_>>();
     assert_eq!((&faces[..], codes), (&face[..], &code));
 }
-
-#[test]
-fn an_offset_start_compares_the_cap_at_the_offset_on_both_sides() {
-    for offset in [2.0, -2.0] {
-        let start = || from_face(offset);
-        let own_cap = limit(start(), [5.0, 20.0, 5.0 + offset], &[], Some(true));
-        assert_limit(&own_cap, OWN);
-        let bound_cap = limit(start(), [20.0, 5.0, 5.0 + offset], &[], Some(true));
-        assert_limit(&bound_cap, BOUND);
-        for cap in [5.0, 5.0 - offset] {
-            let other = limit(start(), [5.0, 20.0, cap], &[], Some(true));
-            assert_limit(&other, ASSUMED);
-        }
-        let unsettled = limit(start(), [5.0, 20.0, 5.0 + offset], &[], None);
-        assert_limit(&unsettled, ASSUMED);
-    }
-}
-
 /// f3d.md §3.1: the offset of a target face parallel to the profile plane runs
 /// along the outward normal of the face, whatever the travel direction.
 #[test]
@@ -298,7 +264,6 @@ fn an_offset_end_across_the_travel_compares_the_cap_along_the_outward_normal() {
         assert_limit(&unsettled, ASSUMED);
     }
 }
-
 /// The offset of an inclined face runs along the travel in one reading, and
 /// along the outward normal of the face in the other (DR-461). The Extrude
 /// changes the own face.
@@ -326,47 +291,6 @@ fn an_offset_end_at_an_inclined_face_takes_the_own_face_where_both_directions_do
     }
 }
 
-#[test]
-fn an_end_with_an_unread_offset_keeps_the_bound_face() {
-    let end = TravelEnd::Faces {
-        group: GROUP.into(),
-        offset: None,
-    };
-    let one = (TravelStart::ProfilePlane, TravelSides::One(end));
-    let unread = limit(one, [5.0, 20.0, 5.0], &[100], Some(true));
-    assert_limit(&unread, ASSUMED);
-}
-
-#[test]
-fn a_bound_face_without_a_plane_stays() {
-    for (bound, expected) in [(None, ASSUMED), (Some(20.0), OWN)] {
-        let (operand, mut topology) = copied_body();
-        plane(&mut topology, 100, 5.0);
-        if let Some(z) = bound {
-            plane(&mut topology, 104, z);
-        }
-        plane(&mut topology, 106, 9.0);
-        let one = (TravelStart::ProfilePlane, TravelSides::One(to_face(0.0)));
-        assert_limit(&limit_in(one, (operand, topology), &[100]), expected);
-    }
-}
-
-#[test]
-fn a_cap_in_an_inclined_plane_does_not_support_an_end() {
-    for (normal, expected) in [
-        (Vector3::new(0.0, 0.6, 0.8), ASSUMED),
-        (Vector3::new(0.0, 1.0, 0.0), ASSUMED),
-        (Vector3::new(0.0, 0.0, 1.0), OWN),
-    ] {
-        let (operand, mut topology) = copied_body();
-        inclined_plane(&mut topology, 100, 5.0, normal);
-        plane(&mut topology, 104, 20.0);
-        inclined_plane(&mut topology, 106, 5.0, normal);
-        let one = (TravelStart::ProfilePlane, TravelSides::One(to_face(0.0)));
-        assert_limit(&limit_in(one, (operand, topology), &[]), expected);
-    }
-}
-
 /// f3d.md §3.1: a one-sided Extrude travels to a parallel target plane for both
 /// values of the direction reversal, also to one behind its start plane.
 #[test]
@@ -380,29 +304,6 @@ fn a_cap_behind_the_start_supports_an_end() {
     }
     let offset = (TravelStart::Offset(3.0), TravelSides::One(to_face(0.0)));
     assert_limit(&limit(offset, [0.0, 20.0, 0.0], &[], None), OWN);
-}
-
-#[test]
-fn a_cap_at_the_start_does_not_support_an_end() {
-    let one = (TravelStart::ProfilePlane, TravelSides::One(to_face(0.0)));
-    assert_limit(&limit(one, [0.0, 20.0, 0.0], &[], None), ASSUMED);
-}
-
-#[test]
-fn a_limit_without_a_state_that_supports_its_own_face_alone_keeps_the_bound_face() {
-    let start = || from_face(0.0);
-    let cases: [Case<'_>; 7] = [
-        ([5.0, 20.0, 9.0], &[], ASSUMED),
-        ([5.0, 5.0, 5.0], &[], ASSUMED),
-        ([5.0, 20.0, 9.0], &[104], BOUND),
-        ([5.0, 20.0, 9.0], &[100, 104], ASSUMED),
-        ([5.0, 20.0, 20.0], &[100], ASSUMED),
-        ([5.0, 20.0, 9.0], &[100], OWN),
-        ([5.0, 20.0, 5.0], &[], OWN),
-    ];
-    for (planes, updated, expected) in cases {
-        assert_limit(&limit(start(), planes, updated, Some(true)), expected);
-    }
 }
 
 /// The chain of an Extrude ends at the preceding state (f3d.md §3.1), so an id

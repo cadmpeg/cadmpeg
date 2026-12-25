@@ -381,9 +381,6 @@ fn check_owners(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Every `native_ref` of a process record names a native record of the
-/// document (part 10, Scope and linkage), that of a setup's or a program's
-/// function step included.
 pub(super) fn check_native_refs(
     records: &ProcessRecords<'_>,
     ids: &ModelIndex<'_>,

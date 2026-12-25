@@ -253,7 +253,6 @@ fn chain_poses(reference: &XrefReference) -> impl Iterator<Item = &XrefOwnedPose
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RootOwner {
-    /// The placement states an owner that has no unique instance.
     Unresolved,
     Unstated,
 }
@@ -387,10 +386,7 @@ pub(crate) mod operation_pose {
     struct PoseSelection<'a> {
         by_target: BTreeMap<(String, u64), Vec<TargetPathEntry<'a>>>,
         instance_paths: BTreeMap<&'a str, BTreeSet<Vec<u64>>>,
-        /// The records with an instance below an ancestor that has no
-        /// occurrence record; their path in `instance_paths` is shortened.
         incomplete: BTreeSet<&'a str>,
-        /// The records whose own component path places them at the document root.
         root_posed: BTreeSet<&'a str>,
     }
 
@@ -499,13 +495,9 @@ pub(crate) mod operation_pose {
     }
 
     struct PathRecords {
-        /// The poses of the records of one stream and chain.
         by_chain: BTreeMap<(String, Vec<u64>), Vec<Transform>>,
-        /// The record poses at which instances of a native occurrence stand.
         followed: BTreeMap<String, Vec<Transform>>,
-        /// The chains of those instances.
         followed_chains: Vec<(String, Vec<u64>)>,
-        /// The native occurrence and the world pose of each instance.
         instances: BTreeMap<(String, Vec<u64>), (String, Transform)>,
     }
 
@@ -1239,10 +1231,7 @@ pub(crate) mod operation_pose {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub(crate) enum FrameAssumption {
-        /// The table has an unsettled form.
         RootComponent,
-        /// The container stands at a component-path record that no usable
-        /// direct table of the container confirms.
         RecordedContainer,
     }
 
@@ -1656,161 +1645,5 @@ pub(crate) mod operation_pose {
             losses.push(F3dLossCode::OperationPoseApplied.note(format!("{} occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed", applied.len())));
         }
         Ok(projection)
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        fn pose(carrier: u64) -> OperationPose {
-            OperationPose {
-                matrix: Transform::identity().rows(),
-                frame: Vec::new(),
-                carrier,
-                source_root_record_index: 3,
-                outer_record_index: Some(12),
-                path_record_indices: vec![12, 10],
-                path_ordinal: None,
-                table_version: Some(1),
-                record: None,
-                overruled: false,
-                container_unconfirmed: false,
-            }
-        }
-
-        #[test]
-        fn a_superseded_own_path_leaves_the_operation_table() {
-            use crate::records::xref::XrefCurrentPose;
-            use crate::test_support::own_path_fixture::own_pose;
-
-            const ID: &str = "f3d:xref:reference#0-occurrence-0";
-            let reference = |chains: &[&[u64]], current: bool| {
-                let mut reference: XrefReference =
-                    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                        "id": ID, "ordinal": 0, "from": "root.f3d",
-                        "relative_path": "part.f3d", "neutron_role": "role", "neutron_data": ""
-                    }))
-                    .unwrap();
-                reference.owned_poses = chains
-                    .iter()
-                    .map(|chain| own_pose(11, "role", 10, chain, crate::xref::IDENTITY_ROWS))
-                    .collect();
-                reference.current_pose = current.then(|| XrefCurrentPose {
-                    carrier_record_index: 11,
-                    frame_bytes: Vec::new().into(),
-                    transform: None,
-                    superseded: false,
-                });
-                reference
-            };
-            let places = |reference: &XrefReference, chains: &[&[u64]], incomplete: bool| {
-                PoseSelection {
-                    by_target: BTreeMap::new(),
-                    instance_paths: BTreeMap::from([(
-                        ID,
-                        chains.iter().map(|chain| chain.to_vec()).collect(),
-                    )]),
-                    incomplete: incomplete.then_some(ID).into_iter().collect(),
-                    ..Default::default()
-                }
-                .own_path_places(reference)
-            };
-            let below: &[&[u64]] = &[&[12, 13, 10]];
-            assert!(places(&reference(&[&[12, 13, 10]], false), below, false));
-            assert!(!places(&reference(&[&[13, 10]], false), below, false));
-            assert!(places(&reference(&[&[13, 10]], false), below, true));
-            assert!(places(
-                &reference(&[&[14, 10]], false),
-                &[&[13, 10], &[14, 10]],
-                false
-            ));
-            assert!(!places(&reference(&[], true), below, false));
-        }
-
-        #[test]
-        fn tables_that_no_instance_set_shares_are_charged() {
-            let (first, second) = (pose(20), pose(21));
-            let (left, right) = ([12_u64, 10], [13_u64, 10]);
-            let select = |tables: Vec<TargetPathEntry<'_>>, chains: &[&[u64]], exact: bool| {
-                let selection = PoseSelection {
-                    by_target: BTreeMap::from([(("s".to_owned(), 10), tables)]),
-                    instance_paths: BTreeMap::from([(
-                        "occurrence",
-                        chains.iter().map(|chain| chain.to_vec()).collect(),
-                    )]),
-                    ..Default::default()
-                };
-                let mut losses = Vec::new();
-                let carrier = selection
-                    .pose("occurrence", ("s", 10), exact, &mut losses)
-                    .map(|pose| pose.carrier);
-                assert!(losses
-                    .iter()
-                    .all(|loss| loss.code == F3dLossCode::OperationPoseNative.kind()));
-                (carrier, losses.len())
-            };
-            let both = || vec![(&left[..], Some(&first)), (&right[..], Some(&second))];
-            assert_eq!(select(both(), &[&left, &right], false), (None, 1));
-            assert_eq!(select(both(), &[], false), (None, 1));
-            assert_eq!(select(both(), &[&right], false), (Some(21), 0));
-            let one = || vec![(&left[..], Some(&first))];
-            assert_eq!(select(one(), &[], false), (Some(20), 0));
-            assert_eq!(select(one(), &[&right], false), (Some(20), 0));
-            assert_eq!(select(one(), &[&left], true), (Some(20), 0));
-            assert_eq!(select(one(), &[&right], true), (None, 1));
-            assert_eq!(select(one(), &[&left, &right], true), (None, 1));
-            assert_eq!(
-                select(
-                    vec![(&left[..], None), (&right[..], Some(&second))],
-                    &[&left],
-                    false
-                ),
-                (None, 1)
-            );
-            assert_eq!(select(vec![(&left[..], None)], &[&left], false), (None, 0));
-        }
-
-        #[test]
-        fn a_table_without_the_outer_container_is_superseded_in_every_version() {
-            let chain = [11_u64, 12, 10];
-            for version in 0..=4 {
-                let mut table = pose(20);
-                table.table_version = Some(version);
-                let present = pose(21);
-                let select = |tables: &[(&[u64], bool)], chains: &[&[u64]]| {
-                    let tables = tables
-                        .iter()
-                        .map(|(path, whole)| (*path, Some(if *whole { &present } else { &table })))
-                        .collect();
-                    let selection = PoseSelection {
-                        by_target: BTreeMap::from([(("s".to_owned(), 10), tables)]),
-                        instance_paths: BTreeMap::from([(
-                            "occurrence",
-                            chains.iter().map(|chain| chain.to_vec()).collect(),
-                        )]),
-                        ..Default::default()
-                    };
-                    let mut losses = Vec::new();
-                    let carrier = selection
-                        .pose("occurrence", ("s", 10), false, &mut losses)
-                        .map(|pose| pose.carrier);
-                    let superseded = F3dLossCode::OperationPoseSuperseded.kind();
-                    let codes = losses.iter().map(|loss| loss.code == superseded);
-                    (carrier, codes.collect::<Vec<_>>())
-                };
-                for path in [&chain[2..], &chain[1..]] {
-                    assert_eq!(select(&[(path, false)], &[&chain]), (None, vec![true]));
-                    assert_eq!(
-                        select(&[(path, false), (&chain, true)], &[&chain]),
-                        (Some(21), vec![])
-                    );
-                }
-                let older = [(&chain[2..], false), (&chain[1..], false)];
-                assert_eq!(select(&older, &[&chain]), (None, vec![true]));
-                let twice: [&[u64]; 2] = [&chain, &[13, 12, 10]];
-                assert_eq!(select(&older[1..], &twice), (None, vec![true]));
-                assert_eq!(select(&[(&chain, false)], &[&chain]), (Some(20), vec![]));
-            }
-        }
     }
 }

@@ -12,8 +12,6 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use crate::loss::F3dLossCode;
 use crate::F3dCodec;
 
-/// Where the one stored placement of a profile in `bytes` puts the corners
-/// `corners` of the root Sketch in the component of the cut.
 fn placed(bytes: &[u8], corners: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -81,7 +79,6 @@ fn assert_corners(found: [[f64; 2]; 2], expected: [[f64; 2]; 2]) {
 #[test]
 fn a_nested_component_keeps_its_place_in_the_root_component_at_the_cut() {
     let bytes = include_bytes!("../../../../corpus/f3d/extrude_root_sketch_nested_moved.f3d");
-    // The pocket spans x 2 to 6 and y 1 to 4 in its component.
     assert_corners(
         placed(bytes, [[-7.0, 47.0], [-4.0, 51.0]]),
         [[2.0, 4.0], [6.0, 1.0]],
@@ -91,7 +88,6 @@ fn a_nested_component_keeps_its_place_in_the_root_component_at_the_cut() {
 #[test]
 fn a_component_pasted_into_a_component_that_moves_keeps_its_place_at_the_cut() {
     let bytes = include_bytes!("../../../../corpus/f3d/extrude_root_sketch_pasted_moved.f3d");
-    // The pocket spans x 2 to 6 and y 2 to 6 in its component.
     assert_corners(
         placed(bytes, [[52.0, 2.0], [56.0, 6.0]]),
         [[2.0, 2.0], [6.0, 6.0]],

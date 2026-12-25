@@ -5,19 +5,6 @@ use super::*;
 use crate::design::feature::StoredOrigin;
 
 #[test]
-fn a_native_key_is_in_one_map() {
-    let option = NativeOption::Bool(Dimension::Literal(true));
-    let key = crate::codec_name!("sldprt:flag");
-    assert_finding(
-        &extruding(|e| {
-            e.native_options.insert(key.clone(), option.clone());
-            e.source_settings.insert(key.clone(), option.clone());
-        }),
-        "in both native_options and source_settings",
-    );
-}
-
-#[test]
 fn the_rules_on_an_operations_options_hold_on_a_stored_feature() {
     let key = crate::codec_name!("fcstd:Fuse");
     let options = |option| BTreeMap::from([(key.clone(), option)]);

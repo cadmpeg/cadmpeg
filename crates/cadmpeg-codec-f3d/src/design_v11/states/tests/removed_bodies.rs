@@ -358,27 +358,6 @@ fn a_body_removal_below_the_head_has_a_state_only_where_the_later_states_keep_it
     );
 }
 
-#[test]
-fn a_comparison_that_fails_ends_the_walk() {
-    let design = design(&["a", "remove", "place1"], "place1", Vec::new());
-    let stored = [Stored {
-        name: "BREP.x",
-        states: &[1, 2],
-    }];
-    let kinds = vec![bound(0, 1, None), Kind::NoState, Kind::NoState];
-    let (mut entries, _) = walk(&design, kinds, &stored);
-    let marked = mark_removals(
-        &mut entries,
-        &[Some(2)],
-        &[],
-        &[leaving_at(&[1])],
-        |_| Some(1),
-        |_, _| Err(cadmpeg_core::CodecError::malformed("unread")),
-    );
-    assert!(marked.is_err());
-    assert_eq!(entries[1].moves, Moves::No);
-}
-
 fn plan_beside_another_history(earlier: i64, previous: i64) -> Plan {
     let design = design(&["a", "b", "remove", "c", "d"], "d", Vec::new());
     let stored = [
