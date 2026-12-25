@@ -192,10 +192,13 @@ fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
 fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
     let radii = reader.context.read.edge_radii(reader.record);
     let lists = reader.context.read.fillet_lists(reader.record)?;
-    let [edges, faces, _, _, .., last] = &lists[..] else {
+    let [edges, others @ .., last] = &lists[..] else {
         return None;
     };
-    if !faces.is_empty() || [edges.len(), last.len()] != [radii.len(); 2] {
+    if others.len() < 3 || others.iter().any(|list| !list.is_empty()) {
+        return None;
+    }
+    if [edges.len(), last.len()] != [radii.len(); 2] {
         return None;
     }
     let mut groups: Vec<(&str, Vec<Picked>)> = Vec::new();
@@ -213,13 +216,21 @@ fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
     if groups.len() < 2 || !groups.iter().all(known) {
         return None;
     }
-    let sets = groups.into_iter().map(|(name, picks)| {
-        let picks = picks::named(picks.into_iter().map(Some))?;
+    let mut picks = Vec::new();
+    for (name, group) in groups {
+        picks.push((name, picks::named(group.into_iter().map(Some))?));
+    }
+    // One conic ratio shapes the section of every set.
+    let ratio = reader.dimensions().into_iter().find(|name| {
+        picks.iter().all(|(radius, _)| radius != name) && conic_rho(reader, name).is_some()
+    });
+    let profile = ratio.and_then(|name| conic_profile(reader, name));
+    let sets = picks.into_iter().map(|(name, picks)| {
         let edges = reader.selection(picks);
         let size = radius_size(reader, Some(name));
-        Some(edge_set(edges, size, None))
+        edge_set(edges, size, profile.clone())
     });
-    sets.collect()
+    Some(sets.collect())
 }
 
 /// Whether the second object list of a fillet of edges selects faces.

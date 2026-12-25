@@ -1041,15 +1041,16 @@ fn a_hole_scope_that_runs_back_to_no_maker_keeps_its_identifiers() {
 }
 
 /// A fillet that gives its edges radius objects of different dimensions has one
-/// set for each dimension. An edge without a radius object leaves one set.
+/// set for each dimension, and each set has the section of the fillet. An edge
+/// without a radius object leaves one set.
 #[test]
 fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
     use crate::carchive::reader::{WalkedEntity, WalkedList, WalkedRadius};
     use crate::resolved_features::profiles::ExactProfiles;
-    use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
+    use cadmpeg_ir::design::ops::dressup::{FilletProfile, FilletSet, FilletSize};
 
     let ir = part_with_history(
-        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">2mm</Dimension><Dimension Name="D2">3mm</Dimension></Feature></Keywords>"#,
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">2mm</Dimension><Dimension Name="D2">3mm</Dimension><Dimension Name="D3">&lt;MOD-RHO&gt;0.5</Dimension></Feature></Keywords>"#,
         &[("moICE_c", "Boss", 42), ("Fillet_c", "Fillet1", 44)],
     );
     let native = crate::test_support::native::sldprt_native(&ir);
@@ -1058,10 +1059,12 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
     let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
     let list = |side| vec![74, 42, 7, 0, side];
     let edge = |side| Some(WalkedEntity::Edge(vec![list(side), list(side + 1)]));
-    for (names, sizes) in [
-        (vec!["D1", "D2", "D1"], vec![2, 1]),
-        (vec!["D1", "D1", "D1"], vec![3]),
-        (vec!["D1", "D2"], vec![3]),
+    // A list between the faces and the radii that has a member leaves the edges unread.
+    for (names, middle, sizes) in [
+        (vec!["D1", "D2", "D1"], vec![], vec![2, 1]),
+        (vec!["D1", "D2", "D1"], vec![edge(7)], vec![0]),
+        (vec!["D1", "D1", "D1"], vec![], vec![3]),
+        (vec!["D1", "D2"], vec![], vec![3]),
     ] {
         let mut exact = ExactProfiles::default();
         let radii = names.iter().zip(1..).map(|(name, side)| WalkedRadius {
@@ -1071,7 +1074,7 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
         });
         exact.insert_edge_radii(&lane.id, radii.collect());
         let edges = (1..=3).map(edge).collect();
-        let lists = [edges, vec![], vec![], vec![], vec![None; names.len()]].into_iter();
+        let lists = [edges, vec![], middle, vec![], vec![None; names.len()]].into_iter();
         let lists = lists.map(|members| WalkedList { at, members });
         exact.insert_fillet_lists(&lane.id, lists.collect());
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -1087,6 +1090,8 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
                     section.size,
                     Some(FilletSize::Radius(Dimension::Parameter(_)))
                 ));
+                // The one conic ratio is that of each set.
+                assert!(matches!(section.profile, Some(FilletProfile::Conic(_))));
                 match &edges.picks {
                     Picks::Named(picks) => picks.as_slice().len(),
                     _ => 0,
