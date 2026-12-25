@@ -49,8 +49,6 @@ fn number(value: f64) -> ParameterValue {
     ParameterValue::Number(FiniteReal::new(value).unwrap())
 }
 
-/// The fixture with the extrude replaced by `operation`, and a parameter
-/// `key` of `quantity` caching `value`.
 fn bound(operation: FeatureOperation, key: &str, quantity: Quantity, value: Option<f64>) -> CadIr {
     let mut ir = with(operation);
     let mut cached = parameter(key, ValueKind::Quantity(quantity));
@@ -146,7 +144,6 @@ fn a_negated_dimension_reads_its_cache_with_the_opposite_sign() {
         .all(|finding| !finding.message.contains(ANGLE)));
 }
 
-/// The configuration `#large` of `ir`.
 fn large_configuration(ir: &mut CadIr) -> &mut DesignConfiguration {
     ir.design
         .configurations

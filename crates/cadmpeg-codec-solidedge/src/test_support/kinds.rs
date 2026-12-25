@@ -8,7 +8,6 @@ use super::{
     EXTENT_CLASSES, EXTENT_SET,
 };
 
-/// The class names of a kind document, by form.
 const KIND_CLASSES: [&str; 18] = [
     EXTENT_CLASSES[0],
     EXTENT_CLASSES[1],
@@ -30,15 +29,11 @@ const KIND_CLASSES: [&str; 18] = [
     "CLSID_JMTopologyProxy",
 ];
 const PROXY_FORM: u16 = 17;
-/// The first slot object and the edge proxy of a kind document.
 const SLOT_OBJECT: u32 = 400;
 const PROXY_OBJECT: u32 = 380;
-/// Bytes of the slot area after the function name.
 const AREA: usize = 324;
-/// Bytes after the function name of the edge and profile slots.
 const OBJECT_AFTER_NAME: usize = 68;
 
-/// The straight edge of a hem proxy, in metres.
 #[derive(Clone, Copy)]
 pub(crate) struct EdgeSpec {
     pub(crate) start: [f64; 3],
@@ -56,7 +51,6 @@ impl Default for EdgeSpec {
     }
 }
 
-/// What the slot at 68 bytes after the function name names.
 pub(crate) enum Operand<'a> {
     /// No object.
     None,
@@ -77,12 +71,8 @@ pub(crate) enum Operand<'a> {
 /// A bends proxy of an unfold that is not flat (§15.6), in metres.
 #[derive(Clone, Copy)]
 pub(crate) struct BendSpec {
-    /// The radius of the arcs of the first and of the second layer face.
     pub(crate) radii: [f64; 2],
-    /// The length of the straight edges of the first and of the second layer
-    /// face.
     pub(crate) widths: [f64; 2],
-    /// The span of every arc, in radians.
     pub(crate) angle: f64,
     /// The number of the bend, at proxy offset 90.
     pub(crate) number: u32,
@@ -102,20 +92,15 @@ impl Default for BendSpec {
     }
 }
 
-/// Bytes of a bends proxy and the object offsets of its two groups.
 const BENDS_BYTES: usize = 1410;
 const BENDS_GROUPS: [usize; 2] = [237, 695];
-/// Proxy offsets of the number of the bend and of the document identifier.
 const NUMBER_AT: usize = 90;
 const DOCUMENT_AT: usize = 66;
 const ARC_BYTES: usize = 97;
 const LINE_BYTES: usize = 65;
 
-/// The body of a bends proxy of an unfold that is not flat: two groups, each
-/// of an arc, a straight edge, an arc and a straight edge.
 pub(crate) fn bends_proxy(spec: &BendSpec) -> Vec<u8> {
     let mut proxy = vec![0_u8; BENDS_BYTES - 8];
-    // The proxy frame is 8 bytes, so a proxy offset `o` is body index `o - 8`.
     proxy[NUMBER_AT - 8..NUMBER_AT - 4].copy_from_slice(&spec.number.to_le_bytes());
     proxy[DOCUMENT_AT - 8..DOCUMENT_AT + 8].copy_from_slice(&spec.document);
     for (group, at) in BENDS_GROUPS.iter().enumerate() {
@@ -139,10 +124,6 @@ pub(crate) fn bends_proxy(spec: &BendSpec) -> Vec<u8> {
     proxy
 }
 
-/// A document with one feature, object 10, of `function`. `operand` fills the
-/// slot at 68 bytes after the name, and `slots` give the parameter slots as
-/// (bytes after the name, object). The streams `streams` stand beside the
-/// cluster.
 pub(crate) fn kind_document(
     function: &str,
     operand: &Operand<'_>,

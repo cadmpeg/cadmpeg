@@ -28,33 +28,20 @@ pub(crate) struct OperationPose {
     pub(crate) source_root_record_index: u64,
     pub(crate) outer_record_index: Option<u64>,
     pub(crate) path_record_indices: Vec<u64>,
-    /// The path-ordinal value of a version-four table.
     pub(crate) path_ordinal: Option<u32>,
-    /// The type version of the table.
     pub(crate) table_version: Option<u32>,
-    /// The component-path record of the present containing chain, where the one
-    /// instance of the occurrence stands at it.
     pub(crate) record: Option<PathRecord>,
-    /// Whether the two-element component-path record of the occurrence takes
-    /// precedence. The table then places nothing and states the last captured pose
-    /// alone.
     pub(crate) overruled: bool,
-    /// Whether the innermost containing occurrence that stands at a component-path
-    /// record has no usable table to confirm its captured pose.
     pub(crate) container_unconfirmed: bool,
 }
 
-/// A component-path record of an occurrence with an operation table.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PathRecord {
-    /// The world pose of the record.
     pub(crate) pose: Transform,
-    /// Whether the table states another pose. The record then places the occurrence.
     pub(crate) overrules: bool,
 }
 
 impl OperationPose {
-    /// The world pose of the record that places the occurrence in place of the table.
     pub(crate) fn overruling_record(&self) -> Option<Transform> {
         self.record
             .filter(|record| record.overrules)
@@ -106,7 +93,6 @@ enum ParsedTable {
     Empty,
 }
 
-/// Grammar of an operation table between its name and its entry run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TableForm {
     /// A two-byte zero run and a path.
@@ -121,7 +107,6 @@ enum TableForm {
 impl TableForm {
     const ALL: [Self; 3] = [Self::ShortRun, Self::LongRun, Self::PathOrdinals];
 
-    /// The forms that a table of type version `version` can store.
     fn of_version(version: u32) -> &'static [Self] {
         match version {
             0 => &[Self::ShortRun],
@@ -139,7 +124,6 @@ impl TableForm {
     }
 }
 
-/// Marker byte of the path-ordinal field that follows an explicit occurrence path.
 const PATH_ORDINAL_FIELD: u8 = 2;
 
 /// Marker byte of the path-ordinal field of a table with an empty path.
@@ -152,8 +136,6 @@ pub(super) fn parse(body: &[u8]) -> Option<DirectPose> {
     }
 }
 
-/// The table of `body`, where a form of type version `version` reads it and no
-/// form of another version does.
 fn parse_version(body: &[u8], version: u32) -> Option<ParsedTable> {
     parse_table(body).filter(|_| {
         TableForm::of_version(version)
@@ -263,7 +245,6 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         }
     }
     let mut reference = take_owned_reference(body, &mut at)?;
-    // Its target is a record of another segment; the pose does not read it.
     let crosses_segment = form == TableForm::PathOrdinals
         && matches!(reference, crate::bytes::Reference::CrossSegment { .. });
     if crosses_segment {
@@ -611,12 +592,6 @@ fn read_histories(
     Ok(streams)
 }
 
-/// The occurrence record of each occurrence number, from the ACT instance
-/// records of the Design asset. A number of several occurrences names none.
-///
-/// An ACT instance record names the segment of its occurrence, which is unique
-/// in an asset with one Design stream; another asset states no number. An ACT
-/// stream that cannot be framed states none.
 pub(crate) fn occurrence_numbers(
     scan: &crate::container::ContainerScan<'_>,
 ) -> Result<BTreeMap<u32, u64>, CodecError> {
@@ -648,7 +623,6 @@ pub(crate) fn occurrence_numbers(
         .collect())
 }
 
-/// Add the occurrence numbers of the ACT stream `name` to `numbers`.
 fn stream_numbers(
     scan: &crate::container::ContainerScan<'_>,
     name: &str,
@@ -691,10 +665,7 @@ fn stream_numbers(
     Ok(())
 }
 
-/// The occurrence number of the ACT instance record `body` of entity
-/// `entity`, with the Design record of its occurrence.
 fn instance_number(body: &[u8], entity: u64) -> Option<(u32, u64)> {
-    /// Bytes of an indexed header with a three-digit class tag.
     const INDEXED_HEADER: usize = 11;
     class_tag(body)?;
     if u64::from(View::u32_le_at(body, header::RECORD_INDEX)?) != entity

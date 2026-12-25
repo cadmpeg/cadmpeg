@@ -10,7 +10,6 @@ use cadmpeg_asm::test_support::sab::record;
 
 mod native;
 
-/// The content header of a `PmDc` record that carries `source`.
 fn header(source: u32) -> Vec<u8> {
     let mut bytes = 0_u32.to_le_bytes().to_vec();
     bytes.extend_from_slice(&1_u16.to_le_bytes());
@@ -20,9 +19,6 @@ fn header(source: u32) -> Vec<u8> {
     bytes
 }
 
-/// The edge inventory and its issues for a part whose record 1 is `selector`
-/// and whose record 0 has `type_id` and the source index 3. The records at
-/// ordinals 3, 7 and 9 are the context, item and body that the selector names.
 fn selector_inventory(type_id: [u8; 16], selector: Vec<u8>) -> (EdgeInventory, usize) {
     let mut design = vec![([0; 16], Vec::new()); 10];
     design[0] = (type_id, header(3));
@@ -72,7 +68,6 @@ fn a_selector_that_does_not_parse_is_recorded() {
     assert_eq!(issues, 1);
 }
 
-/// The records of an edge on a straight carrier with its two vertices.
 pub(super) fn line_edge_records() -> Vec<Record> {
     vec![
         record(
@@ -650,7 +645,6 @@ fn malformed_pair_vectors_prevent_an_absence_proof() {
             "{suffix:?}"
         );
     }
-    // Index 8 is the count; index 11 is the second source, index 12 its name value.
     for position in [11, 12] {
         let mut malformed = attribute(1, -1, "INV_NMX_GEN_TAG", &[2, 71, -1, 72, -1]);
         let mut tokens = malformed.tokens.to_vec();
@@ -790,26 +784,19 @@ fn legacy_names_with_several_sources_or_other_tails_do_not_name_one_generator() 
     let sweep = "NMx_Sweep_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag";
     let generic = "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag";
     let cases: [(&str, &[i64]); 5] = [
-        // Two source pairs.
         (generic, &[2, 508, 2, 115, -1, 3, 0, 2]),
-        // The only pair has another name value.
         (generic, &[1, 115, 2, 3, 0, 2]),
-        // A negative associative identifier.
         (generic, &[1, 115, -1, -3, 0, 2]),
-        // The zero word is not zero.
         (generic, &[1, 115, -1, 3, 1, 2]),
-        // A sweep with the generic-only role.
         (sweep, &[1, 115, -1, 3, 0, 2, 0, 0, 0, 0, 0, 0, 0]),
     ];
     for (class, suffix) in cases {
         let record = legacy_attribute(192, 140, class, 38, suffix);
         assert!(generated(&record, 38).is_none(), "{suffix:?}");
     }
-    // The stored schema equals the carrier schema.
     let record = legacy_attribute(192, 140, generic, 40, &[1, 115, -1, 3, 0, 2]);
     assert!(generated(&record, 38).is_none());
     assert!(generated(&record, 40).is_some());
-    // Other classes of the family carry no edge name.
     let flange = legacy_attribute(
         192,
         140,
@@ -823,7 +810,6 @@ fn legacy_names_with_several_sources_or_other_tails_do_not_name_one_generator() 
 #[test]
 fn sweep_names_outside_the_verified_tail_are_admitted_with_the_assumption_flag() {
     let sweep = "NMx_Sweep_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag";
-    // The verified form: role 10 or 18 with seven zero trailing integers.
     let verified = legacy_attribute(
         192,
         140,
@@ -834,8 +820,6 @@ fn sweep_names_outside_the_verified_tail_are_admitted_with_the_assumption_flag()
     let (owner, name, assumed) = generated(&verified, 38).expect("verified sweep tail");
     assert_eq!((owner, name.role), (140, 18));
     assert!(!assumed);
-    // A far-cap role and tails of another length or content are admitted and
-    // flagged, in the class-chain and the custom form alike.
     for suffix in [
         &[1, 115, -1, 3, 0, 4106, 0, 0, 0, 0, 0, 0, 0][..],
         &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0][..],
@@ -851,7 +835,6 @@ fn sweep_names_outside_the_verified_tail_are_admitted_with_the_assumption_flag()
         assert!(assumed, "{suffix:?}");
         assert_eq!(name.associative_id, 3);
     }
-    // A role outside 10, 18, and 4106 is still refused.
     let record = legacy_attribute(
         192,
         140,
@@ -881,7 +864,6 @@ fn legacy_matching_requires_the_pinned_fields_and_the_carrier_schema() {
         matched_with(38, &[1, 150, -1, 7, 0]),
         Some((150, 7, 140, 0))
     );
-    // The qualifier is read and returned, not filtered.
     assert_eq!(
         matched_with(38, &[1, 150, -1, 7, 1]),
         Some((150, 7, 140, 1))
@@ -895,7 +877,6 @@ fn legacy_matching_requires_the_pinned_fields_and_the_carrier_schema() {
     assert!(matched_qualified(&other_class, 38).is_none());
     let negative_owner = legacy_attribute(133, -1, "NMx_Matched_Entity", 38, &[1, 150, -1, 7, 0]);
     assert!(matched_qualified(&negative_owner, 38).is_none());
-    // Each form belongs to its own carrier schemas.
     let custom_form = attribute(133, 140, "INV_NMX_MATCHED_ATTRIB", &[1, 150, -1, 7, 0]);
     assert!(matched_qualified(&custom_form, 44).is_some());
     assert!(matched_qualified(&custom_form, 38).is_none());
@@ -944,9 +925,7 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
     let mut face_owner = legacy_records(38);
     face_owner[0].name = "face".into();
     assert!(names(&face_owner, &[LEGACY_SELECTOR], 38).0.is_empty());
-    // A carrier schema 44 does not read the class-chain form.
     assert!(names(&records, &[LEGACY_SELECTOR], 44).0.is_empty());
-    // A second generated name on the owner keeps the selection native.
     let mut conflicting = legacy_records(38);
     conflicting.push(legacy_attribute(
         200,
@@ -967,16 +946,13 @@ fn class_chain_matching_attributes_of_schema_43_read_like_schema_38() {
             Some((150, 7, 140, 0))
         );
     }
-    // The stored schema equals the carrier schema.
     assert_eq!(matched_qualified(&legacy_records(43)[1], 42), None);
-    // Other carrier schemas do not read the class-chain form.
     for schema in [0, 37, 39, 45] {
         assert_eq!(
             matched_qualified(&legacy_records(i64::from(schema))[1], schema),
             None
         );
     }
-    // The qualifier is returned; the edge join filters owners by kind.
     let vertex = legacy_attribute(133, 140, "NMx_Matched_Entity", 43, &[1, 150, -1, 7, 1]);
     assert_eq!(matched_qualified(&vertex, 43), Some((150, 7, 140, 1)));
 }
@@ -1004,7 +980,6 @@ fn the_selector_join_runs_for_legacy_carriers_only_with_a_flange() {
 /// The version-19 layout: no flags extension word and no qualifier word.
 fn selector_bytes_without_qualifier() -> Vec<u8> {
     let with = selector_bytes();
-    // The topology word is followed by the qualifier word and the naming form.
     let at = with
         .windows(8)
         .position(|window| window == [2, 0, 0, 0, 0, 0, 0, 0])
@@ -1038,7 +1013,6 @@ fn versions_16_17_and_19_to_21_omit_the_qualifier_word() {
     for version in [22, 23, 29, 31] {
         assert!(selector_has_qualifier(version));
     }
-    // The other version's layout does not parse as a selector.
     assert!(selector(View::over_retained(&selector_bytes()), 19)
         .map_or(true, |parsed| parsed.is_none()));
     assert!(selector(View::over_retained(&without), 29).map_or(true, |parsed| parsed.is_none()));

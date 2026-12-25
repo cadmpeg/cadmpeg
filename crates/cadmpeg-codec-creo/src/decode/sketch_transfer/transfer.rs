@@ -93,11 +93,6 @@ pub(in crate::decode) fn expected_segment_rows(
         )
 }
 
-/// Transfer every sketch-design feature definition into model sketches.
-///
-/// A saved section entity whose lanes the IR carrier refuses is omitted from
-/// the sketch, which the model carries, so the refusal is a loss note naming
-/// the feature definition and the entity offset.
 pub(in super::super) fn transfer_sketches(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,

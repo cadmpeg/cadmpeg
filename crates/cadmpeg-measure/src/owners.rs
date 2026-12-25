@@ -11,7 +11,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 
-/// Borrowed or owned [`ModelIndex`] for one document's topology and carriers.
 pub(crate) enum IndexRef<'a, 'ir> {
     Owned(Box<ModelIndex<'ir>>),
     Borrowed(&'a ModelIndex<'ir>),
@@ -29,7 +28,6 @@ impl<'ir> std::ops::Deref for IndexRef<'_, 'ir> {
     }
 }
 
-/// Lookups of one document's topology and carriers.
 pub(crate) struct Owners<'a, 'ir> {
     pub(crate) ir: &'ir CadIr,
     pub(crate) index: IndexRef<'a, 'ir>,
@@ -231,7 +229,6 @@ impl<'a, 'ir> Owners<'a, 'ir> {
         self.index.procedural_surfaces(id, StandardIndex)
     }
 
-    /// Every face whose shell is `shell`, in arena order.
     pub(crate) fn stated_shell_faces(&self, shell: &ShellId) -> &[&'ir Face] {
         self.index.child_lists().stated_shell_faces(shell)
     }
@@ -249,7 +246,6 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             .collect()
     }
 
-    /// The fit tolerance a procedural curve's solved cache states.
     pub(crate) fn curve_cache_fit(&self, curve: &Curve) -> Option<f64> {
         let cadmpeg_ir::geometry::CurveGeometry::Procedural {
             construction,
@@ -264,7 +260,6 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
     }
 
-    /// The body-local position of a vertex.
     pub(crate) fn vertex_position(&self, id: &str) -> Option<Point3> {
         let vertex = self.vertex(id)?;
         self.index
@@ -272,26 +267,21 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             .map(|point| point.position().get())
     }
 
-    /// The body that owns a shell.
     pub(crate) fn shell_body(&self, shell: &str) -> Option<&'ir str> {
         let shell = self.shell(shell)?;
         let region = self.region(shell.region.as_str())?;
         Some(self.body(region.body.as_str())?.id.as_str())
     }
 
-    /// The body that owns a face.
     pub(crate) fn face_body(&self, face: &Face) -> Option<&'ir str> {
         self.shell_body(face.shell.as_str())
     }
 
-    /// The face that owns a coedge.
     pub(crate) fn coedge_face(&self, coedge: &Coedge) -> Option<&'ir str> {
         let owner = self.loop_(coedge.owner_loop.as_str())?;
         Some(self.face(owner.face.as_str())?.id.as_str())
     }
 
-    /// The vertices a coedge starts and ends at, in traversal direction. An
-    /// edge with no vertex starts and ends at its own identity.
     pub(crate) fn oriented_ends(&self, coedge: &'ir Coedge) -> (&'ir str, &'ir str) {
         let Some(edge) = self.edge(coedge.edge.as_str()) else {
             return (coedge.id.as_str(), coedge.edge.as_str());
@@ -303,12 +293,10 @@ impl<'a, 'ir> Owners<'a, 'ir> {
         (start.as_str(), end.as_str())
     }
 
-    /// The coedges of an edge.
     pub(crate) fn edge_coedges(&self, edge: &str) -> &[&'ir Coedge] {
         self.edge_coedges.get(edge).map_or(&[], Vec::as_slice)
     }
 
-    /// The faces that use an edge, sorted and distinct.
     pub(crate) fn edge_faces(&self, edge: &str) -> Vec<String> {
         let faces: BTreeSet<&str> = self
             .edge_coedges(edge)
@@ -318,7 +306,6 @@ impl<'a, 'ir> Owners<'a, 'ir> {
         faces.into_iter().map(str::to_owned).collect()
     }
 
-    /// The body an edge belongs to, the first in ID order.
     pub(crate) fn edge_body(&self, edge: &str) -> Option<&'ir str> {
         self.edge_owner.get(edge).copied()
     }
@@ -335,7 +322,6 @@ impl<'a, 'ir> Owners<'a, 'ir> {
         self.body_vertices.get(body).map_or(0, Vec::len)
     }
 
-    /// The largest stored tolerance of a body's vertices.
     pub(crate) fn body_vertex_tolerance(&self, body: &str) -> Option<f64> {
         self.body_vertices
             .get(body)
@@ -346,7 +332,6 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             .reduce(f64::max)
     }
 
-    /// The body-local positions of a body's vertices, in vertex ID order.
     pub(crate) fn body_vertex_points(&self, body: &str) -> Vec<Point3> {
         self.body_vertices
             .get(body)
@@ -365,8 +350,6 @@ mod tests {
     use super::Owners;
     use crate::test_support::builders::cuboid;
 
-    /// An edge that two bodies own belongs to the body with the smaller ID,
-    /// also when that body comes later in the arena.
     #[test]
     fn shared_edge_belongs_to_first_body_in_id_order() {
         let mut ir = cuboid([0.0; 3], [1.0; 3]);

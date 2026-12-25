@@ -24,7 +24,6 @@ use crate::math::{Point3, Vector3};
 use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, WorkBudget};
 
-/// A rational quadratic over the directrix domain `[0, 2]`.
 fn rational_directrix() -> SolvedCurveGeometry {
     SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(
@@ -101,7 +100,6 @@ fn extrusion(
     (ir, surface)
 }
 
-/// The sweep fit of `surface` over `ranges`, and the point evaluations it made.
 fn fit(ir: &CadIr, surface: &SurfaceId, ranges: [[f64; 2]; 2]) -> (NurbsSurface, usize) {
     let index = ModelIndex::new_model_only(ir);
     let arena = DecodeArena::new();
@@ -147,7 +145,6 @@ fn fit(ir: &CadIr, surface: &SurfaceId, ranges: [[f64; 2]; 2]) -> (NurbsSurface,
 
 const TOLERANCE: f64 = 1.0e-6;
 
-/// The largest distance between `fitted` and the model surface on a grid over `ranges`.
 fn deviation(ir: &CadIr, surface: &SurfaceId, fitted: NurbsSurface, ranges: [[f64; 2]; 2]) -> f64 {
     let index = ModelIndex::new_model_only(ir);
     let fitted = SolvedSurfaceGeometry::Nurbs(fitted);

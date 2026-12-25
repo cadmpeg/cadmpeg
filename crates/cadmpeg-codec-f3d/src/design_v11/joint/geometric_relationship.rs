@@ -42,7 +42,6 @@ const OPPOSED_AT_ZERO: u32 = 2;
 /// The reference type of a point-data record on a face.
 const FACE_POINT: u32 = 11;
 
-/// A validated scalar parameter owned by a `GeometricRelationship` feature.
 #[derive(Clone)]
 pub(super) struct OwnedScalar {
     id: ParameterId,
@@ -50,7 +49,6 @@ pub(super) struct OwnedScalar {
     is_literal_zero: bool,
 }
 
-/// Decoded `GeometricRelationship` inputs indexed for design-v11 projection.
 #[derive(Default)]
 pub(in crate::design_v11) struct GeometricInputs<'a> {
     scopes: HashMap<&'a str, &'a DesignParameterScope>,
@@ -186,10 +184,6 @@ fn collect_occurrence_paths(
     paths
 }
 
-/// Project one `GeometricRelationship` timeline feature, returning `Ok(op)`
-/// for a single constraint whose operation is `FeatureOperation::Joint`, or
-/// mutating any decoded multi-constraint native metadata and returning
-/// `Err(reason)` when it must remain `Unresolved`.
 pub(super) fn project_feature(
     feature: &mut Feature,
     scope: &DesignParameterScope,

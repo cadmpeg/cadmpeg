@@ -144,8 +144,6 @@ fn an_empty_or_nonfinite_envelope_is_unavailable() {
     assert!(envelope(3, [Point3::new(f64::NAN, 0.0, 0.0)]).is_none());
 }
 
-/// A cone on the z axis with unit radius at the origin and a 45 degree half
-/// angle.
 fn widening_cone() -> cadmpeg_ir::geometry::analytic::ConeSurface {
     cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),

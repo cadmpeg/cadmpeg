@@ -26,7 +26,6 @@ const CONSTRAINT_STRIDE: u32 = 40;
 const LOCATOR_RECORDS: u32 = 3;
 const PATH_TYPE: &str = "96CBEA21-17E0-4BCB-BA77-04EA87B47934";
 const WRAPPER_TYPE: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
-/// Agreement of two points computed from the same pose chain.
 const EPS_SAME_POINT: f64 = 1e-12;
 const ASSET_A: u8 = 0x41;
 const ASSET_B: u8 = 0x42;
@@ -95,10 +94,8 @@ const VALID: Variant = Variant {
     displaced: None,
 };
 
-/// The record types of a stream, by record index: type GUID and version.
 type StreamTypes = crate::design::decode::meta::StreamTypes<'static>;
 
-/// A stream, its record types, and the members of its scope.
 type Built = (Vec<u8>, StreamTypes, Vec<u32>);
 
 struct Stream {
@@ -132,7 +129,6 @@ impl Stream {
         self.bytes.extend_from_slice(&index.to_le_bytes());
     }
 
-    /// A record of `length` bytes from its header to its paired header.
     fn closed(
         &mut self,
         index: u32,
@@ -213,7 +209,6 @@ fn translation(shift: f64) -> [f64; 16] {
     matrix
 }
 
-/// The pose of the other operand: 30 degrees about Z with a translation.
 fn other_pose(point: [f64; 3]) -> [f64; 3] {
     let (sin, cos) = 30.0_f64.to_radians().sin_cos();
     [
@@ -223,8 +218,6 @@ fn other_pose(point: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// Where the moved point lands: the other operand's point in the world, plus
-/// the offset along the world normal of its face (its local Z).
 fn target(other: [f64; 3], offset: f64) -> [f64; 3] {
     let origin = other_pose([0.0; 3]);
     let tilted = other_pose([0.0, 0.0, 1.0]);
@@ -232,8 +225,6 @@ fn target(other: [f64; 3], offset: f64) -> [f64; 3] {
     [0, 1, 2].map(|lane| point[lane] + offset * (tilted[lane] - origin[lane]))
 }
 
-/// A world pose of the moved operand that places `moved` at `target`: a turn
-/// of -30 degrees about Z and the translation that completes it.
 fn turned_pose(moved: [f64; 3], target: [f64; 3]) -> [f64; 16] {
     let (sin, cos) = (-30.0_f64).to_radians().sin_cos();
     let rotated = [
@@ -299,8 +290,6 @@ fn pose_entry(table: &mut [u8], at: usize, scope: u32, matrix: [f64; 16]) {
     put_reals(table, at + 12, &matrix);
 }
 
-/// One constraint with the relation record at `base`, returned with its ten
-/// table members.
 fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Variant) -> Vec<u32> {
     let [relation, owner, group_a, group_b, selection_ga, selection_gb] =
         [0, 1, 2, 3, 4, 5].map(|lane| base + lane);
@@ -420,8 +409,6 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
     ]
 }
 
-/// A stream with two constraints, a linear one and an angular one, and the
-/// scope that lists their twenty records.
 fn build(variant: Variant) -> Built {
     let mut stream = Stream::new();
     stream.types.insert(u64::from(SCOPE), (SCOPE_TYPE, 1));
@@ -814,7 +801,7 @@ fn operand_occurrence_path_is_decoded_from_version_four_operation_tables() {
     table_a.extend_from_slice(b"Body");
     table_a.extend_from_slice(&[0_u8; 6]);
     table_a.extend_from_slice(&0_u32.to_le_bytes()); // deps
-    table_a.extend_from_slice(&2_u32.to_le_bytes()); // path_count = 2
+    table_a.extend_from_slice(&2_u32.to_le_bytes());
     for placement_idx in [12_u32, 34_u32] {
         table_a.push(1);
         table_a.extend_from_slice(&placement_idx.to_le_bytes());

@@ -85,7 +85,6 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// Project the edges of the objects `owners` names into `view`.
     pub(super) fn project(
         &self,
         direction: &NonzeroVector<3>,

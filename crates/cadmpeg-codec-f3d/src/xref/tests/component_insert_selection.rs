@@ -51,7 +51,6 @@ fn exact_component_insert_carriers_precede_structured_placements() {
         "role",
     );
     assert_eq!(selected.len(), 2);
-    // The carrier stores a placement other than the insertion frame.
     assert_eq!(selected[0], structured);
     assert_eq!(selected[1], other);
     assert_eq!(

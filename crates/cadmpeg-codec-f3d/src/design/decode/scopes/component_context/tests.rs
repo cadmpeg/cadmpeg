@@ -8,7 +8,6 @@ use crate::records::identity::ReferenceRun;
 use crate::test_support::{indexed_header, push_reference_u64};
 
 const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-/// Where [`DesignParameterScope::empty`] places its paired record.
 const PAIRED: usize = 128;
 const SCOPE: u32 = 90;
 const COMPANION: u32 = 80;
@@ -23,7 +22,6 @@ const LAST: Owner = Owner {
     collection: 32,
 };
 
-/// The three records that link an owner collection to its component.
 #[derive(Clone, Copy)]
 struct Owner {
     component: u32,
@@ -31,8 +29,6 @@ struct Owner {
     collection: u32,
 }
 
-/// A stream of one joint scope and two components, the scope in the
-/// collection of [`PART`].
 #[derive(Clone, Copy)]
 struct Stream {
     typed: bool,
@@ -125,7 +121,6 @@ impl Stream {
             .collect()
     }
 
-    /// The component of each scope, where the one scope is a `kind`.
     fn components(&self, kind: DesignFeatureKind) -> Vec<Option<u32>> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);

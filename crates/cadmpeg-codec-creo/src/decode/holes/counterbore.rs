@@ -25,7 +25,6 @@ use super::patches::{envelope_scale, PatchRanges};
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::source_carriers::SourceUnitCarriers;
 
-/// General reconstructed counterbore geometry tolerance.
 const EPS_COUNTERBORE_GEOMETRY: f64 = 1.0e-9;
 /// Exact-geometry threshold for degenerate counterbore lengths.
 const EPS_COUNTERBORE_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -118,8 +117,6 @@ pub(in crate::decode) fn counterbore_dimensions(
     }
 }
 
-/// Check whether a cylinder radius is one of the two radii declared by a
-/// complete counterbore dimension tuple.
 pub(in crate::decode) fn counterbore_dimension_tuple_matches_radius(
     (bore_diameter, counterbore_diameter, _): (f64, f64, f64),
     radius: f64,
@@ -826,14 +823,8 @@ pub(in crate::decode) fn counterbore_directed_span(
     ))
 }
 
-/// A circular boundary of a source cylinder on an adjacent plane: the plane
-/// row id, the circle center, and the circle axis.
 pub(in crate::decode) type BoundaryCircle = (u32, Point3, [f64; 3]);
 
-/// Every circular boundary of the given radius that a patch of the source
-/// cylinder shares through a type-0 topology edge with a plane whose normal
-/// is the circle axis and which contains the circle center. All patches of
-/// the source must give the same circles, one per plane.
 pub(in crate::decode) fn cylinder_plane_boundary_circles(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -946,11 +937,6 @@ pub(in crate::decode) fn cylinder_plane_boundary_circles(
     })())
 }
 
-/// The entry circle of the counterbore cylinder and the exit circle of the
-/// bore cylinder among their boundary circles. A cylinder with one boundary
-/// circle contributes it. A cylinder with two contributes the one that is not
-/// on the shoulder plane, which both cylinders meet; the counterbore
-/// cylinder's own two circles must lie the stored counterbore depth apart.
 fn counterbore_end_circles(
     counterbore: &[BoundaryCircle],
     bore: &[BoundaryCircle],

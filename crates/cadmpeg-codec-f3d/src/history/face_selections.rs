@@ -17,9 +17,6 @@ pub(super) struct FaceSelectionState {
     pub(super) previous: usize,
 }
 
-/// The state pairs of every history that holds the state pair of an unbound
-/// scope, when more than one does. A scope bound to a history has its state
-/// from `scope_selection_state` instead.
 pub(super) fn unbound_selection_candidates(
     scope: &crate::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
@@ -61,8 +58,6 @@ pub(super) fn unbound_selection_candidates(
     }
 }
 
-/// The state pair of an extrusion, whose states a chain of transitions can
-/// connect.
 pub(super) fn extrude_selection_state(
     scope: &crate::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
@@ -80,8 +75,6 @@ pub(super) fn extrude_selection_state(
     )
 }
 
-/// The state pair of a scope. `spans` accepts a state that does not follow
-/// its preceding state in one transition.
 pub(super) fn scope_selection_state(
     scope: &crate::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,

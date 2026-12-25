@@ -114,7 +114,6 @@ pub(super) fn check_unsew(site: Site<'_, '_>, unsew: &Unsew, findings: &mut Vec<
     }
 }
 
-/// `UpTo` limits select points, faces, or planes.
 fn check_up_to(
     site: Site<'_, '_>,
     field: &str,
@@ -155,7 +154,6 @@ pub(super) fn check_extend(
     }
 }
 
-/// The values a constant or linear law states.
 fn law_values<T>(law: &Law<T>) -> Vec<&Dimension<T>> {
     match law {
         Law::Constant(value) => vec![value],

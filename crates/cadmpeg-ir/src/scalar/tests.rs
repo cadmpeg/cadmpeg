@@ -160,8 +160,6 @@ fn every_subset_edge_widens_without_a_check_and_restricts_through_admission() {
         SlopeAngle,
     };
 
-    // Each row is one subset edge: the source domain, a value inside it, and a
-    // value the destination accepts that the source refuses.
     macro_rules! edge {
         ($from:ty => $to:ty, inside: $inside:expr, outside: $outside:expr) => {{
             let inside: f64 = $inside;
@@ -402,7 +400,6 @@ fn an_interval_projects_a_value_onto_its_nearest_point() {
     assert_eq!(project(f64::NEG_INFINITY), -1.0);
     assert!(ExtendedReal::new(f64::NAN).is_none());
 
-    // A step past the finite range projects onto the nearer endpoint.
     let far = FiniteReal::new(-f64::MAX).unwrap();
     let step = FiniteReal::new(f64::MAX).unwrap();
     assert_eq!(
@@ -475,8 +472,6 @@ fn a_magnification_is_a_finite_scale_of_at_least_one() {
     assert!(Magnification::try_from(half).is_err());
 }
 
-/// A positive scale keeps a nonnegative value nonnegative, a signed zero
-/// included; only a product that overflows is refused.
 #[test]
 fn scaled_nonnegative_values_are_refused_only_on_overflow() {
     use crate::scalar::{NonNegativeLength, NonNegativeReal, PositiveReal};
@@ -522,8 +517,6 @@ fn a_magnified_nonzero_length_is_refused_only_on_overflow() {
     assert!(large.magnified(factor).is_none());
 }
 
-/// The first of two ordered values is admitted positive and finite, the
-/// second only positive; both can round to one value.
 #[test]
 fn an_ordered_pair_scales_and_refuses_the_first_failing_value() {
     use crate::scalar::{PositiveLength, PositiveReal};
@@ -585,14 +578,12 @@ fn a_vector_charts_by_the_binade_of_its_largest_component() {
     use crate::math::Vector3;
     use crate::units::FiniteVector3;
 
-    // 4 lies in [2^2, 2^3), so the chart divides by 8.
     let ([x, y, z], exponent) = FiniteVector3::new(Vector3::new(3.0, -4.0, 0.5))
         .expect("finite vector")
         .binade_chart()
         .expect("a nonzero vector has a chart");
     assert_eq!(exponent, 3);
     assert_eq!([x.get(), y.get(), z.get()], [0.375, -0.5, 0.0625]);
-    // The largest finite magnitude charts into [0.5, 1).
     let ([x, _, _], exponent) = FiniteVector3::new(Vector3::new(f64::MAX, 0.0, 0.0))
         .expect("finite vector")
         .binade_chart()
@@ -607,9 +598,6 @@ fn a_unit_component_below_the_normal_range_is_one_quotient_of_its_component() {
     use crate::math::Vector3;
     use crate::units::FiniteVector3;
 
-    // The chart halves (1, 1e-320, 0): 1e-320 charts below the normal range,
-    // so its unit component is 1e-320 over the chart's norm 1/2, times 1/2,
-    // rounded once: 1e-320 itself.
     let tiny = 1.0e-320;
     let unit = FiniteVector3::new(Vector3::new(1.0, tiny, 0.0))
         .expect("finite vector")

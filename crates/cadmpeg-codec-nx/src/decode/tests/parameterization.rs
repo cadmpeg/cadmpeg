@@ -52,7 +52,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::ids::ProceduralCurveId;
 
-/// Decode the ext11 intersection curve over its two plane supports.
 fn decode_two_support_ext11_intersection() -> EditableDecodeResult {
     let stream = two_support_ext11_charted_intersection_curve_stream(false);
     let partition =
@@ -61,7 +60,6 @@ fn decode_two_support_ext11_intersection() -> EditableDecodeResult {
     EditableDecodeResult::from(result)
 }
 
-/// Rebuild the support context of an intersection after `change` edits its sides.
 fn edit_support_sides(
     definition: &mut ProceduralCurveDefinition,
     change: impl FnOnce(&mut [IntcurveSupportSide; 2]),
@@ -84,7 +82,6 @@ fn edit_support_sides(
     .unwrap();
 }
 
-/// Ask for the support lanes of the first curve over its two-point chart.
 fn two_point_chart_request(
     result: &EditableDecodeResult,
     support_uv: SerializedSupportUv,
@@ -284,8 +281,6 @@ fn offset_surface_parameter_solver_accepts_a_seed_within_fit_tolerance() {
                     &geometry_budget,
                 );
             if work_limit == 64 {
-                // The original slice cannot admit all evaluation work: the
-                // refinement is skipped and the session continues.
                 assert_eq!(local, Ok(None));
                 assert!(geometry_budget.exhausted());
                 assert!(geometry_ctx.resource_refusal().is_none());
@@ -1284,9 +1279,6 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                     &coupled_support_budget,
                     &geometry_budget,
                 );
-            // At 64 units a lane slice runs out and skips that attempt; the
-            // serialized seed still completes the lane and the session
-            // continues.
             result.unwrap();
             assert!(geometry_ctx.resource_refusal().is_none());
 
@@ -1846,8 +1838,6 @@ fn support_uv_completion_fills_a_lane_beside_a_failed_lane() {
         };
         assert!(!missing(successful));
         assert!(missing(failed));
-        // Two fits for the successful lane; the failed lane takes one attempt
-        // from its chart alone and one with its serialized opposite lane.
         assert_eq!(support_budget.remaining(), 4);
     });
 }

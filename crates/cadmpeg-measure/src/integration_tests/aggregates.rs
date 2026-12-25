@@ -37,7 +37,6 @@ fn assert_corners(value: &BoxValue, min: [f64; 3], max: [f64; 3], scale: f64) {
     assert_point(value.max.get(), max, scale);
 }
 
-/// The value of the candidate under `reading`.
 fn candidate<T: Copy>(measured: &Measured<T>, reading: Reading) -> T {
     *measured
         .candidates()
@@ -47,20 +46,12 @@ fn candidate<T: Copy>(measured: &Measured<T>, reading: Reading) -> T {
         .value()
 }
 
-/// The cylinder of radius 5 from `z = 0` to `z = 10` and the hemisphere of
-/// radius 5 on its top rim, tangent to it. The open shell has no bottom.
-/// `dome` is the sense of the hemisphere face: reversed, its declared
-/// region is the lower hemisphere `5 ≤ z ≤ 10` and the tangent rim
-/// contradicts it.
 fn open_capsule(dome: Sense) -> CadIr {
     super::witnesses::domed_cylinder(dome)
         .0
         .finish(BodyKind::Sheet)
 }
 
-/// The side, area `100π` with its centroid at `z = 5`, and the upper
-/// hemisphere, area `50π` with its centroid at `z = 12.5`: `z = 7.5`. The
-/// lower hemisphere has its centroid at `z = 7.5`, which gives `z = 35/6`.
 #[test]
 fn a_contradicted_dome_leaves_the_area_centroid_to_its_candidates() {
     let report = measure(&open_capsule(Sense::Forward), &Selection::default());
@@ -92,18 +83,11 @@ fn a_contradicted_dome_leaves_the_area_centroid_to_its_candidates() {
     };
     assert_point(reading(Reading::FaceSense), [0.0, 0.0, 35.0 / 6.0], 10.0);
     assert_point(reading(Reading::LoopWinding), [0.0, 0.0, 7.5], 10.0);
-    // The body box is unavailable; the faces' boxes give the diagonal.
     for candidate in centroid.candidates() {
         assert!(candidate.model_uncertainty().get() > 0.0, "{candidate:?}");
     }
 }
 
-/// The cap `z ≥ 6` of the sphere of radius 10: area `80π`, box
-/// `(−8, −8, 6)..(8, 8, 10)` and area centroid `z = 8` under the declared
-/// reading; the rest of the sphere, `z ≤ 6`: area `320π`, box
-/// `(−10, −10, −10)..(10, 10, 6)` and area centroid `z = −2` under the
-/// complement. The area of a sphere zone is
-/// uniform in `z`, so each centroid is the middle of its `z` range.
 #[test]
 fn body_and_document_totals_rest_on_an_unconfirmed_cap() {
     let mut builder = Builder::new();
@@ -170,10 +154,6 @@ fn body_and_document_totals_rest_on_an_unconfirmed_cap() {
     );
 }
 
-/// The plate `[0, 40]²` with a hole of diameter 20 at `(20, 20)`: area
-/// `1600 − 100π`, boundary length `160 + 20π`, box diagonal `40√2`. Its
-/// area centroid `(20, 20, 0)` moves by up to boundary × `τ` × diagonal /
-/// area when the boundary moves by the linear tolerance `τ`.
 #[test]
 fn the_area_centroid_states_its_model_uncertainty() {
     let ir = plate_with_hole(true);
@@ -195,11 +175,6 @@ fn the_area_centroid_states_its_model_uncertainty() {
     );
 }
 
-/// The bilinear patch with the corners `(0, 0)`, `(2, 0)`, `(2, 1)` and
-/// `(0, 2)` at `z = 0`, a trapezoid of area 3, bounded by its four domain
-/// edges, with the face sense reversed: the declared region is empty, so
-/// the face is the whole patch. Its area centroid is `(8/9, 7/9, 0)`, off
-/// the centre `(1, 1, 0)` of its edge box.
 #[test]
 fn an_empty_declared_region_gives_the_area_centroid_of_the_complement() {
     let mut builder = Builder::new();

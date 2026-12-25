@@ -34,8 +34,6 @@ pub(super) struct LinearSweep<'ir> {
     carrier: Carrier,
 }
 
-/// How the surface parameter `u` maps onto the directrix parameter, as the
-/// model evaluator maps it for a directrix that is not a line.
 #[derive(Clone, Copy)]
 enum Carrier {
     /// The directrix parameter is `u`, or `-u` where `reversed`, and `u` has a
@@ -63,7 +61,6 @@ impl Carrier {
         }
     }
 
-    /// The `u` interval outside which the evaluator states no point.
     fn domain(self) -> Option<[f64; 2]> {
         match self {
             Self::Identity { domain, .. } => domain,
@@ -72,7 +69,6 @@ impl Carrier {
         }
     }
 
-    /// The directrix parameter of `u`, computed as the evaluator computes it.
     fn forward(self, u: f64) -> Option<f64> {
         let parameter = match self {
             Self::Identity { .. } => u,
@@ -92,8 +88,6 @@ impl Carrier {
         parameter.is_finite().then_some(parameter)
     }
 
-    /// The surface parameter of the directrix parameter `t`. The ends of an
-    /// affine map's interval map back exactly.
     fn backward(self, t: f64) -> Option<f64> {
         let t = if self.reversed() { -t } else { t };
         let u = match self {
@@ -108,7 +102,6 @@ impl Carrier {
 }
 
 impl<'ir> LinearSweep<'ir> {
-    /// The sweep of `procedural`, where it is an extrusion or a linear sweep.
     pub(super) fn of(index: &ModelIndex<'ir>, procedural: &'ir ProceduralSurface) -> Option<Self> {
         let spline = |directrix: &CurveId| -> Option<&'ir NurbsCurve> {
             if index
@@ -183,10 +176,6 @@ impl<'ir> LinearSweep<'ir> {
         }
     }
 
-    /// The degree-one-in-`v` carrier of the sweep over `ranges`: the moved
-    /// directrix itself where it is a stored spline whose parameter map this
-    /// module states, otherwise a cubic fit of `S(u, 0)` within `tolerance`.
-    /// `u_breaks` are the carrier knots strictly inside `ranges[0]`.
     pub(super) fn fit(
         &self,
         [u_range, v_range]: [[f64; 2]; 2],
@@ -226,8 +215,6 @@ impl<'ir> LinearSweep<'ir> {
         self.extrude(&fitted, v_range, budget)
     }
 
-    /// The stored directrix spline as a spline in the surface parameter `u`,
-    /// over a domain that holds `u_range`.
     fn moved_directrix(&self, u_range: [f64; 2]) -> Option<NurbsCurve> {
         let (carrier, directrix) = (self.carrier, self.spline?);
         if let Some(domain) = carrier.domain() {
@@ -330,8 +317,6 @@ impl<'ir> LinearSweep<'ir> {
         NurbsCurve::new(directrix.degree(), knots, poles, false).ok()
     }
 
-    /// Whether `moved` meets the surface at `v = 0` within `tolerance` at the
-    /// ends and the middle of `u_range`. `None` where a probe is refused.
     fn agrees(
         moved: &NurbsCurve,
         u_range: [f64; 2],
@@ -364,8 +349,6 @@ impl<'ir> LinearSweep<'ir> {
         Some(true)
     }
 
-    /// The surface that `directrix` sweeps over `v_range`, where its poles are
-    /// in the budget.
     fn extrude(
         &self,
         directrix: &NurbsCurve,

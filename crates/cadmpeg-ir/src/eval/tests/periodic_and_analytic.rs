@@ -103,7 +103,6 @@ fn periodic_nurbs_parameters_preserve_phase_and_wrap_for_evaluation() {
 
 #[test]
 fn rational_quadratic_arc_evaluates_on_the_circle() {
-    // Quarter circle of radius 5 as a rational quadratic Bezier.
     let weight = 0.5_f64.sqrt();
     let curve = crate::geometry::nurbs::NurbsCurve::from_lanes(
         2,
@@ -398,8 +397,6 @@ fn analytic_surface_points_that_overflow_report_the_non_finite_point() {
         .unwrap(),
     ));
     let budget = cadmpeg_core::decode::WorkBudget::new(64);
-    // A finite origin and a finite in-plane displacement sum past the finite
-    // range on every surface route.
     let overflowed = |point: Result<_, EvaluationFailure<Point3>>| {
         matches!(point, Err(EvaluationFailure::NonFinite(point))
             if point.x.is_nan() && point.y == 0.0 && point.z == 0.0)
@@ -439,8 +436,6 @@ fn analytic_surface_points_that_overflow_report_the_non_finite_point() {
     );
 }
 
-/// A plane whose points at `u` beyond `2^970` overflow: its origin is the
-/// largest finite x coordinate.
 fn overflowing_plane() -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Plane(
         crate::geometry::analytic::PlaneSurface::try_new(
@@ -469,8 +464,6 @@ fn a_placed_surface_reports_the_point_its_placement_reaches_where_its_basis_poin
         .expect("placed surface"),
     ));
     let budget = cadmpeg_core::decode::WorkBudget::new(64);
-    // The basis point has no finite x coordinate, and the placement's plain
-    // row products carry it into every coordinate.
     for point in [
         crate::eval::decode::surface_point(
             crate::eval::admission::EvaluationAdmission::Standard,
@@ -572,7 +565,6 @@ fn conic_arms_refuse_points_and_derivatives_that_overflow() {
     let origin = Point3::new(0.0, 0.0, 0.0);
     let solved = CurveGeometry::Solved;
 
-    // A finite center and a finite radial term sum past the finite range.
     let circle = solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(edge, axis, reference, 1.0e308).unwrap(),
     ));
@@ -633,8 +625,6 @@ fn conic_arms_refuse_points_and_derivatives_that_overflow() {
     )
     .is_ok());
 
-    // A frame direction admitted within the unit tolerance but longer than
-    // one carries a largest-radius derivative term past the finite range.
     let stretched = Vector3::new(1.0 + 5.0e-10, 0.0, 0.0);
     let circle = solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(origin, axis, stretched, f64::MAX).unwrap(),
@@ -845,8 +835,6 @@ fn curve_evaluators_hand_back_admitted_values_and_refuse_overflow() {
 fn analytic_parameters_are_finite_where_their_quotients_overflow() {
     use crate::eval::analytic_surface_parameters_solved;
 
-    // Over a subnormal radius the projections overflow to infinities; the
-    // angle of two infinities is still finite.
     let cylinder = SolvedSurfaceGeometry::Cylinder(
         crate::geometry::analytic::CylinderSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -863,8 +851,6 @@ fn analytic_parameters_are_finite_where_their_quotients_overflow() {
         crate::math::Point2::new(std::f64::consts::FRAC_PI_4, 2.0)
     );
 
-    // The hypotenuse of the two largest finite coordinates overflows; the
-    // latitude over it is zero.
     let sphere = SolvedSurfaceGeometry::Sphere(
         crate::geometry::analytic::SphereSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -1003,8 +989,6 @@ fn a_subset_whose_support_parameter_overflows_reports_the_support_evaluation() {
             source_object: None,
         },
     ];
-    // The u range runs down from 1e308 while its sense runs up, so the
-    // support parameter at the far end of the span is 2e308.
     ir.geometry
         .add_procedural_surface(&subset_id, procedural_surface! {
                 id: subset_construction,
@@ -1054,8 +1038,6 @@ fn spindle_torus_parameters_return_points_on_both_sheets() {
     use crate::eval::analytic_surface_parameters_solved;
     use crate::eval::decode::surface_point_solved;
 
-    // Major radius 0.4 below the tube radius 0.5: the inner sheet runs
-    // where `0.4 + 0.5 cos v < 0`, across the axis from its tube center.
     let torus = SolvedSurfaceGeometry::Torus(
         crate::geometry::analytic::TorusSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),

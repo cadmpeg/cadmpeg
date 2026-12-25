@@ -50,31 +50,14 @@ pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     aliases: &["4"],
 }];
 
-/// The rows this writer reaches only by patching a retained `Document.xml`
-/// that declares them.
 pub(crate) const REPLAY_ROWS: &[DialectId] = &[
     FcstdDialect::Schema2.id(),
     FcstdDialect::Schema3.id(),
     FcstdDialect::Unknown.id(),
 ];
 
-/// Key of `Document/@SchemaVersion` in [`DialectMatch::declared`].
-///
-/// Verbatim as read. The attribute is required — a document without it is
-/// refused as the wrong format before classification — so this key is always
-/// present.
 pub(crate) const DECLARED_SCHEMA_VERSION: &str = "schema_version";
-/// Key of `Document/@FileVersion` in [`DialectMatch::declared`].
-///
-/// Verbatim as read, except that an absent attribute is recorded as `"0"`,
-/// which is the substitution [`crate::container::parse_document`] already makes
-/// for the rest of the codec. The key is therefore always present.
 const DECLARED_FILE_VERSION: &str = "file_version";
-/// Key of `Document/@ProgramVersion` in [`DialectMatch::declared`].
-///
-/// Verbatim as read, and absent from the map when the attribute is absent from
-/// the document: unlike the two above it has no substituted default anywhere in
-/// the codec.
 const DECLARED_PROGRAM_VERSION: &str = "program_version";
 
 /// One row of `crates/cadmpeg-registry/docs/dialects.toml` under the `fcstd` namespace.
@@ -91,11 +74,9 @@ pub(crate) enum FcstdDialect {
 }
 
 impl FcstdDialect {
-    /// Every dialect identity this enum can name.
     #[cfg(test)]
     const ALL: [Self; 4] = [Self::Schema2, Self::Schema3, Self::Schema4, Self::Unknown];
 
-    /// The registry-generated id for this variant.
     pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::Schema2 => FCSTD_SCHEMA_2,
@@ -159,10 +140,6 @@ impl FcstdDialect {
         .with_declared(declared)
     }
 
-    /// The loss charged when the document's schema names no declared row.
-    ///
-    /// `None` exactly when the completed match reports
-    /// [`Admission::Admitted`].
     pub(crate) fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
         let Admission::Unverified { .. } = matched.admission() else {
             return None;

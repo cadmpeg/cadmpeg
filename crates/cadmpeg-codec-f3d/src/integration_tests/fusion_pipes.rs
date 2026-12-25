@@ -3,7 +3,6 @@
 
 use crate::test_support::design_facts::{bodies_after, feature, operation, resolved_bodies, wire};
 
-/// `Pipe1` applies `boolean_op` to the one body that `Extrude1` makes.
 fn targets_its_block(bytes: &'static [u8], boolean_op: &str) {
     let result = crate::test_support::native_fixture::decode_full(bytes);
     let wire = wire(result.ir());

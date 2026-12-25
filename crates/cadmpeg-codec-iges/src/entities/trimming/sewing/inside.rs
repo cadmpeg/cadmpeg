@@ -17,30 +17,18 @@ use std::cmp::Ordering;
 use super::track::point_segment_distance;
 use super::EDGE_SAMPLES;
 
-/// The first step of a walk over the extent of the boundary, and the growth from
-/// one step to the next. The step stays below half of the way walked, so that the
-/// middle of a walk that ends beside a ring is far from the ring.
 const FIRST_STEP: f64 = 1.0 / 1024.0;
 const STEP_GROWTH: f64 = 1.5;
-/// The steps after which a walk that meets no ring ends.
 const LONGEST_WALK: usize = 28;
-/// The part of the last step within which a ring ends a walk. Two steps together
-/// leave no place between them.
 const RING_REACH: f64 = 0.75;
-/// How far an edge can lie from the surface, over the extent of the boundary.
 const EDGE_GAP: f64 = 1.0 / 16.0;
 
-/// A face as its surface and its rings, each with [`EDGE_SAMPLES`] points on
-/// every edge in the direction in which the face runs it. The face lies to the
-/// left of its rings about its normal.
 pub(super) struct RingedFace<'a> {
     pub(super) surface: &'a SolvedSurfaceGeometry,
     pub(super) sense: Sense,
     pub(super) rings: &'a [Vec<Point3>],
 }
 
-/// The middle of an edge, from which a walk leaves to the left along `per_length`
-/// in the parameters.
 struct Start {
     place: Point2,
     point: Point3,
@@ -56,14 +44,6 @@ struct Walk {
 }
 
 impl RingedFace<'_> {
-    /// A point of the face away from its rings: the middle of the longest walk
-    /// that leaves the middle of an edge at a right angle and ends at a ring or
-    /// at a side of the surface. `None` where no walk has a length, and where
-    /// only the right side of the rings is bounded: a ring that runs against its
-    /// face does not tell where the face lies.
-    ///
-    /// The point does not depend on the direction or on the first edge of the
-    /// rings.
     pub(super) fn inside_point(
         &self,
         ctx: &DecodeContext<'_>,
@@ -72,7 +52,6 @@ impl RingedFace<'_> {
             return Ok(None);
         };
         let edges = || self.rings.iter().flat_map(|ring| ring.chunks(EDGE_SAMPLES));
-        // The first sample of an edge is its other end where the edge runs back.
         let points = || edges().flat_map(|edge| edge.iter().skip(1));
         let span = |axis: fn(&Point3) -> f64| {
             points().map(axis).fold(f64::NEG_INFINITY, f64::max)
@@ -107,8 +86,6 @@ impl RingedFace<'_> {
         Ok(longest.map(|walk| walk.middle))
     }
 
-    /// The start at the middle of `edge`. `None` where the edge or the parameters
-    /// of the surface have no direction there.
     fn start(
         &self,
         surface: &SolvedSurfaceGeometry,
@@ -151,8 +128,6 @@ impl RingedFace<'_> {
         }))
     }
 
-    /// The walk from `start` to the left for a `side` of 1, to the right for -1.
-    /// `None` where the walk has no length or no end.
     fn walk(
         &self,
         surface: &SolvedSurfaceGeometry,
@@ -194,7 +169,6 @@ impl RingedFace<'_> {
             };
             let advance = previous.distance(point);
             length += advance;
-            // The last step to a side of the surface can be a short one.
             let near = RING_REACH * advance * (step / (next - reach));
             let at_ring = self.rings.iter().any(|ring| {
                 let following = ring.iter().cycle().skip(1);
@@ -216,9 +190,6 @@ impl RingedFace<'_> {
     }
 }
 
-/// The change of the parameters at `here` for a move by the unit length along
-/// `direction`, which is tangent to the surface. `None` where the parameters do
-/// not move the point both ways.
 fn parameters_per_length(here: &SurfacePartials, direction: Vector3) -> Option<[f64; 2]> {
     let (uu, uv, vv) = (
         here.du.dot(here.du),
@@ -234,8 +205,6 @@ fn parameters_per_length(here: &SurfacePartials, direction: Vector3) -> Option<[
         .then_some(moved)
 }
 
-/// The parameters of `surface` that a walk from `place` can take. A cone ends at
-/// its apex.
 fn domain_about(surface: &SolvedSurfaceGeometry, place: Point2) -> [[f64; 2]; 2] {
     let all = [f64::NEG_INFINITY, f64::INFINITY];
     match surface {

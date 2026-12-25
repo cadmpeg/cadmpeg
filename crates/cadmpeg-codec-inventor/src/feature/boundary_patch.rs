@@ -10,22 +10,16 @@ use super::operation::Operation;
 use super::result::FeatureResult;
 use super::{BoundaryProfile, ClassId, PmDcFeature, PmDcFeatureLabel, ProjectionIndex};
 
-/// Feature-label class of a Boundary Patch.
 pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x8f, 0xbf, 0x94, 0x8a, 0x9a, 0x40, 0x7b, 0xc5, 0xf5, 0x3d, 0xce, 0xae, 0xad, 0xac, 0x7b, 0x53,
 ]));
 
-/// Native family of a feature whose operands are not read.
 pub(super) const KIND: &str = "BoundaryPatch";
 
-/// Slot of the profile selections.
 const PROFILE_SLOT: usize = 0;
 
-/// Slot of the result surface-body wrapper.
 pub(super) const RESULT_SLOT: usize = 4;
 
-/// Whether `source` has the sketch-profile record form: six property slots,
-/// all null but the profile and the result.
 fn has_profile_form(source: &PmDcFeature) -> bool {
     let slots = source.properties.references();
     slots.len() == 6
@@ -34,7 +28,6 @@ fn has_profile_form(source: &PmDcFeature) -> bool {
         })
 }
 
-/// Project a Boundary Patch that fills regions of the sketch its label names.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -57,7 +50,6 @@ pub(super) fn project(
     Some(result)
 }
 
-/// One note for the Boundary Patch features that stay native.
 pub(crate) fn native_losses(
     nodes: super::node::Nodes<'_>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {

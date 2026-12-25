@@ -140,8 +140,6 @@ fn feature(scope: &DesignParameterScope, slot: i64) -> FeatureRow {
     }
 }
 
-/// What `collect` finds in `history` for the feature of `scope` that outputs the
-/// body of `slot`, with no scope binding and no primary BREP.
 fn tails_of(scope: DesignParameterScope, slot: i64, history: AsmHistory) -> BodyHistoryTails {
     collect(
         &[feature(&scope, slot)],
@@ -161,7 +159,6 @@ fn definition() -> ProductDefinition {
     .unwrap()
 }
 
-/// One body history tail, and the body it retains, as `collect` finds it.
 pub(crate) fn one_tail() -> (BodyHistoryTails, BodyId) {
     let scope = scope(59);
     let found = tails_of(scope, 1, history());
@@ -372,8 +369,6 @@ fn a_feature_that_reaches_the_head_has_no_tail() {
     assert!(tails_of(scope, 1, history()).tails.is_empty());
 }
 
-/// A history of one body whose states 59, 61 and 64 follow in that order;
-/// state 61 adds a face to the body when `middle_changes` is set.
 fn three_state_history(middle_changes: bool) -> AsmHistory {
     let history_id = "f3d:BREP.panel.smbh:asm-history#0".to_owned();
     let states = [
@@ -783,9 +778,6 @@ fn the_shared_ceiling_bounds_remaining_body_proofs() {
     );
 }
 
-/// Three states, and the slot revisions after each, oldest first. The middle
-/// state updates slot 2. The newest updates slot 1, deletes slot 2 and inserts
-/// slot 11.
 fn revision_history() -> (AsmHistory, [Vec<(i64, i64)>; 3]) {
     use crate::history_records::AsmEntityVersion;
 
@@ -824,7 +816,6 @@ fn revision_rows(found: StateRevisions<'_>) -> Vec<(i64, i64)> {
         .collect()
 }
 
-/// Every sequence of two comparisons of a state with the next one.
 #[test]
 fn state_revisions_do_not_depend_on_the_earlier_comparisons() {
     let (history, revisions) = revision_history();
@@ -863,7 +854,6 @@ fn a_comparison_pays_only_for_the_states_it_replays() {
     let [newest, middle, oldest] = history.states() else {
         panic!("three states");
     };
-    // The oldest state has 3 changed slots and the middle state 1.
     let work = WorkBudget::new(100);
     let mut replay = Revisions::new(&history);
     replay.pair(oldest, middle, &work).unwrap();
@@ -907,7 +897,6 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         &mut cache,
     ));
     let hit = cached - work.remaining();
-    // One step of the interval, and the insertions and deletions of its state.
     assert_eq!(hit, 1 + 2);
     let comparison = tail_work(histories);
     let initial = comparison.remaining();
@@ -961,7 +950,6 @@ fn the_bodies_of_an_attribute_only_state_share_its_comparison() {
         ));
         initial - work.remaining()
     });
-    // One step of the interval, and the insertions and deletions of its state.
     assert_eq!(second, 1 + 2);
     assert!(first > second);
 }
@@ -1197,9 +1185,6 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
     }
 }
 
-/// A two-state [`history`] with its records, where the later state gives each
-/// slot a new record. The record of face 10 of body 1 differs in geometry
-/// where `changed_geometry`.
 fn recorded_history(changed_geometry: bool) -> AsmHistory {
     use crate::history_records::{AsmEntityVersion, CachedRecordArchive};
     use cadmpeg_asm::sab::{Record, Token};

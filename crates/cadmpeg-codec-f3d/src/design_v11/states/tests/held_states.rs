@@ -1,7 +1,5 @@
 use super::*;
 
-/// The item `item`, which stores no state id, between two bound items holds
-/// the state of the item before it, and the losses name the items.
 #[track_caller]
 fn assert_holds_the_state_before_it(item: &str) {
     let design = design(&["a", item, "c"], "c", Vec::new());
@@ -71,8 +69,6 @@ fn a_move_with_no_state_id_holds_the_state_of_the_item_before_it() {
     assert_holds_the_state_before_it("move");
 }
 
-/// Whether the states of the timeline `names`, whose items other than `a` and
-/// `c` store no state, take the current poses by assumption.
 fn assumes_poses(names: &[&str]) -> bool {
     let design = design(names, "c", Vec::new());
     let kinds = names
@@ -98,7 +94,6 @@ fn assumes_poses(names: &[&str]) -> bool {
 fn an_item_that_only_creates_the_occurrences_it_places_assumes_no_pose_before_it() {
     assert!(!assumes_poses(&["a", "place1", "c"]));
     assert!(!assumes_poses(&["a", "place1", "place2", "c"]));
-    // The second item places an occurrence that the first one creates.
     assert!(assumes_poses(&["place1", "a", "place1.again", "c"]));
     assert!(assumes_poses(&["a", "place1", "joint", "c"]));
 }
@@ -159,8 +154,6 @@ fn the_states_after_the_last_item_that_moves_occurrences_take_no_pose_loss() {
     );
 }
 
-/// The losses of the timeline `a`, `item`, `c`, where `item` has the state
-/// `kind` and holds the state of `a`.
 #[track_caller]
 fn losses_of_held(item: &str, kind: Kind) -> Vec<LossNote> {
     let design = design(&["a", item, "c"], "c", Vec::new());
@@ -238,9 +231,6 @@ fn the_one_component_remove_in_a_gap_of_a_history_takes_the_gap() {
     );
 }
 
-/// The items of the timeline `names` with no kind in `kinds` have no scope tail.
-/// None of them takes or holds a state, and a loss names each before the current
-/// position.
 #[track_caller]
 fn unplaced_in_a_gap(names: &[&str], kinds: [Option<Kind>; 4]) {
     let design = design(names, names[names.len() - 1], Vec::new());
@@ -301,8 +291,6 @@ fn several_items_with_no_scope_tail_in_one_gap_hold_no_state() {
     }
 }
 
-/// The state 3 of the history lies after `c`, and one of the items after it
-/// can store it. The `Remove` before `c` lies in no gap.
 #[test]
 fn a_component_remove_outside_the_gap_of_two_others_holds_the_state() {
     let design = design(
@@ -355,10 +343,6 @@ fn a_component_remove_in_a_scope_with_no_history_has_no_evaluation() {
     );
 }
 
-/// A design of two bodies, where each of the states 2 and 3 of its history adds
-/// one, whose items `a` and `c` store these states around `item`. The tail of
-/// `item` stores no state id where `read` holds, and is unread elsewhere.
-/// Returns the design with its evaluations, and its losses.
 fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
     let smbh = crate::test_support::history_stream::DesignScale {
         states: 2,
@@ -389,8 +373,6 @@ fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
     (design, losses)
 }
 
-/// The count of bodies that the evaluation after `name` removes from its base,
-/// or `None` where the item has no evaluation.
 fn removed_bodies(design: &Design, name: &str) -> Option<usize> {
     let evaluation = design
         .ir
@@ -425,8 +407,6 @@ fn a_remove_and_an_unlinked_derive_context_hold_the_bodies_of_the_stored_history
     }
 }
 
-/// The tail of the context links a scope, or is not read, so the item can
-/// change a history.
 #[test]
 fn a_derive_context_that_is_not_known_to_link_no_scope_has_no_evaluation() {
     let (design, losses) = between_two_bodies("derive", false);
