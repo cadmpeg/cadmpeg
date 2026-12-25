@@ -361,6 +361,55 @@ fn a_curve_that_a_construction_names_is_written_only_as_its_trimmed_copy() {
     assert_eq!(lines, [0], "{:?}", generated.counts);
 }
 
+#[test]
+fn a_curve_that_a_free_edge_also_uses_is_written_beside_the_trimmed_copies() {
+    let (mut ir, _) = cube_with_a_wire();
+    let lines = |ir: &cadmpeg_ir::CadIr| {
+        let generated = crate::writer::tests::synthesize(ir, IgesVersion::V5_3).expect("synthesis");
+        generated.counts.get("110_line").copied().unwrap_or(0)
+    };
+    // The wire goes on a line of its own, which it takes over.
+    let line = ir.geometry.edges[0].curve().expect("a curve").clone();
+    let mut own = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == line)
+        .expect("the line")
+        .clone();
+    own.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#wire").expect("an id");
+    for edge in &mut ir.geometry.edges {
+        if edge.id.as_str().starts_with("test:model:edge#wire-") && edge.curve().is_some() {
+            edge.set_curve(Some(own.id.clone())).expect("a carrier");
+        }
+    }
+    let mut free = ir.geometry.edges[0].clone();
+    let own_id = own.id.clone();
+    ir.geometry.curves.push(own);
+    let alone = lines(&ir);
+    // An edge of the free-geometry body of the decoder on the same line.
+    free.id = cadmpeg_ir::ids::EdgeId::mint("test:model:edge#free").expect("an id");
+    free.set_curve(Some(own_id)).expect("a carrier");
+    let edge = free.id.clone();
+    ir.geometry.edges.push(free);
+    ir.geometry
+        .push_wire_body(
+            cadmpeg_ir::topology::wire_body::WireBodyIds {
+                body: cadmpeg_ir::ids::BodyId::mint("iges:model:body#free-geometry")
+                    .expect("an id"),
+                region: cadmpeg_ir::ids::RegionId::mint("iges:model:region#free-geometry")
+                    .expect("an id"),
+                shell: cadmpeg_ir::ids::ShellId::mint("iges:model:shell#free-geometry")
+                    .expect("an id"),
+            },
+            vec![edge],
+            Vec::new(),
+        )
+        .expect("a wire body")
+        .name = Some("IGES free geometry".into());
+    assert_eq!(lines(&ir), alone + 1);
+}
+
 /// The end positions of each edge that no face uses, in order.
 fn loose_segments(ir: &cadmpeg_ir::CadIr) -> Vec<[[f64; 3]; 2]> {
     let used = ir

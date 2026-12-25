@@ -43,8 +43,8 @@ struct FreeRecords<'ir> {
 /// A document whose wire bodies are free records.
 pub(super) struct Restated<'ir> {
     pub(super) document: Cow<'ir, CadIr>,
-    /// The curves of wire edges that another record still names, such as a
-    /// construction. Copies of them, trimmed to the edges, state the edges.
+    /// The curves of wire edges that no other edge uses and another record still
+    /// names, such as a construction. Copies of them, trimmed to the edges, state the edges.
     pub(super) kept: BTreeSet<CurveId>,
     pub(super) losses: Vec<LossNote>,
 }
@@ -311,7 +311,7 @@ pub(super) fn listed(curve: &Curve) -> Vec<CurveId> {
 }
 
 /// Adds `free` to `document`, and returns the ids of the restated curves that
-/// the document still holds. A curve or point keeps its id where the document
+/// the document still holds for a record other than an edge. A curve or point keeps its id where the document
 /// no longer holds one with it, and takes a new one otherwise. A free curve
 /// states its solved form, because its construction leaves with its body.
 fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId>, CodecError> {
@@ -326,11 +326,16 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .iter()
         .map(|curve| curve.id.clone())
         .collect::<BTreeSet<_>>();
+    let on_edges = geometry
+        .edges
+        .iter()
+        .filter_map(Edge::curve)
+        .collect::<BTreeSet<_>>();
     let kept = free
         .curves
         .iter()
         .map(|curve| &curve.id)
-        .filter(|id| curves.contains(*id))
+        .filter(|id| curves.contains(*id) && !on_edges.contains(id))
         .cloned()
         .collect();
     for child in free.constituents {
