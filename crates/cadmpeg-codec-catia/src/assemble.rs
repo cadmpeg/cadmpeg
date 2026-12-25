@@ -703,20 +703,20 @@ pub(crate) fn source_meta(
     losses: &mut Vec<LossNote>,
 ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
     let mut attributes = BTreeMap::new();
-    for (index, preview) in scan.previews.iter().enumerate() {
+    if let Some(preview) = &scan.preview {
         resource::source_attribute(
             &mut attributes,
-            format_args!("preview_{index}_width"),
+            format_args!("preview_0_width"),
             format_args!("{}", preview.width),
         )?;
         resource::source_attribute(
             &mut attributes,
-            format_args!("preview_{index}_height"),
+            format_args!("preview_0_height"),
             format_args!("{}", preview.height),
         )?;
         resource::source_attribute(
             &mut attributes,
-            format_args!("preview_{index}_components"),
+            format_args!("preview_0_components"),
             format_args!("{}", preview.components),
         )?;
     }

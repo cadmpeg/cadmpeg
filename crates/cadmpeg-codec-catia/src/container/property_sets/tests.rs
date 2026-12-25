@@ -62,9 +62,10 @@ fn parses_all_value_types_in_little_and_big_endian() {
         // Marker set first.
         push_str(&mut stream, big_endian, "CATPreview");
 
-        // Set covering scalar, byte, text, and list types.
+        // Set covering every type code, each followed by a sentinel entry so
+        // walking the wrong width shifts the next key.
         push_str(&mut stream, big_endian, "CATSummaryInformation");
-        push_u32(&mut stream, big_endian, 7);
+        push_u32(&mut stream, big_endian, 11);
         let u16_bytes = if big_endian {
             1300u16.to_be_bytes()
         } else {
@@ -81,9 +82,30 @@ fn parses_all_value_types_in_little_and_big_endian() {
             2u16.to_le_bytes()
         };
         push_prop(&mut stream, big_endian, "LastDUALevel", 2, &u16_bytes);
+        push_prop(
+            &mut stream,
+            big_endian,
+            "After2",
+            14,
+            &len_prefixed(big_endian, b"ok2"),
+        );
         push_prop(&mut stream, big_endian, "OMBDocument_0001", 3, &u32_bytes);
         push_prop(&mut stream, big_endian, "Protection", 4, &flag16_bytes);
+        push_prop(
+            &mut stream,
+            big_endian,
+            "After4",
+            14,
+            &len_prefixed(big_endian, b"ok4"),
+        );
         push_prop(&mut stream, big_endian, "IsPublished", 7, &[1]);
+        push_prop(
+            &mut stream,
+            big_endian,
+            "After7",
+            14,
+            &len_prefixed(big_endian, b"ok7"),
+        );
         push_prop(
             &mut stream,
             big_endian,
@@ -94,17 +116,30 @@ fn parses_all_value_types_in_little_and_big_endian() {
         push_prop(
             &mut stream,
             big_endian,
-            "Author",
+            "After13",
             14,
-            &len_prefixed(big_endian, b"Designer"),
+            &len_prefixed(big_endian, b"ok13"),
         );
+        let mut nested = Vec::new();
+        push_u32(&mut nested, big_endian, 1);
+        push_u32(&mut nested, big_endian, 13);
+        nested.extend(len_prefixed(big_endian, &[0xaa]));
         let mut list = Vec::new();
-        push_u32(&mut list, big_endian, 2);
+        push_u32(&mut list, big_endian, 3);
         push_u32(&mut list, big_endian, 13);
         list.extend(len_prefixed(big_endian, &[1, 2, 3]));
         push_u32(&mut list, big_endian, 14);
         list.extend(len_prefixed(big_endian, b"CGMGeom"));
+        push_u32(&mut list, big_endian, 12);
+        list.extend(nested);
         push_prop(&mut stream, big_endian, "Items", 12, &list);
+        push_prop(
+            &mut stream,
+            big_endian,
+            "Author",
+            14,
+            &len_prefixed(big_endian, b"Designer"),
+        );
 
         // User-defined property set with UTF-8 key.
         push_str(&mut stream, big_endian, "CATUserProperties");
@@ -122,27 +157,30 @@ fn parses_all_value_types_in_little_and_big_endian() {
         assert_eq!(sets[0].name, "CATPreview");
         assert!(sets[0].properties.is_empty());
         assert_eq!(sets[1].name, "CATSummaryInformation");
-        assert_eq!(sets[1].properties[0].value, PropertyValue::U16(1300));
+        assert_eq!(sets[1].properties.len(), 11);
+        assert_eq!(sets[1].properties[0].value, PropertyValue::Skipped);
+        assert_eq!(sets[1].properties[1].key, "After2");
+        assert_eq!(sets[1].properties[1].value, PropertyValue::Text(b"ok2"));
         assert_eq!(
-            sets[1].properties[1].value,
+            sets[1].properties[2].value,
             PropertyValue::U32(1_700_000_000)
         );
-        assert_eq!(sets[1].properties[2].value, PropertyValue::Flag16(2));
-        assert_eq!(sets[1].properties[3].value, PropertyValue::Flag8(1));
+        assert_eq!(sets[1].properties[3].key, "Protection");
+        assert_eq!(sets[1].properties[3].value, PropertyValue::Skipped);
+        assert_eq!(sets[1].properties[4].key, "After4");
+        assert_eq!(sets[1].properties[4].value, PropertyValue::Text(b"ok4"));
+        assert_eq!(sets[1].properties[5].value, PropertyValue::Skipped);
+        assert_eq!(sets[1].properties[6].key, "After7");
+        assert_eq!(sets[1].properties[6].value, PropertyValue::Text(b"ok7"));
+        assert_eq!(sets[1].properties[7].value, PropertyValue::Skipped);
+        assert_eq!(sets[1].properties[8].key, "After13");
+        assert_eq!(sets[1].properties[8].value, PropertyValue::Text(b"ok13"));
+        assert_eq!(sets[1].properties[9].key, "Items");
+        assert_eq!(sets[1].properties[9].value, PropertyValue::Skipped);
+        assert_eq!(sets[1].properties[10].key, "Author");
         assert_eq!(
-            sets[1].properties[4].value,
-            PropertyValue::Bytes(&[0xde, 0xad])
-        );
-        assert_eq!(
-            sets[1].properties[5].value,
+            sets[1].properties[10].value,
             PropertyValue::Text(b"Designer")
-        );
-        assert_eq!(
-            sets[1].properties[6].value,
-            PropertyValue::List(vec![
-                PropertyValue::Bytes(&[1, 2, 3]),
-                PropertyValue::Text(b"CGMGeom"),
-            ])
         );
         assert_eq!(sets[2].name, "CATUserProperties");
         assert_eq!(sets[2].properties[0].key, "Prop\u{00e9}");

@@ -2853,43 +2853,41 @@ fn decode_result(
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
     if !ctx.container_only() {
-        for (index, preview) in scan.previews.iter().enumerate() {
-            let Ok(()) = ctx.admit_optional(
+        if let Some(preview) = &scan.preview {
+            match ctx.admit_optional(
                 u64_from_index(preview.data.len()),
                 1,
                 "admit CATIA preview asset",
-            ) else {
-                continue;
-            };
-            let Some(data) = cadmpeg_ir::assets::AssetData::new(preview.data.clone()) else {
-                continue;
-            };
-            let id = if index == 0 {
-                cadmpeg_ir::assets::AssetId::compose(
-                    &cadmpeg_ir::identity_namespace!("catia", "document", "asset"),
-                    cadmpeg_ir::identity_key!("preview"),
-                )
-            } else {
-                cadmpeg_ir::assets::AssetId::compose(
-                    &cadmpeg_ir::identity_namespace!("catia", "document", "asset"),
-                    cadmpeg_ir::identity_key!("preview-").then(index),
-                )
-            };
-            let native_ref = ctx
-                .wants_native("catia")
-                .then(|| {
-                    cadmpeg_ir::ids::Identity::new(format!("catia:outer:preview#{index}")).ok()
-                })
-                .flatten();
-            let asset = cadmpeg_ir::assets::Asset::try_new(
-                id,
-                Some("document preview".to_owned()),
-                Some("image/jpeg".to_owned()),
-                cadmpeg_ir::assets::AssetContent::Embedded { data },
-                native_ref,
-            )
-            .map_err(CodecError::Malformed)?;
-            ir.model.assets.push(asset);
+            ) {
+                Ok(()) => {
+                    if let Some(data) = cadmpeg_ir::assets::AssetData::new(preview.data.clone()) {
+                        let id = cadmpeg_ir::assets::AssetId::compose(
+                            &cadmpeg_ir::identity_namespace!("catia", "document", "asset"),
+                            cadmpeg_ir::identity_key!("preview"),
+                        );
+                        let native_ref = ctx
+                            .wants_native("catia")
+                            .then(|| cadmpeg_ir::ids::Identity::new("catia:outer:preview#0").ok())
+                            .flatten();
+                        let asset = cadmpeg_ir::assets::Asset::try_new(
+                            id,
+                            Some("document preview".to_owned()),
+                            Some("image/jpeg".to_owned()),
+                            cadmpeg_ir::assets::AssetContent::Embedded { data },
+                            native_ref,
+                        )
+                        .map_err(CodecError::Malformed)?;
+                        ir.model.assets.push(asset);
+                    }
+                }
+                Err(limit) => {
+                    body.losses
+                        .push(CatiaLossCode::PreviewAssetOmitted.note(format!(
+                            "the {} budget left by the document cannot hold the preview asset",
+                            limit.dimension.as_str()
+                        )));
+                }
+            }
         }
     }
     ir.source = Some(crate::assemble::source_meta(

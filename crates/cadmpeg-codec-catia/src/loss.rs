@@ -59,6 +59,8 @@ pub(crate) enum CatiaLossCode {
     SourceDialectUnverified,
     /// A source attribute leaves out the control characters that its text holds.
     HeaderControlsOmitted,
+    /// The document preview asset does not fit within the remaining decode budget.
+    PreviewAssetOmitted,
     /// Container document kind is not a `.CATPart` (`CATProduct`, `CGR`, `CATShape`, or `CATDrawing`).
     SourceNonPartDocumentKind,
     /// A decode route refused source records and then transferred no model, so
@@ -739,6 +741,7 @@ impl CatiaLossCode {
             Self::TopologyPlanarBoundaryBounded => "topology.planar-boundary-bounded",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
+            Self::PreviewAssetOmitted => "metadata.preview-asset-omitted",
             Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
             Self::AssemblyPlacementsNotTransferred => "assembly.placements-not-transferred",
             Self::AssemblyInstancesNotTransferred => "assembly.instances-not-transferred",
@@ -1039,6 +1042,7 @@ impl CatiaLossCode {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
+            Self::PreviewAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
@@ -1293,6 +1297,7 @@ mod tests {
             [
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",
+                "metadata.preview-asset-omitted",
                 "source.non-part-document-kind",
                 "source.route-fell-through",
                 "source.annotation-identity-collision",

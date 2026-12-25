@@ -61,20 +61,12 @@ impl Endian {
 /// One typed property value inside a `CATPropertySets` stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PropertyValue<'a> {
-    /// Type `2`: 16-bit unsigned integer.
-    U16(u16),
     /// Type `3`: 32-bit unsigned integer.
     U32(u32),
-    /// Type `4`: 16-bit flag/state word.
-    Flag16(u16),
-    /// Type `7`: 8-bit boolean/flag byte.
-    Flag8(u8),
-    /// Type `12`: counted list of typed values.
-    List(Vec<Self>),
-    /// Type `13`: length-prefixed raw byte string.
-    Bytes(&'a [u8]),
     /// Type `14`: length-prefixed UTF-8 text bytes.
     Text(&'a [u8]),
+    /// Value of type `2`, `4`, `7`, `12`, or `13`, walked and not retained.
+    Skipped,
 }
 
 /// One named key/value entry inside a property set.
@@ -193,10 +185,15 @@ impl<'a> Reader<'a> {
 
     fn read_value(&mut self, type_code: u32, depth: usize) -> Option<PropertyValue<'a>> {
         match type_code {
-            2 => Some(PropertyValue::U16(self.read_u16()?)),
+            2 | 4 => {
+                self.read_u16()?;
+                Some(PropertyValue::Skipped)
+            }
             3 => Some(PropertyValue::U32(self.read_u32()?)),
-            4 => Some(PropertyValue::Flag16(self.read_u16()?)),
-            7 => Some(PropertyValue::Flag8(self.read_u8()?)),
+            7 => {
+                self.read_u8()?;
+                Some(PropertyValue::Skipped)
+            }
             12 => {
                 if depth >= MAX_LIST_DEPTH {
                     return None;
@@ -207,16 +204,16 @@ impl<'a> Reader<'a> {
                     MIN_LIST_ITEM_BYTES,
                     self.data.len().checked_sub(self.at)?,
                 )?;
-                let mut items = Vec::with_capacity(count);
                 for _ in 0..count {
                     let elem_type = self.read_u32()?;
-                    items.push(self.read_value(elem_type, depth + 1)?);
+                    self.read_value(elem_type, depth + 1)?;
                 }
-                Some(PropertyValue::List(items))
+                Some(PropertyValue::Skipped)
             }
             13 => {
                 let len = index_from_u32(self.read_u32()?);
-                Some(PropertyValue::Bytes(self.read_bytes(len)?))
+                self.read_bytes(len)?;
+                Some(PropertyValue::Skipped)
             }
             14 => {
                 let len = index_from_u32(self.read_u32()?);

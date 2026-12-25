@@ -840,7 +840,7 @@ fn container_summary_exposes_extent_words_in_logical_order() {
         brep: None,
         main_data_stream: None,
         e5_records: None,
-        previews: Vec::new(),
+        preview: None,
         summary: None,
         external_references: Vec::new(),
         document_name: None,
@@ -988,12 +988,12 @@ fn outer_catpreview_extracts_exact_jpeg_and_ignores_finjpl_or_invalid_streams() 
     let preview = preview_stream(&jpeg);
     let file = outer_package_catpart(&[("CATPreview", &preview)]);
     let scan = crate::test_support::scan_service(file.as_slice());
-    assert_eq!(scan.previews.len(), 1);
-    assert_eq!(scan.previews[0].width, 640);
-    assert_eq!(scan.previews[0].height, 288);
-    assert_eq!(scan.previews[0].components, 1);
-    assert_eq!(scan.previews[0].data, jpeg);
-    assert_eq!(scan.previews[0].file_offset, Some(20));
+    let preview_image = scan.preview.as_ref().expect("preview image");
+    assert_eq!(preview_image.width, 640);
+    assert_eq!(preview_image.height, 288);
+    assert_eq!(preview_image.components, 1);
+    assert_eq!(preview_image.data, jpeg);
+    assert_eq!(preview_image.file_offset, Some(20));
     let summary = summarize_service(&scan);
     assert!(summary
         .entries
@@ -1034,17 +1034,17 @@ fn outer_catpreview_extracts_exact_jpeg_and_ignores_finjpl_or_invalid_streams() 
     dir.extend_from_slice(b"CB__END");
     let frag_file = crate::test_support::test_container::outer_catpart(&body, &dir);
     let frag_scan = crate::test_support::scan_service(frag_file.as_slice());
-    assert_eq!(frag_scan.previews.len(), 1);
-    assert_eq!(frag_scan.previews[0].file_offset, None);
-    assert_eq!(frag_scan.previews[0].data, jpeg);
+    let frag_preview = frag_scan.preview.as_ref().expect("fragmented preview");
+    assert_eq!(frag_preview.file_offset, None);
+    assert_eq!(frag_preview.data, jpeg);
 
     // Trailing bytes after EOI are ignored.
     let mut with_tail = preview.clone();
     with_tail.extend_from_slice(&[0xd9, 0xd9]);
     let tail_scan =
         crate::test_support::scan_service(outer_package_catpart(&[("CATPreview", &with_tail)]));
-    assert_eq!(tail_scan.previews.len(), 1);
-    assert_eq!(tail_scan.previews[0].data, jpeg);
+    let tail_preview = tail_scan.preview.as_ref().expect("preview with tail");
+    assert_eq!(tail_preview.data, jpeg);
 
     // Empty 4-byte zero stream, truncated JPEG, zero height, and bad component count
     // emit no preview and charge no preview loss.
@@ -1080,7 +1080,7 @@ fn outer_catpreview_extracts_exact_jpeg_and_ignores_finjpl_or_invalid_streams() 
     // Legacy FINJPL 0x01010003 segment without outer streams is ignored.
     let finjpl_only = outer_body_catpart(&summary_preview_segment());
     let finjpl_scan = crate::test_support::scan_service(finjpl_only);
-    assert!(finjpl_scan.previews.is_empty());
+    assert!(finjpl_scan.preview.is_none());
     assert!(finjpl_scan.summary.is_none());
 }
 

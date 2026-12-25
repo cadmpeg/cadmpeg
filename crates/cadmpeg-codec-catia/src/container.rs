@@ -234,34 +234,28 @@ fn finjpl_primary_name(data: &[u8], pos: usize, end: usize) -> Option<String> {
 /// Extract the length-closed JPEG preview from the outer directory's
 /// `CATPreview` stream, if present and valid. A four-byte zero prefix before
 /// the JPEG stream is stripped; a stream without a valid JPEG yields no preview.
-pub(crate) fn preview_images_in_outer(data: &[u8], outer: Option<&InnerDir>) -> Vec<PreviewImage> {
-    let Some(outer) = outer else {
-        return Vec::new();
-    };
-    let Some(descriptor) =
-        unique_largest_descriptor(outer.descriptors.iter().filter(|d| d.name == "CATPreview"))
-    else {
-        return Vec::new();
-    };
-    let Some((bytes, base_offset)) = descriptor_bytes(data, descriptor, outer.inner) else {
-        return Vec::new();
-    };
+pub(crate) fn preview_image_in_outer(
+    data: &[u8],
+    outer: Option<&InnerDir>,
+) -> Option<PreviewImage> {
+    let outer = outer?;
+    let descriptor =
+        unique_largest_descriptor(outer.descriptors.iter().filter(|d| d.name == "CATPreview"))?;
+    let (bytes, base_offset) = descriptor_bytes(data, descriptor, outer.inner)?;
     let prefix = crate::layout::preview_stream_prefix::RESERVED_VALUE;
     let (skip, body) = match bytes.strip_prefix(&prefix) {
         Some(rest) => (prefix.len(), rest),
         None => (0, bytes.as_ref()),
     };
-    let Some((end, frame)) = jpeg_extent(body) else {
-        return Vec::new();
-    };
+    let (end, frame) = jpeg_extent(body)?;
     let file_offset = base_offset.and_then(|base| base.checked_add(u64_from_index(skip)));
-    vec![PreviewImage {
+    Some(PreviewImage {
         file_offset,
         width: frame.width,
         height: frame.height,
         components: frame.components,
         data: body[..end].to_vec(),
-    }]
+    })
 }
 
 /// Decode the unique document-level summary information from the outer
@@ -884,8 +878,8 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) brep: Option<Vec<u8>>,
     /// Reconstructed canonical `MainDataStream`, which owns the standard FBB spine.
     main_data_stream: Option<MainDataStream>,
-    /// Exact JPEG previews extracted from the outer `CATPreview` stream.
-    pub(crate) previews: Vec<PreviewImage>,
+    /// Exact JPEG preview extracted from the outer `CATPreview` stream.
+    pub(crate) preview: Option<PreviewImage>,
     /// Unique document summary information from outer `CATPropertySets`.
     pub(crate) summary: Option<property_sets::SummaryInformation>,
     /// External CATIA documents named by storage properties.
@@ -2647,7 +2641,7 @@ pub(crate) fn scan_bytes<'a>(
         Some(body) => finjpl_segments(body),
         None => Vec::new(),
     };
-    let previews = preview_images_in_outer(&data, outer.as_ref());
+    let preview = preview_image_in_outer(&data, outer.as_ref());
     let summary = summary_information(&data, outer.as_ref());
     let outer_container_inventory = match outer.as_ref() {
         Some(directory) => outer_container_inventory(&data, directory),
@@ -2710,7 +2704,7 @@ pub(crate) fn scan_bytes<'a>(
         inner,
         brep,
         main_data_stream,
-        previews,
+        preview,
         summary,
         external_references: storage.external_references,
         document_name: storage.document_name,
@@ -2808,7 +2802,7 @@ pub(crate) fn summarize(
             });
         }
     }
-    for (index, preview) in scan.previews.iter().enumerate() {
+    if let Some(preview) = &scan.preview {
         let mut attributes = BTreeMap::new();
         if let Some(offset) = preview.file_offset {
             attributes.insert("file_offset".to_owned(), format!("{offset}"));
@@ -2816,9 +2810,8 @@ pub(crate) fn summarize(
         attributes.insert("width".to_owned(), format!("{}", preview.width));
         attributes.insert("height".to_owned(), format!("{}", preview.height));
         attributes.insert("components".to_owned(), format!("{}", preview.components));
-        let name = format!("CATPreview#{index}");
         entries.push(ContainerEntry {
-            name,
+            name: "CATPreview#0".to_owned(),
             role: ContainerRole::Preview,
             storage: EntryStorage::Compressed {
                 method: CompressionMethod::Jpeg,

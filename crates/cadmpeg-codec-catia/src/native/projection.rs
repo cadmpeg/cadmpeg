@@ -595,17 +595,16 @@ pub(crate) fn preview_views(
     data: &[u8],
     outer: Option<&container::InnerDir>,
 ) -> Vec<CatiaPreviewImage> {
-    container::preview_images_in_outer(data, outer)
-        .into_iter()
-        .enumerate()
-        .map(|(index, preview)| CatiaPreviewImage {
-            id: format!("catia:outer:preview#{index}"),
+    container::preview_image_in_outer(data, outer)
+        .map(|preview| CatiaPreviewImage {
+            id: "catia:outer:preview#0".to_owned(),
             byte_offset: preview.file_offset,
             byte_len: u64_from_index(preview.data.len()),
             width: preview.width,
             height: preview.height,
             components: preview.components,
         })
+        .into_iter()
         .collect()
 }
 
