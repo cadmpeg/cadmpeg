@@ -137,9 +137,8 @@ pub(crate) fn native_chart_parameters(
 }
 
 /// [`native_chart_parameters`], reused from another decode of the site that
-/// `solves` holds. A reused result takes the work that the search took, so the
-/// result does not depend on which decode ran first. A search that reads the
-/// rail order of a blend is not shared, because each decode notes that order.
+/// `solves` holds. A reused result takes no work. A search that reads the rail
+/// order of a blend is not shared, because each decode notes that order.
 ///
 /// # Errors
 ///
@@ -154,11 +153,8 @@ pub(crate) fn shared_chart_parameters(
     let Some(solves) = solves else {
         return Ok(native_chart_parameters(index, supports, chart, budget)?.map(Arc::from));
     };
-    let mut searched = false;
     let mut unshared = None;
     let solved = solves.point_chart(budget.ctx, chart_key(index, supports, chart), || {
-        searched = true;
-        let before = budget.consumed();
         let (tangents, orders) = search(index, supports, chart, budget, |_| true).map_err(Some)?;
         let parameters = tangents.and_then(|tangents| chart.parameters(&tangents));
         let parameters = parameters.map(Arc::from);
@@ -172,12 +168,10 @@ pub(crate) fn shared_chart_parameters(
         if budget.exhausted() {
             return Err(None);
         }
-        let work = budget.consumed().checked_sub(before).ok_or(None)?;
-        Ok((parameters, work))
+        Ok(parameters)
     });
     match solved {
-        Ok((parameters, work)) if searched || budget.charge_by(work) => Ok(parameters),
-        Ok(_) => Ok(None),
+        Ok(parameters) => Ok(parameters),
         Err(None) => Ok(unshared.flatten()),
         Err(Some(limit)) => Err(limit),
     }

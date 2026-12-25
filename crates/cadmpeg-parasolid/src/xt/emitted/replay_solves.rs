@@ -7,6 +7,9 @@
 //! that result and replays the resource operations it recorded; a solve
 //! whose recorded operations the decode would refuse runs again. The decoded
 //! output, losses and resource charges do not change.
+//!
+//! The parameters of a stored chart are the exception. A reused result takes no
+//! geometry work, so a decode near that limit can state more charts.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -83,8 +86,8 @@ pub struct ReplaySolves {
 }
 
 /// The native parameters of a chart that stores points alone, where its
-/// supports give them, and the geometry work that the search took.
-pub(crate) type PointChartSolve = (Option<Arc<[f64]>>, usize);
+/// supports give them.
+pub(crate) type PointChartSolve = Option<Arc<[f64]>>;
 
 /// The ends of the edge that uses a pcurve: its two points, and the interval of
 /// the pcurve between them where the use or the edge states one.
@@ -1551,7 +1554,7 @@ impl ReplaySolves {
         let memo = &self.shared.point_charts;
         self.shared
             .point_chart_budget
-            .solve(ctx, &[memo], memo, key, run, |(parameters, _)| {
+            .solve(ctx, &[memo], memo, key, run, |parameters| {
                 parameters.as_ref().map_or(Some(0), |parameters| {
                     u64_from_index(parameters.len()).checked_mul(8)
                 })

@@ -494,7 +494,7 @@ fn touching_supports_without_a_ball_have_no_native_parameters() {
 }
 
 #[test]
-fn another_decode_reuses_the_parameters_of_an_equal_chart_and_their_work() {
+fn another_decode_reuses_the_parameters_of_an_equal_chart_without_work() {
     let solves = ReplaySolves::default();
     let decode = |ball: f64| {
         let mut model = Model::new();
@@ -520,7 +520,7 @@ fn another_decode_reuses_the_parameters_of_an_equal_chart_and_their_work() {
     let first = first.expect("parameters");
     assert!(std::sync::Arc::ptr_eq(&first, &again.expect("parameters")));
     assert!(first_work > 0);
-    assert_eq!(first_work, again_work);
+    assert_eq!(again_work, 0);
     let (other, _) = decode(1.5 * BALL);
     assert!(other.is_none_or(|other| other != first));
 }
@@ -552,7 +552,7 @@ fn another_decode_reuses_the_parameters_on_a_spun_or_swept_support() {
         let (again, again_work) = decode(ROUND, Some(&solves));
         let first = first.expect("parameters");
         assert!(std::sync::Arc::ptr_eq(&first, &again.expect("parameters")));
-        assert_eq!(first_work, again_work);
+        assert_eq!(again_work, 0);
         assert_eq!(decode(ROUND, None), (Some(first), first_work));
         // The points lie off a wider support.
         assert_eq!(decode(1.5 * ROUND, Some(&solves)).0, None);
@@ -560,19 +560,23 @@ fn another_decode_reuses_the_parameters_on_a_spun_or_swept_support() {
 }
 
 /// The charts of a model share one work limit. The charts after it is reached
-/// have no parameters, and another decode does not take that for an answer.
+/// have no parameters, and another decode does not take that for an answer. A
+/// decode with no work left still has the parameters that another one found.
 #[test]
 fn many_charts_together_stay_within_the_work_of_the_model() {
     let mut model = Model::new();
     let round = model.cylinder();
     let [plane, blend] = model.sloped_blend(&round);
     let supports = [&blend, &plane];
-    let chart = chart(ANGLES.map(|angle| plane_contact(angle).0).to_vec());
-    let read = |solves: &ReplaySolves, work: usize, charts: usize| {
+    // Charts that differ by their first parameter alone.
+    let points = ANGLES.map(|angle| FinitePoint3::new(plane_contact(angle).0));
+    let points = points.map(|point| point.expect("a finite point"));
+    let chart = |number: u32| PointChart::new(points.to_vec(), f64::from(number), 1.5);
+    let read = |solves: &ReplaySolves, work: usize, charts: u32| {
         model.evaluated_within(work, |index, budget| {
             let found = (0..charts)
-                .map(|_| {
-                    shared_chart_parameters(Some(solves), index, supports, &chart, budget)
+                .map(|number| {
+                    shared_chart_parameters(Some(solves), index, supports, &chart(number), budget)
                         .expect("the evaluation stays within limits")
                         .is_some()
                 })
@@ -587,6 +591,7 @@ fn many_charts_together_stay_within_the_work_of_the_model() {
         read(&solves, limit, 5),
         (vec![true, true, false, false, false], limit, true)
     );
+    assert_eq!(read(&solves, 0, 3).0, [true, true, false]);
 
     let solves = ReplaySolves::default();
     assert_eq!(read(&solves, one - 1, 1).0, [false]);
