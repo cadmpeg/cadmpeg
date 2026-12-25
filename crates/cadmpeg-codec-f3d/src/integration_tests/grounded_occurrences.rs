@@ -9,7 +9,6 @@ use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picks, Step
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::CadIr;
 
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive, XREF_ROLE};
 use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
 use crate::test_support::empty_attribute_occurrences::{
@@ -19,6 +18,7 @@ use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::occurrence_pin::{
     f3d_with_pin_into_linked_design, Pin, PinState, LINKED_OCCURRENCE_KEY,
 };
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 const NEW_COMPONENT: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 const PIN_LOSS: &str = "f3d/assembly.occurrence-pin-native";

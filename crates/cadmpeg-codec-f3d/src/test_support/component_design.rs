@@ -143,14 +143,14 @@ fn component_design(
         .collect::<Vec<_>>();
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
         (
-            crate::records::body_ownership::COMPONENT_GUID,
+            cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
             "",
             2,
             "Component",
             &[100, 200, 300],
         ),
         (
-            crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+            cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
             "",
             2,
             "Component",

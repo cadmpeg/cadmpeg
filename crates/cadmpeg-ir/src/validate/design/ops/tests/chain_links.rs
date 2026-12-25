@@ -53,7 +53,7 @@ fn chain(links: ChainLinks) -> FeatureOperation {
 
 #[test]
 fn chain_pins_are_two_axes_of_a_seed() {
-    let one = "design.chain-link-two-pins-one-axis";
+    let one = "design.chain-link-pins-one-axis";
     let off = "design.chain-link-pin-off-seeds";
     let links = |pins| ChainLinks::Connected(vec![ChainLink { pins }]);
     let ir = with(chain(links([pin(&["a"]), pin(&["a", "c"])])));

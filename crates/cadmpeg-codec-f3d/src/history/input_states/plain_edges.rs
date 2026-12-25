@@ -3,14 +3,14 @@
 //! plane faces, each the only face in its plane, whose boundary edges are
 //! straight.
 
-use crate::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::history_records::{AsmHistoricalTopology, HistoricalFaceSurface};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, HistoricalFaceSurface};
 
 const EPS_IN_PLANE_MM: f64 = 1.0e-6;
 

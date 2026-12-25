@@ -4,7 +4,7 @@ use super::*;
 use crate::design::features;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::test_support::project_sketch_design;
-use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
 
 const EPS_LINEAR: f64 = 1.0e-6;
 
@@ -120,7 +120,7 @@ fn stored_placement_display_name_or_scope_label_skips_composed_name_loss() {
     );
 
     let mut labeled_scope = scope(10);
-    labeled_scope.label = Some(crate::records::identity::Located {
+    labeled_scope.label = Some(cadmpeg_f3d_native::records::identity::Located {
         value: "RenamedFeature".to_owned(),
         offset: Default::default(),
     });

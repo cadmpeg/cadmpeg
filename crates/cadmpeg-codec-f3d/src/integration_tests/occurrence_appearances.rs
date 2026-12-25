@@ -9,10 +9,10 @@ use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
-use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
 use crate::test_support::occurrence_appearance_fixture::{
     f3d_with_occurrence_appearances, BodyRecord, Record, StoredPath,
 };
+use cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
 
 const RED: &str = "11111111-2222-3333-4444-555555555555";
 const BLUE: &str = "00000000-2222-3333-4444-555555555555";

@@ -5,11 +5,11 @@
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::math::Vector3;
 
-use crate::bytes::f64s_at;
 use crate::design::decode::scopes::prologue_fields::{unit_normal_at, PROFILE_NORMAL_UNIT_EPS};
 use crate::layout::current_extrude_operation_fields as fields;
-use crate::records::feature::extrude::opposed_normal::DesignExtrudeOpposedNormal;
-use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
+use cadmpeg_f3d_native::bytes::f64s_at;
+use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeOpposedNormal;
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
 
 pub(crate) fn pick_normal(bytes: &[u8], prologue: DesignExtrudePrologue) -> Option<(Vector3, u64)> {
     let normal_offset = normal_offset(prologue)?;

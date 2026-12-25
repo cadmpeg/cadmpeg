@@ -7,17 +7,19 @@
 use crate::design::face_resolve::design_angle;
 use crate::design::parameters::design_length;
 use crate::design::sketches::SketchFrame;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
     DesignExtrudeStart,
 };
-use crate::records::feature::fixed_parameters::{
+use cadmpeg_f3d_native::records::feature::fixed_parameters::{
     DesignFixedExtrudeDistance, DesignFixedExtrudeParameters, DesignFixedExtrudeScalar,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameter;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceRole, DesignOperandRole,
+};
 use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::{Point3, Vector3};

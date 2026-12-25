@@ -27,13 +27,13 @@ use crate::history::selection::bind_selection_history;
 use crate::history::selection::entity_selection_face_candidates;
 use crate::history::selection::per_history_identities;
 use crate::history::{admit_history_binding, archived_active_record_count};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmEntityVersion,
     AsmHistoricalCarrierBinding, AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation,
     AsmHistoricalTopology, AsmHistoricalTransition, AsmHistoryRecord,
 };
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
 use std::collections::{HashMap, HashSet};
 
 #[test]
@@ -110,9 +110,9 @@ fn entity_selection_face_proofs_preserve_history_namespaces() {
             &per_history_identities(&[unrelated, selected], &[18044])
         ),
         [
-            crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
+            cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
                 history_id: "selected".into(),
-                historical: crate::records::topology::fillet::HistoricalBinding {
+                historical: cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding {
                     kind: AsmHistoricalEntityKind::Pcurve,
                     entity_ref: 18044,
                     state_ids: vec![2],
@@ -160,16 +160,17 @@ fn entity_selection_face_candidates_do_not_depend_on_other_requested_identities(
         false,
         vec![state(2, 800), state(1, 700)],
     )];
-    let candidate =
-        |state_id| crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
+    let candidate = |state_id| {
+        cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
             history_id: "history".into(),
-            historical: crate::records::topology::fillet::HistoricalBinding {
+            historical: cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding {
                 kind: AsmHistoricalEntityKind::Face,
                 entity_ref: 30,
                 state_ids: vec![state_id],
             },
             face_slot: 30,
-        };
+        }
+    };
     for (local_id, expected) in [(700, candidate(1)), (800, candidate(2))] {
         assert_eq!(
             entity_selection_face_candidates(
@@ -233,10 +234,10 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
     );
     let history =
         crate::test_support::history::history("selected".into(), 0, None, false, vec![state]);
-    let face_selection = crate::records::feature::hole::DesignHoleFaceSelection {
+    let face_selection = cadmpeg_f3d_native::records::feature::hole::DesignHoleFaceSelection {
         record_index: 100,
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("333".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("333".to_owned()).unwrap(),
         asset_id: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
             .to_owned()
             .try_into()
@@ -248,7 +249,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
             .unwrap(),
         context_id_offset: 0,
         serialization_form:
-            crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
+            cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
         identity_record_index: 103,
         identity_record_offset: 0,
         primary_identity: 18044,
@@ -259,7 +260,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         next_record_index: 104,
         next_byte_offset: 0,
     };
-    let construction = crate::records::feature::hole::DesignHoleConstruction {
+    let construction = cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction {
         point_record_index: 55,
         point_record_byte_offset: 0,
         position: crate::test_support::reals([0.0; 3]),
@@ -271,7 +272,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         reference_type: 0,
         reference_type_offset: 0,
         tangent_point_data: None,
-        input_records: vec![crate::records::identity::Located {
+        input_records: vec![cadmpeg_f3d_native::records::identity::Located {
             value: 55,
             offset: 0,
         }],
@@ -279,13 +280,15 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         plane_selection: None,
         locations: Vec::new(),
     };
-    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:scope#42",
-        crate::records::feature::scope::DesignFeatureKind::Hole,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole,
         42,
     )
     .unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Hole(slot) =
+        scope.payload_mut()
+    {
         slot.point = Some(construction);
     }
 
@@ -298,9 +301,9 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
             .map(|selection| selection.historical_face_candidates.as_slice()),
         Some(
             &[
-                crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
+                cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
                     history_id: "selected".into(),
-                    historical: crate::records::topology::fillet::HistoricalBinding {
+                    historical: cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding {
                         kind: AsmHistoricalEntityKind::Pcurve,
                         entity_ref: 18044,
                         state_ids: vec![2],
@@ -314,8 +317,8 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
 
 #[test]
 fn compact_transition_fallback_is_scoped_to_each_operand_group() {
-    let scope: crate::records::feature::scope::DesignParameterScope =
-        crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
+    let scope: cadmpeg_f3d_native::records::feature::scope::DesignParameterScope =
+        cadmpeg_f3d_native::native::parameter_scope_from_json_value(cadmpeg_core::json!({
             "id": "f3d:test:scope",
             "byte_offset": 0,
             "class_tag": "300",
@@ -560,11 +563,10 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
 
 #[test]
 fn combine_recipe_family_proves_unordered_generated_tools() {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         recipes::{ConstructionRecipe, ConstructionRecipeKind, ConstructionRecipeSelector},
-        topology::{
-            body_recipe::DesignBodyRecipeOperand, body_recipe::DesignBodyRecipeReference,
-            body_recipe::DesignOperandOwner,
+        topology::body_recipe::{
+            DesignBodyRecipeOperand, DesignBodyRecipeReference, DesignOperandOwner,
         },
     };
 
@@ -573,18 +575,20 @@ fn combine_recipe_family_proves_unordered_generated_tools() {
         id: format!("{stream}:construction-recipe#{record_index}"),
         byte_offset: 0,
         kind: ConstructionRecipeKind::Body,
-        design: Some(crate::records::recipes::ConstructionRecipeDesign {
-            id: crate::records::identity::RecordedValue {
-                value: design_id.into(),
-                offset: 0,
+        design: Some(
+            cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
+                id: cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: design_id.into(),
+                    offset: 0,
+                },
+                selector: Some(ConstructionRecipeSelector {
+                    value: selector,
+                    byte_offset: 0,
+                }),
             },
-            selector: Some(ConstructionRecipeSelector {
-                value: selector,
-                byte_offset: 0,
-            }),
-        }),
+        ),
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 0,
             offset: 0,
         }),
@@ -595,64 +599,64 @@ fn combine_recipe_family_proves_unordered_generated_tools() {
         recipe(103, "family", 1),
         recipe(104, "family", 2),
     ];
-    let operand = |record_index,
-                   recipe: &ConstructionRecipe,
-                   body: Option<i64>,
-                   candidates: &[i64]| {
-        DesignBodyRecipeOperand::try_new(
-            crate::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
-                id: format!("{stream}:design-body-recipe-operand#{record_index}"),
-                scope_record_index: 10,
-                owner: DesignOperandOwner::ScopeReference {
-                    scope_reference_ordinal: record_index,
-                },
-                record_index,
-                byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("389".to_owned())
-                    .unwrap(),
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-                    "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
-                )
-                .unwrap(),
-                asset_id_offset: 56,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
-                    "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
-                )
-                .unwrap(),
-                context_id_offset: 132,
-                selector_tail: None,
-
-                references: vec![DesignBodyRecipeReference {
-                    design_reference: if recipe
-                        .design
-                        .as_ref()
-                        .map(|design| design.id.value.as_str())
-                        == Some("family")
-                    {
-                        413
-                    } else {
-                        409
+    let operand =
+        |record_index, recipe: &ConstructionRecipe, body: Option<i64>, candidates: &[i64]| {
+            DesignBodyRecipeOperand::try_new(
+                cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
+                    id: format!("{stream}:design-body-recipe-operand#{record_index}"),
+                    scope_record_index: 10,
+                    owner: DesignOperandOwner::ScopeReference {
+                        scope_reference_ordinal: record_index,
                     },
-                    design_reference_offset: 25,
-                    form: 3,
-                    form_offset: 33,
-                    candidate_faces: Vec::new(),
-                    preceding_candidate_faces: Vec::new(),
-                    preceding_body_slots: candidates.to_vec(),
-                }],
-                nested_record_index: u64::from(record_index + 3),
-                nested_record_index_offset: 38,
-                recipe_id: recipe.id.clone(),
-                resolved_face_slot: None,
-                resolved_body_state_id: body.map(|_| 317),
-                resolved_body_slot: body,
-                resolved_body_face_slots: Vec::new(),
-                next_record_index: record_index + 4,
-                next_byte_offset: 256,
-            },
-        )
-        .unwrap()
-    };
+                    record_index,
+                    byte_offset: 0,
+                    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                        "389".to_owned(),
+                    )
+                    .unwrap(),
+                    asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                        "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
+                    )
+                    .unwrap(),
+                    asset_id_offset: 56,
+                    context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                        "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
+                    )
+                    .unwrap(),
+                    context_id_offset: 132,
+                    selector_tail: None,
+
+                    references: vec![DesignBodyRecipeReference {
+                        design_reference: if recipe
+                            .design
+                            .as_ref()
+                            .map(|design| design.id.value.as_str())
+                            == Some("family")
+                        {
+                            413
+                        } else {
+                            409
+                        },
+                        design_reference_offset: 25,
+                        form: 3,
+                        form_offset: 33,
+                        candidate_faces: Vec::new(),
+                        preceding_candidate_faces: Vec::new(),
+                        preceding_body_slots: candidates.to_vec(),
+                    }],
+                    nested_record_index: u64::from(record_index + 3),
+                    nested_record_index_offset: 38,
+                    recipe_id: recipe.id.clone(),
+                    resolved_face_slot: None,
+                    resolved_body_state_id: body.map(|_| 317),
+                    resolved_body_slot: body,
+                    resolved_body_face_slots: Vec::new(),
+                    next_record_index: record_index + 4,
+                    next_byte_offset: 256,
+                },
+            )
+            .unwrap()
+        };
     let family = [6, 7, 8];
     let mut operands = vec![
         operand(1, &recipes[0], Some(5), &[]),
@@ -771,12 +775,12 @@ fn historical_transition_separates_membership_and_revision_changes() {
     let old_versions = versions(&previous);
     let new_versions = versions(&current);
     let transition = AsmHistoricalTransition::between(
-        Some(crate::history_records::AsmStateSnapshot {
+        Some(cadmpeg_f3d_native::history_records::AsmStateSnapshot {
             state_id: previous.0.state_id,
             topology: previous.1.as_ref().unwrap(),
             versions: &old_versions,
         }),
-        crate::history_records::AsmStateSnapshot {
+        cadmpeg_f3d_native::history_records::AsmStateSnapshot {
             state_id: current.0.state_id,
             topology: current.1.as_ref().unwrap(),
             versions: &new_versions,
@@ -835,7 +839,7 @@ fn snapshot_ordinals_bind_the_sorted_revision_interval() {
                 parent: state_id.clone().into(),
                 revision_id: None,
                 byte_offset: index,
-                framing: crate::history_records::AsmHistoryRecordFraming::Framed {
+                framing: cadmpeg_f3d_native::history_records::AsmHistoryRecordFraming::Framed {
                     index,
                     name: "edge".into(),
                     entity_references: Vec::new(),
@@ -900,7 +904,7 @@ fn insert_only_history_uses_the_active_record_table_as_revisions() {
                     revision_id: None,
                     byte_offset: u64::try_from(node_index)
                         .expect("fixture reference is nonnegative"),
-                    framing: crate::history_records::AsmHistoryRecordFraming::Framed {
+                    framing: cadmpeg_f3d_native::history_records::AsmHistoryRecordFraming::Framed {
                         index: 0,
                         name: "End-of-ASM-History-Section".into(),
                         entity_references: Vec::new(),
@@ -995,7 +999,7 @@ fn insert_only_history_rejects_gaps_and_updates() {
             parent: "state".into(),
             revision_id: None,
             byte_offset: 0,
-            framing: crate::history_records::AsmHistoryRecordFraming::Framed {
+            framing: cadmpeg_f3d_native::history_records::AsmHistoryRecordFraming::Framed {
                 index: 0,
                 name: "End-of-ASM-History-Section".into(),
                 entity_references: Vec::new(),
@@ -1039,7 +1043,7 @@ fn revised_record_archive(
     active_name: &str,
 ) -> (
     crate::test_support::history::State,
-    Option<crate::history_records::archive::HistoricalRecordArchive>,
+    Option<cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive>,
 ) {
     let state_id = "state".to_string();
     let board_id = "board".to_string();
@@ -1074,7 +1078,7 @@ fn revised_record_archive(
                 parent: state_id.into(),
                 revision_id: Some(2),
                 byte_offset: 0,
-                framing: crate::history_records::AsmHistoryRecordFraming::Framed {
+                framing: cadmpeg_f3d_native::history_records::AsmHistoryRecordFraming::Framed {
                     index: 0,
                     name: record_name.into(),
                     entity_references: vec![2],
@@ -1205,7 +1209,7 @@ fn reverse_history_builds_complete_entity_version_maps() {
             parent: states[0].id.clone().into(),
             revision_id: Some(revision_id),
             byte_offset: 0,
-            framing: crate::history_records::AsmHistoryRecordFraming::Framed {
+            framing: cadmpeg_f3d_native::history_records::AsmHistoryRecordFraming::Framed {
                 index: u64::try_from(revision_id).expect("fixture reference is nonnegative") - 3,
                 name: "edge".into(),
                 entity_references: Vec::new(),
@@ -1326,18 +1330,18 @@ fn profile_face_group_cardinality_requires_one_changed_surface_family() {
 
 #[test]
 fn edge_identity_history_ignores_nested_record_and_group_identity_collisions() {
-    use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
-    use crate::records::{
+    use cadmpeg_core::serde_erase::json as json_wire;
+    use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
+    use cadmpeg_f3d_native::records::{
         feature::scope::DesignParameterScope,
         topology::{
             construction::DesignConstructionOperandIdentity,
             edge_identity::DesignEdgeIdentityOperand,
         },
     };
-    use cadmpeg_core::serde_erase::json as json_wire;
 
     let scope: DesignParameterScope =
-        crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
+        cadmpeg_f3d_native::native::parameter_scope_from_json_value(cadmpeg_core::json!({
             "id": "f3d:test:scope",
             "byte_offset": 0,
             "class_tag": "300",

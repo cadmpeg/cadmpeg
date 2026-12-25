@@ -13,7 +13,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{EntityPool, LiveState, PagedBits};
-use crate::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 const PARALLEL_INDEX_ENTITIES: usize = 1024;
 
@@ -26,7 +26,7 @@ impl<'a> BaseGeometry<'a> {
     pub(super) fn new(geometry: &'a Topology) -> Self {
         let parallel = cadmpeg_core::parallelism() > 1
             && geometry.faces.len() + geometry.edges.len() >= PARALLEL_INDEX_ENTITIES;
-        let (layer, reach) = crate::scoped::join(
+        let (layer, reach) = cadmpeg_f3d_native::scoped::join(
             parallel,
             || {
                 let mut layer = TopoLayer::default();

@@ -3,11 +3,11 @@
 
 use super::edge_operand_history::SideOneEdge;
 use crate::design::edge_resolve::shared_edge::common_edges;
-use crate::records::feature::scope_layout::sole;
-use crate::records::topology::edge_recipe::{
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::edge_recipe::{
     DesignEdgeRecipeSelectorContext, DesignEdgeRecipeStructure,
 };
-use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
+use cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use std::collections::BTreeSet;
 
 pub(super) fn side_one_edge(
@@ -126,9 +126,9 @@ pub(super) fn primary_reference_common_edge(
 #[cfg(test)]
 mod tests {
     use crate::history::reference_edge::{fan_pair_common_edge, primary_reference_common_edge};
-    use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
-    use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure;
+    use cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 
     const PROGRAM: &[i32] = &[
         -1, -1, 2, 0, -1, 1, -1, 2, -1, 3, 1, -1, 0, -1, 2, -1, 0, 0, -1, 3, 0, -1, 0, -1, 0, -1,

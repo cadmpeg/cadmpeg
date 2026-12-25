@@ -8,7 +8,6 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
@@ -16,11 +15,12 @@ use crate::layout::{
     paste_typed_context_owner_tail as typed_context_tail,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::occurrence_transfer::{
+use cadmpeg_f3d_native::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     DesignPasteOwner, COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const CONTEXT_VERSION: u32 = 2;
 const COLLECTION_VERSION: u32 = 0;
@@ -34,7 +34,7 @@ pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u6
         return None;
     }
     let mut cursor = 0;
-    let value = crate::bytes::take_reference(view.unread(), &mut cursor)?
+    let value = cadmpeg_f3d_native::bytes::take_reference(view.unread(), &mut cursor)?
         .into_local()?
         .0;
     Some(value)
@@ -126,10 +126,12 @@ pub(crate) fn scope_components(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let mut scopes = scopes
             .iter()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
+            .filter(|scope| {
+                cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+            })
             .peekable();
         if scopes.peek().is_none() {
             continue;

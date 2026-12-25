@@ -25,11 +25,11 @@ use crate::layout::assembly_class_363_264_frame_388_identity_reduced_490 as clas
 use crate::layout::assembly_class_363_264_frame_388_identity_reduced_501 as class_363_identity_reduced_501;
 use crate::layout::assembly_class_363_264_frame_388_identity_short as class_363_identity_short;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly::DesignAssemblyOperandFrame;
-use crate::records::feature::assembly::DesignAssemblyOperandPath;
-use crate::records::feature::assembly::DesignAssemblyOperandPathLink;
-use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(super) fn exact_variable_reference_operand_qualifiers(
     bytes: &[u8],
@@ -191,11 +191,11 @@ fn exact_class_363_operand_path(
             terminal_record_index,
             "386".to_owned().try_into().ok()?,
             u64::try_from(terminal_at).ok()?,
-            vec![crate::records::identity::Located {
+            vec![cadmpeg_f3d_native::records::identity::Located {
                 value: occurrence_guid.into(),
                 offset: occurrence_guid_offset,
             }],
-            vec![crate::records::identity::Located {
+            vec![cadmpeg_f3d_native::records::identity::Located {
                 value: identity_guid,
                 offset: identity_guid_offset,
             }],
@@ -392,8 +392,8 @@ fn exact_class_363_identity_guids(
     start: usize,
 ) -> Result<
     Option<(
-        crate::records::mesh::DesignRelaxedGuidText,
-        crate::records::mesh::DesignRelaxedGuidText,
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
         u64,
         u64,
     )>,

@@ -15,13 +15,13 @@ use super::{
     certified_profiles, distinct_profiles, stored_region_profiles, SpatialFrame,
     SpatialFrameProfiles,
 };
-use crate::ids::neutral_spatial_sketch_curve_id;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_relations::SketchRelationOperand;
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember,
 };
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 mod curve_groups;
 
@@ -349,7 +349,7 @@ fn bound_in(
         ProfileGeometryWork, SketchCurveSelectionResolution,
     };
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
     };
 
