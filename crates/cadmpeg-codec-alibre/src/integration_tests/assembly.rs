@@ -722,11 +722,11 @@ fn nesting_is_cut_at_the_limit() {
 }
 
 #[test]
-fn the_decode_is_deterministic_and_keeps_its_streams_in_the_loss_report() {
+fn the_decode_is_deterministic_and_reads_all_assembly_streams() {
     let first = decode_assembly(ASM_TWO);
     let second = decode_assembly(ASM_TWO);
     assert_eq!(first.ir(), second.ir());
-    assert!(loss_kinds(&first).contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
+    assert!(!loss_kinds(&first).contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
     for code in [
         AlibreLossCode::AssemblyConfigurationUnmapped,
         AlibreLossCode::AssemblyRecordUnreadable,

@@ -176,6 +176,15 @@ pub(super) struct Targets {
     /// The features that place occurrences, which have no result of their
     /// own (§5.3): a link to one has no design pick.
     placing: HashSet<FeatureId>,
+    /// Objects whose stored `Placement` is the exact identity transform.
+    identity_placed: HashSet<String>,
+    /// Non-sketch features whose stored `Placement` matches their `Profile`
+    /// sketch's stored `Placement`, mapping the feature object id to that
+    /// sketch's id.
+    profile_sketches: HashMap<String, SketchId>,
+    /// Containers that already hold a zero-offset datum restating their
+    /// principal `Frame`, preventing duplicate principal restatements.
+    restated_principal_frames: std::cell::RefCell<HashSet<Option<ContainerId>>>,
 }
 
 impl Targets {
@@ -190,6 +199,8 @@ impl Targets {
         self.origins.get(object)
     }
 }
+
+const PROFILE_PLACEMENT_MATCH_TOLERANCE: f64 = 1e-9;
 
 pub(super) fn project(
     scope: &Scope<'_>,
@@ -309,7 +320,76 @@ pub(super) fn project(
             .filter(|feature| feature.definition.operation.places_occurrences())
             .map(|feature| feature.id.clone())
             .collect(),
+        identity_placed: scope
+            .objects
+            .iter()
+            .filter(|object| {
+                scope
+                    .source
+                    .property(object.id(), "Placement")
+                    .and_then(crate::placement::placement_matrix_unreported)
+                    .is_some_and(|frame| frame.transform() == Transform::identity())
+            })
+            .map(|object| object.id().clone())
+            .collect(),
+        profile_sketches: HashMap::new(),
+        restated_principal_frames: std::cell::RefCell::default(),
     };
+    targets.profile_sketches = scope
+        .objects
+        .iter()
+        .filter_map(|object| {
+            let object_id = object.id().as_str();
+            if targets.sketches.contains_key(object_id) {
+                return None;
+            }
+            let (feature, datum) = targets.features.get(object_id)?;
+            if *datum {
+                return None;
+            }
+            let profile = scope.source.property(object_id, "Profile")?;
+            let [Some(link)] = profile.links() else {
+                return None;
+            };
+            if link.document().is_some() || !link.subelements().is_empty() {
+                return None;
+            }
+            let profile_obj = link.object()?;
+            let sketch_id = targets.sketches.get(profile_obj)?;
+            let (sketch_feature, _) = targets.features.get(profile_obj)?;
+            let same_scope = match (
+                targets.order.get(feature),
+                targets.order.get(sketch_feature),
+            ) {
+                (Some((c1, i1)), Some((c2, i2))) => c1 == c2 && i2 < i1,
+                (None, None) => true,
+                _ => false,
+            };
+            if !same_scope {
+                return None;
+            }
+            let own_rows = scope
+                .source
+                .property(object_id, "Placement")
+                .and_then(crate::placement::placement_matrix_unreported)?
+                .rows();
+            let sketch_rows = scope
+                .source
+                .property(profile_obj, "Placement")
+                .and_then(crate::placement::placement_matrix_unreported)?
+                .rows();
+            let matches = own_rows
+                .iter()
+                .take(3)
+                .zip(sketch_rows.iter().take(3))
+                .all(|(a, b)| {
+                    a.iter()
+                        .zip(b.iter())
+                        .all(|(x, y)| (x - y).abs() <= PROFILE_PLACEMENT_MATCH_TOLERANCE)
+                });
+            matches.then(|| (object_id.to_owned(), sketch_id.clone()))
+        })
+        .collect();
     targets.plane_features = targets
         .planes
         .iter()
@@ -348,6 +428,7 @@ fn text(
             object: Some(&outline.object),
             label: format!("sketch {}", outline.sketch),
             sketch: true,
+            frame_datum: false,
             frame: Some(outline.frame.clone()),
         },
         &mut source_settings,
@@ -594,6 +675,7 @@ fn sketch(
             object,
             label: format!("sketch {}", record.id),
             sketch: true,
+            frame_datum: false,
             frame: record.frame.clone(),
         },
         &mut source_settings,
@@ -1370,7 +1452,12 @@ fn native_source(
 
 #[derive(Clone, Copy)]
 enum Reading {
-    Frame(PrincipalEntity),
+    Frame {
+        entity: PrincipalEntity,
+        /// Whether an identity-placed origin entity (such as an origin axis) or
+        /// Body feature may project to the container's principal `entity`.
+        allow_identity_principal: bool,
+    },
     Plane,
     Shape,
 }
@@ -1424,7 +1511,27 @@ fn pick_link(
         );
         return match reading {
             _ if sub.is_some() => None,
-            Reading::Frame(entity) if entity != PrincipalEntity::XyPlane || !plane => None,
+            Reading::Frame {
+                entity,
+                allow_identity_principal,
+            } => {
+                if entity == PrincipalEntity::XyPlane && plane {
+                    Some(pick(origin.clone(), None))
+                } else if allow_identity_principal && targets.identity_placed.contains(object) {
+                    let PickTarget::Principal { container, .. } = origin else {
+                        return None;
+                    };
+                    Some(pick(
+                        PickTarget::Principal {
+                            entity,
+                            container: container.clone(),
+                        },
+                        None,
+                    ))
+                } else {
+                    None
+                }
+            }
             _ => Some(pick(origin.clone(), None)),
         };
     }
@@ -1433,7 +1540,7 @@ fn pick_link(
         return None;
     }
     if let Some(sub) = sub {
-        if matches!(reading, Reading::Frame(_)) {
+        if matches!(reading, Reading::Frame { .. }) {
             return None;
         }
         let part = match targets.sketches.get(object) {
@@ -1448,7 +1555,7 @@ fn pick_link(
     }
     let target = if let Some(sketch) = targets.sketches.get(object) {
         match reading {
-            Reading::Frame(entity) => PickTarget::SketchFrame {
+            Reading::Frame { entity, .. } => PickTarget::SketchFrame {
                 sketch: sketch.clone(),
                 entity,
             },
@@ -1459,8 +1566,11 @@ fn pick_link(
             Reading::Shape => PickTarget::Sketch(sketch.clone()),
         }
     } else if *datum {
-        if matches!(reading, Reading::Frame(entity) if entity != PrincipalEntity::XyPlane || !targets.planes.contains(object))
-        {
+        if matches!(
+            reading,
+            Reading::Frame { entity, .. }
+                if entity != PrincipalEntity::XyPlane || !targets.planes.contains(object)
+        ) {
             return None;
         }
         PickTarget::Datum {
@@ -1468,10 +1578,26 @@ fn pick_link(
             part: None,
         }
     } else {
-        if matches!(reading, Reading::Frame(_)) {
-            return None;
+        match reading {
+            Reading::Frame {
+                entity,
+                allow_identity_principal: true,
+            } if targets.identity_placed.contains(object) => {
+                let (container, _) = targets.order.get(feature)?;
+                PickTarget::Principal {
+                    entity,
+                    container: Some(container.clone()),
+                }
+            }
+            Reading::Frame { entity, .. } if targets.profile_sketches.contains_key(object) => {
+                PickTarget::SketchFrame {
+                    sketch: targets.profile_sketches[object].clone(),
+                    entity,
+                }
+            }
+            Reading::Frame { .. } => return None,
+            _ => PickTarget::FeatureResult(feature.clone()),
         }
-        PickTarget::FeatureResult(feature.clone())
     };
     Some(pick(target, None))
 }
@@ -1749,6 +1875,7 @@ pub(super) struct Attached<'a> {
     pub(super) object: Option<&'a str>,
     pub(super) label: String,
     pub(super) sketch: bool,
+    pub(super) frame_datum: bool,
     pub(super) frame: Option<FrameValue>,
 }
 
@@ -1821,10 +1948,20 @@ pub(super) fn attachment(
         }
         return construction;
     }
-    construction.inputs = support(scope, targets, attached, &links, mode, losses);
     let reversed = property("MapReversed")
         .and_then(PropertyRecord::sole_flag)
         .map(|value| map_reversed(scope, attached.feature, value));
+    let offset = property("AttachmentOffset");
+    let has_after = matches!(
+        (mode, reversed.as_ref()),
+        (m, Some(rev)) if !matches!(m, "MidPoint" | "Translate") && *rev != Dimension::Literal(false)
+    ) || (mode != "Translate"
+        && offset
+            .and_then(crate::placement::placement_matrix_unreported)
+            .is_some_and(|matrix| {
+                matrix.transform() != Transform::identity() || binds_offset(scope, object)
+            }));
+    construction.inputs = support(scope, targets, attached, &links, mode, has_after, losses);
     let mut source_settings = NativeOptions::new();
     match (mode, reversed) {
         ("MidPoint", Some(reversed)) => option(
@@ -1835,7 +1972,6 @@ pub(super) fn attachment(
         ("MidPoint" | "Translate", _) | (_, None | Some(Dimension::Literal(false))) => {}
         (_, Some(reversed)) => construction.after.push(PostStep::Flip(reversed)),
     }
-    let offset = property("AttachmentOffset");
     match offset.map(crate::placement::placement_matrix_unreported) {
         Some(Some(matrix)) if mode == "Translate" => {
             if matrix.transform() != Transform::identity() || binds_offset(scope, object) {
@@ -1949,6 +2085,7 @@ fn support(
     attached: &Attached<'_>,
     links: &[(String, Vec<String>)],
     mode: &str,
+    has_after: bool,
     losses: &mut Vec<LossNote>,
 ) -> Vec<ConstructionInput> {
     let feature = attached.feature;
@@ -2015,36 +2152,72 @@ fn support(
     else {
         return native(losses);
     };
-    let typed =
-        match (mode, links) {
-            ("ObjectXY" | "ObjectXZ" | "ObjectYZ", [link]) => {
-                let entity = match mode {
-                    "ObjectXZ" => PrincipalEntity::XzPlane,
-                    "ObjectYZ" => PrincipalEntity::YzPlane,
-                    _ => PrincipalEntity::XyPlane,
-                };
-                read(link, Reading::Frame(entity))
-                    .map(|selection| vec![whole(Relation::Coincident, selection)])
-            }
-            ("FlatFace", [link]) => read(link, Reading::Plane)
-                .map(|selection| vec![whole(Relation::Coincident, selection)]),
-            ("Translate", [_]) | ("ThreePointsPlane", [_, _] | [_, _, _]) => Some(
-                shapes
-                    .iter()
-                    .map(|selection| whole(Relation::Coincident, selection.clone()))
-                    .collect(),
-            ),
-            ("ParallelPlane", [plane, _]) => read(plane, Reading::Frame(PrincipalEntity::XyPlane))
-                .map(|selection| {
-                    vec![
-                        whole(Relation::Parallel, selection),
-                        whole(Relation::Coincident, shapes[1].clone()),
-                    ]
-                }),
-            ("Folding", [_, _, _, _]) => picks(targets, feature, links, Reading::Shape)
-                .map(|selection| vec![whole(Relation::Fold, selection)]),
-            _ => None,
-        };
+    let typed = match (mode, links) {
+        ("ObjectXY" | "ObjectXZ" | "ObjectYZ", [link]) => {
+            let entity = match mode {
+                "ObjectXZ" => PrincipalEntity::XzPlane,
+                "ObjectYZ" => PrincipalEntity::YzPlane,
+                _ if attached.frame_datum => PrincipalEntity::Frame,
+                _ => PrincipalEntity::XyPlane,
+            };
+            let allow_identity_principal =
+                attached.sketch || has_after || entity == PrincipalEntity::Frame;
+            read(
+                link,
+                Reading::Frame {
+                    entity,
+                    allow_identity_principal,
+                },
+            )
+            .filter(|selection| {
+                if !has_after && entity == PrincipalEntity::Frame {
+                    if let Picks::Named(picks) = &selection.picks {
+                        if let [Picked {
+                            target:
+                                PickTarget::Principal {
+                                    entity: PrincipalEntity::Frame,
+                                    container,
+                                },
+                            ..
+                        }] = picks.as_slice()
+                        {
+                            return targets
+                                .restated_principal_frames
+                                .borrow_mut()
+                                .insert(container.clone());
+                        }
+                    }
+                }
+                true
+            })
+            .map(|selection| vec![whole(Relation::Coincident, selection)])
+        }
+        ("FlatFace", [link]) => {
+            read(link, Reading::Plane).map(|selection| vec![whole(Relation::Coincident, selection)])
+        }
+        ("Translate", [_]) | ("ThreePointsPlane", [_, _] | [_, _, _]) => Some(
+            shapes
+                .iter()
+                .map(|selection| whole(Relation::Coincident, selection.clone()))
+                .collect(),
+        ),
+        ("ParallelPlane", [plane, _]) => read(
+            plane,
+            Reading::Frame {
+                entity: PrincipalEntity::XyPlane,
+                allow_identity_principal: false,
+            },
+        )
+        .map(|selection| {
+            vec![
+                whole(Relation::Parallel, selection),
+                whole(Relation::Coincident, shapes[1].clone()),
+            ]
+        }),
+        ("Folding", [_, _, _, _]) => picks(targets, feature, links, Reading::Shape)
+            .map(|selection| vec![whole(Relation::Fold, selection)]),
+        _ => None,
+    };
     if let Some(typed) = typed {
         return typed;
     }

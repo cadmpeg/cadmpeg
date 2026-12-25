@@ -933,7 +933,15 @@ fn requests(
         }
     }
     for operand in sources.faces {
-        if let [slot] = operand.resolved_face_slots[..] {
+        let slots = operand.resolved_face_slots.as_slice();
+        // A Draft can have several coplanar neutral faces.
+        let drafts = native_stream(&operand.id)
+            .and_then(|stream| positions.get(&(stream, operand.scope_record_index)))
+            .is_some_and(|position| scopes[*position].kind() == DesignFeatureKind::Draft);
+        if slots.len() != 1 && !drafts {
+            continue;
+        }
+        for slot in slots.iter().copied() {
             add(
                 &operand.id,
                 operand.scope_record_index,

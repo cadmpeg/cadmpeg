@@ -91,11 +91,19 @@ pub(crate) struct LegacySurfaceCarrier {
     pub(crate) offset: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LegacyQuiltEntry {
+    pub(crate) quilt_id: u32,
+    pub(crate) first_geom_ptr: u32,
+    pub(crate) next_quilt_ptr: u32,
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct LegacyGeometryScan {
     pub(crate) rows: Vec<SurfaceRow>,
     pub(crate) nonvisible_rows: Vec<SurfaceRow>,
     pub(crate) quilt_roots: Vec<u32>,
+    pub(crate) quilt_entries: Vec<LegacyQuiltEntry>,
     pub(crate) carriers: Vec<LegacySurfaceCarrier>,
     pub(crate) topology_rows: Vec<CurveTopologyRow>,
     pub(crate) pcurves: Vec<PcurveEndpoints>,
@@ -137,6 +145,8 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
                 | "next_geom_ptr"
                 | "data_type"
                 | "first_geom_ptr"
+                | "quilt_id"
+                | "next_quilt_ptr"
                 | "used_by_feat_id"
                 | "offset_type"
                 | "tan_cond"
@@ -193,7 +203,7 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
     )?;
     carriers.append(&mut nonvisible_carriers);
     carriers.as_mut_slice().sort_by_key(|left| left.offset);
-    let quilt_roots = quilt_geometry_roots(&objects, &integer_fields);
+    let (quilt_roots, quilt_entries) = active_quilt_entries(&objects, &integer_fields);
     let chart_signs = LegacyChartSigns::new(&carriers);
     let (topology_rows, pcurves, two_chart_pcurves) =
         curve_namespace(&objects, &integer_fields, &real_fields);
@@ -201,6 +211,7 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
         rows,
         nonvisible_rows,
         quilt_roots,
+        quilt_entries,
         carriers,
         topology_rows,
         pcurves,
@@ -211,14 +222,18 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
     })
 }
 
-fn quilt_geometry_roots(objects: &ObjectTree<'_>, integers: &IntegerFieldIndex<'_>) -> Vec<u32> {
+fn active_quilt_entries(
+    objects: &ObjectTree<'_>,
+    integers: &IntegerFieldIndex<'_>,
+) -> (Vec<u32>, Vec<LegacyQuiltEntry>) {
     const LIST_TYPE_QUILT: i32 = 0x39;
     let Some(elements) =
         geometry_array_elements(objects, "Sld_VisGeom", "active_geom", "qlt_array")
     else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut roots = Vec::new();
+    let mut entries = Vec::new();
     for quilt_object in elements {
         if integer_field(integers, quilt_object.offset, "data_type") != Some(LIST_TYPE_QUILT) {
             continue;
@@ -226,17 +241,30 @@ fn quilt_geometry_roots(objects: &ObjectTree<'_>, integers: &IntegerFieldIndex<'
         if integer_field(integers, quilt_object.offset, "used_by_feat_id") != Some(-1) {
             continue;
         }
-        let Some(root) = integer_field(integers, quilt_object.offset, "first_geom_ptr")
+        let Some(first_geom_ptr) = integer_field(integers, quilt_object.offset, "first_geom_ptr")
             .and_then(|value| u32::try_from(value).ok())
             .filter(|root| *root != 0)
         else {
             continue;
         };
-        roots.push(root);
+        roots.push(first_geom_ptr);
+        if let (Some(quilt_id), Some(next_quilt_ptr)) = (
+            integer_field(integers, quilt_object.offset, "quilt_id")
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|id| *id != 0),
+            integer_field(integers, quilt_object.offset, "next_quilt_ptr")
+                .and_then(|value| u32::try_from(value).ok()),
+        ) {
+            entries.push(LegacyQuiltEntry {
+                quilt_id,
+                first_geom_ptr,
+                next_quilt_ptr,
+            });
+        }
     }
     roots.sort_unstable();
     roots.dedup();
-    roots
+    (roots, entries)
 }
 
 fn curve_namespace(
@@ -579,7 +607,11 @@ fn fillet_surface_carrier(
 ) -> Option<LegacySurfaceCarrier> {
     let primitive = objects.child_with_prefix(row_object.offset, PRIMITIVE_PREFIX)?;
     (primitive.name == "srf_prim_ptr(fillet_srf)").then_some(())?;
-    (integer_field(integers, primitive.offset, "offset_type") == Some(0)).then_some(())?;
+    matches!(
+        integer_field(integers, primitive.offset, "offset_type"),
+        Some(0 | 1)
+    )
+    .then_some(())?;
     let [u_min, v_min, u_max, v_max] = real_envelope(reals, row_object.offset)?;
     let par_v_0 = real_scalar(reals, primitive.offset, "par_v_0")?;
     let par_v_1 = real_scalar(reals, primitive.offset, "par_v_1")?;
@@ -1653,18 +1685,85 @@ $0,{p1}
         let result = scan(&persistence);
         assert_eq!(result.rows.len(), 5);
         let ids: Vec<u32> = result.carriers.iter().map(|c| c.surface_id).collect();
-        assert_eq!(ids, vec![101, 103, 104]);
+        assert_eq!(ids, vec![101, 102, 103, 104]);
         assert!(matches!(
             result.carriers[0].geometry,
             LegacySurfaceGeometry::Fillet(_)
         ));
         assert!(matches!(
             result.carriers[1].geometry,
-            LegacySurfaceGeometry::TabulatedCylinder { v_bounds, .. } if v_bounds == [0.0, 5.0]
+            LegacySurfaceGeometry::Fillet(_)
         ));
         assert!(matches!(
             result.carriers[2].geometry,
+            LegacySurfaceGeometry::TabulatedCylinder { v_bounds, .. } if v_bounds == [0.0, 5.0]
+        ));
+        assert!(matches!(
+            result.carriers[3].geometry,
             LegacySurfaceGeometry::RuledSpline { v_bounds, .. } if v_bounds == [0.0, 1.0]
         ));
+
+        let refused_offset = data.replace("5 12 1\n", "5 12 2\n");
+        let refused_persistence =
+            crate::test_support::legacy_persistence(refused_offset.as_bytes());
+        let refused_ids: Vec<u32> = scan(&refused_persistence)
+            .carriers
+            .iter()
+            .map(|c| c.surface_id)
+            .collect();
+        assert_eq!(refused_ids, vec![101, 103, 104]);
+    }
+
+    #[test]
+    fn extracts_legacy_quilt_entries_with_quilt_id_and_next_quilt_ptr() {
+        let data = "\
+@Sld_VisGeom 1 0
+0 1 ->
+@active_geom 2 0
+1 2 ->
+@qlt_array 3 0
+2 3 [3]
+3 3 ->
+@quilt_id 4 1
+4 4 100
+@data_type 5 1
+4 5 57
+@first_geom_ptr 6 1
+4 6 10
+@used_by_feat_id 7 1
+4 7 -1
+@next_quilt_ptr 8 1
+4 8 200
+3 3 ->
+4 4 150
+4 5 57
+4 6 15
+4 7 42
+4 8 200
+3 3 ->
+4 4 200
+4 5 57
+4 6 20
+4 7 -1
+4 8 0
+";
+        let persistence = crate::test_support::legacy_persistence(data.as_bytes());
+        let result = scan(&persistence);
+        assert_eq!(result.quilt_roots, vec![10, 20]);
+        assert_eq!(
+            result.quilt_entries,
+            vec![
+                super::LegacyQuiltEntry {
+                    quilt_id: 100,
+                    first_geom_ptr: 10,
+                    next_quilt_ptr: 200,
+                },
+                super::LegacyQuiltEntry {
+                    quilt_id: 200,
+                    first_geom_ptr: 20,
+                    next_quilt_ptr: 0,
+                },
+            ]
+        );
     }
 }
