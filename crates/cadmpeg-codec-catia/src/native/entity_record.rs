@@ -3,13 +3,14 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::feature_tree::CatiaCompactClass;
 use super::{
     CatiaDefinitionSchemaSelection, CatiaEntitySuffixFraming, CatiaEntityValueSchemaSelection,
     CatiaFormulaRelation, CatiaRelationExpression,
 };
+use crate::wire::source_frame::compact;
 use crate::{entity_table, value_block};
 use serde::{Deserialize, Serialize};
 
@@ -152,6 +153,36 @@ impl CatiaEntityRecord {
                 definition_prefix, ..
             } => definition_prefix,
         }
+    }
+
+    /// The class at the end of the definition and the keys that can stand
+    /// before it. Both forms of the key read where the last word of the longer
+    /// form ends as the shorter form does.
+    pub(crate) fn definition_class_and_keys(&self) -> Option<(u32, [Option<u32>; 2])> {
+        let CatiaEntityRecordBody::Nested {
+            definition_suffix, ..
+        } = &self.body
+        else {
+            return None;
+        };
+        let suffix = View::over_retained(definition_suffix);
+        let (at, class) = [2, 3].into_iter().find_map(|length| {
+            let at = suffix.end().checked_sub(length)?;
+            let mut tail = suffix.child(at, suffix.end())?;
+            let class = (tail.u8()? == 3).then(|| compact(&mut tail))??;
+            tail.is_empty().then_some((at, class))
+        })?;
+        let key = |length: usize| {
+            let mut words = suffix.child(at.checked_sub(length)?, at)?;
+            let mut word = || (words.u8()? == 0x80).then(|| words.u32_le())?;
+            let key = word()?;
+            word()?;
+            match length {
+                15 => word().map(|_| key),
+                _ => (words.u8()? == 0x81).then_some(key),
+            }
+        };
+        Some((class, [key(15), key(11)]))
     }
 
     #[cfg(test)]

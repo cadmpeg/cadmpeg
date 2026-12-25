@@ -16,7 +16,7 @@ use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions, DecodeResult, Exactness};
 
 use crate::test_support::of_object;
-use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
+use crate::test_support::test_archive::{assert_valid_document, entry_payloads, rewrite_entry};
 use crate::FcstdCodec;
 
 const DERIVED: &str = "feature.sheet-metal-unfold-derived";
@@ -299,7 +299,7 @@ fn a_fold_that_differs_from_the_unfolded_wall_stays_native() {
             "baseObject",
             "\"FlatCut\"",
             "\"Bend\"",
-            "its stored shape is not the flat sheet folded back",
+            "a member between the sheet it folds and it changes the Body",
         ),
     ] {
         let result = decode(changed("1.1.4-S12a", "Refold", name, from, to));
@@ -312,6 +312,27 @@ fn a_fold_that_differs_from_the_unfolded_wall_stays_native() {
         assert!(message.contains(reason), "{message}");
         assert_valid_document(ir);
     }
+}
+
+/// The pocket stores the flat sheet without its cut here, and the refolded shape
+/// still has it.
+#[test]
+fn a_fold_whose_shape_is_not_its_sheet_folded_back_stays_native() {
+    let bytes = recipe("0.21.2-S12a");
+    let uncut = entry_payloads(&bytes)
+        .remove("PartShape4.brp")
+        .expect("shape of the wall");
+    let bytes = rewrite_entry(&bytes, "PartShape7.brp", |_| uncut.clone());
+    let result = decode(bytes);
+    assert!(is_native(result.ir(), "Refold"));
+    assert!(unfold(result.ir()).is_some());
+    let [message] = messages(&result, NATIVE_FOLD)[..] else {
+        panic!("{:?}", messages(&result, NATIVE_FOLD))
+    };
+    assert!(
+        message.contains("its stored shape is not the flat sheet folded back"),
+        "{message}"
+    );
 }
 
 /// The line is 7 mm before the bend of the wall, so it folds back no bend, and

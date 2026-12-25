@@ -27796,7 +27796,7 @@ name = "local_component_occurrence_identity_tail"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The identity frame has flag `1`, ordinal one, and no matrix"
+anchor = "The identity frame has flag `1` and no matrix"
 size = 20
 note = "Offsets are relative to the end of the 209-byte prefix; the identity frame is 229 bytes."
 

@@ -492,6 +492,11 @@ fn source_owner_port_face_and_chart_mismatches_withhold_the_jet() {
 fn sphere_chart_scales_positions_and_both_derivative_channels_in_the_native_gauge() {
     use crate::wire::records::{ConsolidatedPcurve, ConsolidatedPcurveSite};
     let radius = 3.5;
+    let stream = crate::test_support::test_b2::b2_sphere_stream_with_chart_radius(radius);
+    let records = crate::wire::records::consolidated_records(&stream);
+    let sphere = crate::families::b2::records::b2_spheres_from_records(&stream, &records)
+        .next()
+        .expect("sphere");
     let sites = [-2.0_f64, 1.0]
         .into_iter()
         .map(|t| ConsolidatedPcurveSite {
@@ -521,9 +526,7 @@ fn sphere_chart_scales_positions_and_both_derivative_channels_in_the_native_gaug
     };
     let geometry = super::super::consolidated_jet_pcurve(
         &jet,
-        &super::super::ConsolidatedCarrierChart::Sphere {
-            construction_radius: radius,
-        },
+        &super::super::ConsolidatedCarrierChart::Sphere { sphere: &sphere },
         &mut crate::nurbs::LaneRefusals::new(),
     )
     .expect("scaled jet");

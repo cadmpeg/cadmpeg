@@ -268,6 +268,18 @@ sha256 = "df6cc15513da380ac3101db0f4a9ceca371941fe63e63dbf83ca30e8283dc3ef"
 notes = "Original L-shaped plate and page border; one view at scale 2 with a cosmetic line, circle, and two arcs, and eleven center lines whose shift, rotation, extension, and flip are set independently. The generator compares each drawn center line with its stated position."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/techdraw-distances.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_techdraw_distances_fixture.py"
+license = "CC0-1.0"
+sha256 = "63362a36a630530545958c7e116ed5141e1997b78c3ff0c5b59a68e616f1b3ba"
+notes = "Original L-shaped plate and page border; an upright view at scale 2 and one turned by 30 degrees at scale 0.5. Each has distances of one edge, two vertices, two edges, and a vertex and an edge, whole and along X and Y, and a note and a symbol on the view. The generator compares each value with its stated rule."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/part_edge_sizes.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
