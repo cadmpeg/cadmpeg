@@ -17,8 +17,8 @@ use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, Hand, NativeOption, NativeOptions, PathRef, SectionCondition, SheetOutput,
-    SolidOutput, Solidify, Support, Thickness,
+    BodyForm, Boolean, BooleanOp, Hand, NativeOption, NativeOptions, PathRef, SectionCondition,
+    SheetOutput, SolidOutput, Solidify, Support, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule, SetSelection,
@@ -44,7 +44,31 @@ const UNREAD_OUTPUT: SheetOutput = SheetOutput {
 };
 
 pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the side and the boolean of a thicken");
+    let words = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Thicken { side, merge }) => {
+            reader.out.thicken_words.push(reader.feature.id.clone());
+            Some((side, merge == 1))
+        }
+        _ => None,
+    };
+    let side = match words {
+        Some((0, _)) => Some(WallSide::Outside),
+        Some((1, _)) => Some(WallSide::Inside),
+        _ => None,
+    };
+    if side.is_none() {
+        reader.unread("the side of a thicken");
+    }
+    if words.is_none() {
+        reader.unread("the boolean of a thicken");
+    }
+    let boolean = words.and_then(|(_, merge)| {
+        if merge {
+            reader.boolean(Some(&BooleanOp::Join), true)
+        } else {
+            Some(Boolean::NewBody)
+        }
+    });
     FeatureOperation::Thicken(Box::new(Thicken {
         faces: match reader.walked_list() {
             Some(faces) => faces,
@@ -52,10 +76,10 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
         },
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
-            side: None,
+            side,
         }),
         join: None,
-        boolean: None,
+        boolean,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

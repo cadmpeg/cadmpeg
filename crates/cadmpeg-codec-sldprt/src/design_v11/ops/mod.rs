@@ -115,6 +115,8 @@ pub(super) struct Out {
     fillet_distances: Vec<FeatureId>,
     /// The helices whose axis and start follow from their words.
     helix_frames: Vec<FeatureId>,
+    /// The thickens whose side and merge follow from their words.
+    thicken_words: Vec<FeatureId>,
 }
 
 impl Out {
@@ -297,6 +299,16 @@ impl Out {
                  give the axis, the radius and the hand. Assumed: the start angle turns from the \
                  x axis of the sketch about its normal.",
                 self.helix_frames.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.thicken_words.is_empty() {
+            let features = self.thicken_words.iter();
+            notes.push(SldprtLossCode::DesignThickenWordsAssumed.note(format!(
+                "the word after the thickness of a thicken is read as its side, `1` against the \
+                 normal of the surface, as the plates of a stored solid lie, and `0` along it, and \
+                 the next word as the merge of the result; {} thickens rest on it: {}",
+                self.thicken_words.len(),
                 NamedCount::of(features),
             )));
         }
@@ -712,7 +724,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         .map(|(hole, profile)| (hole.id.clone(), profile))
         .collect();
     let mut body = false;
-    for feature in features {
+    for feature in features.iter_mut() {
         let before = body;
         body |= changes_body(feature, context.read);
         if matches!(
@@ -770,7 +782,61 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             native_parents(context, feature, record);
         }
     }
+    join_no_solid(features, context, &mut out);
     out
+}
+
+/// The merge word of a thicken can stay set where no solid stands before the thicken, which then
+/// makes a new body.
+fn join_no_solid(features: &mut [Feature], context: &Context<'_>, out: &mut Out) {
+    use cadmpeg_ir::design::options::Boolean;
+
+    let place = |feature: &Feature| context.order.get(&feature.id).copied();
+    let solids = features
+        .iter()
+        .filter(|feature| !feature.is_suppressed() && makes_solid(&feature.definition.operation));
+    let Some(first) = solids.filter_map(place).min() else {
+        return;
+    };
+    for feature in features.iter_mut() {
+        let earlier = place(feature).is_some_and(|place| place <= first);
+        if let FeatureOperation::Thicken(thicken) = &mut feature.definition.operation {
+            if earlier && matches!(thicken.boolean, Some(Boolean::Apply { .. })) {
+                thicken.boolean = Some(Boolean::NewBody);
+                let path = "definition.operation.value.boolean";
+                out.inferred.push((feature.id.clone(), path));
+            }
+        }
+    }
+}
+
+const BASE_FLANGE_KIND: &str = "sldprt:base_flange";
+
+/// Whether `operation` makes a solid where none stands before it. An operation whose result the
+/// decoder does not know counts as one that does, and a knit, which makes a solid only of closed
+/// surfaces, does not.
+fn makes_solid(operation: &FeatureOperation) -> bool {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+
+    if let Some(output) = operation.solid_output() {
+        return output.body != Some(cadmpeg_ir::design::options::BodyForm::Sheet);
+    }
+    match operation {
+        // The other kinds change a wall.
+        FeatureOperation::SheetMetal(sheet) => match &sheet.kind {
+            SheetMetalKind::Wall { .. } => true,
+            SheetMetalKind::Native(kind) => kind.as_str() == BASE_FLANGE_KIND,
+            _ => false,
+        },
+        FeatureOperation::Thicken(_)
+        | FeatureOperation::Primitive(_)
+        | FeatureOperation::BoundaryFill(_)
+        | FeatureOperation::Form(_)
+        | FeatureOperation::Stored { .. }
+        | FeatureOperation::Unresolved { .. }
+        | FeatureOperation::Native { marker: None, .. } => true,
+        _ => false,
+    }
 }
 
 pub(super) fn break_corners(

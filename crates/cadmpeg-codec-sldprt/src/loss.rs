@@ -524,6 +524,8 @@ pub(crate) enum SldprtLossCode {
     DesignDraftPullSenseAssumed,
     /// The start of a helix without a curve in the solid is taken from the x axis of its sketch.
     DesignHelixFrameAssumed,
+    /// The side and the merge of a thicken are read by the plates of a stored solid.
+    DesignThickenWordsAssumed,
     DesignScaleCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
@@ -1011,6 +1013,7 @@ impl SldprtLossCode {
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
+            Self::DesignThickenWordsAssumed => "design.thicken-words-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1406,6 +1409,7 @@ impl SldprtLossCode {
             | Self::DesignSplitLineDirectionAssumed
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
+            | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1660,6 +1664,7 @@ impl SldprtLossCode {
             | Self::DesignSplitLineDirectionAssumed
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
+            | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2338,6 +2343,7 @@ mod tests {
                 "design.split-line-direction-assumed",
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
+                "design.thicken-words-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

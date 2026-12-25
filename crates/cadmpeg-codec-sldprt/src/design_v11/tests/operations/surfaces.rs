@@ -37,6 +37,18 @@ fn surface_of(
     class: &str,
     lists: Vec<Vec<WalkedEntity>>,
     words: Option<SurfaceWords>,
+    pieces: (&[([f64; 3], u32)], u16),
+    check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
+) {
+    surface_after("moExtruRefSurface_c", class, lists, words, pieces, check);
+}
+
+/// [`surface_of`], after a feature of the class `before`.
+fn surface_after(
+    before: &str,
+    class: &str,
+    lists: Vec<Vec<WalkedEntity>>,
+    words: Option<SurfaceWords>,
     (boxes, pieces): (&[([f64; 3], u32)], u16),
     check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
 ) {
@@ -45,7 +57,7 @@ fn surface_of(
         &[
             ("moRefPlane_c", "Plane1", 3),
             ("moExtruRefSurface_c", "Sheet1", 5),
-            ("moExtruRefSurface_c", "Sheet2", 7),
+            (before, "Sheet2", 7),
             (class, "Last", 9),
         ],
     );
@@ -292,6 +304,50 @@ fn a_face_deletion_closes_or_leaves_its_gap() {
                 ));
                 assert!(noted(SldprtLossCode::DesignSurfaceWordsAssumed));
                 assert!(!unread.contains("closes the gap"));
+            },
+        );
+    }
+}
+
+#[test]
+fn a_thicken_states_the_side_and_the_merge_of_its_words() {
+    use cadmpeg_ir::design::options::{Boolean, Thickness, WallSide};
+
+    let words = |side, merge| Some(SurfaceWords::Thicken { side, merge });
+    let (sheet, solid) = ("moExtruRefSurface_c", "moExtrusion_c");
+    for (before, words, side, merges) in [
+        (solid, words(0, 1), Some(WallSide::Outside), Some(true)),
+        (solid, words(1, 0), Some(WallSide::Inside), Some(false)),
+        (solid, words(2, 1), None, Some(true)),
+        // No solid stands before the thicken.
+        (sheet, words(0, 1), Some(WallSide::Outside), Some(false)),
+        (solid, None, None, None),
+    ] {
+        let lists = vec![vec![body(5)]];
+        surface_after(
+            before,
+            "moThicken_c",
+            lists,
+            words,
+            (&[], 0),
+            |operation, noted, unread| {
+                let Operation::Thicken(thicken) = operation else {
+                    panic!("expected a thicken")
+                };
+                let Some(Thickness::OneSide { side: read, .. }) = &thicken.thickness else {
+                    panic!("expected one side")
+                };
+                assert_eq!(*read, side);
+                let boolean = thicken.boolean.as_ref();
+                let joins = boolean.map(|boolean| matches!(boolean, Boolean::Apply { .. }));
+                assert_eq!(joins, merges);
+                let assumed = noted(SldprtLossCode::DesignThickenWordsAssumed);
+                assert_eq!(assumed, words.is_some());
+                assert_eq!(unread.contains("the side of a thicken"), side.is_none());
+                assert_eq!(
+                    unread.contains("the boolean of a thicken"),
+                    merges.is_none()
+                );
             },
         );
     }
