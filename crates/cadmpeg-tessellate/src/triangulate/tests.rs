@@ -178,15 +178,20 @@ fn star(
         .collect()
 }
 
-#[test]
-fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
+/// Numbers in `[0, 1)`, the same in each run.
+fn random_numbers() -> impl FnMut() -> f64 {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut random = move || {
+    move || {
         state = state
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         f64::from_bits(0x3ff0_0000_0000_0000 | (state >> 12)) - 1.0
-    };
+    }
+}
+
+#[test]
+fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
+    let mut random = random_numbers();
     let mut clipped = 0;
     for case in 0..400_u32 {
         let mut points = Vec::new();
@@ -291,19 +296,25 @@ fn a_concave_polygon_is_cut_inside_its_sides_in_each_plane_and_direction() {
     }
 }
 
-#[test]
-fn each_side_of_a_polygon_is_a_side_of_one_triangle() {
-    // The ring visits one place twice in a row.
-    let ring = [
-        [0.0, 0.0],
-        [4.0, 0.0],
-        [4.0, 0.0],
-        [4.0, 4.0],
-        [2.0, 1.0],
-        [0.0, 4.0],
-    ]
-    .map(|[x, y]| Point3::new(x, y, 0.0));
-    let triangles = cut(&ring);
+/// `ring` is cut into `n - 2` triangles that have each side of it once and
+/// whose areas, each taken positive, add up to the area of the ring.
+#[track_caller]
+fn assert_covers(ring: &[Uv]) {
+    let raised: Vec<Point3> = ring
+        .iter()
+        .map(|[x, y]| Point3::new(*x, *y, 0.5 * x - 0.25 * y))
+        .collect();
+    let triangles = cut(&raised);
+    assert_eq!(triangles.len(), ring.len() - 2);
+    let covered: f64 = triangles
+        .iter()
+        .map(|[a, b, c]| cross2(ring[*a], ring[*b], ring[*c]).abs())
+        .sum();
+    let enclosed = signed_area(ring).abs();
+    assert!(
+        (covered - enclosed).abs() <= 1e-9 * enclosed,
+        "{covered} for {enclosed}: {ring:?} {triangles:?}"
+    );
     for side in 0..ring.len() {
         let ends = [side, (side + 1) % ring.len()];
         let uses = triangles
@@ -313,6 +324,65 @@ fn each_side_of_a_polygon_is_a_side_of_one_triangle() {
             .count();
         assert_eq!(uses, 1, "{ends:?} of {triangles:?}");
     }
+}
+
+#[test]
+fn a_concave_polygon_that_repeats_points_in_a_row_is_cut_inside_its_sides() {
+    let mut ring: [Uv; 6] = [
+        [4.0, 0.0],
+        [4.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 4.0],
+        [0.0, 4.0],
+        [0.0, 0.0],
+    ];
+    for _ in 0..ring.len() {
+        ring.rotate_left(1);
+        assert_covers(&ring);
+    }
+}
+
+#[test]
+fn the_triangles_of_a_polygon_add_up_to_its_area() {
+    let mut random = random_numbers();
+    for case in 0..600_u32 {
+        let mut points = Vec::new();
+        // The grid keeps the products exact and the ring simple.
+        let step = 1.0 / 1024.0;
+        star(
+            &mut random,
+            &mut points,
+            [0.0, 0.0],
+            [1.0, 6.0],
+            4 + case % 30,
+            step,
+        );
+        let most = 1 + case % 4;
+        let mut ring = Vec::new();
+        for point in points {
+            ring.push(point);
+            for _ in 1..most {
+                if random() < 0.4 {
+                    ring.push(point);
+                }
+            }
+        }
+        if case % 2 == 1 {
+            ring.reverse();
+        }
+        let start = usize::try_from(case).unwrap() % ring.len();
+        ring.rotate_left(start);
+        assert_covers(&ring);
+    }
+}
+
+#[test]
+fn a_polygon_that_crosses_itself_says_that_its_triangles_overlap() {
+    let ring =
+        [[0.0, 0.0], [4.0, 0.0], [1.0, 3.0], [4.0, 4.0]].map(|[x, y]| Point3::new(x, y, 0.0));
+    let mut triangles = Vec::new();
+    assert!(!polygon(&ring, ring.len(), &mut triangles));
+    assert_eq!(triangles.len(), 2);
 }
 
 #[test]

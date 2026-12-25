@@ -220,7 +220,7 @@ struct Tallies {
     xform_unread: Vec<String>,
     subdivision: usize,
     rejected_faces: usize,
-    fanned_faces: usize,
+    approximated_faces: usize,
     dropped_subsets: usize,
     dropped_normals: usize,
     dropped_primvars: BTreeSet<String>,
@@ -1061,7 +1061,7 @@ impl Builder<'_, '_, '_, '_> {
                 .insert(format!("primvars:{name}"));
         }
         self.tallies.rejected_faces += mesh.rejected_faces;
-        self.tallies.fanned_faces += mesh.fanned_faces;
+        self.tallies.approximated_faces += mesh.approximated_faces;
         self.tallies.dropped_subsets += mesh.dropped_subsets.len();
         if mesh.dropped_normals {
             self.tallies.dropped_normals += 1;
@@ -2163,12 +2163,12 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         ),
     );
     push(
-        UsdLossCode::MeshFaceFanAssumed,
-        tallies.fanned_faces > 0,
+        UsdLossCode::MeshFaceCutApproximated,
+        tallies.approximated_faces > 0,
         format!(
-            "{} concave mesh faces have more vertices than the decoder cuts by their shape and \
-             were transferred as triangle fans about their first vertex",
-            tallies.fanned_faces
+            "{} mesh faces cross themselves, or are concave with more vertices than the decoder \
+             cuts by their shape, and have triangles that cover area outside their outline",
+            tallies.approximated_faces
         ),
     );
     push(

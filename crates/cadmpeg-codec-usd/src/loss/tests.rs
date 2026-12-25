@@ -31,7 +31,7 @@ fn code_strings_are_pinned() {
             "xform.not-transferred",
             "mesh.subdivision-not-applied",
             "mesh.face-rejected",
-            "mesh.face-fan-assumed",
+            "mesh.face-cut-approximated",
             "mesh.primvar-not-transferred",
             "mesh.normals-not-transferred",
             "mesh.subset-not-transferred",

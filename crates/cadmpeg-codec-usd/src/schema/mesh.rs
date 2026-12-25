@@ -60,9 +60,8 @@ pub(crate) struct MeshData {
     /// Faces that are not part of the surface: below three vertices, or
     /// indexing no point.
     pub(crate) rejected_faces: usize,
-    /// Concave faces past [`MAX_CLIPPED_FACE`], which are fans about their
-    /// first vertex.
-    pub(crate) fanned_faces: usize,
+    /// Faces whose triangles cover area outside their outline.
+    pub(crate) approximated_faces: usize,
     pub(crate) subsets: Vec<Subset>,
     /// Subsets that overlap another subset or name no face.
     pub(crate) dropped_subsets: Vec<String>,
@@ -130,7 +129,7 @@ pub(crate) fn read(
     let mut triangles = Vec::new();
     let mut corners = Vec::new();
     let mut rejected_faces = 0;
-    let mut fanned_faces = 0;
+    let mut approximated_faces = 0;
     let mut ring = Vec::new();
     let mut cuts = Vec::new();
     let mut start = 0_usize;
@@ -173,7 +172,7 @@ pub(crate) fn read(
                 .map(|[x, y, z]| Point3::new(*x, *y, *z)),
         );
         if !cadmpeg_tessellate::polygon(&ring, MAX_CLIPPED_FACE, &mut cuts) {
-            fanned_faces += 1;
+            approximated_faces += 1;
         }
         for [first, second, third] in cuts.iter().copied() {
             let (second, third) = if left_handed {
@@ -246,7 +245,7 @@ pub(crate) fn read(
         normals,
         subdivision,
         rejected_faces,
-        fanned_faces,
+        approximated_faces,
         subsets,
         dropped_subsets,
         dropped_normals,

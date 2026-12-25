@@ -110,7 +110,7 @@ fn mesh_losses_are_emitted() {
 }
 
 #[test]
-fn a_concave_face_with_too_many_vertices_is_reported_as_a_fan() {
+fn a_concave_face_with_too_many_vertices_is_reported() {
     const VERTICES: u32 = 8200;
     let points: Vec<String> = (0..VERTICES)
         .map(|at| {
@@ -126,7 +126,7 @@ fn a_concave_face_with_too_many_vertices_is_reported_as_a_fan() {
             indices.join(", "),
             points.join(", ")
         )),
-        UsdLossCode::MeshFaceFanAssumed,
+        UsdLossCode::MeshFaceCutApproximated,
     );
 }
 

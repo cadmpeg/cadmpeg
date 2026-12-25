@@ -76,9 +76,10 @@ pub(crate) enum UsdLossCode {
     /// Mesh faces that are degenerate or index no point were not
     /// transferred.
     MeshFaceRejected,
-    /// A concave mesh face with too many vertices to cut by its shape was
-    /// transferred as a triangle fan about its first vertex.
-    MeshFaceFanAssumed,
+    /// The triangles of a mesh face cover area outside its outline: the face
+    /// crosses itself, or is concave with too many vertices to cut by its
+    /// shape.
+    MeshFaceCutApproximated,
     /// Mesh primvars other than normals and display color were not
     /// transferred.
     MeshPrimvarNotTransferred,
@@ -293,7 +294,9 @@ impl UsdLossCode {
                 ("mesh.subdivision-not-applied", Info, T::SubdOmitted)
             }
             Self::MeshFaceRejected => ("mesh.face-rejected", Warning, T::GeometryNotTransferred),
-            Self::MeshFaceFanAssumed => ("mesh.face-fan-assumed", Warning, T::DecodeDiagnostic),
+            Self::MeshFaceCutApproximated => {
+                ("mesh.face-cut-approximated", Warning, T::DecodeDiagnostic)
+            }
             Self::MeshPrimvarNotTransferred => (
                 "mesh.primvar-not-transferred",
                 Info,

@@ -10,6 +10,10 @@ use cadmpeg_ir::math::Point3;
 use crate::face::Refusal;
 use crate::plane::{cross, cross2, signed_area, sub, Uv};
 
+/// Share of the area of a polygon that its triangles may cover twice, for the
+/// rounding of collinear vertices.
+const OVERLAP_SHARE: f64 = 1e-9;
+
 /// The rings of one region by vertex index: the outer ring and its holes.
 pub(crate) struct Rings<'a> {
     pub(crate) points: &'a [Uv],
@@ -212,17 +216,18 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
     Ok(triangles)
 }
 
-/// Appends to `out` the triangles of the polygon `ring` as ring positions,
-/// each in the direction of the ring. Every side of the ring is a side of one
-/// triangle.
+/// Appends to `out` the `n - 2` triangles of the polygon `ring` of `n`
+/// vertices as ring positions, each in the direction of the ring. Every side of
+/// the ring is a side of one triangle, so a vertex that repeats the one before
+/// it gives a triangle with no area. The result is whether the triangles cover
+/// the inside of the ring and no more.
 ///
 /// The ring is seen along the axis nearest its normal. A ring that is a fan
 /// about its first vertex there gives that fan, and another ring gives the ears
 /// that are clipped from it. A ring that encloses no area gives the fan.
 ///
-/// The work of clipping grows with the square of the vertex count. A ring of
-/// more than `limit` vertices that is no fan gives the fan too, and only then
-/// the result is `false`.
+/// The work of clipping grows with the square of the vertex count, so a ring of
+/// more than `limit` vertices that is no fan gives the fan too.
 pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool {
     let (Some(first), Some(last)) = (ring.first(), ring.len().checked_sub(1)) else {
         return true;
@@ -259,9 +264,26 @@ pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool
         return covered;
     }
     let points: Vec<Uv> = ring.iter().map(flat).collect();
-    let positions: Vec<usize> = (0..ring.len()).collect();
-    out.extend(clip(&points, &positions));
-    true
+    let count = points.len();
+    let kept: Vec<usize> = (0..count)
+        .filter(|at| points[*at] != points[(at + count - 1) % count])
+        .collect();
+    let mut triangles = clip(&points, &kept);
+    let reversed: f64 = triangles
+        .iter()
+        .map(|[a, b, c]| cross2(points[*a], points[*b], points[*c]).min(0.0))
+        .sum();
+    for (at, start) in kept.iter().enumerate() {
+        let end = kept[(at + 1) % kept.len()];
+        let mut previous = *start;
+        let mut copy = (start + 1) % count;
+        while copy != end {
+            triangles.push([previous, copy, end]);
+            (previous, copy) = (copy, (copy + 1) % count);
+        }
+    }
+    out.extend(triangles);
+    -reversed <= OVERLAP_SHARE * normal[axis].abs()
 }
 
 /// The `n - 2` triangles of a counterclockwise ring of `n` vertices. A ring
