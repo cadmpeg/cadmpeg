@@ -878,16 +878,20 @@ and vertex are placed by the `Placement` of the object that stores the shape.
 
 | Mode | References | Roles of the whole plane |
 |---|---|---|
-| `NormalToEdge` | one edge on a line or a circle | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
+| `NormalToEdge` | one edge on a line, a circle, an ellipse, a parabola, a hyperbola, or a B-spline | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
 | `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
 
 `F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
 line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin
-(10, 15, 5) and normal (0, 0, −1). `MapPathParameter` is thus a fraction of the edge, and the plane
-normal is parallel to the edge. The normal is against the stored direction of the edge there, so the
-`Perpendicular` input is reversed; the decoder reads this sense from each stored frame. The fraction
-0.5 does not show the end that it is measured from. The decoder accepts a frame at the fraction from
-the start of the stored edge, and leaves the end unstated where both ends give the same point.
+(10, 15, 5) and normal (0, 0, −1). `normal_planes.FCStd`, saved by FreeCAD 1.1.4, has planes at 0.3
+and 0.6 on an arc of a circle, of an ellipse, of a parabola, and of a hyperbola, and on a B-spline,
+and at 0.3 on two edges of a box, one of which is reversed. Each plane is at the point of the curve
+at the parameter `first + MapPathParameter × (last − first)`, where `first` and `last` are the
+parameter range of the edge. `MapPathParameter` is thus a fraction of the parameter range, always
+from the start of the curve and whatever the orientation of the edge. The value is a `Ratio` on a
+line or a circle, where the parameter is proportional to the arc length, and a `ParameterRatio` on
+the other curves. The normal of the attached frame is against the direction of the curve there, so
+the `Perpendicular` input is reversed; the decoder reads this sense from each stored frame.
 
 `F16f`, saved by the same versions, shows `TangentPlane`. `Face1` of its `Pad` is a cylinder of radius
 10 about Z, the vertex is at (0, −10, 0), and the plane has that origin and normal (0, −1, 0). The
