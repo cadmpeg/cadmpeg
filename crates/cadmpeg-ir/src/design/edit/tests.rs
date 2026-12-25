@@ -44,7 +44,7 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
 use crate::scalar::{FiniteReal, Length};
 use crate::topology::{Body, BodyKind, Region};
-use crate::units::FinitePoint3;
+use crate::units::{FinitePoint3, Tolerances};
 use crate::CadIr;
 
 mod configuration_switch;
@@ -1322,6 +1322,24 @@ fn set_parameter_expression_refuses_an_ill_typed_tree() {
             .unwrap();
     }
     assert_eq!(cache(&document, 1), Some(ParameterValue::Number(real(3.0))));
+}
+
+/// `0.1 + 0.2 - 0.3` leaves a rounding error of 5.6e-17 where the source stores
+/// zero.
+#[test]
+fn a_number_that_cancels_agrees_with_a_stored_zero() {
+    let stored = |value: f64| Value::Number {
+        value: real(value),
+        quantity: Quantity::REAL,
+    };
+    let agrees = |text: &str, value: f64| {
+        let evaluated = value_of(text).unwrap();
+        evaluated.agrees(&stored(value), &Tolerances::default(), false)
+    };
+    assert!(agrees("0.1 + 0.2 - 0.3", 0.0));
+    assert!(!agrees("1e-8", 0.0));
+    assert!(agrees("1e6 + 1e-4", 1e6));
+    assert!(!agrees("1e6 + 1e-2", 1e6));
 }
 
 #[test]
