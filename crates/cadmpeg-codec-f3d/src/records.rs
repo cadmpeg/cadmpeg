@@ -39,6 +39,8 @@ pub(crate) mod sketch_links;
 pub(crate) mod sketch_placement;
 pub(crate) mod sketch_relations;
 #[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
 mod tests;
 pub(crate) mod topology;
 pub(crate) mod xref;

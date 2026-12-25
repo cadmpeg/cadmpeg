@@ -533,7 +533,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             incident_curves: Vec::new(),
         },
         record_form: SketchPointRecordForm::version11(
-            5,
+            std::num::NonZeroU64::new(5).unwrap(),
             SketchPointClosure::Selector0State0,
             None,
             0.0,
@@ -664,7 +664,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
                     incident_curves: Vec::new(),
                 },
                 record_form: SketchPointRecordForm::version11(
-                    1,
+                    std::num::NonZeroU64::new(1).unwrap(),
                     SketchPointClosure::Selector0State0,
                     None,
                     0.0,

@@ -101,11 +101,12 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         operand
     };
 
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#42",
         crate::records::feature::scope::DesignFeatureKind::Extrude,
         42,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);

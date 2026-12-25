@@ -9,11 +9,12 @@ use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm}
 const EPS_LINEAR: f64 = 1.0e-6;
 
 fn scope(record: u32) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:parameter-scope#{record}"),
         DesignFeatureKind::Sketch,
         record,
     )
+    .unwrap()
 }
 
 fn placement(record: u32, scope_record_index: Option<u32>) -> DesignSketchPlacement {

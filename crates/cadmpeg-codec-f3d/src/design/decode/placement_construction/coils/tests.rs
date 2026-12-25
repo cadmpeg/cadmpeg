@@ -35,11 +35,12 @@ fn fixture() -> (
     bytes.extend_from_slice(&1331u64.to_le_bytes());
     bytes.extend_from_slice(&183u64.to_le_bytes());
     indexed_header(&mut bytes, *b"311", 104);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::CoilPrimitive,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 431;

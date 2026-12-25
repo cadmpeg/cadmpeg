@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     test_row_differences, write_test_rows, AdmittedTables, ConfiguredValue, TestRowTarget,
 };
-use crate::test_support::configuration_table::{
+use crate::records::test_support::{
     bool_cell, expression_cell, object_target, property_target, string_cell, table_document,
 };
 use cadmpeg_core::json;

@@ -16,11 +16,12 @@ use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
 
 #[test]
 fn class_296_two_sided_to_faces_role_0x12_is_a_face_group_only_in_its_exact_scope() {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#296536",
         crate::records::feature::scope::DesignFeatureKind::Extrude,
         296_536,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 1000;
