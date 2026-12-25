@@ -400,9 +400,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         record: &NamedRecord<'a>,
         name: &str,
     ) -> Result<Option<ParameterId>, CodecError> {
-        Ok(self
-            .value(record, name, ScalarKind::Angle)?
-            .map(|value| value.id))
+        self.parameter(record, name, ScalarKind::Angle, |_| true)
     }
 
     /// The one real of field `name` where it is positive.
@@ -411,10 +409,9 @@ impl<'r, 'a> Reader<'r, 'a> {
         record: &NamedRecord<'a>,
         name: &str,
     ) -> Result<Option<ParameterId>, CodecError> {
-        Ok(self
-            .value(record, name, ScalarKind::Real)?
-            .filter(|value| PositiveReal::new(value.stored).is_some())
-            .map(|value| value.id))
+        self.parameter(record, name, ScalarKind::Real, |stored| {
+            PositiveReal::new(stored).is_some()
+        })
     }
 
     /// The direction that field `name` selects. `DirType` 0 names an element
@@ -1290,18 +1287,27 @@ impl<'r, 'a> Reader<'r, 'a> {
         ))
     }
 
+    /// The blend of the two faces that the fields `names` select.
+    fn blend_of_pair(
+        &self,
+        record: &NamedRecord<'a>,
+        names: [&str; 2],
+    ) -> Result<Option<Shape>, CodecError> {
+        Ok(match self.pair(record, names)? {
+            Some(faces) => Some(Shape::Blend {
+                faces,
+                radius: self.positive(record, "Radius")?,
+            }),
+            None => None,
+        })
+    }
+
     fn sheet_fillet(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         let shape = match self
             .select(record, "TypeObject")
             .filter(|variant| variant.class() == "GSMFilletBiTangent")
         {
-            Some(variant) => match self.pair(variant, ["Element1", "Element2"])? {
-                Some(faces) => Some(Shape::Blend {
-                    faces,
-                    radius: self.positive(variant, "Radius")?,
-                }),
-                None => None,
-            },
+            Some(variant) => self.blend_of_pair(variant, ["Element1", "Element2"])?,
             None => None,
         };
         Ok(Read::new(
@@ -1316,15 +1322,8 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     fn face_fillet(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
-        let shape = match self.pair(record, ["Face1", "Face2"])? {
-            Some(faces) => Some(Shape::Blend {
-                faces,
-                radius: self.positive(record, "Radius")?,
-            }),
-            None => None,
-        };
         Ok(Read::new(
-            shape,
+            self.blend_of_pair(record, ["Face1", "Face2"])?,
             &[
                 "BitangencyType",
                 "ConicMode",

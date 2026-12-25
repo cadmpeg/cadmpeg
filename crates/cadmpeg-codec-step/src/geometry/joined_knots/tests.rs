@@ -163,6 +163,94 @@ fn partial_join_normalization_preserves_the_other_full_join() {
     assert_eq!(points, [Ref(1), Ref(2), Ref(3), Ref(4), Ref(5)]);
 }
 
+/// The record of a surface of degree one by one with a full join at 1 between
+/// rows of poles, or `across` them. Row or column `i` lies at
+/// `x = stations[i].0` with the weight `stations[i].1`, and the surface has no
+/// weights where all are one.
+fn written_joins(stations: &[(f64, f64)], across: bool) -> String {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    let joined = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0], false);
+    let straight = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let grid = |value: &dyn Fn(usize, f64) -> f64| -> Vec<Vec<f64>> {
+        if across {
+            [0.0, 5.0]
+                .map(|y| (0..stations.len()).map(|i| value(i, y)).collect())
+                .to_vec()
+        } else {
+            (0..stations.len())
+                .map(|i| [0.0, 5.0].map(|y| value(i, y)).to_vec())
+                .collect()
+        }
+    };
+    let x = grid(&|i, _| stations[i].0);
+    let y = grid(&|_, y| y);
+    let points = x
+        .iter()
+        .zip(&y)
+        .map(|(x, y)| {
+            x.iter()
+                .zip(y)
+                .map(|(&x, &y)| Point3::new(x, y, 0.0))
+                .collect()
+        })
+        .collect();
+    let weights = stations
+        .iter()
+        .any(|station| station.1 != 1.0)
+        .then(|| grid(&|i, _| stations[i].1));
+    let (u, v) = if across {
+        (straight, joined)
+    } else {
+        (joined, straight)
+    };
+    let surface = NurbsSurface::from_lanes(u, v, NurbsSurfaceLanes::new(points, weights), false)
+        .expect("source surface");
+    let mut emitter = crate::writer::Emitter::new();
+    super::super::nurbs_surface(&mut emitter, &surface).expect("written surface");
+    emitter
+        .into_lines()
+        .into_iter()
+        .find(|line| line.contains("B_SPLINE_SURFACE"))
+        .expect("the record of the surface")
+}
+
+#[test]
+fn a_surface_states_an_interior_join_of_equal_poles_at_its_degree() {
+    let polynomial = [(0.0, 1.0), (3.0, 1.0), (3.0, 1.0), (4.0, 1.0)];
+    let rational = polynomial.map(|(x, _)| (x, 1.0 + x));
+    let record = written_joins(&polynomial, false);
+    assert!(record.contains("((#1,#2),(#3,#4),(#5,#6))"), "{record}");
+    assert!(
+        record.contains("(2,1,2),(2,2),(0.,1.,2.),(0.,1.)"),
+        "{record}"
+    );
+    let record = written_joins(&polynomial, true);
+    assert!(record.contains("((#1,#2,#3),(#4,#5,#6))"), "{record}");
+    assert!(
+        record.contains("(2,2),(2,1,2),(0.,1.),(0.,1.,2.)"),
+        "{record}"
+    );
+    let record = written_joins(&rational, false);
+    assert!(record.contains("((1.,1.),(4.,4.),(5.,5.))"), "{record}");
+    let record = written_joins(&rational, true);
+    assert!(record.contains("((1.,4.,5.),(1.,4.,5.))"), "{record}");
+}
+
+#[test]
+fn a_surface_keeps_an_interior_join_of_different_poles() {
+    for stations in [
+        [(0.0, 1.0), (3.0, 1.0), (3.5, 1.0), (4.0, 1.0)],
+        [(0.0, 1.0), (3.0, 2.0), (3.0, 3.0), (4.0, 1.0)],
+    ] {
+        let record = written_joins(&stations, false);
+        assert!(
+            record.contains("(2,2,2),(2,2),(0.,1.,2.),(0.,1.)"),
+            "{record}"
+        );
+    }
+}
+
 #[test]
 fn periodic_curve_knots_and_poles_remain_in_their_native_convention() {
     let mut points = vec![Ref(1), Ref(2), Ref(2), Ref(3)];

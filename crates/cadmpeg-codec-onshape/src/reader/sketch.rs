@@ -26,8 +26,8 @@ use super::{
 
 mod record;
 pub(in crate::reader) use record::{
-    find, find_entity, spline, Aligned, Locus, LocusKind, ModelVertex, Operand, Relation,
-    SketchFrame, SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
+    find, find_entity, Aligned, Locus, LocusKind, ModelVertex, Operand, Relation, SketchFrame,
+    SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) fn frame(
@@ -894,7 +894,15 @@ fn locus_position(locus: &Locus, entities: &[SolvedEntity]) -> Mapping<Point2> {
     if matches!(entity.geometry, SolvedGeometry::Arc { .. })
         && matches!(locus.kind, LocusKind::Start | LocusKind::End)
     {
-        return entity.geometry.arc_end(locus.kind == LocusKind::Start);
+        let [start, end] = entity
+            .geometry
+            .ends()?
+            .ok_or("the sketch point's position is missing")?;
+        return Ok(if locus.kind == LocusKind::Start {
+            start
+        } else {
+            end
+        });
     }
     let key = match (locus.kind, entity.geometry.kind()) {
         (LocusKind::Entity, "point") => "position",

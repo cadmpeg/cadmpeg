@@ -1852,26 +1852,12 @@ fn read_listed_entity(
     let Some(arc) = arc_geometry(center_m, start_m, end_m, sweep, project) else {
         return Some(Err(ChordConflict::NoArc));
     };
-    let SketchGeometryDefinition::Arc {
-        center,
-        radius,
-        start_angle,
-        end_angle,
-    } = *arc.definition()
-    else {
+    let Some([first, last]) = arc.ends() else {
         return Some(Err(ChordConflict::NoArc));
-    };
-    let (center, radius) = (center.get(), radius.get());
-    let at = |angle: f64| {
-        Point2::new(
-            center.u + radius * angle.cos(),
-            center.v + radius * angle.sin(),
-        )
     };
     let near = |left: Point2, right: Point2| {
         (left.u - right.u).hypot(left.v - right.v) <= LINEAR_RESOLUTION_MM
     };
-    let (first, last) = (at(start_angle.get()), at(end_angle.get()));
     let endpoints = if near(first, start_ir) && near(last, end_ir) {
         [start_at, end_at]
     } else if near(first, end_ir) && near(last, start_ir) {
