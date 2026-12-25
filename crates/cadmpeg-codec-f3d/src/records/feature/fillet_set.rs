@@ -2,6 +2,7 @@
 //! Fillet set records that a parameter-owned `Fillet` scope names in its prefix.
 
 use super::fixed_parameters::DesignFixedFilletParameters;
+use super::full_round::DesignFullRoundList;
 use crate::records::topology::fillet::{DesignFilletMidpoint, DesignFilletRadiusLaw};
 use serde::{Deserialize, Serialize};
 
@@ -17,10 +18,13 @@ cadmpeg_core::named_optional_field!(
     "tangency_weight_owner_record_index"
 );
 
+/// Operation data of a `Fillet` scope: fixed scalar lanes, or the fillet sets or the
+/// full rounds of its prefix.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct DesignFilletScope {
     pub(crate) fixed: Option<DesignFixedFilletParameters>,
     pub(crate) sets: Option<DesignFilletSetList>,
+    pub(crate) full_rounds: Option<DesignFullRoundList>,
 }
 
 impl DesignFilletScope {
@@ -30,10 +34,21 @@ impl DesignFilletScope {
     ) -> Self {
         match sets {
             Some(sets) => Self {
-                fixed: None,
                 sets: Some(sets),
+                ..Self::default()
             },
-            None => Self { fixed, sets: None },
+            None => Self {
+                fixed,
+                ..Self::default()
+            },
+        }
+    }
+
+    /// The payload of a `Fillet` scope whose prefix names full rounds.
+    pub(crate) fn full_rounds(list: DesignFullRoundList) -> Self {
+        Self {
+            full_rounds: Some(list),
+            ..Self::default()
         }
     }
 }

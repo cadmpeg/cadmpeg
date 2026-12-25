@@ -69,6 +69,8 @@ pub(super) struct Out {
     pub(super) conic_ratio: Vec<ParameterId>,
     fillet_radii: Vec<FeatureId>,
     unread: Vec<(FeatureId, &'static str)>,
+    sketch_pattern_layouts: Vec<(FeatureId, usize)>,
+    sketch_pattern_counts: Vec<(FeatureId, usize, Option<usize>)>,
     native: Vec<FeatureId>,
     pub(super) foreign: Foreign,
     unmeasured_hole_starts: Vec<FeatureId>,
@@ -112,6 +114,21 @@ impl Out {
 
     pub(super) fn notes(&self) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
+        for (feature, points, instances) in &self.sketch_pattern_counts {
+            let instances =
+                instances.map_or_else(|| "unread".to_owned(), |count| count.to_string());
+            notes.push(SldprtLossCode::DesignOperandUnread.note(format!(
+                "{feature}: the skipped instances of a sketch-driven pattern are unread; \
+                 stored sketch points: {points}; stored instances including seed: {instances}"
+            )));
+        }
+        for (feature, at) in &self.sketch_pattern_layouts {
+            notes.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
+                "{feature}: moSketchPattern_c at +{at}: assume the declared profile component \
+                 and closing reference position define the point layout; the reference selection \
+                 method stays unread"
+            )));
+        }
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
         notes.extend(self.lofts.notes());

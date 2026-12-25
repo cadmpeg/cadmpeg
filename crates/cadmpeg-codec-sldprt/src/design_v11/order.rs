@@ -54,6 +54,7 @@ pub(super) fn regeneration_order<'a>(
     })
 }
 
+/// present order. Picks that form a cycle move no member of it.
 fn order<'a>(
     timeline: &Timeline,
     picks: &[(FeatureId, FeatureId)],
@@ -99,10 +100,31 @@ fn order<'a>(
         for (rank, index) in preferred.into_iter().enumerate() {
             priority[index] = rank;
         }
-        sorted(&picked_edges, &priority)
+        sorted(&picked_edges, &priority).or_else(|| sorted(&acyclic(picked_edges), &serialized))
     })?;
     let moved = order.iter().enumerate().any(|(at, &index)| at != index);
     moved.then_some(order)
+}
+
+/// `edges` without those that close a cycle: an edge on a cycle, or on a way
+/// from one cycle to another, stays only where its source is serialized before
+/// its consumer.
+fn acyclic(mut edges: HashSet<(usize, usize)>) -> HashSet<(usize, usize)> {
+    let mut cyclic = edges.clone();
+    loop {
+        let sources = cyclic.iter().map(|(source, _)| *source);
+        let sources = sources.collect::<HashSet<_>>();
+        let consumers = cyclic.iter().map(|(_, consumer)| *consumer);
+        let consumers = consumers.collect::<HashSet<_>>();
+        let held = cyclic.len();
+        cyclic
+            .retain(|(source, consumer)| consumers.contains(source) && sources.contains(consumer));
+        if cyclic.len() == held {
+            break;
+        }
+    }
+    edges.retain(|edge| edge.0 < edge.1 || !cyclic.contains(edge));
+    edges
 }
 
 fn sorted<'a>(
@@ -119,4 +141,18 @@ fn sorted<'a>(
         |at| priority[at],
     );
     (order.len() == priority.len()).then_some(order)
+}
+#[cfg(test)]
+mod tests {
+    use super::{acyclic, sorted};
+    use std::collections::HashSet;
+
+    #[test]
+    fn a_cycle_of_picks_leaves_the_other_picks_in_force() {
+        // 1 and 2 pick each other; 0 picks 3 and 4 picks 2.
+        let edges = HashSet::from([(1, 2), (2, 1), (3, 0), (2, 4)]);
+        let kept = acyclic(edges);
+        assert_eq!(kept, HashSet::from([(1, 2), (3, 0), (2, 4)]));
+        assert_eq!(sorted(&kept, &[0, 1, 2, 3, 4]), Some(vec![1, 2, 3, 0, 4]));
+    }
 }
