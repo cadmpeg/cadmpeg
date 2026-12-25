@@ -171,21 +171,12 @@ fn presentation_context_usage_walk_refuses_depth_limit() {
 #11=ITEM();\
 #12=ITEM();\
 ENDSEC;END-ISO-10303-21;";
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("shuo exchange");
     let ir = cadmpeg_ir::document::CadIr::empty();
     let graph = super::super::context::OccurrenceGraph::of(&ir);
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(source, &arena, &policy).expect("root fits policy");
-    let result = super::super::context::resolve_context_occurrence(5, &exchange, &graph, &ctx);
-    assert!(matches!(
-        result,
-        Err(CodecError::ResourceLimit(refusal))
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_presentation_context_usage_walk"
-    ));
+    assert_depth_refusal(
+        source,
+        0,
+        "step_presentation_context_usage_walk",
+        |exchange, ctx| super::super::context::resolve_context_occurrence(5, exchange, &graph, ctx),
+    );
 }
