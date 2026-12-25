@@ -36,9 +36,15 @@ use std::sync::Arc;
 /// the parameters with both ends doubled.
 #[must_use]
 pub fn linear_knots(parameters: impl IntoIterator<Item = f64>) -> Vec<f64> {
-    let mut knots = Vec::from_iter(parameters);
-    if let (Some(&first), Some(&last)) = (knots.first(), knots.last()) {
-        knots.insert(0, first);
+    let parameters = parameters.into_iter();
+    let mut knots = Vec::with_capacity(parameters.size_hint().0 + 2);
+    for parameter in parameters {
+        if knots.is_empty() {
+            knots.push(parameter);
+        }
+        knots.push(parameter);
+    }
+    if let Some(&last) = knots.last() {
         knots.push(last);
     }
     knots
