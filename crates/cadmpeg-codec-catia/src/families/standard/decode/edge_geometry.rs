@@ -46,8 +46,9 @@ const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 /// Largest sine of the angle between two cylinder axes that count as parallel.
 const EPS_PARALLEL_AXES_SINE: f64 = 1.0e-5;
 
-/// The largest vertex miss that an edge states as its tolerance.
-const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
+/// The largest vertex miss that an edge states as its tolerance and that a
+/// conic arc admits at an end.
+pub(super) const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
 
 /// Keeps the edges whose curve misses a stored vertex.
 ///
