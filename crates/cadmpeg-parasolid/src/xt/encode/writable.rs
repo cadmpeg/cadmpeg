@@ -867,7 +867,25 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
             SurfaceGeometry::Procedural { cache: None, .. } => None,
         })
         .collect();
-    let chart_index = ChartIndex::new(ir);
+    let mut reduced = Vec::new();
+    let mut owned = Cow::Borrowed(ir);
+    if !surfaces.is_empty() {
+        let model = &mut owned.to_mut().geometry;
+        for (index, written, construction) in surfaces {
+            let surface = &mut model.surfaces[index];
+            if let Some(construction) = construction {
+                reduced.push(ReducedProcedural {
+                    carrier: CarrierFamily::Surface,
+                    id: surface.id.to_string(),
+                    construction,
+                });
+            }
+            surface.geometry = SurfaceGeometry::Solved(written);
+        }
+    }
+    // The reader evaluates the written supports.
+    let evaluated = owned.clone();
+    let chart_index = ChartIndex::evaluated_on(ir, &evaluated);
     let mut intervals = EdgeIntervals::new(ir);
     let spine_uses = SpineUses::new(ir);
     let arena = DecodeArena::new();
@@ -876,6 +894,9 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
         &context,
         model_geometry_work_limit(MAX_ADAPTIVE_GEOMETRY_WORK, ir.geometry.coedges.len()),
     );
+    let charted = |geometry: &CurveGeometry, blends| {
+        chart(&chart_index, geometry, blends, &context).map(|chart| chart.is_some())
+    };
     let mut spine_candidates = Vec::new();
     let curves: Vec<ReducedCurve> = ir
         .geometry
@@ -890,15 +911,15 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                 Vec::new(),
             ))),
             CurveGeometry::Solved(_) => None,
-            CurveGeometry::Procedural { cache: Some(_), .. }
-                if chart(&chart_index, &curve.geometry, BlendSupports::Refused).is_some() =>
-            {
-                None
-            }
             CurveGeometry::Procedural {
                 construction,
                 cache: Some(cache),
             } => {
+                match charted(&curve.geometry, BlendSupports::Refused) {
+                    Ok(true) => return None,
+                    Ok(false) => {}
+                    Err(limit) => return Some(Err(limit)),
+                }
                 let written = cache
                     .flattened()
                     .unwrap_or(Cow::Borrowed(cache))
@@ -909,7 +930,10 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                 };
                 let spine = spine_uses.on_spine(&curve.id);
                 let charted = (!dropped.is_empty() || !spine.is_empty())
-                    && chart(&chart_index, &curve.geometry, BlendSupports::Admitted).is_some();
+                    && match charted(&curve.geometry, BlendSupports::Admitted) {
+                        Ok(charted) => charted,
+                        Err(limit) => return Some(Err(limit)),
+                    };
                 if charted
                     && (!dropped.is_empty()
                         || match spine_uses.need_spine_tolerance(spine, &budget) {
@@ -932,22 +956,10 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
             CurveGeometry::Procedural { cache: None, .. } => None,
         })
         .collect::<Result<_, _>>()?;
-    if surfaces.is_empty() && curves.is_empty() {
-        return Ok((Cow::Borrowed(ir), Vec::new(), Vec::new()));
+    if curves.is_empty() {
+        return Ok((owned, reduced, Vec::new()));
     }
-    let mut owned = ir.clone();
-    let mut reduced = Vec::new();
-    for (index, written, construction) in surfaces {
-        let surface = &mut owned.geometry.surfaces[index];
-        if let Some(construction) = construction {
-            reduced.push(ReducedProcedural {
-                carrier: CarrierFamily::Surface,
-                id: surface.id.to_string(),
-                construction,
-            });
-        }
-        surface.geometry = SurfaceGeometry::Solved(written);
-    }
+    let mut owned = owned.into_owned();
     let mut dropped_edge_intervals = Vec::new();
     for (index, written, construction, dropped) in curves {
         dropped_edge_intervals.extend(dropped);

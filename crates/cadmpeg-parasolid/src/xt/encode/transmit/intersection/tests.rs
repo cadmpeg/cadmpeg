@@ -2,8 +2,12 @@
 //! Unit tests for the INTERSECTION records of the transmit writer.
 
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::geometry::{
+    analytic::{CylinderSurface, PlaneSurface},
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::ProceduralCurveId;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::FiniteVector;
 
 use super::chart;
@@ -15,6 +19,7 @@ use crate::xt::encode::{writable_model, write_transmit_stream};
 use crate::xt::layout_profile::ParasolidFixedLayout;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::XtKind;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, WorkBudget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendCrossSection;
 
@@ -58,6 +63,20 @@ fn edge_cache(ir: &cadmpeg_ir::document::CadIr) -> (Vec<Point3>, Vec<f64>) {
     )
 }
 
+/// Whether the writer states `geometry` as a chart on supports without blends.
+fn is_charted(ir: &CadIr, geometry: &CurveGeometry) -> bool {
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    chart(
+        &super::ChartIndex::new(ir),
+        geometry,
+        super::BlendSupports::Refused,
+        &context,
+    )
+    .expect("the evaluation stays within limits")
+    .is_some()
+}
+
 #[test]
 fn a_raised_cache_tolerance_states_the_serialized_chordal_error() {
     let mut ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");
@@ -99,9 +118,9 @@ fn a_scaled_chart_reads_back_to_its_exact_parameters() {
     assert_eq!(intersection.samples.parameters(), parameters);
 }
 
-/// Chart points with chords of unequal, irregular lengths.
-fn irregular_points() -> Vec<Point3> {
-    (0..12_i32)
+/// Chords of unequal, irregular lengths.
+fn irregular_steps() -> Vec<f64> {
+    let points = (0..12_i32)
         .map(|step| {
             let t = f64::from(step);
             Point3::new(
@@ -110,27 +129,27 @@ fn irregular_points() -> Vec<Point3> {
                 (t * 0.71).sin() * 3.3,
             )
         })
+        .collect::<Vec<_>>();
+    points
+        .windows(2)
+        .map(|pair| Point3::distance(pair[0], pair[1]) / 1000.0)
         .collect()
 }
 
 #[test]
-fn the_exact_base_scale_reproduces_every_chord_rule_parameter() {
-    let points = irregular_points();
+fn the_exact_base_scale_reproduces_every_stepped_parameter() {
+    let steps = irregular_steps();
     let mut inexact_estimates = 0_usize;
     for step in 1..200_i32 {
         let source_scale = f64::from(step) * 0.618_033_988_749_894_8;
         let mut parameters = vec![-0.25];
-        parameters.extend(super::chord_rule_parameters(&points, -0.25, source_scale));
-        let scale = super::exact_base_scale(&points, &parameters).expect("an exact scale");
-        let read: Vec<f64> = super::chord_rule_parameters(&points, -0.25, scale).collect();
+        parameters.extend(super::stepped_parameters(&steps, -0.25, source_scale));
+        let scale = super::exact_base_scale(&steps, &parameters).expect("an exact scale");
+        let read: Vec<f64> = super::stepped_parameters(&steps, -0.25, scale).collect();
         assert_eq!(read, parameters[1..]);
         let span = parameters[parameters.len() - 1] - parameters[0];
-        let chord: f64 = points
-            .windows(2)
-            .map(|pair| Point3::distance(pair[0], pair[1]) / 1000.0)
-            .sum();
-        let estimate: Vec<f64> =
-            super::chord_rule_parameters(&points, -0.25, span / chord).collect();
+        let chord: f64 = steps.iter().sum();
+        let estimate: Vec<f64> = super::stepped_parameters(&steps, -0.25, span / chord).collect();
         if estimate != parameters[1..] {
             inexact_estimates += 1;
         }
@@ -140,11 +159,11 @@ fn the_exact_base_scale_reproduces_every_chord_rule_parameter() {
 
 #[test]
 fn parameters_off_the_chord_rule_have_no_exact_base_scale() {
-    let points = irregular_points();
+    let steps = irregular_steps();
     let mut parameters = vec![0.0];
-    parameters.extend(super::chord_rule_parameters(&points, 0.0, 1.5));
+    parameters.extend(super::stepped_parameters(&steps, 0.0, 1.5));
     parameters[4] += 1.0e-9;
-    assert_eq!(super::exact_base_scale(&points, &parameters), None);
+    assert_eq!(super::exact_base_scale(&steps, &parameters), None);
 }
 
 #[test]
@@ -161,6 +180,133 @@ fn a_chart_cache_intersection_is_not_reduced() {
         .find(|c| &c.id == curve)
         .unwrap();
     assert!(matches!(carrier.geometry, CurveGeometry::Procedural { .. }));
+}
+
+/// The fixture with its supports turned into a plane and a round cylinder, and
+/// its chart into points at unequal angles of their circle with `parameters`.
+fn round_intersection(angles: &[f64], parameters: &[f64]) -> (CadIr, CurveGeometry) {
+    const RADIUS: f64 = 20.0;
+    let mut ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");
+    let geometry = &mut ir.geometry;
+    let context = geometry.procedural_curves[0]
+        .intersection_context_mut()
+        .expect("an intersection");
+    let supports = [0, 1].map(|side| context.sides()[side].surface.clone().expect("a support"));
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    let (along, origin) = (Vector3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0));
+    let written = [
+        SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, up, along).expect("a plane")),
+        SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(origin, up, along, RADIUS).expect("a cylinder"),
+        ),
+    ];
+    for (support, written) in supports.iter().zip(written) {
+        let surface = geometry.surfaces.iter_mut().find(|s| s.id == *support);
+        surface.expect("the support").geometry = SurfaceGeometry::Solved(written);
+    }
+    let mut knots = parameters.to_vec();
+    knots.insert(0, parameters[0]);
+    knots.push(parameters[parameters.len() - 1]);
+    let points = angles
+        .iter()
+        .map(|angle| Point3::new(RADIUS * angle.cos(), RADIUS * angle.sin(), 0.0))
+        .collect();
+    let construction = geometry.procedural_curves[0].id.clone();
+    let chart = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(1, knots, points, None, false)
+        .expect("a valid chart cache");
+    let carrier = CurveGeometry::Procedural {
+        construction,
+        cache: Some(SolvedCurveGeometry::Nurbs(chart)),
+    };
+    (ir, carrier)
+}
+
+/// A chord over the angle `d` of a circle makes the angle `d / 2` with the
+/// tangents at both its ends, so its scale is `cos(d_0 / 2) / cos(d / 2)`.
+#[test]
+fn a_chart_on_a_bent_curve_is_written_by_its_native_parameters() {
+    let angles = [-0.5_f64, -0.4, 0.1, 0.3, 0.9, 1.0];
+    let halves = angles.windows(2).map(|pair| (pair[1] - pair[0]) / 2.0);
+    let halves = halves.collect::<Vec<_>>();
+    let accumulated = |step: &dyn Fn(f64) -> f64| {
+        let mut parameters = vec![0.25];
+        for half in &halves {
+            parameters.push(parameters[parameters.len() - 1] + 0.04 * step(*half));
+        }
+        parameters
+    };
+    let native = accumulated(&|half| half.tan() * halves[0].cos());
+    let (ir, carrier) = round_intersection(&angles, &native);
+    assert!(is_charted(&ir, &carrier));
+
+    // The reader would give this chart other parameters than its knots.
+    let chords = accumulated(&f64::sin);
+    let (ir, carrier) = round_intersection(&angles, &chords);
+    assert!(!is_charted(&ir, &carrier));
+}
+
+/// The charts of a model share one work limit, and each takes its work once.
+/// The charts that the writer keeps are then all found in the written model.
+#[test]
+fn many_charts_keep_within_the_work_of_the_model_and_are_found_again() {
+    let angles = [-0.5_f64, -0.4, 0.1, 0.3, 0.9, 1.0];
+    let mut native = vec![0.25];
+    for pair in angles.windows(2) {
+        let step = 0.04 * ((pair[1] - pair[0]) / 2.0).tan() * 0.05_f64.cos();
+        native.push(native[native.len() - 1] + step);
+    }
+    let (mut ir, carrier) = round_intersection(&angles, &native);
+    let CurveGeometry::Procedural { cache, .. } = carrier else {
+        panic!("a procedural carrier")
+    };
+    let mut carriers = Vec::new();
+    for copy in 0..5 {
+        let mut procedural = ir.geometry.procedural_curves[0].clone();
+        procedural.id = ProceduralCurveId::mint(format!("test:model:procedural_curve#copy{copy}"))
+            .expect("identity grammar");
+        carriers.push(CurveGeometry::Procedural {
+            construction: procedural.id.clone(),
+            cache: cache.clone(),
+        });
+        ir.geometry.procedural_curves.push(procedural);
+    }
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let index_within = |work: usize| {
+        let mut index = super::ChartIndex::new(&ir);
+        index.chart_work = WorkBudget::new(work);
+        index
+    };
+    let written = |index: &super::ChartIndex<'_>, geometry: &CurveGeometry| {
+        [
+            super::BlendSupports::Refused,
+            super::BlendSupports::Admitted,
+        ]
+        .map(|blends| {
+            chart(index, geometry, blends, &context)
+                .expect("the evaluation stays within limits")
+                .is_some()
+        })
+    };
+
+    let index = super::ChartIndex::new(&ir);
+    assert_eq!(written(&index, &carriers[0]), [true, true]);
+    let one = index.chart_work.consumed();
+    assert!(one > 0);
+
+    let limit = 2 * one + one / 2;
+    let index = index_within(limit);
+    let found = carriers.iter().map(|carrier| written(&index, carrier));
+    let found = found.collect::<Vec<_>>();
+    assert_eq!(found[..2], [[true, true]; 2]);
+    assert_eq!(found[2..], [[false, false]; 3]);
+    assert_eq!(index.chart_work.consumed(), limit);
+    assert_eq!(written(&index, &carriers[0]), [true, true]);
+
+    let index = index_within(limit);
+    for (carrier, _) in carriers.iter().zip(&found).filter(|(_, found)| found[0]) {
+        assert_eq!(written(&index, carrier), [true, true]);
+    }
 }
 
 #[test]
@@ -186,12 +332,7 @@ fn a_cache_off_the_chord_rule_is_reduced_to_its_cache() {
     *cache = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(1, knots, points, None, false)
         .expect("a valid chart cache");
     let carrier = ir.geometry.curves.iter().find(|c| c.id == curve).unwrap();
-    assert!(chart(
-        &super::ChartIndex::new(&ir),
-        &carrier.geometry,
-        super::BlendSupports::Refused
-    )
-    .is_none());
+    assert!(!is_charted(&ir, &carrier.geometry));
     assert_eq!(
         writable_model(&ir)
             .expect("the model is writable")

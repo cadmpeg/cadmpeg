@@ -4,11 +4,12 @@
 //! A surface-intersection construction whose solved cache is its degree-1
 //! chart becomes one type-38 INTERSECTION record over its support surfaces,
 //! one type-40 CHART record of the chart points, and two type-41 LIMIT records
-//! that state the chart endpoints as hard limits. A partition chart states its
-//! parameters by the chord rule `t_0 = base_parameter`,
-//! `t_{k+1} = t_k + chord_k · base_scale`, with chords in metres, so the cache
-//! knots must follow that rule. The written base scale is the one whose chord
-//! rule reproduces each cache knot exactly, where one exists. The chart
+//! that state the chart endpoints as hard limits. A partition chart states no
+//! parameters: the reader takes them from the chords and the tangents of the
+//! supports (`parasolid.md` §6.3), and from the chords alone where it finds no
+//! tangent at an inner point. The cache knots must follow the rule that the
+//! reader applies to the written supports. The written base scale is the one
+//! whose rule reproduces each cache knot exactly, where one exists. The chart
 //! chordal error states the cache fit tolerance of the construction.
 //!
 //! A support side whose pcurve is a complete degree-1 lane with one parameter
@@ -29,6 +30,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -39,20 +41,21 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::SumSquaresUnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, SumSquaresUnitVector3};
 
 use super::super::construction::{surface_has_record, SurfaceRecord};
 use super::super::EmitterProfile;
 use super::declaration::{declare, pointer, value, variable, Descriptor};
 use super::{kind, metres, metres_vec, node, node_with_count, Sink, NULL_REAL};
-use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_POINT_CHART_GEOMETRY_WORK};
+use crate::xt::carrier::intersection::native_parameters::{chart_tangents, PointChart};
 use crate::xt::carrier::support_uv::{pcurve_holds_null_parameter, serialized_lane_transfers};
 use crate::xt::driver::MISSING_TOLERANCE;
-use cadmpeg_core::decode::ResourceLimit;
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_ir::index::ModelIndex;
 
 /// The largest difference, relative to the chart parameter span, between a
-/// cache knot and the chord-rule parameter of its chart point.
+/// cache knot and the parameter that the reader gives its chart point.
 const CHART_PARAMETER_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
 /// The hard-limit type of a LIMIT record.
@@ -126,10 +129,27 @@ pub(in crate::xt::encode) struct ChartIndex<'a> {
     curves: BTreeMap<&'a CurveId, &'a Curve>,
     procedural_curves: BTreeMap<&'a ProceduralCurveId, &'a ProceduralCurve>,
     procedural_surfaces: BTreeMap<&'a ProceduralSurfaceId, &'a ProceduralSurface>,
+    /// The model whose supports the reader evaluates.
+    evaluated: &'a CadIr,
+    model: OnceCell<ModelIndex<'a>>,
+    /// The work left for the chart tangents of the whole model.
+    chart_work: WorkBudget,
+    /// Each chart that took of that work, with its steps.
+    steps: RefCell<BTreeMap<ProceduralCurveId, (PointChart, Steps)>>,
 }
+
+/// The parameter step of each chord of a chart. `None` when the work of the
+/// model ran out before the steps were known.
+type Steps = Option<Vec<f64>>;
 
 impl<'a> ChartIndex<'a> {
     pub(in crate::xt::encode) fn new(ir: &'a CadIr) -> Self {
+        Self::evaluated_on(ir, ir)
+    }
+
+    /// The index of `ir`, whose supports are written as `evaluated` holds
+    /// them.
+    pub(in crate::xt::encode) fn evaluated_on(ir: &'a CadIr, evaluated: &'a CadIr) -> Self {
         let model = &ir.geometry;
         Self {
             face_surfaces: model.faces.iter().map(|face| &face.surface).collect(),
@@ -153,7 +173,17 @@ impl<'a> ChartIndex<'a> {
                 .iter()
                 .map(|procedural| (&procedural.id, procedural))
                 .collect(),
+            evaluated,
+            model: OnceCell::new(),
+            chart_work: WorkBudget::new(MAX_POINT_CHART_GEOMETRY_WORK),
+            steps: RefCell::default(),
         }
+    }
+
+    /// The evaluation index of the written model.
+    pub(in crate::xt::encode) fn model(&self) -> &ModelIndex<'a> {
+        self.model
+            .get_or_init(|| ModelIndex::new_model_only(self.evaluated))
     }
 }
 
@@ -168,13 +198,105 @@ pub(in crate::xt::encode) enum BlendSupports {
 }
 
 /// The chart of the surface-intersection construction that `geometry` names,
-/// when its solved cache is a degree-1 chart whose knots follow the partition
-/// chord rule and the transmit writer states each support surface.
+/// when its solved cache is a degree-1 chart whose knots are the parameters
+/// that the reader gives a partition chart, and the transmit writer states each
+/// support surface. `None` also for a chart whose parameters the work of the
+/// model does not reach. The work follows the order in which `index` is asked,
+/// and a chart takes it once, so a model that keeps only the charts found here
+/// finds them all again in the same order.
+///
+/// # Errors
+///
+/// Returns [`ResourceLimit`] when a support evaluation refuses to continue.
 pub(in crate::xt::encode) fn chart(
     index: &ChartIndex<'_>,
     geometry: &CurveGeometry,
     blends: BlendSupports,
-) -> Option<Chart> {
+    context: &DecodeContext<'_>,
+) -> Result<Option<Chart>, ResourceLimit> {
+    let Some((mut chart, parameters)) = unscaled_chart(index, geometry, blends) else {
+        return Ok(None);
+    };
+    let Some(steps) = unit_steps(index, geometry, &chart, context)? else {
+        return Ok(None);
+    };
+    let span = parameters
+        .last()
+        .map_or(0.0, |last| last - chart.base_parameter);
+    let length: f64 = steps.iter().sum();
+    let scale = exact_base_scale(&steps, &parameters).or_else(|| {
+        [1.0, span / length]
+            .into_iter()
+            .find(|scale| follows_steps(&steps, &parameters, *scale))
+    });
+    Ok(scale.map(|scale| {
+        chart.base_scale = scale;
+        chart
+    }))
+}
+
+/// The parameter step of each chord of `chart` under a unit base scale, as
+/// the reader takes it: by the native rule where the supports give a tangent
+/// at each inner point, else the chord in metres.
+fn unit_steps(
+    index: &ChartIndex<'_>,
+    geometry: &CurveGeometry,
+    chart: &Chart,
+    context: &DecodeContext<'_>,
+) -> Result<Steps, ResourceLimit> {
+    let chords = || {
+        chart
+            .points
+            .windows(2)
+            .map(|pair| Point3::distance(pair[0], pair[1]) / 1000.0)
+            .collect::<Vec<_>>()
+    };
+    if let ([Some(first), Some(second)], 3.., Some(construction)) = (
+        &chart.supports,
+        chart.points.len(),
+        geometry.procedural_construction(),
+    ) {
+        let points = chart
+            .points
+            .iter()
+            .map(|point| FinitePoint3::new(*point))
+            .collect::<Option<Vec<_>>>();
+        if let Some(points) = points {
+            let points = PointChart::new(points, chart.base_parameter, 1.0);
+            if let Some((known, steps)) = index.steps.borrow().get(construction) {
+                if *known == points {
+                    return Ok(steps.clone());
+                }
+            }
+            if index.chart_work.exhausted() {
+                return Ok(None);
+            }
+            let budget = GeometryWorkBudget::from_context(context, index.chart_work.remaining());
+            let tangents = chart_tangents(index.model(), [first, second], &points, &budget)?;
+            let paid = index.chart_work.consume_child(&budget).is_ok() && !budget.exhausted();
+            if !paid {
+                index.chart_work.exhaust();
+            }
+            let steps = paid.then(|| {
+                tangents
+                    .and_then(|tangents| points.unit_steps(&tangents))
+                    .unwrap_or_else(chords)
+            });
+            let known = (points, steps.clone());
+            index.steps.borrow_mut().insert(construction.clone(), known);
+            return Ok(steps);
+        }
+    }
+    Ok(Some(chords()))
+}
+
+/// The chart that [`chart`] states with a unit base scale, and the cache knot
+/// of each of its points.
+fn unscaled_chart(
+    index: &ChartIndex<'_>,
+    geometry: &CurveGeometry,
+    blends: BlendSupports,
+) -> Option<(Chart, Vec<f64>)> {
     let CurveGeometry::Procedural {
         construction,
         cache: Some(SolvedCurveGeometry::Nurbs(cache)),
@@ -223,25 +345,23 @@ pub(in crate::xt::encode) fn chart(
     if !(span > 0.0 && chord_length > 0.0) {
         return None;
     }
-    let base_scale = exact_base_scale(&points, parameters).or_else(|| {
-        [1.0, span / chord_length]
-            .into_iter()
-            .find(|scale| follows_chord_rule(&points, parameters, *scale))
-    })?;
     let certified = procedural
         .cache_fit_tolerance()
         .is_none_or(|effective| effective.get() <= chordal_error);
     let lanes = [first, second]
         .map(|side| complete_lane(side, knots).filter(|lane| separates_points(lane, &points)));
-    Some(Chart {
-        supports: [Some(primary.clone()), second.surface.clone()],
-        points,
-        base_parameter,
-        base_scale,
-        chordal_error,
-        lanes,
-        certified,
-    })
+    Some((
+        Chart {
+            supports: [Some(primary.clone()), second.surface.clone()],
+            points,
+            base_parameter,
+            base_scale: 1.0,
+            chordal_error,
+            lanes,
+            certified,
+        },
+        parameters.to_vec(),
+    ))
 }
 
 /// Whether every two consecutive distinct chart `points` have distinct lane
@@ -432,32 +552,32 @@ fn solved_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
 // resource-cap: MAX_BASE_SCALE_BISECTION_STEPS = N
 const MAX_BASE_SCALE_BISECTION_STEPS: u32 = u64::BITS;
 
-/// The chord-rule parameters of `points` from `first` with `base_scale`, in
+/// The chart parameters after `first` that `steps` state with `base_scale`, in
 /// the reader's operation order.
-fn chord_rule_parameters(
-    points: &[Point3],
+fn stepped_parameters(
+    steps: &[f64],
     first: f64,
     base_scale: f64,
 ) -> impl Iterator<Item = f64> + '_ {
-    points.windows(2).scan(first, move |parameter, pair| {
-        *parameter += Point3::distance(pair[0], pair[1]) / 1000.0 * base_scale;
+    steps.iter().scan(first, move |parameter, step| {
+        *parameter += step * base_scale;
         Some(*parameter)
     })
 }
 
-/// The positive base scale whose chord rule reproduces every parameter
-/// exactly: 1 when 1 does, else the smallest such scale. Each chord-rule
-/// parameter is a non-decreasing function of the scale, so the smallest scale
-/// whose parameters all reach `parameters` reproduces them when any scale does.
-fn exact_base_scale(points: &[Point3], parameters: &[f64]) -> Option<f64> {
+/// The positive base scale with which `steps` reproduce every parameter
+/// exactly: 1 when 1 does, else the smallest such scale. Each parameter is a
+/// non-decreasing function of the scale, so the smallest scale whose
+/// parameters all reach `parameters` reproduces them when any scale does.
+fn exact_base_scale(steps: &[f64], parameters: &[f64]) -> Option<f64> {
     let (&first, rest) = parameters.split_first()?;
     let reaches = |scale: f64| {
-        chord_rule_parameters(points, first, scale)
+        stepped_parameters(steps, first, scale)
             .zip(rest)
             .all(|(parameter, expected)| parameter >= *expected)
     };
     let reproduces = |scale: f64| {
-        chord_rule_parameters(points, first, scale)
+        stepped_parameters(steps, first, scale)
             .zip(rest)
             .all(|(parameter, expected)| parameter == *expected)
     };
@@ -484,14 +604,14 @@ fn exact_base_scale(points: &[Point3], parameters: &[f64]) -> Option<f64> {
     reproduces(scale).then_some(scale)
 }
 
-/// Whether the chord rule with `base_scale` reproduces every parameter.
-fn follows_chord_rule(points: &[Point3], parameters: &[f64], base_scale: f64) -> bool {
+/// Whether `steps` with `base_scale` reproduce every parameter.
+fn follows_steps(steps: &[f64], parameters: &[f64], base_scale: f64) -> bool {
     let Some((&first, rest)) = parameters.split_first() else {
         return false;
     };
     let span = parameters.last().map_or(0.0, |last| (last - first).abs());
     let tolerance = CHART_PARAMETER_RELATIVE_TOLERANCE * span.max(1.0);
-    chord_rule_parameters(points, first, base_scale)
+    stepped_parameters(steps, first, base_scale)
         .zip(rest)
         .all(|(parameter, expected)| (parameter - expected).abs() <= tolerance)
 }

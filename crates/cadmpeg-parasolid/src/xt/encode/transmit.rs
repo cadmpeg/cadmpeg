@@ -904,7 +904,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     }
     let chart_index = intersection::ChartIndex::new(sources.ir);
     let ir = sources.ir;
-    let index = ModelIndex::new_model_only(ir);
+    let index = chart_index.model();
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let lane_budget = GeometryWorkBudget::from_context(
@@ -941,7 +941,8 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                     &chart_index,
                     geometry,
                     intersection::BlendSupports::Admitted,
-                )
+                    &context,
+                )?
                 .ok_or_else(|| {
                     CodecError::NotImplemented(format!(
                         "{} cannot write the {} XT curve carrier of curve {}",
@@ -952,7 +953,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 })?;
                 let chart_xmt = sources.take()?;
                 let limits = [sources.take()?, sources.take()?];
-                let lanes = chart.transferred_lanes(&index, &lane_budget, |surface| {
+                let lanes = chart.transferred_lanes(index, &lane_budget, |surface| {
                     !unattached.contains(&(&curve.id, surface))
                 })?;
                 let data = match support_lane_values(sources, &chart, lanes) {
@@ -967,7 +968,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 })
             }
             geometry => {
-                if let Some(plan) = surface_curve_plan(sources, &index, geometry)? {
+                if let Some(plan) = surface_curve_plan(sources, index, geometry)? {
                     plan
                 } else {
                     return Err(CodecError::NotImplemented(format!(
@@ -986,8 +987,8 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         )?;
         sources.curve_plans.insert(curve.id.clone(), plan);
     }
-    allocate_pcurves(sources, &index)?;
-    allocate_edge_trims(sources, &index)?;
+    allocate_pcurves(sources, index)?;
+    allocate_edge_trims(sources, index)?;
     let display = DisplayIndex::of(sources.ir);
     for face in &sources.ir.geometry.faces {
         let Some(color) = sources.profile.face_colour(&display, &face.id) else {
