@@ -280,7 +280,13 @@ fn offsets_of_each_other_are_given_up() {
     let surfaces = &result.ir().geometry.surfaces;
     assert_eq!(surfaces.len(), 1);
     assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D5");
-    crate::test_support::assert_gives_up(result.report(), &[("entity", 1), ("entity", 3)]);
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 1)]);
+    let message = &result.report().losses[0].message;
+    assert!(
+        message.contains("offset support surface is missing")
+            && message.ends_with("dropped=[iges:model:surface#D3]"),
+        "{message}"
+    );
 }
 
 #[test]
