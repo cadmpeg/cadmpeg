@@ -20,8 +20,8 @@ use super::{
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::{
-    malformed, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord, ProductNode,
-    ProductNodeRecord, PropertyRecord,
+    malformed, parse_finite, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord,
+    ProductNode, ProductNodeRecord, PropertyRecord,
 };
 
 /// A `Part::Mirroring` stated as the reflection of the product `source`.
@@ -246,19 +246,10 @@ pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecor
     object.type_name == "Part::FeaturePython"
         && properties
             .iter()
-            .filter(|property| {
-                property.name == "Proxy" && property.type_name == "App::PropertyPythonObject"
-            })
-            .flat_map(|property| property.values())
-            .any(|value| {
-                matches!(
-                    (
-                        value.attributes.get("module").map(String::as_str),
-                        value.attributes.get("class").map(String::as_str),
-                    ),
-                    (Some("draftobjects.array"), Some("Array"))
-                        | (Some("draftobjects.pointarray"), Some("PointArray"))
-                )
+            .filter(|property| property.name == "Proxy")
+            .any(|proxy| {
+                proxy.is_python_class("draftobjects.array", "Array")
+                    || proxy.is_python_class("draftobjects.pointarray", "PointArray")
             })
 }
 
@@ -572,14 +563,7 @@ pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
     let [value] = property.values() else {
         return None;
     };
-    let component = |name: &str| {
-        value
-            .attributes
-            .get(name)?
-            .parse::<f64>()
-            .ok()
-            .filter(|component| component.is_finite())
-    };
+    let component = |name: &str| parse_finite(value.attributes.get(name)?);
     (value.tag == "PropertyVector").then_some(Vector3::new(
         component("valueX")?,
         component("valueY")?,

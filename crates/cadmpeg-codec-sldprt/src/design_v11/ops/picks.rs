@@ -201,7 +201,10 @@ impl<'a> Reader<'a> {
     fn identity_name(&self, hop: &WalkedFaceHop) -> Option<TopoName> {
         let edge = hop.names_edge();
         if !edge && !hop.unlisted() {
-            return self.name(&hop.list()?);
+            // A hop with a word that its list does not hold has none, and its class names it.
+            if let Some(list) = hop.list() {
+                return self.name(&list);
+            }
         }
         let (_, feature) = self.preceding(hop.fid)?;
         let generator = match &hop.wraps {

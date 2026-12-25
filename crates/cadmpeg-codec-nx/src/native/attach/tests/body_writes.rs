@@ -6,8 +6,7 @@ use crate::native::attach::complete_operation_body_image_outputs;
 use crate::native::attach::feature_result_group_members;
 use crate::native::attach::merge_operation_body_outputs;
 use crate::native::attach::operation_body_group_partition_outputs_by_write;
-use crate::native::attach::operation_body_identity_outputs_by_write;
-use crate::native::attach::operation_body_image_outputs_by_write;
+use crate::native::attach::operation_body_identity_outputs;
 use crate::native::attach::operation_body_write_result_group_members;
 use crate::native::attach::BodyId;
 use crate::native::parasolid::group_member::{GroupMemberTarget, GroupNodeFamily};
@@ -43,19 +42,6 @@ pub(super) fn native_body_write(id: &str) -> crate::native::features::FeatureOpe
     }
 }
 
-fn body_image_use(
-    id: &str,
-    write: &str,
-    binding: &str,
-) -> crate::native::features::FeatureOperationBodyImageSegmentUse {
-    crate::native::features::FeatureOperationBodyImageSegmentUse {
-        id: id.into(),
-        operation_body_write: write.into(),
-        body_image_data_block: "block".into(),
-        segment_body_binding: binding.into(),
-    }
-}
-
 fn body_identity_use(
     id: &str,
     write: &str,
@@ -67,37 +53,6 @@ fn body_identity_use(
         body_identity: 17,
         segment_body_binding: binding.into(),
     }
-}
-
-#[test]
-fn body_image_outputs_require_one_body_per_binding() {
-    let uses = [
-        body_image_use("use-a", "write-a", "binding-a"),
-        body_image_use("use-b", "write-b", "binding-b"),
-    ];
-    let bodies = BTreeMap::from([
-        (
-            "binding-a",
-            vec![BodyId::mint("test:model:entity#body-a").expect("identity grammar")],
-        ),
-        (
-            "binding-b",
-            vec![
-                BodyId::mint("test:model:entity#body-b1").expect("identity grammar"),
-                BodyId::mint("test:model:entity#body-b2").expect("identity grammar"),
-            ],
-        ),
-    ]);
-
-    ({
-        let outputs = operation_body_image_outputs_by_write(&uses, &bodies);
-
-        assert_eq!(
-            outputs.get("write-a"),
-            Some(&BodyId::mint("test:model:entity#body-a").expect("identity grammar"))
-        );
-        assert!(!outputs.contains_key("write-b"));
-    });
 }
 
 #[test]
@@ -195,19 +150,26 @@ fn boolean_body_write_requires_one_target_image_and_excludes_tools() {
 }
 
 #[test]
-fn duplicate_body_image_uses_do_not_assign_an_output() {
+fn disagreeing_identity_uses_do_not_assign_an_output() {
     let uses = [
-        body_image_use("use-a", "write", "binding-a"),
-        body_image_use("use-b", "write", "binding-b"),
+        body_identity_use("use-a", "write", "binding-a"),
+        body_identity_use("use-b", "write", "binding-b"),
+        body_identity_use("use-c", "write", "binding-a"),
     ];
-    let bodies = BTreeMap::from([(
-        "binding-a",
-        vec![BodyId::mint("test:model:entity#body-a").expect("identity grammar")],
-    )]);
-
-    ({
-        assert!(operation_body_image_outputs_by_write(&uses, &bodies).is_empty());
-    });
+    let body = |name: &str| BodyId::mint(format!("test:model:entity#{name}")).expect("identity");
+    let bodies = BTreeMap::from([
+        ("binding-a", vec![body("body-a")]),
+        ("binding-b", vec![body("body-b")]),
+    ]);
+    let mut outputs = BTreeMap::new();
+    let mut conflicts = BTreeSet::new();
+    merge_operation_body_outputs(
+        &mut outputs,
+        &mut conflicts,
+        operation_body_identity_outputs(&uses, &bodies),
+    );
+    assert!(outputs.is_empty());
+    assert_eq!(conflicts, BTreeSet::from(["write"]));
 }
 
 #[test]
@@ -231,7 +193,7 @@ fn body_identity_outputs_require_one_body_per_unique_plain_binding() {
     ]);
 
     ({
-        let outputs = operation_body_identity_outputs_by_write(&uses, &bodies);
+        let outputs: BTreeMap<_, _> = operation_body_identity_outputs(&uses, &bodies).collect();
 
         assert_eq!(
             outputs.get("write-a"),
@@ -253,7 +215,7 @@ fn conflicting_body_output_witnesses_remain_unresolved() {
         merge_operation_body_outputs(
             &mut outputs,
             &mut conflicts,
-            &BTreeMap::from([(
+            BTreeMap::from([(
                 "write",
                 BodyId::mint("test:model:entity#body-b").expect("identity grammar"),
             )]),
@@ -261,7 +223,7 @@ fn conflicting_body_output_witnesses_remain_unresolved() {
         merge_operation_body_outputs(
             &mut outputs,
             &mut conflicts,
-            &BTreeMap::from([(
+            BTreeMap::from([(
                 "write",
                 BodyId::mint("test:model:entity#body-a").expect("identity grammar"),
             )]),

@@ -10,7 +10,7 @@ use crate::history::face_operand_history::{
 };
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history::selection::bind_extrude_selection_history;
-use crate::history::vertex_recipes::recipe_reference_common_vertex;
+use crate::history::vertex_recipes::common_vertex;
 use crate::history_records::AsmHistory;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
@@ -335,57 +335,9 @@ fn corner_recipe_intersects_vertex_sets_across_fragment_unions() {
             .collect(),
         ..Default::default()
     };
-    let reference =
-        |token: &str, faces: &[i64]| crate::records::dimensions::DesignRecipeReference {
-            selector: 0,
-            selector_offset: 0,
-            token: token.into(),
-            token_integer: 0,
-            discriminator: 0,
-            token_offset: 0,
-            design_reference: 301,
-            design_reference_offset: 0,
-            candidate_faces: faces
-                .iter()
-                .map(|face| {
-                    cadmpeg_ir::ids::FaceId::mint(crate::ids::brep_entity_id(face))
-                        .expect("identity grammar")
-                })
-                .collect(),
-            candidate_edges: Vec::new(),
-            alternate_selector_faces: Vec::new(),
-            alternate_selector_edges: Vec::new(),
-            operand_offset: None,
-        };
-    let recipe = crate::records::feature::work_geometry::DesignVertexRecipe::try_new(
-        crate::records::feature::work_geometry::DesignVertexRecipeDraft {
-            record_index: 1,
-            byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("264".to_owned())
-                .unwrap(),
-            paired_byte_offset: 11,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "258".to_owned(),
-            )
-            .unwrap(),
-            recipe_record_index: 4,
-            recipe_record_byte_offset: 44,
-            recipe_id: "recipe".into(),
-            recipe_prefix_offset: 55,
-            recipe_prefix_bytes: Vec::new(),
-            recipe_references: vec![reference("rim", &[10, 11]), reference("end", &[12])],
-            recipe_program_offset: 66,
-            recipe_program: vec![0, -1],
-            resolution: None,
-            next_record_index: 6,
-            next_byte_offset: 77,
-        },
-    )
-    .unwrap();
-
     assert_eq!(
-        recipe_reference_common_vertex(
-            &recipe,
+        common_vertex(
+            [vec![10, 11], vec![12]],
             &topology,
             &mut crate::history::topology_cache::TopologyQueryCache::default()
         ),

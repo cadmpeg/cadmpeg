@@ -29,7 +29,10 @@ use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::loss::F3dLossCode;
 use dimensions::{Candidate, PlannedDimension, Tolerances};
@@ -41,7 +44,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 
 /// The largest sine of the angle between a sketch normal and the normal of
 /// its origin plane.
-pub(super) const NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
+const NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 /// The largest component of a mapped source sketch axis across the Fusion
 /// sketch axis it lies along.
 const AXIS_TOLERANCE: f64 = 1e-9;
@@ -374,6 +377,35 @@ impl<'a> PlannedSketch<'a> {
     /// feature keeps the sketch.
     pub(super) fn feature(&self) -> Option<&'a FeatureId> {
         (!self.kept).then_some(self.owner)
+    }
+
+    /// The curve at position `curve` in sketch coordinates, in cm.
+    pub(super) fn planar_curve(&self, curve: usize) -> Option<PlanarCurve> {
+        let at = |point: usize| {
+            let [u, v] = *self.points.get(point)?;
+            FinitePoint2::new(Point2::new(u, v))
+        };
+        Some(match self.curves.get(curve)?.geometry {
+            CurveGeometry::Line { start, end } => PlanarCurve::Line {
+                start: at(start)?,
+                end: at(end)?,
+            },
+            CurveGeometry::Arc {
+                center,
+                radius,
+                angles: [start, end],
+                ..
+            } => PlanarCurve::Arc {
+                center: at(center)?,
+                radius: PositiveLength::new(radius)?,
+                start: Angle::new(start)?,
+                end: Angle::new(end)?,
+            },
+            CurveGeometry::Circle { center, radius } => PlanarCurve::Circle {
+                center: at(center)?,
+                radius: PositiveLength::new(radius)?,
+            },
+        })
     }
 
     /// The identity the failure of the item's records is requested by.

@@ -1047,12 +1047,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.sketch_surfaces = sketch_surfaces;
     design.sketch_geometry_groups = sketch_geometry_groups;
     losses.extend(sketch_losses);
-    crate::design::decode::placement_construction::coils::bind(
+    losses.extend(crate::design::decode::placement_construction::coils::bind(
         scan,
         &mut design.design_parameter_scopes,
         &design.design_record_headers,
         &design.design_placement_constructions,
-    )?;
+    )?);
     crate::design::decode::placement_construction::joint_origins::bind(
         &mut design.design_parameter_scopes,
         &design.design_placement_constructions,
@@ -1425,6 +1425,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         crate::design::decode::operands::fillets::fixed_fillet_assignment_losses(
             &design.design_parameter_scopes,
             &design.design_construction_operand_groups,
+            &design.design_edge_operands,
         ),
     );
     losses.extend(
@@ -2311,6 +2312,7 @@ pub(super) fn bind_work_construction_inputs(
         scopes,
         inputs.timelines,
         inputs.histories,
+        inputs.scope_histories,
     )?);
     Ok(losses)
 }
@@ -2327,6 +2329,7 @@ pub(super) struct WorkConstructionInputs<'a> {
     pub(super) tags: &'a [PersistentSubentityTag],
     pub(super) timelines: &'a [DesignFeatureTimeline],
     pub(super) histories: &'a [AsmHistory],
+    pub(super) scope_histories: &'a HashMap<String, String>,
 }
 
 /// End the companion payloads that no recipe and no dimension frame carries past
@@ -3235,6 +3238,7 @@ fn extend_related_design_records(
         timelines,
         &prereqs.construction_recipes,
         &design.asm_histories,
+        &scope_histories,
     )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);

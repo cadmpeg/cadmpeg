@@ -19,16 +19,18 @@ fn nx_trim_body_rejects_mixed_store_and_target_alias_tools() {
         operand_data_block: Some("nx:om-data-blocks-2:block#113".to_string()),
         segment_body_bindings: Vec::new(),
     };
-    let expected_target = Some(Definition::TrimBody {
-        target: BodyOperand::local(vec![body.1.clone()], "nx:om-object-index#114".to_string()),
-        tools: BodyOperand::Unread,
-    });
+    let with_native_tools = |tools: &str| {
+        Some(Definition::TrimBody {
+            target: BodyOperand::local(vec![body.1.clone()], "nx:om-object-index#114".to_string()),
+            tools: BodyOperand::Native(tools.to_string()),
+        })
+    };
 
     let mut mixed_store_operand = operand.clone();
     mixed_store_operand.operand_data_block = Some("nx:om-data-blocks-3:block#113".to_string());
     assert_eq!(
         offset_store_trim_body_definition(std::slice::from_ref(&body), &[&mixed_store_operand],),
-        expected_target.clone()
+        with_native_tools("nx:om-object-indices#113")
     );
 
     let mut duplicate_block_operand = operand.clone();
@@ -39,7 +41,7 @@ fn nx_trim_body_rejects_mixed_store_and_target_alias_tools() {
             std::slice::from_ref(&body),
             &[&operand, &duplicate_block_operand],
         ),
-        expected_target
+        with_native_tools("nx:om-object-indices#113,112")
     );
 
     let mut target_alias_operand = operand;
@@ -47,10 +49,7 @@ fn nx_trim_body_rejects_mixed_store_and_target_alias_tools() {
     target_alias_operand.operand_data_block = Some(body.1.clone());
     assert_eq!(
         offset_store_trim_body_definition(std::slice::from_ref(&body), &[&target_alias_operand],),
-        Some(Definition::TrimBody {
-            target: BodyOperand::local(vec![body.1], "nx:om-object-index#114".to_string(),),
-            tools: BodyOperand::Unread
-        })
+        with_native_tools("nx:om-object-indices#115")
     );
 }
 
@@ -91,9 +90,9 @@ fn nx_trim_body_checks_many_tools_for_distinct_indices_and_blocks() {
 
     let mut repeated_index = distinct.clone();
     repeated_index.push(operand(200, 9000));
-    assert_eq!(tools(&repeated_index), BodyOperand::Unread);
+    assert!(matches!(tools(&repeated_index), BodyOperand::Native(_)));
 
     let mut repeated_block = distinct;
     repeated_block.push(operand(9000, 4295));
-    assert_eq!(tools(&repeated_block), BodyOperand::Unread);
+    assert!(matches!(tools(&repeated_block), BodyOperand::Native(_)));
 }

@@ -2,7 +2,6 @@
 //! Hole placement, cap outlines, and cylinder construction from envelopes.
 
 use crate::axis::Axis;
-use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -10,7 +9,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroLength;
 
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
-const EPS_SIGNED_LENGTH: f64 = 1.0e-9;
 const EPS_SPAN_AGREEMENT: f64 = 1.0e-9;
 const EPS_AXIS_COMPONENT: f64 = 1.0e-9;
 const EPS_CENTER_AGREEMENT: f64 = 1.0e-9;
@@ -47,62 +45,6 @@ impl ExtrusionSpan {
     pub(in crate::decode) fn upper(self) -> f64 {
         self.upper
     }
-}
-
-pub(in crate::decode) fn hole_extent_and_direction(
-    planes: impl IntoIterator<Item = ([f64; 3], [f64; 3])>,
-) -> Option<([f64; 3], NonZeroLength)> {
-    let mut planes = planes.into_iter();
-    let (first_origin, first_normal) = planes.next()?;
-    let (second_origin, second_normal) = planes.next()?;
-    if planes.next().is_some() {
-        return None;
-    }
-    let first_normal = normalize(first_normal)?;
-    let second_normal = normalize(second_normal)?;
-    let alignment = first_normal
-        .iter()
-        .zip(second_normal)
-        .map(|(first, second)| first * second)
-        .sum::<f64>()
-        .abs();
-    if (alignment - 1.0).abs() > EPS_AXIS_ALIGNMENT {
-        return None;
-    }
-    let signed_length = second_origin
-        .iter()
-        .zip(first_origin)
-        .zip(first_normal)
-        .map(|((second, first), axis)| (second - first) * axis)
-        .sum::<f64>();
-    let scale = second_origin
-        .iter()
-        .chain(first_origin.iter())
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    if signed_length.abs() <= EPS_SIGNED_LENGTH * scale {
-        return None;
-    }
-    Some((
-        first_normal.map(|value| value * signed_length.signum()),
-        NonZeroLength::new(signed_length.abs())?,
-    ))
-}
-
-pub(in crate::decode) fn hole_placement(
-    planes: impl IntoIterator<Item = (u32, [f64; 3], [f64; 3])>,
-) -> Option<(u32, [f64; 3], NonZeroLength)> {
-    let mut planes = planes.into_iter();
-    let (entry_id, entry_origin, entry_normal) = planes.next()?;
-    let (_, termination_origin, termination_normal) = planes.next()?;
-    if planes.next().is_some() {
-        return None;
-    }
-    let (direction, extent) = hole_extent_and_direction([
-        (entry_origin, entry_normal),
-        (termination_origin, termination_normal),
-    ])?;
-    Some((entry_id, direction, extent))
 }
 
 pub(in crate::decode) fn plane_envelope_corners(

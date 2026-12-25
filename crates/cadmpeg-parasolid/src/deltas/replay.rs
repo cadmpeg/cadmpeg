@@ -359,6 +359,70 @@ fn sections<'r>(
     Ok((current.ok_or(MainLineError::MissingPrefix)?, out))
 }
 
+/// The marks from the one at node index `current` to the initial mark, or the
+/// `preceding` link that leads to none.
+fn preceding_marks(
+    current: u32,
+    marks: &BTreeMap<u32, PmarkState>,
+) -> impl Iterator<Item = Result<PmarkState, MainLineError>> + '_ {
+    let mut visited = BTreeSet::new();
+    let mut next = Some(current);
+    std::iter::from_fn(move || {
+        let xmt = next.take()?;
+        if !visited.insert(xmt) {
+            return Some(Err(MainLineError::Cycle { xmt }));
+        }
+        let Some(mark) = marks.get(&xmt) else {
+            return Some(Err(MainLineError::MissingMark { xmt }));
+        };
+        next = mark.preceding();
+        Some(Ok(*mark))
+    })
+}
+
+/// The marks of a Deltas stream that `preceding` links join to its current
+/// mark, without the deltas between them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkLine {
+    /// The current mark, then each preceding mark that the stream holds.
+    pub marks: Vec<PmarkState>,
+    /// Why `marks` can lack a main-line mark. `None` when it ends at the
+    /// initial mark.
+    pub broken: Option<MainLineError>,
+}
+
+impl MarkLine {
+    /// Follow `preceding` from the current mark, whatever deltas the stream
+    /// holds. `None` when the stream has no partition and current-mark prefix.
+    #[must_use]
+    pub fn read(records: &DeltasRecords<'_>) -> Option<Self> {
+        let mut current = None;
+        let mut by_xmt = BTreeMap::new();
+        let mut broken = None;
+        for event in records.events() {
+            let mark = match event.content() {
+                EventContent::PartitionPrefix(prefix) => {
+                    current = Some(prefix.current_pmark());
+                    prefix.current_pmark()
+                }
+                EventContent::Metadata(Metadata::Pmark(mark)) => *mark,
+                _ => continue,
+            };
+            if by_xmt.insert(mark.xmt(), mark).is_some() {
+                broken = Some(MainLineError::DuplicateMark { xmt: mark.xmt() });
+            }
+        }
+        let mut marks = Vec::new();
+        for mark in preceding_marks(current?.xmt(), &by_xmt) {
+            match mark {
+                Ok(mark) => marks.push(mark),
+                Err(error) => broken = Some(error),
+            }
+        }
+        Some(Self { marks, broken })
+    }
+}
+
 /// The main line of one partition's Deltas stream: the marks from the current
 /// mark to the initial mark, and the delta between each adjacent pair.
 #[derive(Debug, Clone)]
@@ -371,7 +435,6 @@ pub struct MainLine<'r> {
 }
 
 impl<'r> MainLine<'r> {
-    #[cfg(any(test, feature = "test-support"))]
     /// The main-line marks from the current mark to the initial mark.
     #[must_use]
     pub fn marks(&self) -> &[PmarkState] {
@@ -411,13 +474,13 @@ impl<'r> MainLine<'r> {
         let complete = *records.end() == DeltasEnd::Complete;
         let (current, sections) = sections(records)?;
         let mut sections = sections.into_iter().peekable();
-        let mut by_xmt = BTreeMap::<u32, (PmarkState, Option<Content<'r>>)>::new();
-        let mut insert = |mark: PmarkState, content| {
-            by_xmt
-                .insert(mark.xmt(), (mark, content))
-                .map_or(Ok(()), |_| {
-                    Err(MainLineError::DuplicateMark { xmt: mark.xmt() })
-                })
+        let mut by_xmt = BTreeMap::new();
+        let mut contents = BTreeMap::<u32, Content<'r>>::new();
+        let mut insert = |mark: PmarkState, content: Option<Content<'r>>| {
+            contents.extend(content.map(|content| (mark.xmt(), content)));
+            by_xmt.insert(mark.xmt(), mark).map_or(Ok(()), |_| {
+                Err(MainLineError::DuplicateMark { xmt: mark.xmt() })
+            })
         };
         let leading = sections
             .next_if(|section| section.kind == SectionKind::Leading)
@@ -454,39 +517,24 @@ impl<'r> MainLine<'r> {
             };
             insert(*last, content)?;
         }
-        #[cfg(any(test, feature = "test-support"))]
-        let total = by_xmt.len();
         let mut marks = Vec::new();
-        let mut contents = Vec::new();
-        let mut visited = BTreeSet::new();
-        let mut xmt = current.xmt();
-        loop {
-            if !visited.insert(xmt) {
-                return Err(MainLineError::Cycle { xmt });
-            }
-            let (mark, content) = by_xmt
-                .remove(&xmt)
-                .ok_or(MainLineError::MissingMark { xmt })?;
+        let mut line = Vec::new();
+        for mark in preceding_marks(current.xmt(), &by_xmt) {
+            let mark = mark?;
+            let identifier = mark.identifier();
+            let content = contents.remove(&mark.xmt());
             marks.push(mark);
-            let Some(preceding) = mark.preceding() else {
+            if mark.preceding().is_none() {
                 if content.is_some_and(|content| !content.is_empty()) {
-                    return Err(MainLineError::InitialDelta {
-                        identifier: mark.identifier(),
-                    });
+                    return Err(MainLineError::InitialDelta { identifier });
                 }
-                break;
-            };
-            if mark.delta_is_forward() {
-                return Err(MainLineError::ForwardDelta {
-                    identifier: mark.identifier(),
-                });
+            } else if mark.delta_is_forward() {
+                return Err(MainLineError::ForwardDelta { identifier });
+            } else {
+                line.push(content.ok_or(MainLineError::IncompleteDelta { identifier })?);
             }
-            contents.push(content.ok_or(MainLineError::IncompleteDelta {
-                identifier: mark.identifier(),
-            })?);
-            xmt = preceding;
         }
-        let deltas = contents
+        let deltas = line
             .into_iter()
             .zip(marks.windows(2))
             .map(|(content, pair)| Delta {
@@ -498,7 +546,7 @@ impl<'r> MainLine<'r> {
         Ok(Self {
             source: records.source(),
             #[cfg(any(test, feature = "test-support"))]
-            off_line: total - marks.len(),
+            off_line: by_xmt.len() - marks.len(),
             marks,
             deltas,
         })

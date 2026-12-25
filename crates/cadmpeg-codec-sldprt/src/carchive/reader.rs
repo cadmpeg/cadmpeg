@@ -777,6 +777,18 @@ pub(crate) struct WalkedEndSpec {
     pub(crate) direction: Option<[f64; 3]>,
 }
 
+/// One curve of a contact of a fill surface (`moCurveContactData_c`) that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedCurveContact {
+    /// Where the object ends.
+    pub(crate) end: usize,
+    /// What the component of its curve reference names.
+    pub(crate) curve: Option<WalkedEntity>,
+    /// The word that ends it: how the surface meets the curve. `None` where the walk did not
+    /// find that word.
+    pub(crate) condition: Option<u32>,
+}
+
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
 /// `FACE_ID_2001` list.
 #[derive(Debug, Clone, PartialEq)]
@@ -848,6 +860,13 @@ const HELD_LINE_SHORT_LEAD: usize = 28;
 
 /// The classes of the references whose hops name the entity of a component.
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
+/// The classes of the component of a curve that a fill surface meets.
+const CONTACT_CLASSES: &[&str] = &[
+    "moCompEdge_c",
+    PROFILE_CLASS,
+    "moCompRefCurve_c",
+    "moCompReferenceCurve_c",
+];
 /// The classes of a component that names a body.
 const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
 /// The class of a component that names a sketch or another curve feature.
@@ -884,6 +903,17 @@ pub(crate) struct WalkedLine {
     pub(crate) slot: u16,
     /// The seven f64 after the handle block of the component, in model coordinates.
     pub(crate) held: AxisTail,
+}
+
+/// The radius that an `edgeRadiusObject_c` of a fillet gives to one edge.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedRadius {
+    /// The tag position of the object.
+    pub(crate) at: usize,
+    /// The name of its radius dimension.
+    pub(crate) name: String,
+    /// The edge, where its component names one.
+    pub(crate) edge: Option<WalkedEntity>,
 }
 
 /// The classes of a fillet.
@@ -1045,6 +1075,10 @@ pub(crate) struct Reader<'b> {
     /// Where the body of each `moThinSpec_c` object read starts, and its wall type, in stream
     /// order.
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
+    pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// Where each `moRevolvSurfData_c` body read starts, and its reverse byte, in stream order.
+    pub(crate) surface_turns: Vec<(usize, u32)>,
     /// The chamfers read, in stream order.
     pub(crate) chamfers: Vec<WalkedChamfer>,
     /// The numbers of the macro features read that take a mesh, each with the number of the feature
@@ -1062,6 +1096,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) feature_numbers: LayeredMap<usize, u32>,
     /// The surface extensions read, in stream order.
     pub(crate) extensions: Vec<WalkedExtension>,
+    /// The curves of the contacts of fill surfaces, in stream order.
+    pub(crate) curve_contacts: Vec<WalkedCurveContact>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// Where the closing word of each `moCombineBodies_c` object read stands, and that word, in
@@ -1080,6 +1116,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     /// What the components of each object list of a fillet name, by the tag position of the list.
     pub(crate) fillet_lists: Vec<WalkedList>,
+    /// The radii of single edges of fillets, in stream order.
+    pub(crate) edge_radii: Vec<WalkedRadius>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<WalkedStart>,
     /// Where the u32 start type of each `moFromEndSpec_c` object read stands, and that type, in
@@ -1288,6 +1326,8 @@ pub(crate) struct Snapshot {
     lines: usize,
     thread_values: usize,
     thin_walls: usize,
+    turn_ends: usize,
+    surface_turns: usize,
     chamfers: usize,
     mesh_sources: usize,
     displayed: usize,
@@ -1295,6 +1335,7 @@ pub(crate) struct Snapshot {
     feature_children: usize,
     feature_numbers: LayeredMap<usize, u32>,
     extensions: usize,
+    curve_contacts: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1303,6 +1344,7 @@ pub(crate) struct Snapshot {
     references: LayeredMap<usize, usize>,
     entity_reads: usize,
     fillet_lists: usize,
+    edge_radii: usize,
     starts: usize,
     plane_face_refs: LayeredMap<usize, Vec<usize>>,
     scoped_face_refs: LayeredMap<usize, Vec<usize>>,
@@ -1382,6 +1424,8 @@ impl<'b> Reader<'b> {
             lines: Vec::new(),
             thread_values: Vec::new(),
             thin_walls: Vec::new(),
+            turn_ends: Vec::new(),
+            surface_turns: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
             displayed: Vec::new(),
@@ -1389,6 +1433,7 @@ impl<'b> Reader<'b> {
             feature_children: Vec::new(),
             feature_numbers: LayeredMap::default(),
             extensions: Vec::new(),
+            curve_contacts: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1396,6 +1441,7 @@ impl<'b> Reader<'b> {
             references: LayeredMap::default(),
             entity_reads: Vec::new(),
             fillet_lists: Vec::new(),
+            edge_radii: Vec::new(),
             starts: Vec::new(),
             plane_face_refs: LayeredMap::default(),
             scoped_face_refs: LayeredMap::default(),
@@ -1523,6 +1569,8 @@ impl<'b> Reader<'b> {
             lines: self.lines.len(),
             thread_values: self.thread_values.len(),
             thin_walls: self.thin_walls.len(),
+            turn_ends: self.turn_ends.len(),
+            surface_turns: self.surface_turns.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
             displayed: self.displayed.len(),
@@ -1530,6 +1578,7 @@ impl<'b> Reader<'b> {
             feature_children: self.feature_children.len(),
             feature_numbers: self.feature_numbers.clone(),
             extensions: self.extensions.len(),
+            curve_contacts: self.curve_contacts.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1537,6 +1586,7 @@ impl<'b> Reader<'b> {
             references: self.references.clone(),
             entity_reads: self.entity_reads.len(),
             fillet_lists: self.fillet_lists.len(),
+            edge_radii: self.edge_radii.len(),
             starts: self.starts.len(),
             start_types: self.start_types.len(),
             plane_face_refs: self.plane_face_refs.clone(),
@@ -1604,6 +1654,8 @@ impl<'b> Reader<'b> {
         self.lines.truncate(snapshot.lines);
         self.thread_values.truncate(snapshot.thread_values);
         self.thin_walls.truncate(snapshot.thin_walls);
+        self.turn_ends.truncate(snapshot.turn_ends);
+        self.surface_turns.truncate(snapshot.surface_turns);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
         self.displayed.truncate(snapshot.displayed);
@@ -1611,6 +1663,7 @@ impl<'b> Reader<'b> {
         self.feature_children.truncate(snapshot.feature_children);
         self.feature_numbers = snapshot.feature_numbers;
         self.extensions.truncate(snapshot.extensions);
+        self.curve_contacts.truncate(snapshot.curve_contacts);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -1618,6 +1671,7 @@ impl<'b> Reader<'b> {
         self.references = snapshot.references;
         self.entity_reads.truncate(snapshot.entity_reads);
         self.fillet_lists.truncate(snapshot.fillet_lists);
+        self.edge_radii.truncate(snapshot.edge_radii);
         self.starts.truncate(snapshot.starts);
         self.start_types.truncate(snapshot.start_types);
         self.plane_face_refs = snapshot.plane_face_refs;
@@ -2581,6 +2635,25 @@ impl<'b> Reader<'b> {
         }
     }
 
+    /// Keep the curve of a contact whose object began at `start` and ends with `condition`.
+    pub(crate) fn note_curve_contact(&mut self, start: usize, condition: Option<u32>) {
+        let read = self.trace.iter().rev();
+        let read = read.take_while(|object| object.at >= start);
+        let component = read
+            .filter(|object| CONTACT_CLASSES.contains(&&*object.class))
+            .last();
+        let curve = match component.map(|object| object.at) {
+            Some(at) => self.component(at),
+            // The reference points back to a component.
+            None => self.entities_from(start).into_iter().next().flatten(),
+        };
+        self.curve_contacts.push(WalkedCurveContact {
+            end: self.p,
+            curve,
+            condition,
+        });
+    }
+
     /// What the component whose tag stands at `at` names.
     pub(super) fn component(&self, at: usize) -> Option<WalkedEntity> {
         self.entities.get(&at).cloned().flatten()
@@ -2602,6 +2675,28 @@ impl<'b> Reader<'b> {
             });
         }
         fillet
+    }
+
+    /// Keep the edge radius object being read: the name of its length parameter, and what its
+    /// `edge` names, whose pointer stands at `edge_at`.
+    pub(crate) fn note_edge_radius(&mut self, edge_at: usize, edge: &Ptr) {
+        let Some(&(_, at)) = self.open.last() else {
+            return;
+        };
+        let read = self.trace.iter().rev();
+        let inside = read.take_while(|object| object.at > at);
+        let mut lengths = inside.filter(|object| &*object.class == "moLengthParameter_c");
+        let length = lengths.next().filter(|_| lengths.next().is_none());
+        let Some(name) = length
+            .and_then(|object| self.names.get(&object.at))
+            .cloned()
+        else {
+            return;
+        };
+        let edge = self
+            .pointed_at(edge_at, edge)
+            .and_then(|at| self.entities.get(&at).cloned().flatten());
+        self.edge_radii.push(WalkedRadius { at, name, edge });
     }
 
     /// Keep what the `member` of the fillet list begun last names. Its pointer stands at `at`.

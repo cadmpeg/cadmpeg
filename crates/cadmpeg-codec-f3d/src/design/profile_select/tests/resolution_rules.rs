@@ -49,7 +49,7 @@ pub(super) fn extrude_group(members: Vec<u32>) -> DesignExtrudeSelectionGroup {
     .unwrap()
 }
 
-fn history_with_topologies(topologies: &[AsmHistoricalTopology]) -> AsmHistory {
+pub(super) fn history_with_topologies(topologies: &[AsmHistoricalTopology]) -> AsmHistory {
     crate::test_support::history::history_of_topologies(
         "f3d:history",
         "f3d:history",
@@ -59,7 +59,7 @@ fn history_with_topologies(topologies: &[AsmHistoricalTopology]) -> AsmHistory {
 
 const EPS: f64 = 1.0e-6;
 
-fn make_sketch(id: &str, profiles: Vec<Vec<SketchEntityId>>) -> Sketch {
+pub(super) fn make_sketch(id: &str, profiles: Vec<Vec<SketchEntityId>>) -> Sketch {
     crate::design::test_support::sketch_of_loops(SketchId::mint(id).unwrap(), profiles)
 }
 
@@ -71,7 +71,12 @@ fn line_entity(sketch_id: &SketchId, name: &str, start: Point2, end: Point2) -> 
     )
 }
 
-fn circle_entity(sketch_id: &SketchId, name: &str, center: Point2, radius: f64) -> SketchEntity {
+pub(super) fn circle_entity(
+    sketch_id: &SketchId,
+    name: &str,
+    center: Point2,
+    radius: f64,
+) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
         sketch_id.clone(),
@@ -464,13 +469,18 @@ fn chained_walk_fails_when_intermediate_state_has_rows() {
     assert_eq!(result, None);
 }
 
-fn cylinder_face_topology(base: i64, radius: f64, z: f64) -> AsmHistoricalTopology {
+pub(super) fn cylinder_face_topology(base: i64, radius: f64, z: f64) -> AsmHistoricalTopology {
     let mut topo = AsmHistoricalTopology::default();
     append_cylinder_face(&mut topo, base, radius, z);
     topo
 }
 
-fn append_cylinder_face(topo: &mut AsmHistoricalTopology, base: i64, radius: f64, z: f64) {
+pub(super) fn append_cylinder_face(
+    topo: &mut AsmHistoricalTopology,
+    base: i64,
+    radius: f64,
+    z: f64,
+) {
     let face = base + 10;
     let surface = base + 50;
     let loop_id = base + 11;
@@ -585,6 +595,20 @@ fn walk_selection(
     from: i64,
     to: i64,
 ) -> Option<ResolvedProfileSelection> {
+    walk_selection_with_losses(sketch, entities, history, from, to).0
+}
+
+/// [`walk_selection`], with the losses of the walk.
+pub(super) fn walk_selection_with_losses(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    history: &AsmHistory,
+    from: i64,
+    to: i64,
+) -> (
+    Option<ResolvedProfileSelection>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     crate::test_support::with_decode_context(|decode_ctx| {
         let profile_work = ProfileGeometryWork::new();
         let scope_histories = HashMap::new();
@@ -601,7 +625,9 @@ fn walk_selection(
         }
         .scoped(std::slice::from_ref(history));
 
-        transition_profile_selection(sketch, scoped_resolution, from, to).unwrap()
+        let selection = transition_profile_selection(sketch, scoped_resolution, from, to).unwrap();
+        profile_work.finish_selection();
+        (selection, profile_work.losses())
     })
 }
 

@@ -390,6 +390,7 @@ fn decode_assembly_with_facts<'a>(
                 .any(|feature| feature.id == joint)
                 .then_some(joint)
         },
+        &build.ir.tolerances,
         &mut build.losses,
     )?;
     build.ir.design.parameters.extend(stated);

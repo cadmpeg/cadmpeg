@@ -116,6 +116,39 @@ pub fn finish_transmit_stream(mut stream: Vec<u8>) -> Vec<u8> {
 /// VERTEX records, and their two POINT records.
 #[must_use]
 pub fn transferable_wire_stream() -> Vec<u8> {
+    wire_stream(None)
+}
+
+/// The CIRCLE of radius 10 mm about the `z` axis that the EDGE of a wire
+/// stream names.
+#[derive(Clone, Copy)]
+pub struct WireCircle {
+    /// Sense of the CIRCLE record.
+    pub curve: u8,
+    /// Sense of the FIN that the EDGE names.
+    pub fin: u8,
+    /// Whether the EDGE is the whole circle and has no VERTEX. Otherwise FIN 7
+    /// is at `(0, 10, 0)` and FIN 8 at `(10, 0, 0)`, in millimetres.
+    pub ring: bool,
+}
+
+/// The stream of [`transferable_wire_stream`] with its EDGE on `circle`.
+#[must_use]
+pub fn circle_wire_stream(circle: WireCircle) -> Vec<u8> {
+    let mut stream = wire_stream(Some(circle));
+    node_head(&mut stream, 31, true, 14);
+    stream.extend_from_slice(&14_u32.to_be_bytes());
+    for _ in 0..5 {
+        tx_pointer(&mut stream, 1);
+    }
+    stream.push(circle.curve);
+    for value in [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.01] {
+        tx_real(&mut stream, value);
+    }
+    stream
+}
+
+fn wire_stream(circle: Option<WireCircle>) -> Vec<u8> {
     fn vector(out: &mut Vec<u8>, xyz: [f64; 3]) {
         for value in xyz {
             tx_real(out, value);
@@ -170,11 +203,12 @@ pub fn transferable_wire_stream() -> Vec<u8> {
     tx_pointer(&mut stream, 7);
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, 1);
-    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, if circle.is_some() { 14 } else { 1 });
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, 1);
     tx_pointer(&mut stream, 1);
 
+    let ring = circle.is_some_and(|circle| circle.ring);
     for (index, (fin, vertex, other)) in [(7_u16, 9_u16, 8_u16), (8, 10, 7)].into_iter().enumerate()
     {
         stream.extend_from_slice(&17_u16.to_be_bytes());
@@ -186,12 +220,19 @@ pub fn transferable_wire_stream() -> Vec<u8> {
         tx_pointer(&mut stream, 1);
         tx_pointer(&mut stream, fin);
         tx_pointer(&mut stream, fin);
-        tx_pointer(&mut stream, vertex);
+        tx_pointer(&mut stream, if ring { 1 } else { vertex });
         tx_pointer(&mut stream, other);
         tx_pointer(&mut stream, 6);
         tx_pointer(&mut stream, 1);
         tx_pointer(&mut stream, 1);
-        stream.push(b'+');
+        stream.push(match (circle, fin) {
+            (Some(circle), 7) => circle.fin,
+            (Some(circle), _) if circle.fin == b'+' => b'-',
+            _ => b'+',
+        });
+    }
+    if ring {
+        return stream;
     }
 
     for (index, (vertex, fin, point, node_id)) in [(9_u16, 7_u16, 12_u16, 9_u32), (10, 8, 13, 10)]
@@ -214,7 +255,11 @@ pub fn transferable_wire_stream() -> Vec<u8> {
     }
 
     for (index, (point, node_id, position)) in [
-        (12_u16, 12_u32, [0.0, 0.0, 0.0]),
+        (
+            12_u16,
+            12_u32,
+            [0.0, if circle.is_some() { 0.01 } else { 0.0 }, 0.0],
+        ),
         (13, 13, [0.01, 0.0, 0.0]),
     ]
     .into_iter()

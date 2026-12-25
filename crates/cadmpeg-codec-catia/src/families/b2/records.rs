@@ -1903,56 +1903,33 @@ pub(crate) fn b2_plane_carriers_from_records(
             if lane.len() != count * size_of::<f64>() {
                 continue;
             }
-            let parsed = match layout {
-                B2PlaneCarrierLayout::ImplicitX | B2PlaneCarrierLayout::ImplicitY => {
-                    read_f64_array::<6>(lane, 0).map(|values| {
-                        let direction = if layout == B2PlaneCarrierLayout::ImplicitX {
-                            [1.0, 0.0, 0.0]
-                        } else {
-                            [0.0, 1.0, 0.0]
-                        };
-                        (
-                            [values[0], values[1]],
-                            None,
-                            direction,
-                            [values[2], values[3], values[4], values[5]],
-                        )
-                    })
-                }
-                B2PlaneCarrierLayout::DirectionX | B2PlaneCarrierLayout::DirectionY => {
-                    read_f64_array::<7>(lane, 0).map(|values| {
-                        let direction = if layout == B2PlaneCarrierLayout::DirectionX {
-                            [values[2].get(), 0.0, 0.0]
-                        } else {
-                            [0.0, values[2].get(), 0.0]
-                        };
-                        (
-                            [values[0], values[1]],
-                            None,
-                            direction,
-                            [values[3], values[4], values[5], values[6]],
-                        )
-                    })
-                }
-                B2PlaneCarrierLayout::DirectionXY => read_f64_array::<8>(lane, 0).map(|values| {
-                    (
-                        [values[0], values[1]],
-                        None,
-                        [values[2].get(), values[3].get(), 0.0],
-                        [values[4], values[5], values[6], values[7]],
-                    )
-                }),
-                B2PlaneCarrierLayout::SpatialImplicitY => {
-                    read_f64_array::<7>(lane, 0).map(|values| {
-                        (
-                            [values[0], values[1]],
-                            Some(values[2]),
-                            [0.0, 1.0, 0.0],
-                            [values[3], values[4], values[5], values[6]],
-                        )
-                    })
-                }
+            let Some(scalars) = finite_f64_lane(lane) else {
+                continue;
             };
+            let mut scalars = scalars.into_iter();
+            let mut next = || scalars.next();
+            let parsed = (|| {
+                let point = [next()?, next()?];
+                let origin_z = match layout {
+                    B2PlaneCarrierLayout::SpatialImplicitY => Some(next()?),
+                    _ => None,
+                };
+                let direction = match layout {
+                    B2PlaneCarrierLayout::ImplicitX => [1.0, 0.0, 0.0],
+                    B2PlaneCarrierLayout::ImplicitY | B2PlaneCarrierLayout::SpatialImplicitY => {
+                        [0.0, 1.0, 0.0]
+                    }
+                    B2PlaneCarrierLayout::DirectionX => [next()?.get(), 0.0, 0.0],
+                    B2PlaneCarrierLayout::DirectionY => [0.0, next()?.get(), 0.0],
+                    B2PlaneCarrierLayout::DirectionXY => [next()?.get(), next()?.get(), 0.0],
+                };
+                Some((
+                    point,
+                    origin_z,
+                    direction,
+                    [next()?, next()?, next()?, next()?],
+                ))
+            })();
             let Some((point, origin_z, direction, bounds)) = parsed else {
                 continue;
             };
@@ -2447,10 +2424,22 @@ pub(crate) struct B2Torus {
     pub(crate) minor_scale: PositiveReal,
 }
 
+impl B2Sphere {
+    /// The azimuth and latitude at the stored chart point `uv`.
+    pub(in crate::families) fn angles(&self, uv: [f64; 2]) -> [f64; 2] {
+        uv.map(|stored| stored / self.construction_radius.get())
+    }
+}
+
 impl B2Torus {
-    /// The sign of the stored major angle about the axis of the surface.
-    pub(in crate::families) fn azimuth_sense(&self) -> f64 {
-        azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get()))
+    /// The major angle about the axis and the minor angle at the stored chart
+    /// point `[u, v]`.
+    pub(in crate::families) fn angles(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+        let sense = azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get()));
+        [
+            sense * u / self.major_scale.get(),
+            v / self.minor_scale.get(),
+        ]
     }
 }
 
