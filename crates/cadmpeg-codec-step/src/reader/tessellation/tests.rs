@@ -4,11 +4,9 @@
 #![allow(clippy::default_trait_access)]
 
 use std::fmt::Write as _;
-use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -22,7 +20,6 @@ use crate::test_support::has_loss;
 use crate::test_support::retains_record_number;
 use crate::test_support::with_service_context;
 use crate::test_support::{assert_valid, reports_loss, retains_record};
-use crate::StepCodec;
 
 mod normals;
 mod shared_walks;
@@ -601,6 +598,39 @@ fn tessellated_shape_relationship_supplies_exact_body_owner() {
     ));
 }
 
+/// Relationships join both tessellated representations to the one that holds
+/// the body, so each of them stands for that body.
+#[test]
+fn every_tessellated_representation_linked_to_an_exact_one_has_its_body() {
+    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
+        .replace(
+            "#40=TESSELLATED_SHELL('sheet mesh',(#4),#37);",
+            "#40=TESSELLATED_SHELL('sheet mesh',(#4),$);",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#90=SHAPE_REPRESENTATION_RELATIONSHIP('','',#5,#39);\n#91=SHAPE_REPRESENTATION_RELATIONSHIP('','',#39,#8);\nENDSEC;\nEND-ISO-10303-21;",
+        );
+    let decoded = decode_source(source);
+
+    for mesh in ["step:tessellation:mesh#4", "step:tessellation:mesh#7"] {
+        let body = decoded
+            .ir()
+            .model
+            .tessellations
+            .iter()
+            .find(|candidate| candidate.id.as_str() == mesh)
+            .expect("linked mesh")
+            .of
+            .body();
+        assert_eq!(
+            body.map(cadmpeg_ir::ids::BodyId::as_str),
+            Some("step:data:body#38"),
+            "{mesh}"
+        );
+    }
+}
+
 #[test]
 fn direct_tessellated_representation_item_uses_exact_body_relationship() {
     let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21").replace(
@@ -767,12 +797,31 @@ fn shared_tessellation_item_is_not_assigned_to_an_arbitrary_body() {
 }
 
 #[test]
-fn malformed_complex_strip_refuses_the_aggregate() {
-    assert_refused_as_malformed(
-        "#1=COORDINATES_LIST('',4,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.)));
-#2=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,4,$,$,((1,2),(1,2,3,4)),());",
-        "#2 strip row 1",
-    );
+fn a_row_that_states_no_triangle_is_skipped() {
+    let points = "#1=COORDINATES_LIST('',4,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.)));";
+    let (strip, fan) = ([[0, 1, 2], [2, 1, 3]], [[0, 1, 2], [0, 2, 3]]);
+    for (rows, triangles, counts) in [
+        ("((1,2),(1,2,3,4)),()", strip, "1 of 2 strip rows"),
+        ("(),((1,2),(1,2,3,4))", fan, "1 of 2 fan rows"),
+        (
+            "((1,2,$),(1,2,3,4),(1,2,-3)),()",
+            strip,
+            "2 of 3 strip rows",
+        ),
+    ] {
+        let result = decode_inline(&format!(
+            "{points}\n#2=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,4,$,$,{rows});"
+        ));
+        let [mesh] = result.ir().model.tessellations.as_slice() else {
+            panic!("one mesh for {rows}");
+        };
+        assert_eq!(mesh.triangles(), triangles);
+        assert!(has_loss(
+            &result.report().losses,
+            StepLossCode::TessellationRowInvalid.kind(),
+            &["COMPLEX_TRIANGULATED_SURFACE_SET #2", counts]
+        ));
+    }
 }
 
 #[test]
@@ -782,15 +831,6 @@ fn tri_ext1_2_nonreference_tessellation_item_refuses_the_aggregate() {
 #2=TRIANGULATED_SURFACE_SET('',#1,3,$,$,((1,2,3)));
 #3=TESSELLATED_SOLID('',(#2,$),$);",
         "TESSELLATED_SOLID #3 item 2",
-    );
-}
-
-#[test]
-fn malformed_complex_fan_refuses_the_aggregate() {
-    assert_refused_as_malformed(
-        "#1=COORDINATES_LIST('',4,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.)));
-#2=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,4,$,$,(),((1,2),(1,2,3,4)));",
-        "#2 fan row 1",
     );
 }
 
@@ -833,7 +873,7 @@ fn tessellation_association_depth_uses_the_session_limit() {
 }
 
 #[test]
-fn tessellation_representation_body_walk_uses_the_session_limit() {
+fn a_long_chain_of_representation_links_uses_no_nesting() {
     let mut records = String::from("#1=TESSELLATED_SHAPE_REPRESENTATION('mesh',(),$);\n");
     for id in 2..=15 {
         writeln!(records, "#{id}=SHAPE_REPRESENTATION('',(),$);").expect("write representation");
@@ -845,15 +885,9 @@ fn tessellation_representation_body_walk_uses_the_session_limit() {
         )
         .expect("write relationship");
     }
-    let service = DecodePolicy::service();
-    decode_tessellation_under_policy(&records, service).expect("decode the tessellation");
-    let mut limited = service;
+    let mut limited = DecodePolicy::service();
     limited.limits.max_recursion_depth = 13;
-    let error = decode_tessellation_under_policy(&records, limited)
-        .expect_err("representation chain exceeds the selected depth");
-    assert!(
-        matches!(error, CodecError::ResourceLimit(limit) if limit.dimension == ResourceDimension::RecursionDepth && limit.operation == "step_representation_body_walk")
-    );
+    decode_tessellation_under_policy(&records, limited).expect("decode the tessellation");
 }
 
 #[test]
@@ -880,11 +914,11 @@ fn complex_strip_and_malformed_strip_witnesses_preserve_winding() {
         [[0, 1, 2], [2, 1, 3], [0, 3, 4]]
     );
     let malformed = include_bytes!("tests/data/ap07_malformed_short_strip.p21").as_slice();
-    let error = StepCodec::default()
-        .decode(&mut Cursor::new(malformed), &DecodeOptions::default())
-        .expect_err("short strip must refuse the aggregate");
-    assert!(
-        matches!(error, cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(message)) if message.contains("#2 strip row 1"))
+    let result = decode_source(malformed);
+    assert_eq!(result.ir().model.tessellations.len(), 1);
+    assert_eq!(
+        result.ir().model.tessellations[0].triangles(),
+        [[0, 1, 2], [2, 1, 3]]
     );
 }
 

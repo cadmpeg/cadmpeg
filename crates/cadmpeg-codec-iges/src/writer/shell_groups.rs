@@ -4,106 +4,31 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::topology::{Face, FaceBoundary, LoopBoundary};
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ids::ShellId;
+use cadmpeg_ir::topology::{Face, FaceBoundary};
 
-/// An edge or a vertex that a face uses.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Incidence<'ir> {
-    Edge(&'ir str),
-    Vertex(&'ir str),
-}
-
-/// Union-find over the positions of the faces of one shell.
-struct Groups<'ir> {
-    parents: Vec<usize>,
-    first: BTreeMap<Incidence<'ir>, usize>,
-}
-
-impl<'ir> Groups<'ir> {
-    fn join(&mut self, incidence: Incidence<'ir>, face: usize) {
-        let first = *self.first.entry(incidence).or_insert(face);
-        disjoint_set::union(&mut self.parents, first, face);
-    }
-}
-
-/// `faces` in the groups that the edges and vertices they share join, each
-/// group in the order of `faces`, and the groups in the order of their first
-/// face. Fewer than two faces, or a face that states no boundary, are one
-/// group.
-pub(super) fn joined_groups<'a>(ir: &CadIr, faces: &[&'a Face]) -> Vec<Vec<&'a Face>> {
-    if faces.len() < 2
-        || faces
+/// The faces of `shell` in their connected groups, `groups` giving the group
+/// of each face of `faces`. Fewer than two faces, or a face that states no
+/// boundary, are one group.
+pub(super) fn joined_groups<'a>(
+    faces: &'a [Face],
+    groups: &[usize],
+    shell: &ShellId,
+) -> Vec<Vec<&'a Face>> {
+    let members = || {
+        groups
             .iter()
-            .any(|face| face.loops.boundary().is_none_or(FaceBoundary::is_empty))
-    {
-        return vec![faces.to_vec()];
-    }
-    let positions: BTreeMap<&str, usize> = faces
-        .iter()
-        .enumerate()
-        .map(|(position, face)| (face.id.as_str(), position))
-        .collect();
-    let loop_faces: BTreeMap<&str, usize> = ir
-        .geometry
-        .loops
-        .iter()
-        .filter_map(|loop_| {
-            positions
-                .get(loop_.face.as_str())
-                .map(|position| (loop_.id.as_str(), *position))
-        })
-        .collect();
-    let edges: BTreeMap<&str, _> = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect();
-    let mut groups = Groups {
-        parents: (0..faces.len()).collect(),
-        first: BTreeMap::new(),
+            .zip(faces)
+            .filter(|(_, face)| &face.shell == shell)
     };
-    for coedge in &ir.geometry.coedges {
-        let Some(&face) = loop_faces.get(coedge.owner_loop.as_str()) else {
-            continue;
-        };
-        groups.join(Incidence::Edge(coedge.edge.as_str()), face);
-        if let Some(edge) = edges.get(coedge.edge.as_str()) {
-            for vertex in edge.vertices() {
-                groups.join(Incidence::Vertex(vertex.as_str()), face);
-            }
-        }
+    if members().nth(1).is_none()
+        || members().any(|(_, face)| face.loops.boundary().is_none_or(FaceBoundary::is_empty))
+    {
+        return vec![members().map(|(_, face)| face).collect()];
     }
-    for loop_ in &ir.geometry.loops {
-        let Some(&face) = loop_faces.get(loop_.id.as_str()) else {
-            continue;
-        };
-        match &loop_.boundary {
-            LoopBoundary::Vertex { vertex, .. } => {
-                groups.join(Incidence::Vertex(vertex.as_str()), face);
-            }
-            LoopBoundary::Ring(ring) => {
-                for use_ in ring.vertex_uses() {
-                    groups.join(Incidence::Vertex(use_.vertex.as_str()), face);
-                }
-            }
-        }
+    let mut joined: BTreeMap<usize, Vec<&Face>> = BTreeMap::new();
+    for (group, face) in members() {
+        joined.entry(*group).or_default().push(face);
     }
-    let mut ordered: Vec<Vec<&'a Face>> = Vec::new();
-    let mut positions = BTreeMap::new();
-    for (position, face) in faces.iter().enumerate() {
-        let slot = positions
-            .entry(disjoint_set::root(&mut groups.parents, position))
-            .or_insert_with(|| {
-                ordered.push(Vec::new());
-                ordered.len() - 1
-            });
-        ordered[*slot].push(face);
-    }
-    ordered
+    joined.into_values().collect()
 }
-
-#[cfg(test)]
-mod tests;

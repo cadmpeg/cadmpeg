@@ -395,7 +395,11 @@ pub(super) fn check_references_with<'ir>(
             ref_error(findings, v.id.as_str(), "point", v.point.as_str());
         }
     }
-    let mut triangle_groups: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut triangle_groups: HashMap<
+        &str,
+        HashSet<&str, crate::index::FastBuildHasher>,
+        crate::index::FastBuildHasher,
+    > = HashMap::default();
     for binding in &ir.model.appearance_bindings {
         use crate::appearance::AppearanceTarget;
 
@@ -620,7 +624,7 @@ pub(super) fn check_references_with<'ir>(
             CurveGeometry::Solved(_) => {}
         }
     }
-    composite::check(ctx, ir, findings)?;
+    composite::check(ir, findings);
     for procedural in &ir.geometry.procedural_surfaces {
         match procedural.definition() {
             ProceduralSurfaceDefinition::Exact(..) => {}

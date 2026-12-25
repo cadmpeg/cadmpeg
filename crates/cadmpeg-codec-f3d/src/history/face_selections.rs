@@ -3,10 +3,10 @@
 
 use super::binding_histories::history_state_indexes;
 use crate::history_records::states::{
-    bound_history_state_pair, effective_scope_previous_history_state_id, history_state_pair,
-    unique_history_state_pair,
+    effective_scope_previous_history_state_id, histories_of_scope, history_state_pair,
+    scope_state_pair,
 };
-use crate::history_records::AsmHistory;
+use crate::history_records::{AsmDeltaState, AsmHistory};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -72,7 +72,11 @@ pub(super) fn extrude_selection_state(
         scope,
         scope_histories,
         histories,
-        |history, [state, previous]| chain_connects(histories, history, state, previous),
+        |history, (state, previous)| {
+            history
+                .interval(state, previous)
+                .is_some_and(|interval| interval.len() > 0)
+        },
     )
 }
 
@@ -82,28 +86,16 @@ pub(super) fn scope_selection_state(
     scope: &crate::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
-    spans: impl Fn(&AsmHistory, [i64; 2]) -> bool,
+    spans: impl Fn(&AsmHistory, (&AsmDeltaState, i64)) -> bool,
 ) -> Option<FaceSelectionState> {
-    let state_id = scope.history_state_id()?;
-    let previous_state_id = effective_scope_previous_history_state_id(scope, histories)?;
-    // A scope bound to a history reads that history; other scopes need a
-    // state pair that only one history holds.
-    let (history, state, previous) = if scope_histories.contains_key(&scope.id) {
-        bound_history_state_pair(
-            &scope.id,
-            state_id,
-            previous_state_id,
-            scope_histories,
-            histories,
-        )
-    } else {
-        unique_history_state_pair(histories, state_id, previous_state_id)
-    }?;
+    let held = histories_of_scope(&scope.id, scope_histories, histories);
+    let (history, state, previous) = scope_state_pair(scope, held)?;
+    let previous_state_id = previous.state_id;
     if state
         .transition
         .as_ref()
         .is_none_or(|transition| transition.previous_state_id != Some(previous_state_id))
-        && !spans(history, [state_id, previous_state_id])
+        && !spans(history, (state, previous_state_id))
     {
         return None;
     }
@@ -115,19 +107,4 @@ pub(super) fn scope_selection_state(
         state: state_index,
         previous: previous_index,
     })
-}
-
-fn chain_connects(
-    histories: &[AsmHistory],
-    history: &AsmHistory,
-    state_id: i64,
-    previous_state_id: i64,
-) -> bool {
-    super::output_chain::OutputChain::resolve(
-        histories,
-        state_id,
-        previous_state_id,
-        Some(&history.id),
-    )
-    .is_some()
 }

@@ -152,8 +152,56 @@ fn retained_utf16_document_envelope_uses_the_shared_recognizer_and_patcher() {
 }
 
 #[test]
+fn a_changed_active_configuration_keeps_the_lead_byte_and_the_encoding() {
+    let xml = |name: &str| {
+        format!(r#"<swSolidWorks><swModel swConfigurationName="{name}"/></swSolidWorks>"#)
+    };
+    let utf8 = |text: &str| [&[0x86], text.as_bytes()].concat();
+    let utf16 = |text: &str| {
+        let mut bytes = vec![0x85, 0xff, 0xfe];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes
+    };
+    for (stored, expected) in [
+        (utf8(&xml("Old")), utf8(&xml("New"))),
+        (utf16(&xml("Old")), utf16(&xml("New"))),
+    ] {
+        let patched =
+            with_ctx(|ctx| super::super::patch_active_configuration_xml(ctx, &stored, "New"))
+                .unwrap()
+                .unwrap();
+        assert_eq!(patched, Some(expected));
+    }
+}
+
+#[test]
 fn semantic_writer_round_trips_active_configuration() {
-    let mut source = sldprt_with_keywords(br#"<Keywords><Configuration Name="Default"/><Configuration Name="Manufacturing &amp; QA"/></Keywords>"#);
+    for (stored, name, attribute) in [
+        (
+            "Manufacturing &amp; QA",
+            "Manufacturing & QA",
+            "Manufacturing & QA",
+        ),
+        (
+            "Long&#9;part&#10;of two",
+            "Long\tpart\nof two",
+            "Longpartof two",
+        ),
+    ] {
+        round_trip_active_configuration(stored, name, attribute);
+    }
+}
+
+/// Makes the configuration `name`, `stored` in the Keywords text, active, and
+/// reads it back from the written part. The source `attribute` holds the name
+/// without its control characters.
+fn round_trip_active_configuration(stored: &str, name: &str, attribute: &str) {
+    let mut source = sldprt_with_keywords(
+        format!(
+            r#"<Keywords><Configuration Name="Default"/><Configuration Name="{stored}"/></Keywords>"#
+        )
+        .as_bytes(),
+    );
     source.extend(make_block(
         0x43,
         "Contents/SolidWorks",
@@ -184,8 +232,15 @@ fn semantic_writer_round_trips_active_configuration() {
         Some(&configuration)
     );
     assert_eq!(
+        regenerated.ir().design.configurations[1]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some(name)
+    );
+    assert_eq!(
         regenerated.ir().source.as_ref().unwrap().attributes["sw_configuration_name"],
-        "Manufacturing & QA"
+        attribute
     );
 }
 
@@ -466,6 +521,29 @@ pub(crate) fn semantic_writer_omits_subds_and_names_them() {
     cadmpeg_test_support::cages::assert_cage_body_dropped(&report, &cage, "bodies", 1);
     let written = decode_bytes(bytes);
     assert_eq!(written.ir().geometry.bodies.len(), 1);
+}
+
+#[test]
+fn a_hidden_body_is_reported_as_written_shown() {
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
+    let body = ir.geometry.bodies[0].id.as_str().to_owned();
+    let reported = |ir: &cadmpeg_ir::CadIr| {
+        SldprtCodec
+            .plan(EncodeInput::new(ir, None))
+            .and_then(|plan| plan.write_to(&mut Vec::new()))
+            .unwrap()
+            .losses
+            .iter()
+            .any(|loss| {
+                loss.code.local_code() == "value.unwritable"
+                    && loss.message.contains("hidden")
+                    && loss.message.contains(&body)
+            })
+    };
+    ir.geometry.bodies[0].visible = Some(true);
+    assert!(!reported(&ir));
+    ir.geometry.bodies[0].visible = Some(false);
+    assert!(reported(&ir));
 }
 
 #[test]

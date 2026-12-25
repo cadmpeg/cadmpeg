@@ -124,10 +124,11 @@ pub(super) fn valid_work_point_construction(
 
 /// Whether the inputs of a `WorkPlane` frame are members of its reference
 /// table in table order and of the one form that its placement `refType`
-/// reads: for `refType` 2 and 3 entity selections, each registered as an input
-/// selection, with its identity after its record header and, where the record
+/// reads: for `refType` 2, 3, and 4 entity selections, each registered as an
+/// input selection, with its identity after its record header and, where the record
 /// headers of its identity record and of the next record are stored, between
-/// them and ending at the next; for `refType` 11 recipe selections, each
+/// them and ending at the next; for `refType` 3, 4, and 13
+/// sketch-curve selections; for `refType` 11 recipe selections, each
 /// registered as a recipe selection, whose face or vertex recipe follows its
 /// record header with no stored header of a record outside its recipe
 /// envelope between.
@@ -139,7 +140,7 @@ fn valid_input_selections(
 ) -> bool {
     use crate::design::decode::operands::work_constructions as constructions;
     use crate::design::decode::placement_construction::work_planes::{
-        ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+        ANGLE_REF_TYPE, LINE_ANGLE_REF_TYPE, TANGENT_REF_TYPE,
     };
     use records::feature::scope::DesignWorkPlaneInput;
     use records::recipes::ConstructionRecipeKind;
@@ -163,7 +164,7 @@ fn valid_input_selections(
                 return false;
             };
             match (ref_type, selection) {
-                (ANGLE_REF_TYPE, DesignWorkPlaneInput::Entity(entity)) => {
+                (ANGLE_REF_TYPE | LINE_ANGLE_REF_TYPE, DesignWorkPlaneInput::Entity(entity)) => {
                     let offset = entity.primary_identity_offset;
                     constructions::registered_input_selection(&registrations, record)
                         && start < offset
@@ -206,7 +207,9 @@ fn valid_input_selections(
                             .is_none_or(|nested| nested.byte_offset < offset)
                 }
                 (
-                    crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE,
+                    ANGLE_REF_TYPE
+                    | LINE_ANGLE_REF_TYPE
+                    | crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE,
                     DesignWorkPlaneInput::SketchCurve(curve),
                 ) => {
                     let offset = curve.sketch_placement_offset;
@@ -441,17 +444,20 @@ pub(super) fn valid_vertex_recipe(
         Some(resolution) => {
             let state_id = resolution.state_id;
             let vertex_slot = resolution.vertex_slot();
+            // The state ids of two body histories can be equal, and the
+            // resolution does not name its history.
             let histories = ctx.documents.of(&scope.id);
-            let mut states = histories
-                .iter()
-                .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-                .filter(|(_, state)| state.state_id == state_id);
-            states.next().is_some_and(|(history, state)| {
-                states.next().is_none()
-                    && history.topology(state).map_or_else(
+            histories.iter().any(|history| {
+                let mut states = history
+                    .states()
+                    .iter()
+                    .filter(|state| state.state_id == state_id);
+                states.any(|state| {
+                    history.topology(state).map_or_else(
                         || ctx.documents.is_finalized(&scope.id),
                         |topology| topology.vertices.contains(&vertex_slot),
                     )
+                })
             })
         }
     };

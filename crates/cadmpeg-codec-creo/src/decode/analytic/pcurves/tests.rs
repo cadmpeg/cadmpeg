@@ -132,6 +132,28 @@ fn one_plane_pcurve_fixture() -> (crate::container::ContainerScan<'static>, CadI
 }
 
 #[test]
+fn an_interior_sample_refutes_the_chord_between_stored_endpoints() {
+    let transferred_with = |samples: Vec<[[f64; 2]; 2]>| {
+        let (mut scan, mut ir) = one_plane_pcurve_fixture();
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 7,
+                faces: [10, 0],
+                samples,
+                offset: 0,
+            });
+        let transferred =
+            transfer_carriers(&scan, &mut ir, &mut cadmpeg_ir::AnnotationBuilder::new());
+        transferred.len()
+    };
+    let sample = |uv: [f64; 2]| [uv; 2];
+    let [first, last] = [[1.0, 2.0], [3.0, 4.0]].map(sample);
+    assert_eq!(transferred_with(vec![first, sample([2.0, 3.0]), last]), 1);
+    assert_eq!(transferred_with(vec![first, sample([2.0, 3.5]), last]), 0);
+}
+
+#[test]
 fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
     let (mut scan, ir) = one_plane_pcurve_fixture();
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
@@ -620,10 +642,9 @@ fn sampled_carrier_evaluation_refusal_has_a_distinct_loss() {
     let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
     let outcome = crate::decode::with_service_context(|ctx| {
         let carrier = super::linear_pcurve_carrier(
-            ctx,
             &ir.geometry.surfaces[0].geometry,
             [[0.0, 0.0], [1.0, 0.0]],
-        )?
+        )
         .expect("line on a plane");
         super::sampled_pcurve_carrier_matches(ctx, &unknown, &carrier, &samples, 0, 1.0e-7)
     })
@@ -850,6 +871,41 @@ fn non_angular_two_chart_mapping_and_evidence_accept_stored_sample_rounding() {
     let evidence = evidence.get(&9).expect("two-chart endpoint evidence");
     assert_eq!(evidence.points[0], [1.0, 2.0, 0.0]);
     assert_eq!(evidence.points[1], [3.0, 4.0, 0.0]);
+}
+
+#[test]
+fn legacy_sampled_path_needs_exact_endpoint_agreement_for_evidence() {
+    let evidence_with_offset = |offset: f64| {
+        let (mut scan, mut ir) = one_plane_pcurve_fixture();
+        scan.framing.layout = crate::test_support::legacy_layout();
+        scan.curves.pcurves.clear();
+        ir.geometry.surfaces.push(xy_plane_surface(11));
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 9,
+                faces: [10, 11],
+                samples: vec![
+                    [[1.0, 2.0], [1.0, 2.0 + offset]],
+                    [[2.0, 3.5], [2.0, 3.5]],
+                    [[3.0, 4.0], [3.0, 4.0]],
+                ],
+                offset: 0,
+            });
+        crate::decode::with_service_context(|ctx| {
+            pcurve_edge_endpoint_evidence_with_carriers(
+                ctx,
+                &scan,
+                &ir,
+                &BTreeMap::new(),
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            )
+        })
+        .expect("resolve legacy endpoint evidence")
+        .0
+    };
+    assert!(evidence_with_offset(1.0e-9).contains_key(&9));
+    assert!(evidence_with_offset(5.0e-6).is_empty());
 }
 
 #[test]
@@ -1367,21 +1423,17 @@ fn linear_pcurve_carrier_accepts_near_constant_torus_and_sphere_endpoints() {
         [1.0, 0.0, 0.0],
         2.0,
     ));
-    crate::decode::with_service_context(|ctx| {
-        for (surface, endpoints) in [
-            (&torus, [[0.0, 0.5], [1.0, 0.5 + 1.0e-9]]),
-            (&sphere, [[0.0, 0.5], [0.5, 0.5 + 1.0e-9]]),
-        ] {
-            let carrier = super::linear_pcurve_carrier(ctx, surface, endpoints)?
-                .expect("near-constant angular endpoint produces a ring circle");
-            assert!(matches!(
-                carrier,
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-            ));
-        }
-        Ok::<(), cadmpeg_core::CodecError>(())
-    })
-    .expect("linear pcurve carriers evaluate");
+    for (surface, endpoints) in [
+        (&torus, [[0.0, 0.5], [1.0, 0.5 + 1.0e-9]]),
+        (&sphere, [[0.0, 0.5], [0.5, 0.5 + 1.0e-9]]),
+    ] {
+        let carrier = super::linear_pcurve_carrier(surface, endpoints)
+            .expect("near-constant angular endpoint produces a ring circle");
+        assert!(matches!(
+            carrier,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        ));
+    }
 }
 
 /// A plane whose origin is the largest finite x coordinate: the pcurve

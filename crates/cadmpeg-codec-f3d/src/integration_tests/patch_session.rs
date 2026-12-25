@@ -99,7 +99,7 @@ fn a_patch_reuses_the_deflated_members_read_by_its_baseline() {
 fn repacked(archive: &[u8], method: CompressionMethod) -> zip::ZipWriter<Cursor<Vec<u8>>> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(method);
+    let options = cadmpeg_container::member_options(method);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let mut payload = Vec::new();
@@ -126,7 +126,7 @@ fn deflated_source() -> Vec<u8> {
 /// stored CRC-32 its data does not match.
 fn with_corrupt_unread_member(archive: &[u8]) -> Vec<u8> {
     let mut out = repacked(archive, CompressionMethod::Stored);
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
     out.start_file(UNREAD_MEMBER, deflated).unwrap();
     out.write_all(&[0x5a; 4096]).unwrap();
     let mut bytes = out.finish().unwrap().into_inner();
@@ -163,7 +163,7 @@ fn a_member_that_does_not_inflate_declines_the_patch() {
 /// read.
 fn with_unread_member(archive: &[u8], name: &str, size: usize) -> Vec<u8> {
     let mut out = repacked(archive, CompressionMethod::Stored);
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
     out.start_file(name, deflated).unwrap();
     out.write_all(&vec![0x5a; size]).unwrap();
     out.finish().unwrap().into_inner()

@@ -2,14 +2,18 @@
 //! The operation of a feature, stated from its record.
 
 mod body;
+mod chamfer_witness;
 pub(super) mod datum;
+mod draft_witness;
 mod dressup;
 mod extrude;
 mod hole;
+mod offset_witness;
 mod pattern;
 mod picks;
 pub(super) mod revolve;
 mod sizes;
+mod sketch_chain;
 pub(super) mod source;
 mod surface;
 mod sweep_witness;
@@ -22,7 +26,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
@@ -57,6 +60,14 @@ pub(super) struct Out {
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
+    /// The body splits taken to keep every piece.
+    split_pieces: Vec<FeatureId>,
+    body_deletions: Vec<FeatureId>,
+    /// The sweeps whose path runs against some of its curves.
+    sweep_paths: Vec<FeatureId>,
+    sweep_laws: Vec<FeatureId>,
+    /// The sweeps whose options, which state a thin wall, were not read.
+    sweep_walls: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
@@ -94,9 +105,16 @@ pub(super) struct Out {
     /// The holes whose start face the one face of the stored body that holds
     /// every point of a 3D position sketch supplies.
     point_starts: Vec<FeatureId>,
+    /// The holes that store body identifiers beside the bodies that they name.
+    hole_body_ids: Vec<FeatureId>,
+    /// The holes whose bodies the chains of their identifiers give.
+    hole_chains: Vec<FeatureId>,
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
+    /// The holes whose own faces pass through every point of their position
+    /// sketch that no curve uses, and through no other point.
+    free_positions: Vec<FeatureId>,
     /// The patterns whose seeds the hops of their copy faces name.
     face_named_seeds: Vec<FeatureId>,
     /// The linear and mirror patterns whose seeds no copy face names, so the
@@ -122,6 +140,8 @@ pub(super) struct Out {
     /// The planar surfaces whose boundary the two defining component paths of
     /// their interval supply.
     planar_boundaries: Vec<FeatureId>,
+    /// The surface extensions whose method rests on whether they make faces.
+    extension_methods: Vec<FeatureId>,
 }
 
 impl Out {
@@ -177,10 +197,33 @@ impl Out {
                  the start"
             )));
         }
+        for feature in &self.hole_chains {
+            notes.push(SldprtLossCode::DesignHoleBodyChainAssumed.note(format!(
+                "{feature}: the scope of the hole names its bodies by identifiers alone, which are \
+                 kept as native text. Assumed: they run from the last feature that changed each \
+                 body back to the one that made it, and that one names the body"
+            )));
+        }
+        for feature in &self.hole_body_ids {
+            notes.push(
+                SldprtLossCode::DesignHoleBodyIdentifiersNative.note(format!(
+                "{feature}: the object names the bodies that the hole cuts, and these are stated; \
+                 the feature-local body identifiers after them are kept as the native text of the \
+                 selection, and the bodies that they name are unread"
+            )),
+            );
+        }
         for feature in &self.hole_positions {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
                 "{feature}: no face that the hole made passes through some points of its \
                  position sketch; every point stays a position (EV-252)"
+            )));
+        }
+        for feature in &self.free_positions {
+            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
+                "{feature}: the faces that the hole made pass through each point of its position \
+                 sketch that no curve uses, and through no other point. Assumed: those points are \
+                 its positions (EV-252)"
             )));
         }
         if !self.fillet_radii.is_empty() {
@@ -246,6 +289,15 @@ impl Out {
                  stored point and direction stay native options"
             )));
         }
+        if !self.extension_methods.is_empty() {
+            notes.push(SldprtLossCode::DesignExtensionMethodAssumed.note(format!(
+                "{} surface extensions store no method that the decoder reads: {}. Assumed: one \
+                 that makes no face of its own continues the surface of each edge, and one that \
+                 does runs on tangent to it.",
+                self.extension_methods.len(),
+                listed(self.extension_methods.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
         for feature in &self.planar_boundaries {
             notes.push(
                 SldprtLossCode::DesignPlanarBoundaryDefiningPaths.note(format!(
@@ -273,10 +325,56 @@ impl Out {
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
+        if !self.split_pieces.is_empty() {
+            let features = self.split_pieces.iter();
+            notes.push(SldprtLossCode::DesignSplitPiecesAssumed.note(format!(
+                "no field that states whether a body split consumes a piece is known; {} body \
+                 splits are taken to keep every piece: {}",
+                self.split_pieces.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_paths.is_empty() {
+            let features = self.sweep_paths.iter();
+            notes.push(
+                SldprtLossCode::FeatureSweepPathOrientationAssumed.note(format!(
+                "{} sweeps read a path of a sketch whose curves do not all run one way, or close; the \
+                 path runs the way of most of them, and a closed path starts at its first curve: {}",
+                self.sweep_paths.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )),
+            );
+        }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
-                "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
+                "Sweep guide curves, path alignment and cap settings remain in native records: {}",
                 listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.body_deletions.is_empty() {
+            let features = self.body_deletions.iter();
+            notes.push(SldprtLossCode::DesignBodyRetentionAssumed.note(format!(
+                "{} body deletions store no compact mode field, and no other field that states \
+                 whether they delete or keep their selected bodies is known; they are taken to \
+                 delete them: {}",
+                self.body_deletions.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_walls.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
+                "Sweep options that state a thin wall were not read and remain in native records: {}",
+                listed(self.sweep_walls.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_laws.is_empty() {
+            let features = self.sweep_laws.iter();
+            notes.push(SldprtLossCode::DesignSweepLawAssumed.note(format!(
+                "the options of {} sweeps refer to no curve but the path, and no field that states \
+                 the law of the section is known; the section is taken to follow the path without a twist, as in each \
+                 sweep whose solid shows its law: {}",
+                self.sweep_laws.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
         if !self.sweep_merges.is_empty() {
@@ -492,20 +590,6 @@ impl Reader<'_> {
     }
 }
 
-/// A point on the axis of a cylinder, cone or torus, and the axis direction.
-fn axis_of_surface(
-    surface: &SolvedSurfaceGeometry,
-) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            Some((cylinder.origin().get(), *cylinder.frame().axis()))
-        }
-        SolvedSurfaceGeometry::Cone(cone) => Some((cone.origin().get(), *cone.frame().axis())),
-        SolvedSurfaceGeometry::Torus(torus) => Some((torus.center().get(), *torus.frame().axis())),
-        _ => None,
-    }
-}
-
 /// State the operation of each `Unresolved` feature whose record a reader
 /// reads, and mark the feature where an operand stays unread.
 pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
@@ -570,14 +654,21 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         if let Some(operation) = operation {
             feature.definition.operation = operation;
             let offset = context.read.datums.offsets.contains_key(&record.id);
+            // A feature without dimensions of its own shows those of its sketch.
+            let shown = !record.parameters.is_empty()
+                && context.read.children(record).iter().any(|sketch| {
+                    let mut own = record.parameters.iter();
+                    own.all(|(name, text)| sketch.parameters.get(name) == Some(text))
+                });
             let mut names = record.parameters.keys().map(NonBlankString::as_str);
-            let free = names.any(|name| {
-                let parameter = context.entries.owned(&feature.id, name);
-                parameter.is_some_and(|parameter| {
-                    let mut held = out.bound[bound..].iter().map(|(held, _)| held);
-                    !((offset && name == "D1") || held.any(|held| held == parameter))
-                })
-            });
+            let free = !shown
+                && names.any(|name| {
+                    let parameter = context.entries.owned(&feature.id, name);
+                    parameter.is_some_and(|parameter| {
+                        let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                        !((offset && name == "D1") || held.any(|held| held == parameter))
+                    })
+                });
             if free {
                 let operand = "a dimension that no operand holds";
                 out.unread.push((feature.id.clone(), operand));

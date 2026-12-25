@@ -3,7 +3,7 @@
 use super::markers::{
     marker_spatial_coordinate_offset, spatial_relation_marker_coordinates, spatial_vertex_offsets,
 };
-use super::scalars::{feature_object_name, FeatureObjectNames, FeatureObjectStarts};
+use super::scalars::FeatureObjects;
 use super::SPATIAL_VERTEX_PREFIX;
 use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition;
 use crate::design_read::DesignRead;
@@ -121,7 +121,8 @@ fn stage_spatial_sketch(
         .copied()
         .filter_map(|entity| match *entity.geometry.definition() {
             SpatialSketchGeometryDefinition::Point { position } => Some((entity, position.get())),
-            SpatialSketchGeometryDefinition::Line { .. } => None,
+            SpatialSketchGeometryDefinition::Line { .. }
+            | SpatialSketchGeometryDefinition::Arc(_) => None,
         })
         .collect::<Vec<_>>();
     let marker_offsets = first_marker_offsets_by_id(
@@ -186,7 +187,14 @@ fn stage_spatial_sketch(
             )
         })
         .collect::<Vec<_>>();
-    if entities.len() != line_entities.len() + point_entities.len() {
+    // An arc keeps its stored record.
+    let arcs = entities.iter().filter(|entity| {
+        matches!(
+            *entity.geometry.definition(),
+            SpatialSketchGeometryDefinition::Arc(_)
+        )
+    });
+    if entities.len() != line_entities.len() + point_entities.len() + arcs.count() {
         return Err(cadmpeg_core::CodecError::NotImplemented(format!(
             "SLDPRT spatial sketch {} supports retained point and line geometry only",
             sketch.id.as_str()
@@ -206,15 +214,9 @@ fn stage_spatial_sketch(
         .enumerate()
         .filter(|(_, lane)| sketch.native_ref.as_deref().is_none_or(|id| id == lane.id))
         .filter_map(|(lane_index, lane)| {
-            let name = feature_object_name(record, lane)?;
-            let object_start = usize::try_from(name.offset).ok()?;
-            let starts = FeatureObjectStarts::new(
-                &native.feature_histories,
-                &FeatureObjectNames::new(&lane.names),
-            );
-            let object_end = starts.end(name.offset, lane.native_payload.len());
-            let object = lane.native_payload.get(object_start..object_end)?;
-            let offsets = spatial_vertex_offsets(object);
+            let span = FeatureObjects::new(&native.feature_histories, lane).span(record)?;
+            let object_start = span.start;
+            let offsets = spatial_vertex_offsets(&lane.native_payload[span]);
             if native_line_entities
                 .len()
                 .checked_mul(2)

@@ -17,14 +17,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, UnorderedKind};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
@@ -70,6 +70,9 @@ const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
 const METRES_TO_MILLIMETRES: f64 = 1000.0;
 /// Largest admitted deviation of the matrix column that must be `(0, 0, 0, 1)`.
 const EPS_HOMOGENEOUS_COLUMN: f64 = 1e-9;
+/// Largest rounding of the axes of an `swTransform`, as
+/// [`Transform::similarity`] measures it.
+const EPS_PLACEMENT_SIMILARITY: f64 = 1e-6;
 
 /// Product definitions, occurrences, and losses projected from one assembly.
 #[derive(Debug)]
@@ -198,19 +201,18 @@ impl AssemblyProjection {
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
         }
         if let Some(root) = root {
-            state_mirrors(ctx, &mut decoded.ir, root, self.mirrors)?;
+            state_mirrors(ctx, &mut decoded.ir, &root, self.mirrors)?;
         }
         if ctx.depth() != DecodeDepth::Geometry && !self.joints.is_empty() {
             state_joints(decoded, std::mem::take(&mut self.joints))?;
         }
         decoded.body.losses.extend(self.losses);
-        for part in self.given_up {
-            decoded.body.losses.push(part.commit(
-                ctx,
-                &mut decoded.ir,
-                &mut decoded.source_fidelity,
-            )?);
-        }
+        decoded.body.losses.extend(GivenUpPart::commit_all(
+            self.given_up,
+            ctx,
+            &mut decoded.ir,
+            &mut decoded.source_fidelity,
+        )?);
         decoded.ir.finalize();
         Ok(())
     }
@@ -288,7 +290,7 @@ impl AssemblyProjection {
 fn state_mirrors(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    root: ProductDefinitionId,
+    root: &ProductDefinitionId,
     mirrors: Vec<mirror::ProjectedMirror>,
 ) -> Result<(), CodecError> {
     if mirrors.is_empty() {
@@ -306,19 +308,17 @@ fn state_mirrors(
         .into_iter()
         .map(|mirror| mirror.feature)
         .collect::<Vec<_>>();
-    ir.design.containers.push(Container::Unordered {
-        name: None,
-        id: container.clone(),
-        kind: UnorderedKind::Group,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-    });
-    ir.design.features.extend(features);
-    // The scope lists each body that no definition outside it owns, the
-    // bodies the root takes later among them.
-    let spanned = ir.spanned_definitions(&root);
+    let unproduced = scope_bodies(ir, root);
+    ir.add_scope_group(root, container, features);
+    ir.scope_entry(root).unproduced = unproduced;
+    Ok(())
+}
+
+/// The bodies that the scope of `root` states as unproduced: each body that no
+/// definition outside the scope owns, the bodies the root takes later among
+/// them.
+fn scope_bodies(ir: &CadIr, root: &ProductDefinitionId) -> BTreeSet<BodyId> {
+    let spanned = ir.spanned_definitions(root);
     let outside = ir
         .model
         .product_definitions
@@ -326,24 +326,12 @@ fn state_mirrors(
         .filter(|definition| !spanned.contains(definition.id.as_str()))
         .flat_map(|definition| &definition.bodies)
         .collect::<BTreeSet<_>>();
-    let unproduced = ir
-        .geometry
+    ir.geometry
         .bodies
         .iter()
         .filter(|body| !outside.contains(&body.id))
         .map(|body| body.id.clone())
-        .collect();
-    ir.design.scopes.push(DesignScope {
-        definition: root,
-        roots: vec![container],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced,
-        unstated: None,
-    });
-    Ok(())
+        .collect()
 }
 
 /// The mirror features that the first `KeyWords` section lists, by
@@ -708,8 +696,8 @@ fn project_joints(
 /// Add the scope of the root definition that holds `joints`: one ordered
 /// timeline whose members are the joints, in one mates folder. The scope
 /// states no other member of the assembly's history, so it is marked
-/// `unstated`, and every body of the root definition is unproduced. A scope
-/// of the root that already exists takes the timeline as one more root.
+/// `unstated`, and every body of the scope is unproduced. A scope that the
+/// component mirrors of the root state takes the timeline as one more root.
 fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), CodecError> {
     let Some(root) = decoded
         .ir
@@ -721,23 +709,6 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
     else {
         return Ok(());
     };
-    let held = decoded
-        .ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| definition.id != root)
-        .flat_map(|definition| &definition.bodies)
-        .collect::<BTreeSet<_>>();
-    let unproduced = decoded
-        .ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .filter(|body| !held.contains(body))
-        .cloned()
-        .collect();
     let Some(last) = joints.len().checked_sub(1) else {
         return Ok(());
     };
@@ -763,32 +734,14 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
         rollback: None,
         placement: None,
     };
-    let design = &mut decoded.ir.design;
-    // A scope that the component mirrors of the root already state takes this
-    // timeline as one more root; a definition holds at most one scope.
-    if let Some(scope) = design
-        .scopes
-        .iter_mut()
-        .find(|scope| scope.definition == root)
-    {
-        scope.roots.push(id);
-        scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-        design.containers.push(container);
-        design.features.extend(joints);
-        return Ok(());
-    }
-    design.scopes.push(DesignScope {
-        definition: root,
-        roots: vec![id],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced,
-        unstated: Some(cadmpeg_ir::topology::Unstated::Members),
-    });
-    design.containers.push(container);
-    design.features.extend(joints);
+    let ir = &mut decoded.ir;
+    ir.design.containers.push(container);
+    ir.design.features.extend(joints);
+    let unproduced = scope_bodies(ir, &root);
+    let scope = ir.scope_entry(&root);
+    scope.roots.push(id);
+    scope.unproduced = unproduced;
+    scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     Ok(())
 }
 
@@ -840,8 +793,7 @@ fn mate_list_index(name: &str) -> Option<u32> {
     let name = unwrapped_name(name).replace('\\', "/").to_ascii_lowercase();
     name.strip_prefix(MATES_PREFIX)
         .and_then(|rest| rest.strip_suffix(MATES_SUFFIX))
-        .filter(|index| index.bytes().all(|byte| byte.is_ascii_digit()))
-        .and_then(|index| index.parse().ok())
+        .and_then(decimal_number)
 }
 
 /// Read the mate records of the mate-list sections, in configuration order.
@@ -1144,7 +1096,6 @@ struct Tally {
     unnamed: Vec<String>,
     /// Instances whose identity an earlier instance holds.
     repeated: Vec<String>,
-    mirrored: Vec<String>,
     flexible: Vec<String>,
 }
 
@@ -1197,13 +1148,6 @@ impl Tally {
                  omitted: {}.",
                 self.repeated.len(),
                 named(&self.repeated)
-            )));
-        }
-        if !self.mirrored.is_empty() {
-            native.push_loss(SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
-                "{} component instance(s) have a mirrored placement and are omitted: {}.",
-                self.mirrored.len(),
-                named(&self.mirrored)
             )));
         }
         if !self.flexible.is_empty() {
@@ -1591,18 +1535,13 @@ impl<'a> Walk<'_, 'a> {
                 );
                 continue;
             };
-            let text = reference.attribute("swTransform");
-            let Some(transform) = text.and_then(placement) else {
-                if text.is_some_and(is_mirrored) {
-                    self.tally.mirrored.push(name);
-                } else {
-                    self.give_up(
-                        instance.1,
-                        name,
-                        Cause::Undecoded,
-                        "has no proper rigid placement".into(),
-                    );
-                }
+            let Some(transform) = reference.attribute("swTransform").and_then(placement) else {
+                self.give_up(
+                    instance.1,
+                    name,
+                    Cause::Undecoded,
+                    "has no readable placement".into(),
+                );
                 self.adopt(Some(child), path)?;
                 continue;
             };
@@ -1735,22 +1674,6 @@ fn instance_name(reference: roxmltree::Node<'_, '_>) -> String {
 /// `M` with a zero fourth column, and row 3 holds the translation and `1`. The
 /// neutral transform is the column-vector form, so the rotation is transposed.
 pub(crate) fn placement(text: &str) -> Option<Transform> {
-    Transform::affine(placement_rows(text)?).filter(Transform::is_proper_rigid)
-}
-
-/// Whether an `swTransform` value is a rigid motion with a reflection: one
-/// rotation row negated gives a proper rigid motion.
-fn is_mirrored(text: &str) -> bool {
-    placement_rows(text).is_some_and(|mut rows| {
-        for cell in rows[0].iter_mut().take(3) {
-            *cell = -*cell;
-        }
-        Transform::affine(rows).is_some_and(|transform| transform.is_proper_rigid())
-    })
-}
-
-/// The affine rows of an `swTransform` value, in millimetres.
-fn placement_rows(text: &str) -> Option<[[f64; 4]; 3]> {
     let mut values = [0.0_f64; 16];
     let mut count = 0;
     for token in text.split_ascii_whitespace() {
@@ -1777,7 +1700,7 @@ fn placement_rows(text: &str) -> Option<[[f64; 4]; 3]> {
         }
         row[3] = values[12 + i] * METRES_TO_MILLIMETRES;
     }
-    Some(rows)
+    Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
 }
 
 #[cfg(test)]

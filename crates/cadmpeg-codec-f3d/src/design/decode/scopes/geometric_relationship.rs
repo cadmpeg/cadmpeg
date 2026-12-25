@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The constraints of a `GeometricRelationship` scope.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
 
@@ -81,7 +81,7 @@ const ANGULAR: RelationOffsets = RelationOffsets {
 struct Reader<'a, 't> {
     source: View<'a>,
     records: &'t IndexedRecordOffsets,
-    types: &'t HashMap<u64, (&'t str, u32)>,
+    types: &'t crate::design::decode::meta::StreamTypes<'t>,
 }
 
 /// A point-data record read from its frame.
@@ -112,9 +112,9 @@ struct Side {
 impl<'a> Reader<'a, '_> {
     fn has_type(&self, index: u32, guid: &str, version: u32) -> bool {
         self.types
-            .get(&u64::from(index))
+            .get(u64::from(index))
             .is_some_and(|(saved_guid, saved_version)| {
-                saved_guid.eq_ignore_ascii_case(guid) && *saved_version == version
+                saved_guid.eq_ignore_ascii_case(guid) && saved_version == version
             })
     }
 
@@ -124,8 +124,8 @@ impl<'a> Reader<'a, '_> {
         Some(self.source.child(start, paired)?.window())
     }
 
-    /// The bytes of a record that has no paired header, up to the next
-    /// indexed header.
+    /// The bytes of a record from its indexed header to the next indexed
+    /// header.
     fn open_frame(&self, index: u32) -> Option<&'a [u8]> {
         let start = *self.records.offsets(index).first()?;
         let end = self
@@ -135,9 +135,10 @@ impl<'a> Reader<'a, '_> {
         Some(self.source.child(start, end)?.window())
     }
 
-    /// The operation table that an operand locator names.
+    /// The operation table that an operand locator names. A locator ends at
+    /// its first path record.
     fn locator_table(&self, index: u32) -> Option<u32> {
-        let bytes = self.frame(index)?;
+        let bytes = self.open_frame(index)?;
         if !self.has_type(index, LOCATOR_TYPE, 5)
             || bytes.len() != locator::LEN
             || bytes.get(locator::IDENTITY_FLAG) != Some(&IDENTITY_FLAG)
@@ -330,7 +331,7 @@ pub(super) fn read(
     source: View<'_>,
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignGeometricRelationship> {
     let reader = Reader {
         source,

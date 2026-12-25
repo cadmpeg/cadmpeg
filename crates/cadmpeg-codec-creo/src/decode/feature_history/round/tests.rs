@@ -998,6 +998,26 @@ fn legacy_variable_round_dimension_withholds_radius() {
 }
 
 #[test]
+fn supports_closer_than_their_coordinates_resolve_are_one_plane() {
+    use crate::decode::analytic::equations::PlaneEquation;
+    let plane = |origin, normal| PlaneEquation { origin, normal };
+    let caps = [
+        plane([0., 0., 0.], [0., 0., 1.]),
+        plane([0., 0., 1.], [0., 0., 1.]),
+    ];
+    for (offset, radius) in [(0., Some(2.5e-4)), (1e6, None)] {
+        let supports = [
+            plane([offset, 0., 0.], [1., 0., 0.]),
+            plane([offset + 5e-4, 0., 0.], [1., 0., 0.]),
+            plane([0., -2.5e-4, 0.], [0., 1., 0.]),
+            plane([0., 2.5e-4, 0.], [0., 1., 0.]),
+        ];
+        let cylinder = super::slot_fillet_cylinder(caps, &supports);
+        assert_eq!(cylinder.map(|cylinder| cylinder.radius), radius);
+    }
+}
+
+#[test]
 fn numerical_followup_slot_requires_one_tangent_radius() {
     use crate::decode::analytic::equations::PlaneEquation;
     let plane = |origin, normal| PlaneEquation { origin, normal };

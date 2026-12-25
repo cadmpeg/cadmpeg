@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::decode::feature_history::axes::section_profile_ref;
-use crate::decode::holes::placement::CapOutline;
 use crate::decode::holes::placement::{
-    cylinder_from_single_cap_outline, hole_cylinder_from_cap_outlines, hole_extent_and_direction,
-    hole_placement,
+    axis_aligned_with, cap_square_center_radius, cylinder_from_cap_circles,
+    hole_extent_and_direction, hole_placement,
 };
-use crate::decode::holes::sweep::{
-    circular_sweep_cylinder_from_cap_outlines, circular_sweep_operation, CircularSweepGeometry,
-};
+use crate::decode::holes::sweep::{circular_sweep_operation, CircularSweepGeometry};
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{SectionGeometry, SectionUse};
 use crate::decode::sketch_transfer::skamp_constraints::sketch_constraint_loci_compatible;
@@ -18,6 +15,7 @@ use crate::decode::sweep::circular::circular_section_profile_from_cylinder;
 use crate::decode::sweep::profiles::connected_sketch_profile_vertices;
 use crate::test_support::surface_row;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
@@ -112,8 +110,8 @@ fn typed_center_locus_requires_a_circular_geometry_family() {
     let entity = SketchEntityId::mint("creo:test:entity#1").expect("valid test fixture");
     let definition = SectionRelationKind::CoincidentLoci {
         loci: [
-            SectionLocus::Center(entity.clone()),
-            SectionLocus::Center(entity.clone()),
+            SketchLocus::Center(entity.clone()),
+            SketchLocus::Center(entity.clone()),
         ],
     };
     let unresolved = BTreeMap::from([(
@@ -287,52 +285,55 @@ fn ordered_hole_cap_planes_define_blind_direction_and_depth() {
         ]),
         None
     );
+    let cylinder = |axis: [f64; 3], outlines: &[[[f64; 3]; 2]]| {
+        let aligned = axis_aligned_with(axis)?;
+        let squares = outlines
+            .iter()
+            .map(|corners| cap_square_center_radius(*corners, aligned))
+            .collect::<Option<Vec<_>>>()?;
+        cylinder_from_cap_circles(axis, aligned, squares)
+    };
     assert!(matches!(
-        hole_cylinder_from_cap_outlines([
-            CapOutline { surface_id: 902, origin: [0.0, 0.0, 0.85], normal: [0.0, 0.0, 1.0], corners: [[-1.5, 17.5, 0.85], [1.5, 20.5, 0.85]] },
-            CapOutline { surface_id: 905, origin: [0.0, 0.0, 7.35], normal: [0.0, 0.0, -1.0], corners: [[-1.5, 17.5, 7.35], [1.5, 20.5, 7.35]] },
-        ]),
+        cylinder(
+            [0.0, 0.0, 1.0],
+            &[
+                [[-1.5, 17.5, 0.85], [1.5, 20.5, 0.85]],
+                [[-1.5, 17.5, 7.35], [1.5, 20.5, 7.35]],
+            ],
+        ),
         Some(cylinder)
             if *cylinder.origin() == Point3::new(0.0, 19.0, 0.85)
                 && *cylinder.frame().axis().as_raw() == Vector3::new(0.0, 0.0, 1.0)
                 && cylinder.radius().get() == 1.5
     ));
-    assert!(hole_cylinder_from_cap_outlines([
-        CapOutline {
-            surface_id: 902,
-            origin: [0.0, 0.0, 0.0],
-            normal: [0.0, 0.0, 1.0],
-            corners: [[-1.0, -2.0, 0.0], [1.0, 2.0, 0.0]]
-        },
-        CapOutline {
-            surface_id: 905,
-            origin: [0.0, 0.0, 1.0],
-            normal: [0.0, 0.0, -1.0],
-            corners: [[-1.0, -2.0, 1.0], [1.0, 2.0, 1.0]]
-        },
-    ])
+    assert!(cylinder(
+        [0.0, 0.0, 1.0],
+        &[
+            [[-1.0, -2.0, 0.0], [1.0, 2.0, 0.0]],
+            [[-1.0, -2.0, 1.0], [1.0, 2.0, 1.0]],
+        ],
+    )
     .is_none());
+    // Two square caps on different center lines, then with different radii.
+    for other in [
+        [[-1.0, 0.0, 1.0], [1.0, 2.0, 1.0]],
+        [[-2.0, -2.0, 1.0], [2.0, 2.0, 1.0]],
+    ] {
+        assert!(cylinder(
+            [0.0, 0.0, 1.0],
+            &[[[-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]], other],
+        )
+        .is_none());
+    }
     assert!(matches!(
-        circular_sweep_cylinder_from_cap_outlines([
-            (828, [0.0, 4.0, 0.0], [0.0, 1.0, 0.0]),
-            (831, [0.0, -4.0, 0.0], [0.0, 1.0, 0.0]),
-        ], [
-            CapOutline { surface_id: 828, origin: [0.0, 4.0, 0.0], normal: [0.0, 1.0, 0.0], corners: [[-13.25, 4.0, -0.75], [-11.75, 4.0, 0.75]] },
-        ]),
+        cylinder([0.0, -1.0, 0.0], &[[[-13.25, 4.0, -0.75], [-11.75, 4.0, 0.75]]]),
         Some(cylinder)
             if *cylinder.origin() == Point3::new(-12.5, 4.0, 0.0)
                 && *cylinder.frame().axis().as_raw() == Vector3::new(0.0, -1.0, 0.0)
                 && cylinder.radius().get() == 0.75
     ));
     assert!(matches!(
-        cylinder_from_single_cap_outline(
-            CapOutline {
-                surface_id: 46,
-                origin: [0.0, 16.0, 0.0],
-                normal: [0.0, 1.0, 0.0],
-                corners: [[-4.45, 16.0, -4.45], [4.45, 16.0, 4.45]]
-            }
-        ),
+        cylinder([0.0, 1.0, 0.0], &[[[-4.45, 16.0, -4.45], [4.45, 16.0, 4.45]]]),
         Some(cylinder)
             if *cylinder.origin() == Point3::new(0.0, 16.0, 0.0)
                 && *cylinder.frame().axis().as_raw() == Vector3::new(0.0, 1.0, 0.0)

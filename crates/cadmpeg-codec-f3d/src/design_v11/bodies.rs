@@ -2,7 +2,7 @@
 //! Operations on whole bodies and on selected faces in the v11 design layer
 //! (§6.4, §6.5).
 
-use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{
@@ -90,6 +90,9 @@ pub(super) fn thicken(
     FeatureOperation::Thicken(Box::new(Thicken {
         faces,
         thickness,
+        join: stored
+            .and_then(|stored| stored.rounded_corners)
+            .map(super::body::offset_join),
         boolean,
         native_options,
         source_settings: NativeOptions::new(),
@@ -383,7 +386,13 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             ScaleFactors::Uniform(factor(value, "ScaleFactor", source))
         }
         DesignScaleFactors::PerAxis { factors, .. } => ScaleFactors::PerAxis {
-            factors: factors.map(|value| Some(Dimension::Literal(NonZeroReal::from(value)))),
+            factors: std::array::from_fn(|axis| {
+                Some(factor(
+                    factors[axis],
+                    ["ScaleX", "ScaleY", "ScaleZ"][axis],
+                    source,
+                ))
+            }),
             frame: None,
         },
     };
@@ -391,13 +400,8 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
         let [x, y, z] = center.value.map(FiniteReal::get);
         FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
     });
-    let reference = super::body::input(
-        source.records([stored.center_record_index], "the center"),
-        Some((
-            cadmpeg_ir::design::construction::Subject::Whole,
-            cadmpeg_ir::design::construction::Relation::Coincident,
-        )),
-    );
+    let reference =
+        ConstructionInput::coincident(source.records([stored.center_record_index], "the center"));
     let center: Construction<_> = Construction::new(vec![reference], resolved);
     transform_bodies(
         bodies,

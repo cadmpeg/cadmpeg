@@ -25,6 +25,7 @@ use std::ops::Range;
 
 use cadmpeg_core::bytes::{find, find_from};
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::image::JpegFrame;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::ContainerSummary;
@@ -265,16 +266,16 @@ fn preview_images_in_segments(data: &[u8], segments: &[FinjplSegment]) -> Vec<Pr
             if signature != [0xff, 0xd8, 0xff] {
                 continue;
             }
-            if let Some((end, width, height, components)) = walk.extent(start) {
+            if let Some((end, frame)) = walk.extent(start) {
                 if selected.is_some() {
                     ambiguous = true;
                     break;
                 }
                 selected = Some(PreviewImage {
                     range: segment.range.start + start..segment.range.start + end,
-                    width,
-                    height,
-                    components,
+                    width: frame.width,
+                    height: frame.height,
+                    components: frame.components,
                 });
             }
         }
@@ -518,7 +519,7 @@ impl<'a> JpegCandidateWalk<'a> {
         }
     }
 
-    fn extent(&mut self, start: usize) -> Option<(usize, u16, u16, u8)> {
+    fn extent(&mut self, start: usize) -> Option<(usize, JpegFrame)> {
         self.trail.clear();
         let extent = self.walk(start);
         if extent.is_none() && !self.trail.is_empty() {
@@ -549,7 +550,7 @@ impl<'a> JpegCandidateWalk<'a> {
         Some(())
     }
 
-    fn walk(&mut self, start: usize) -> Option<(usize, u16, u16, u8)> {
+    fn walk(&mut self, start: usize) -> Option<(usize, JpegFrame)> {
         let data = self.data;
         if data.get(start..start + 2) != Some(&[0xff, 0xd8]) {
             return None;
@@ -577,8 +578,7 @@ impl<'a> JpegCandidateWalk<'a> {
                 continue;
             }
             if marker == 0xd9 {
-                let (width, height, components) = frame?;
-                return Some((at, width, height, components));
+                return Some((at, frame?));
             }
             if matches!(marker, 0x01 | 0xd0..=0xd8) {
                 continue;
@@ -592,23 +592,11 @@ impl<'a> JpegCandidateWalk<'a> {
             if end > data.len() {
                 return None;
             }
-            if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-                if length < 8 {
+            if JpegFrame::is_marker(marker) {
+                let read = JpegFrame::from_segment(&data[payload..end])?;
+                if frame.replace(read).is_some() {
                     return None;
                 }
-                let width = View::u16_be_at(data, payload + 3)?;
-                let height = View::u16_be_at(data, payload + 1)?;
-                let components = data[payload + 5];
-                let expected_length = 8usize.checked_add(3usize.checked_mul(components.into())?)?;
-                if width == 0
-                    || height == 0
-                    || components == 0
-                    || length != expected_length
-                    || frame.is_some()
-                {
-                    return None;
-                }
-                frame = Some((width, height, components));
             }
             in_entropy = marker == 0xda;
             at = end;
@@ -946,6 +934,14 @@ struct Extent {
     trailing_word: u32,
 }
 
+impl Extent {
+    /// The file range of this extent in a directory with storage base `base`.
+    fn range(&self, base: usize) -> Option<Range<usize>> {
+        let start = base.checked_add(index_from_u32(self.phys_off))?;
+        Some(start..start.checked_add(index_from_u32(self.phys_len))?)
+    }
+}
+
 /// One catalogued logical stream.
 #[derive(Debug, Clone)]
 pub(crate) struct Descriptor {
@@ -1152,12 +1148,7 @@ fn select_e5_records(
         let extents: Vec<Range<usize>> = descriptor
             .extents
             .iter()
-            .filter_map(|extent| {
-                let start = directory
-                    .inner
-                    .checked_add(index_from_u32(extent.phys_off))?;
-                Some(start..start.checked_add(index_from_u32(extent.phys_len))?)
-            })
+            .filter_map(|extent| extent.range(directory.inner))
             .collect();
         if !extents
             .iter()
@@ -1308,10 +1299,40 @@ impl ContainerScan<'_> {
     }
 }
 
+/// The catalogued streams that are record sources, those of the outer directory
+/// first. An outer stream that holds the nested container is not a source of its
+/// own, because the nested directory divides its records into streams.
+fn record_descriptors<'scan>(
+    scan: &'scan ContainerScan<'_>,
+) -> impl Iterator<Item = (&'scan InnerDir, &'scan Descriptor)> {
+    let nested = scan
+        .inner
+        .as_ref()
+        .filter(|nested| !nested.descriptors.is_empty());
+    let entries = |directory: &'scan InnerDir| {
+        directory
+            .descriptors
+            .iter()
+            .map(move |descriptor| (directory, descriptor))
+    };
+    let outer = scan.outer.iter().flat_map(entries);
+    outer
+        .filter(move |(outer, descriptor)| {
+            nested.is_none_or(|nested| {
+                !descriptor
+                    .extents
+                    .iter()
+                    .filter_map(|extent| extent.range(outer.inner))
+                    .any(|range| range.contains(&nested.header_offset))
+            })
+        })
+        .chain(scan.inner.iter().flat_map(entries))
+}
+
 /// Return the logical record sources that can carry consolidated A/B records.
 ///
-/// Each catalogued descriptor is one source. Its physical extents remain in
-/// logical-offset order. When a
+/// Each stream of [`record_descriptors`] is one source. Its physical extents
+/// remain in logical-offset order. When a
 /// file has no outer directory, the bytes after the outer header and before a
 /// nested container (or the outer directory) are the unnamed outer-preamble
 /// source. The nested directory itself and all directory headers stay outside
@@ -1321,35 +1342,7 @@ pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<S
     let mut sources = Vec::new();
     // Each distinct source is kept once, at its first position.
     let mut distinct = HashSet::new();
-    let add_directory = |sources: &mut Vec<Vec<SourceExtent>>,
-                         distinct: &mut HashSet<Vec<SourceExtent>>,
-                         directory: &InnerDir| {
-        for descriptor in &directory.descriptors {
-            let mut source = Vec::new();
-            for extent in &descriptor.extents {
-                let Some(start) = directory.inner.checked_add(index_from_u32(extent.phys_off))
-                else {
-                    continue;
-                };
-                let Some(end) = start.checked_add(index_from_u32(extent.phys_len)) else {
-                    continue;
-                };
-                // A descriptor extent the image does not hold states no record
-                // source. The scanner reads every byte of an extent it accepts,
-                // so it never receives a shortened one.
-                if let Some(extent) = SourceExtent::within(&scan.data, start, end) {
-                    source.push(extent);
-                }
-            }
-            if !source.is_empty() && distinct.insert(source.clone()) {
-                sources.push(source);
-            }
-        }
-    };
-
-    if let Some(outer) = scan.outer.as_ref() {
-        add_directory(&mut sources, &mut distinct, outer);
-    } else {
+    if scan.outer.is_none() {
         let outer_end = match scan.inner.as_ref() {
             Some(directory) => directory.header_offset,
             None => outer_stream_directory_range(&scan.data)
@@ -1364,8 +1357,19 @@ pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<S
             sources.push(source);
         }
     }
-    if let Some(inner) = scan.inner.as_ref() {
-        add_directory(&mut sources, &mut distinct, inner);
+    for (directory, descriptor) in record_descriptors(scan) {
+        // A descriptor extent the image does not hold states no record source.
+        // The scanner reads every byte of an extent it accepts, so it never
+        // receives a shortened one.
+        let source = descriptor
+            .extents
+            .iter()
+            .filter_map(|extent| extent.range(directory.inner))
+            .filter_map(|range| SourceExtent::within(&scan.data, range.start, range.end))
+            .collect::<Vec<_>>();
+        if !source.is_empty() && distinct.insert(source.clone()) {
+            sources.push(source);
+        }
     }
 
     let whole = (sources.is_empty() && scan.data.len() > outer_hdr::FILL_FF)
@@ -1389,7 +1393,8 @@ pub(crate) fn consolidated_record_ranges(scan: &ContainerScan<'_>) -> Vec<Range<
         .collect()
 }
 
-/// Reconstruct each catalogued logical stream as an independent record source.
+/// Reconstruct each stream of [`record_descriptors`] as an independent record
+/// source.
 ///
 /// Records cannot establish adjacency or one object-id namespace across two
 /// descriptors. A container without a parsed directory has one unnamed source:
@@ -1399,88 +1404,44 @@ pub(crate) fn logical_record_streams<'scan>(
     scan: &'scan ContainerScan<'_>,
 ) -> Result<Vec<Cow<'scan, [u8]>>, CodecError> {
     let mut streams = Vec::new();
-    let unpacked_inner_start = scan
-        .inner
-        .as_ref()
-        .filter(|inner| !inner.descriptors.is_empty())
-        .map(|inner| inner.header_offset);
-    for directory in [scan.outer.as_ref(), scan.inner.as_ref()]
-        .into_iter()
-        .flatten()
-    {
-        let shared_directory = scan
-            .inner
-            .as_ref()
-            .is_some_and(|inner| std::ptr::eq(inner, directory));
-        let main = unique_largest_descriptor(
-            directory
+    let canonical = |name| {
+        let nested = scan.inner.as_ref()?;
+        unique_largest_descriptor(
+            nested
                 .descriptors
                 .iter()
-                .filter(|descriptor| descriptor.name == "MainDataStream"),
-        );
-        let surface = unique_largest_descriptor(
-            directory
-                .descriptors
-                .iter()
-                .filter(|descriptor| descriptor.name == "SurfacicReps"),
-        );
-        for descriptor in &directory.descriptors {
-            if !shared_directory {
-                if let Some(inner_start) = unpacked_inner_start {
-                    let encloses_inner = descriptor.extents.iter().any(|extent| {
-                        directory
-                            .inner
-                            .checked_add(index_from_u32(extent.phys_off))
-                            .and_then(|start| {
-                                start
-                                    .checked_add(index_from_u32(extent.phys_len))
-                                    .map(|end| start <= inner_start && inner_start < end)
-                            })
-                            .unwrap_or(false)
-                    });
-                    if encloses_inner {
-                        continue;
-                    }
-                }
-            }
-            let shared =
-                if shared_directory && main.is_some_and(|main| std::ptr::eq(main, descriptor)) {
-                    scan.main_data_stream()
-                } else if shared_directory
-                    && surface.is_some_and(|surface| std::ptr::eq(surface, descriptor))
-                {
-                    scan.brep
-                        .as_deref()
-                        .zip(scan.main_data_stream())
-                        .and_then(|(brep, main)| brep.get(main.len()..))
-                } else {
-                    None
-                };
-            let stream = if let Some(bytes) = shared {
-                Cow::Borrowed(bytes)
-            } else if let [extent] = descriptor.extents.as_slice() {
-                let bytes = directory
-                    .inner
-                    .checked_add(index_from_u32(extent.phys_off))
-                    .and_then(|start| {
-                        start
-                            .checked_add(index_from_u32(extent.phys_len))
-                            .and_then(|end| scan.data.get(start..end))
-                    })
-                    .unwrap_or_default();
-                Cow::Borrowed(bytes)
-            } else if let Some(range) =
-                contiguous_descriptor_range(descriptor, directory.inner, scan.data.len())
-            {
-                Cow::Borrowed(&scan.data[range])
-            } else {
-                let bytes = reconstruct_logical_stream(&scan.data, descriptor, directory.inner);
-                ctx.retain_bytes(u64_from_index(bytes.len()), "catia_logical_stream_bytes")?;
-                Cow::Owned(bytes)
-            };
-            if !stream.is_empty() {
-                streams.push(stream);
-            }
+                .filter(|descriptor| descriptor.name == name),
+        )
+    };
+    let main = canonical("MainDataStream");
+    let surface = canonical("SurfacicReps");
+    for (directory, descriptor) in record_descriptors(scan) {
+        let is = |canonical: Option<&Descriptor>| {
+            canonical.is_some_and(|canonical| std::ptr::eq(canonical, descriptor))
+        };
+        let shared = if is(main) {
+            scan.main_data_stream()
+        } else if is(surface) {
+            scan.brep
+                .as_deref()
+                .zip(scan.main_data_stream())
+                .and_then(|(brep, main)| brep.get(main.len()..))
+        } else {
+            None
+        };
+        let stream = if let Some(bytes) = shared {
+            Cow::Borrowed(bytes)
+        } else if let Some(range) =
+            contiguous_descriptor_range(descriptor, directory.inner, scan.data.len())
+        {
+            Cow::Borrowed(&scan.data[range])
+        } else {
+            let bytes = reconstruct_logical_stream(&scan.data, descriptor, directory.inner);
+            ctx.retain_bytes(u64_from_index(bytes.len()), "catia_logical_stream_bytes")?;
+            Cow::Owned(bytes)
+        };
+        if !stream.is_empty() {
+            streams.push(stream);
         }
     }
     if streams.is_empty() {
@@ -1497,21 +1458,15 @@ fn contiguous_descriptor_range(
     inner: usize,
     file_len: usize,
 ) -> Option<Range<usize>> {
-    let first = descriptor.extents.first()?;
-    let start = inner.checked_add(index_from_u32(first.phys_off))?;
-    let mut end = start;
-    for extent in &descriptor.extents {
-        let physical = inner.checked_add(index_from_u32(extent.phys_off))?;
-        if physical != end {
+    let Range { start, mut end } = descriptor.extents.first()?.range(inner)?;
+    for extent in &descriptor.extents[1..] {
+        let next = extent.range(inner)?;
+        if next.start != end {
             return None;
         }
-        let next = end.checked_add(index_from_u32(extent.phys_len))?;
-        end = next;
-        if end > file_len {
-            return None;
-        }
+        end = next.end;
     }
-    Some(start..end)
+    (end <= file_len).then_some(start..end)
 }
 
 /// The stream offset and the file range of each extent of `descriptor`.
@@ -1521,11 +1476,10 @@ fn logical_extents(descriptor: &Descriptor, inner: usize) -> Option<Vec<(usize, 
         .extents
         .iter()
         .map(|extent| {
-            let length = index_from_u32(extent.phys_len);
-            let start = inner.checked_add(index_from_u32(extent.phys_off))?;
+            let range = extent.range(inner)?;
             let before = logical;
-            logical = logical.checked_add(length)?;
-            Some((before, start..start.checked_add(length)?))
+            logical = logical.checked_add(range.len())?;
+            Some((before, range))
         })
         .collect()
 }
@@ -2325,16 +2279,8 @@ fn reconstruct_logical_stream(data: &[u8], descriptor: &Descriptor, inner: usize
 fn logical_stream_length(file_len: usize, descriptor: &Descriptor, inner: usize) -> Option<usize> {
     let mut length = 0usize;
     for extent in &descriptor.extents {
-        let range = inner
-            .checked_add(index_from_u32(extent.phys_off))
-            .and_then(|start| {
-                start
-                    .checked_add(index_from_u32(extent.phys_len))
-                    .map(|end| start..end)
-            });
-        let range = range.filter(|range| range.end <= file_len)?;
-        let next = length.checked_add(range.len())?;
-        length = next;
+        let range = extent.range(inner).filter(|range| range.end <= file_len)?;
+        length = length.checked_add(range.len())?;
     }
     // Disjoint extents of one stream span at most the file. A longer stream
     // repeats physical bytes, which the container does not do.

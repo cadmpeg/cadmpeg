@@ -3,25 +3,31 @@
 //! that move them and from the bounded-face recipes of the group members.
 
 use crate::history::face_motion::FaceMotion;
-use crate::history::{
-    body_closures::stable_ref,
-    face_resolution::effective_faces,
-    surface_rows::{Carrier, StateRows},
-};
+use crate::history::{body_closures::stable_ref, face_resolution::effective_faces};
+use crate::history_records::surface_rows::{Carrier, StateRows};
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashSet};
 
 /// Millimetres between a stored surface position and the position the motion
 /// states.
 const FACE_MOTION_POSITION_TOLERANCE: f64 = 1.0e-6;
-/// Distance between two unit directions that a motion leaves unchanged.
+/// Sine of the angle between two directions that a motion leaves unchanged.
 const FACE_MOTION_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
 fn same_direction(left: Vector3, right: Vector3) -> Option<bool> {
-    Some((left.unit()? - right.unit()?).norm() <= FACE_MOTION_DIRECTION_TOLERANCE)
+    let sense = parallel::directions(
+        UnitVector3::normalized(left)?,
+        UnitVector3::normalized(right)?,
+        FACE_MOTION_DIRECTION_TOLERANCE,
+    );
+    Some(sense == Some(Sense::Forward))
 }
 
 /// Whether a surface row follows the motion. A row carries the rigid copy of
@@ -147,29 +153,11 @@ fn complete_motion(motion: &FaceMotion) -> Option<FaceMotion> {
     else {
         return Some(motion.clone());
     };
-    let (origin, axis) = (axis_origin.get(), axis_dir.get().unit()?);
-    let (sine, cosine) = angle.get().sin_cos();
-    let a = [axis.x, axis.y, axis.z];
-    let cross = [
-        [0.0, -axis.z, axis.y],
-        [axis.z, 0.0, -axis.x],
-        [-axis.y, axis.x, 0.0],
-    ];
-    let mut rows = [[0.0; 4]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
-            let diagonal = if row == column { cosine } else { 0.0 };
-            rows[row][column] =
-                diagonal + (1.0 - cosine) * a[row] * a[column] + sine * cross[row][column];
-        }
-        let point = [origin.x, origin.y, origin.z];
-        rows[row][3] = point[row]
-            - (0..3)
-                .map(|column| rows[row][column] * point[column])
-                .sum::<f64>();
-    }
+    let axis = UnitVector3::normalized(axis_dir.get())?;
     Some(FaceMotion::Transform {
-        transform: cadmpeg_ir::transform::Transform::affine(rows)?,
+        transform: Turn::new(axis, angle.get())
+            .transform(axis_origin.get())?
+            .into(),
     })
 }
 
@@ -296,33 +284,13 @@ fn moved_face_selection(
     )
 }
 
-/// Whether two rows state the same surface.
+/// Whether two rows state the same oriented surface.
 fn rows_equal(before: Carrier<'_>, after: Carrier<'_>) -> bool {
-    let close = |value: f64| value.abs() <= FACE_MOTION_POSITION_TOLERANCE;
-    match (before, after) {
-        (Carrier::Plane(before), Carrier::Plane(after)) => {
-            let Some(normal) = before.normal.unit() else {
-                return false;
-            };
-            same_direction(before.normal, after.normal) == Some(true)
-                && close(after.origin.vector_from(before.origin).dot(normal))
-        }
-        (Carrier::Cylinder(before), Carrier::Cylinder(after)) => {
-            let Some(axis) = before.axis.unit() else {
-                return false;
-            };
-            same_direction(before.axis, after.axis) == Some(true)
-                && close(after.radius - before.radius)
-                && after.origin.vector_from(before.origin).cross(axis).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
-        }
-        (Carrier::Cone(before), Carrier::Cone(after)) => {
-            same_direction(before.axis, after.axis) == Some(true)
-                && close(after.half_angle - before.half_angle)
-                && after.apex.vector_from(before.apex).norm() <= FACE_MOTION_POSITION_TOLERANCE
-        }
-        _ => false,
-    }
+    before.same_surface(
+        after,
+        FACE_MOTION_POSITION_TOLERANCE,
+        FACE_MOTION_DIRECTION_TOLERANCE,
+    ) == Some(Sense::Forward)
 }
 
 /// The deleted input faces that the motion moves and the transitions insert
@@ -481,21 +449,12 @@ impl FaceChanges {
 /// Faces that the transitions from `previous_state_id` to `state` update,
 /// delete and insert, or `None` when the transitions form no chain.
 fn face_changes(
-    _histories: &[AsmHistory],
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<FaceChanges> {
     let mut changes = FaceChanges::updated(&BTreeSet::new());
-    let mut next = state.state_id;
-    if next == previous_state_id {
-        return Some(changes);
-    }
-    let mut states = crate::history_records::states::history_state_index(history);
-    while next != previous_state_id {
-        // Removing the row also rejects cycles.
-        let transition = states.remove(&next)??.transition.as_ref()?;
-        next = transition.previous_state_id?;
+    for transition in history.interval(state, previous_state_id)?.transitions() {
         let faces = &transition.topology.faces;
         changes.updated.extend(faces.updated.iter().copied());
         changes.deleted.extend(faces.deleted.iter().copied());
@@ -564,7 +523,6 @@ fn agreed_selection(moved: Option<Vec<i64>>, recipes: Option<Vec<i64>>) -> Optio
 pub(crate) fn selected(
     members: &[u32],
     motion: &FaceMotion,
-    histories: &[AsmHistory],
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous: &AsmDeltaState,
@@ -575,7 +533,6 @@ pub(crate) fn selected(
     selected_in_topologies(
         members,
         motion,
-        histories,
         history,
         (state, previous),
         (&input, &output),
@@ -586,13 +543,12 @@ pub(crate) fn selected(
 pub(crate) fn selected_in_topologies(
     members: &[u32],
     motion: &FaceMotion,
-    histories: &[AsmHistory],
     history: &AsmHistory,
     (state, previous): (&AsmDeltaState, &AsmDeltaState),
     (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
     operands: &[&DesignFaceOperand],
 ) -> Option<Vec<i64>> {
-    let changes = face_changes(histories, history, state, previous.state_id)?;
+    let changes = face_changes(history, state, previous.state_id)?;
     let direct = selection_among(members, motion, &changes, input, output);
     let recipes = recipe_face_selection(members, operands, input);
     group_selection(direct, recipes, || {

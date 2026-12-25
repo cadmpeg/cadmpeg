@@ -50,8 +50,31 @@ pub(crate) struct ReadFeature {
 impl ReadFeature {
     /// The loss of a feature kept native, or in a cycle of dependencies.
     pub(super) fn native_loss(&self, cyclic: bool) -> Option<LossNote> {
-        if !cyclic && !matches!(self.operation, ReadOperation::Native(_)) {
-            return None;
+        if !cyclic {
+            if let Some((code, what, reason)) = self.operation.refusal() {
+                return Some(super::document_loss(
+                    code,
+                    format!(
+                        "FCStd design object {:?} is a sheet metal {what} that remains native: {reason}",
+                        self.object
+                    ),
+                    Some(&self.object),
+                ));
+            }
+            if let ReadOperation::Clone(read) = &self.operation {
+                let reason = *read.copy.as_ref().err()?;
+                return Some(super::document_loss(
+                    FreecadLossCode::FeatureCloneNotTransferred,
+                    format!(
+                        "FCStd design object {:?} is a Draft clone that remains native: {reason}",
+                        self.object
+                    ),
+                    Some(&self.object),
+                ));
+            }
+            if !matches!(self.operation, ReadOperation::Native(_)) {
+                return None;
+            }
         }
         let (code, suffix) = if cyclic {
             (

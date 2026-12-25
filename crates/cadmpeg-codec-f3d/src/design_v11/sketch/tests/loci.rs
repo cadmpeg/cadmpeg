@@ -2,6 +2,7 @@
 
 use super::super::{project, Incidence, Sketches};
 use super::*;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 #[test]
 fn a_relation_on_a_line_end_names_a_point_minted_there() {
@@ -45,6 +46,49 @@ fn a_relation_on_a_line_end_names_a_point_minted_there() {
         "{:#?}",
         on.relation
     );
+}
+
+#[test]
+fn a_clockwise_arc_is_stated_counterclockwise_and_its_ends_change_roles() {
+    let mut model = model();
+    let arc = SketchGeometry::arc(
+        Point2::new(0.0, 0.0),
+        Length::new(40.0).unwrap(),
+        Angle::new(0.0).unwrap(),
+        Angle::new(-1.5).unwrap(),
+    );
+    model.entities.push(drawn("arc", arc));
+    model.constraints.push(related(
+        "on",
+        coincident(SketchLocus::Start(eid("arc")), "circle"),
+    ));
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = Sketches::default();
+    project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut Vec::new(),
+    )
+    .expect("the session admits the evaluation");
+    let named = |id: String| {
+        out.entities
+            .iter()
+            .find(|candidate| candidate.id.as_str() == id)
+            .unwrap()
+    };
+    let EntityDefinition::Free(PlanarCurve::Arc { start, end, .. }) =
+        &named(entity("arc")).definition
+    else {
+        panic!("a free arc");
+    };
+    assert_eq!([start.get(), end.get()], [-1.5, 0.0]);
+    let point = named(format!("{}:start", entity("arc")));
+    let EntityDefinition::Free(PlanarCurve::Point(position)) = &point.definition else {
+        panic!("a point");
+    };
+    assert_eq!(position.get(), Point2::new(40.0, 0.0));
+    assert_eq!(point.roles, vec![role("arc", DefiningRole::End)]);
 }
 
 #[test]
@@ -417,4 +461,59 @@ fn the_design_point_keeps_the_stored_flag_lanes() {
             Dimension::Literal(cadmpeg_core::nonblank_literal!("0100000100000000"))
         ))
     );
+}
+
+#[test]
+fn a_relation_on_an_ellipse_center_names_a_point_minted_there() {
+    let mut model = model();
+    model.entities[3].geometry =
+        SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(15.0, 10.0)).unwrap(),
+            major: UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [5.0, 3.0]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+            range: None,
+        });
+    model.constraints.push(related(
+        "on",
+        coincident(SketchLocus::Center(eid("circle")), "line"),
+    ));
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = Sketches::default();
+    let mut losses = Vec::new();
+    project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    let center = format!("{}:center", entity("circle"));
+    let point = out
+        .entities
+        .iter()
+        .find(|candidate| candidate.id.as_str() == center)
+        .expect("a point at the center");
+    assert_eq!(
+        point.roles,
+        vec![EntityRole {
+            of: cadmpeg_ir::design::ids::SketchEntityId::mint(entity("circle")).unwrap(),
+            role: DefiningRole::Center,
+        }]
+    );
+    let on = out
+        .constraints
+        .iter()
+        .find(|candidate| candidate.id.as_str() == constraint("on"))
+        .unwrap();
+    assert!(
+        matches!(&on.relation, SketchRelation::Coincident {
+            a: Operand::Entity(a), ..
+        } if a.as_str() == center),
+        "{:#?}",
+        on.relation
+    );
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::DesignSketchLocusUnplaced.kind()));
 }

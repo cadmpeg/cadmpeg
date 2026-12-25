@@ -6,7 +6,6 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
-const EPS_WIDE_NURBS_AREA: f64 = 1.0e-12;
 const EPS_QUARTER_CIRCLE_SEAM: f64 = 1.0e-12;
 
 fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
@@ -170,6 +169,31 @@ fn hole_profiles_inside_outer_profile_are_ordered() {
 }
 
 #[test]
+fn a_circle_in_a_circle_is_its_hole_whatever_their_stored_winding() {
+    for reversed in [false, true] {
+        let ordered = crate::decode::with_service_context(|ctx| {
+            super::ordered_extrusion_profiles(
+                ctx,
+                vec![
+                    vec![profile_circle([0.0, 0.0], 2.0, reversed)],
+                    vec![profile_circle([0.0, 0.0], 5.0, reversed)],
+                ],
+                &mut crate::lane_refusal::LaneRefusals::new(),
+            )
+        })
+        .expect("order the extrusion profiles")
+        .expect("a ring");
+        let turns = ordered
+            .iter()
+            .map(|profile| profile.entities()[0].reversed())
+            .collect::<Vec<_>>();
+        assert_eq!(turns, [false, true]);
+        assert!(ordered[0].area() > -ordered[1].area());
+        assert!(ordered[1].area() < 0.0);
+    }
+}
+
+#[test]
 fn connected_profile_vertices_read_line_endpoints() {
     let sketch_id = SketchId::mint("creo:model:sketch#71").expect("identity grammar");
     let entity_id =
@@ -264,26 +288,6 @@ fn forward_arc_sweep_reduces_a_wide_finite_angle_interval() {
 }
 
 #[test]
-fn nurbs_profile_area_uses_finite_gauss_samples_on_a_wide_domain() {
-    let geometry = SectionGeometry::Nurbs {
-        curve: PcurveNurbs::from_lanes(
-            1,
-            vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-            vec![Point2::new(1.0, 0.0), Point2::new(1.0, 1.0)],
-            None,
-            false,
-        )
-        .expect("wide finite sketch NURBS"),
-    };
-    let area = crate::decode::with_service_context(|ctx| {
-        super::nurbs_profile_signed_area_twice(ctx, &geometry, false)
-    })
-    .expect("compute the NURBS profile signed area twice")
-    .expect("finite wide-domain area");
-    assert!((area - 1.0).abs() <= EPS_WIDE_NURBS_AREA);
-}
-
-#[test]
 fn profile_joins_reject_duplicate_sketch_ids() {
     let sketch_id = SketchId::mint("creo:model:sketch#7".to_string()).expect("valid test fixture");
     let entity_id = SketchEntityId::mint("creo:featdefs:sketch_entity#7:1".to_string())
@@ -328,7 +332,6 @@ fn circular_pcurve_quarter_circle_spans_quarter_turn() {
         &"quarter circle",
         &mut crate::lane_refusal::LaneRefusals::new(),
     )
-    .expect("compute the circular pcurve")
     .expect("quarter-circle geometry");
     assert_eq!(
         cadmpeg_ir::eval::decode::pcurve_uv(
@@ -371,7 +374,6 @@ fn extrusion_cap_pcurve_wraps_an_arc_stored_beyond_one_turn() {
             &"wrapped arc cap",
             &mut crate::lane_refusal::LaneRefusals::new(),
         )
-        .expect("compute the extrusion cap pcurve")
         .expect("quarter-turn cap geometry");
         // One quarter turn: the curve midpoint is the angular midpoint.
         for (parameter, expected) in [
@@ -406,8 +408,7 @@ fn overflowing_circular_pcurve_records_refusal_text() {
         std::f64::consts::TAU,
         &"extrusion feature 11 cap",
         &mut refusal,
-    )
-    .expect("build the circular pcurve");
+    );
     assert!(absent.is_none());
     assert_eq!(
         refusal.take_records(),
@@ -427,8 +428,7 @@ fn two_refused_circular_pcurves_state_two_records_each_naming_its_instance() {
         std::f64::consts::TAU,
         &"extrusion feature 11 cap",
         &mut refusal,
-    )
-    .expect("compute the circular pcurve");
+    );
     let second = super::circular_pcurve(
         [f64::MAX, f64::MAX],
         f64::MAX,
@@ -436,8 +436,7 @@ fn two_refused_circular_pcurves_state_two_records_each_naming_its_instance() {
         std::f64::consts::TAU,
         &"extrusion feature 12 cap",
         &mut refusal,
-    )
-    .expect("compute the circular pcurve");
+    );
     assert!(first.is_none(), "the refused arc states no pcurve");
     assert!(second.is_none(), "the refused arc states no pcurve");
     let records = refusal.take_records();
@@ -469,8 +468,7 @@ fn circular_pcurve_skips_unbounded_span_before_allocation() {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("root");
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let pcurve =
-            super::circular_pcurve([0.0, 0.0], 1.0, start, end, &"oversized arc", &mut refusal)
-                .expect("the segment ceiling skips the arc before allocation");
+            super::circular_pcurve([0.0, 0.0], 1.0, start, end, &"oversized arc", &mut refusal);
         assert!(pcurve.is_none());
         assert!(ctx.resource_refusal().is_none());
         let records = refusal.take_records();
@@ -505,9 +503,7 @@ fn overflowing_profile_area_is_not_validated() {
     let upper = [0.0, 1.0e154];
     let circuit = [edge(origin, right), edge(right, upper), edge(upper, origin)];
     let profile: Vec<_> = circuit.clone().into_iter().chain(circuit).collect();
-    assert!(super::extrusion_profile_signed_area(&ctx, &profile)
-        .expect("compute the extrusion profile signed area")
-        .is_none());
+    assert!(super::extrusion_profile_signed_area(&profile).is_none());
     assert!(super::ValidatedProfile::new(
         &ctx,
         profile,

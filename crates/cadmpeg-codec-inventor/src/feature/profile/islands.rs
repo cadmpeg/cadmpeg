@@ -11,10 +11,16 @@
 
 use std::collections::HashSet;
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::math::planar::{
+    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch, line_crossing,
+};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::FinitePoint2;
 
 use super::{
-    containment, distance, encloses, polar, LoopCurve, LoopRegion, ProfileIndex,
+    distance, encloses, polar, ring_nesting, LoopCurve, LoopRegion, ProfileIndex,
     EPS_PROFILE_WIRE_POINT_MM,
 };
 use crate::sketch::read::{CurveUse, ReadSketch};
@@ -54,7 +60,7 @@ impl ProfileIndex<'_> {
                 .collect::<Option<Vec<_>>>()
         };
         let curves = curves?;
-        let contains = containment(&curves)?;
+        let nesting = ring_nesting(&curves)?;
         let mut regions = Vec::new();
         let mut involved = HashSet::new();
         let mut split = false;
@@ -64,19 +70,19 @@ impl ProfileIndex<'_> {
             let inner = selected
                 .iter()
                 .copied()
-                .filter(|ring| *ring != outer && contains[outer][*ring])
+                .filter(|ring| nesting.contains(outer, *ring))
                 .collect::<Vec<_>>();
             let free = (0..count)
                 .filter(|loop_| {
                     !selected_loops.contains(loop_)
-                        && contains[outer][*loop_]
-                        && !inner.iter().any(|ring| contains[*ring][*loop_])
+                        && nesting.contains(outer, *loop_)
+                        && !inner.iter().any(|ring| nesting.contains(*ring, *loop_))
                 })
                 .collect::<Vec<_>>();
             split |= !free.is_empty();
             involved.insert(outer);
             involved.extend(holes.iter().chain(&free).copied());
-            regions.extend(faces_of(&contains, outer, &holes, &free)?);
+            regions.extend(faces_of(&nesting, outer, &holes, &free)?);
         }
         if !split {
             return None;
@@ -119,46 +125,28 @@ fn affects_loops(
         .any(|index| loops_meet(&[curve], &loops[*index]))
         || nested
             .iter()
-            .any(|(outer, _)| encloses(&loops[selected[*outer]], curve.middle()) != Some(false))
+            .any(|(outer, _)| encloses(&loops[selected[*outer]], curve.middle()))
 }
 
-/// The faces of one material: the exterior, then each free loop. The members
-/// are the selected holes, then the free loops. A member is a hole of the
-/// innermost face loop that contains it.
+/// The faces of one material: the exterior, then each free loop, each with the
+/// loops next inside it as holes: the selected `holes` before the `free` loops.
 fn faces_of(
-    contains: &[Vec<bool>],
+    nesting: &Nesting,
     outer: usize,
     holes: &[usize],
     free: &[usize],
 ) -> Option<Vec<LoopRegion>> {
-    let nodes = std::iter::once(outer)
-        .chain(free.iter().copied())
-        .collect::<Vec<_>>();
-    let depths = (0..contains.len())
-        .map(|loop_| contains.iter().filter(|row| row[loop_]).count())
-        .collect::<Vec<_>>();
-    let parent = |loop_: usize| {
-        nodes
-            .iter()
-            .copied()
-            .filter(|node| *node != loop_ && contains[*node][loop_])
-            .max_by_key(|node| depths[*node])
-    };
-    let members = holes
-        .iter()
+    std::iter::once(&outer)
         .chain(free)
-        .map(|member| (*member, parent(*member)))
-        .collect::<Vec<_>>();
-    nodes
-        .iter()
-        .map(|node| {
-            let holes = members
+        .map(|face| {
+            let holes = holes
                 .iter()
-                .filter(|(_, parent)| *parent == Some(*node))
-                .map(|(member, _)| u32::try_from(*member).ok())
+                .chain(free)
+                .filter(|member| nesting.parent(**member) == Some(*face))
+                .map(|member| u32::try_from(*member).ok())
                 .collect::<Option<Vec<_>>>()?;
             Some(LoopRegion {
-                outer: u32::try_from(*node).ok()?,
+                outer: u32::try_from(*face).ok()?,
                 holes,
             })
         })
@@ -174,10 +162,10 @@ fn loops_meet(left: &[LoopCurve], right: &[LoopCurve]) -> bool {
 /// Whether two oriented curves share a point within the kernel linear
 /// tolerance. Coincident circles and collinear overlapping lines meet.
 fn curves_meet(left: LoopCurve, right: LoopCurve) -> bool {
-    let mut candidates = vec![left.ends().0, left.ends().1, right.ends().0, right.ends().1];
+    let mut candidates = [left.ends(), right.ends()].concat();
     match (left, right) {
         (LoopCurve::Line { start: a, end: b }, LoopCurve::Line { start: c, end: d }) => {
-            candidates.extend(line_crossing((a, b), (c, d)));
+            candidates.extend(line_crossing(a, b, c, d, EPS_PARALLEL_SINE).map(FinitePoint2::get));
         }
         (LoopCurve::Line { start, end }, round) | (round, LoopCurve::Line { start, end }) => {
             candidates.extend(line_circle((start, end), round));
@@ -189,48 +177,24 @@ fn curves_meet(left: LoopCurve, right: LoopCurve) -> bool {
         .any(|point| left.touches(point) && right.touches(point))
 }
 
-/// The crossing point of two non-parallel lines.
-fn line_crossing(left: (Point2, Point2), right: (Point2, Point2)) -> Option<Point2> {
-    let (r_u, r_v) = (left.1.u - left.0.u, left.1.v - left.0.v);
-    let (s_u, s_v) = (right.1.u - right.0.u, right.1.v - right.0.v);
-    let denominator = r_u.mul_add(s_v, -(r_v * s_u));
-    if denominator.abs() <= EPS_PARALLEL_SINE * r_u.hypot(r_v) * s_u.hypot(s_v) {
-        return None;
-    }
-    let (q_u, q_v) = (right.0.u - left.0.u, right.0.v - left.0.v);
-    let along = q_u.mul_add(s_v, -(q_v * s_u)) / denominator;
-    Some(Point2::new(
-        along.mul_add(r_u, left.0.u),
-        along.mul_add(r_v, left.0.v),
-    ))
-}
-
-/// The foot of the circle center on a line and the two points of the line at
-/// the circle radius from the center. A tangent line has all three at the foot.
-fn line_circle(line: (Point2, Point2), round: LoopCurve) -> Vec<Point2> {
+/// The points where a line meets the circle of `round`.
+fn line_circle((start, end): (Point2, Point2), round: LoopCurve) -> Vec<Point2> {
     let (LoopCurve::Arc { center, radius, .. } | LoopCurve::Circle { center, radius }) = round
     else {
         return Vec::new();
     };
-    let length = distance(line.0, line.1);
-    if length <= 0.0 {
-        return Vec::new();
-    }
-    let (d_u, d_v) = (
-        (line.1.u - line.0.u) / length,
-        (line.1.v - line.0.v) / length,
-    );
-    let along = (center.u - line.0.u).mul_add(d_u, (center.v - line.0.v) * d_v);
-    let foot = Point2::new(along.mul_add(d_u, line.0.u), along.mul_add(d_v, line.0.v));
-    let half = radius
-        .mul_add(radius, -distance(foot, center).powi(2))
-        .max(0.0)
-        .sqrt();
-    vec![
-        foot,
-        Point2::new(half.mul_add(d_u, foot.u), half.mul_add(d_v, foot.v)),
-        Point2::new((-half).mul_add(d_u, foot.u), (-half).mul_add(d_v, foot.v)),
-    ]
+    line_circle_intersections(start, end, center, radius.get())
+        .into_iter()
+        .flatten()
+        .chain(line_circle_touch(
+            start,
+            end,
+            center,
+            radius.get(),
+            EPS_PROFILE_WIRE_POINT_MM,
+        ))
+        .map(|(_, point)| point.get())
+        .collect()
 }
 
 /// The meeting points of two circles. Concentric circles of equal radius
@@ -261,26 +225,20 @@ fn circle_circle(left: LoopCurve, right: LoopCurve) -> Vec<Point2> {
     };
     let between = distance(a, b);
     if between <= EPS_PROFILE_WIRE_POINT_MM {
-        return if (ra - rb).abs() <= EPS_PROFILE_WIRE_POINT_MM {
+        return if (ra.get() - rb.get()).abs() <= EPS_PROFILE_WIRE_POINT_MM {
             vec![polar(a, ra, 0.0), left.middle(), right.middle()]
         } else {
             Vec::new()
         };
     }
-    if between > ra + rb + EPS_PROFILE_WIRE_POINT_MM
-        || between < (ra - rb).abs() - EPS_PROFILE_WIRE_POINT_MM
-    {
-        return Vec::new();
-    }
-    let along = (ra * ra - rb * rb + between * between) / (2.0 * between);
-    let half = ra.mul_add(ra, -(along * along)).max(0.0).sqrt();
-    let (e_u, e_v) = ((b.u - a.u) / between, (b.v - a.v) / between);
-    let base = Point2::new(along.mul_add(e_u, a.u), along.mul_add(e_v, a.v));
-    vec![
-        base,
-        Point2::new((-half).mul_add(e_v, base.u), half.mul_add(e_u, base.v)),
-        Point2::new(half.mul_add(e_v, base.u), (-half).mul_add(e_u, base.v)),
-    ]
+    let [ra, rb] = [ra, rb].map(PositiveLength::get);
+    circle_intersections(a, ra, b, rb)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .chain(circle_touch(a, ra, b, rb, EPS_PROFILE_WIRE_POINT_MM))
+        .map(FinitePoint2::get)
+        .collect()
 }
 
 #[cfg(test)]

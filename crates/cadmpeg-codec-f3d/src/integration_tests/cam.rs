@@ -13,7 +13,7 @@ fn with_cam(bytes: Vec<u8>, name: &str, xml: &[u8]) -> Vec<u8> {
     archive
         .start_file(
             name,
-            crate::zip_write::file_options(zip::CompressionMethod::Stored),
+            cadmpeg_container::member_options(zip::CompressionMethod::Stored),
         )
         .unwrap();
     archive.write_all(xml).unwrap();
@@ -235,6 +235,33 @@ fn cam_f3z_child_members_keep_distinct_identities() {
             .iter()
             .any(|tool| Some(&tool.id) == operation.tool.as_ref()));
     }
+}
+
+#[test]
+fn cam_f3z_member_charges_a_tool_loss_once_and_names_its_tool() {
+    let xml = br#"<document><model><tool id="t1" type="flat end mill"><body diameter="8"/></tool></model></document>"#;
+    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
+    let root = f3d_without_brep("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", &part)]);
+    let result = crate::test_support::native_fixture::decode_full(&archive);
+    let tools = manufacturing(result.ir()).tools;
+    let [tool] = tools.as_slice() else {
+        panic!("the member holds one tool");
+    };
+    let messages: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::CamToolUnitAssumed.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    let [message] = messages.as_slice() else {
+        panic!("one dimension assumes its unit: {messages:?}");
+    };
+    assert!(
+        message.contains(&format!("Tool {} cutter", tool.id)),
+        "{message}"
+    );
 }
 
 #[test]
@@ -585,7 +612,7 @@ fn with_documents(archive: &[u8], paths: &[&str]) -> Vec<u8> {
         output
             .start_file(
                 *path,
-                crate::zip_write::file_options(zip::CompressionMethod::Stored),
+                cadmpeg_container::member_options(zip::CompressionMethod::Stored),
             )
             .unwrap();
         output.write_all(b"<tool-table/>").unwrap();

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -12,9 +13,10 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
 };
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput, SymmetricMeasure};
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
@@ -25,7 +27,7 @@ use super::super::typed::{counted_note, listed, named, profile_differs, profile_
 use super::picks::coincident;
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
-use super::{axis_of_surface, Reader};
+use super::Reader;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
@@ -66,6 +68,11 @@ pub(super) struct Losses {
     /// The revolves whose stored axis lies outside the plane of their
     /// profile sketch.
     off_plane: Vec<(FeatureId, Option<String>)>,
+    /// The revolves whose axis is the first of several different sketch lines
+    /// that their objects name.
+    first_lines: Vec<(FeatureId, Option<String>)>,
+    /// The revolves whose second angle alone tells that they turn both ways.
+    both_ways: Vec<(FeatureId, Option<String>)>,
 }
 
 impl Losses {
@@ -133,6 +140,30 @@ impl Losses {
                 ),
             ))
         });
+        let first_lines = (!self.first_lines.is_empty()).then(|| {
+            SldprtLossCode::DesignRevolveAxisFirstLineAssumed.note(format!(
+                "{} revolves hold references to different sketch lines; the first is read as \
+                 their axis (sldprt-open-items.md DI-86): {}",
+                self.first_lines.len(),
+                listed(
+                    self.first_lines
+                        .iter()
+                        .map(|(feature, name)| named(feature, name.as_deref()))
+                ),
+            ))
+        });
+        let both_ways = (!self.both_ways.is_empty()).then(|| {
+            SldprtLossCode::DesignRevolveSecondAngleAssumed.note(format!(
+                "{} revolves state a second angle and no end condition; the decoder takes them \
+                 to turn both ways, by the second angle against the first: {}",
+                self.both_ways.len(),
+                listed(
+                    self.both_ways
+                        .iter()
+                        .map(|(feature, name)| named(feature, name.as_deref()))
+                ),
+            ))
+        });
         [
             inferred,
             disagrees,
@@ -142,6 +173,8 @@ impl Losses {
             unchecked,
             sense,
             off_plane,
+            first_lines,
+            both_ways,
         ]
         .into_iter()
         .flatten()
@@ -173,12 +206,20 @@ fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option
     )
 }
 
+/// The end condition of a revolution that turns by half its angle to each side
+/// of the profile.
+const MID_PLANE: u32 = 6;
+
 pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let objects = &context.read.objects;
     let record = reader.record;
     let input = objects.revolutions.inputs.get(&record.id);
     let stored = input.and_then(RevolutionInput::turned_axis);
+    if stored.is_some() && input.is_some_and(|input| input.first_of_several) {
+        let revolve = (reader.feature.id.clone(), reader.feature.name.clone());
+        reader.out.revolves.first_lines.push(revolve);
+    }
     let sensed = stored.is_some() && input.is_some_and(|input| input.sense.is_some());
     let named = input
         .and_then(|input| input.line)
@@ -224,36 +265,25 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         .is_some_and(|condition| condition.eq_ignore_ascii_case("TwoSided"));
     let has_second =
         record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2");
-    let symmetric = record
-        .properties
-        .get("EndCondition")
-        .is_some_and(|condition| condition.eq_ignore_ascii_case("Symmetric"));
+    let symmetric = record.properties.get("EndCondition").map_or_else(
+        || context.read.turn_end(record) == Some(MID_PLANE),
+        |condition| condition.eq_ignore_ascii_case("Symmetric"),
+    );
+    let unstated = has_second && !record.properties.contains_key("EndCondition");
     let span = if symmetric {
-        reader.unread("the symmetric extent of a revolve");
-        None
-    } else if two_sided && sensed {
+        Some(reader.symmetric_turn())
+    } else if (two_sided || unstated) && sensed {
+        if unstated {
+            let revolve = (reader.feature.id.clone(), reader.feature.name.clone());
+            reader.out.revolves.both_ways.push(revolve);
+        }
         let second = reader
-            .named_size("Angle2", &ANGLE, |value| {
-                PositiveAngle::new(value).map(Angle::from)
-            })
-            .or_else(|| {
-                reader.named_size("D2", &ANGLE, |value| {
-                    PositiveAngle::new(value).map(Angle::from)
-                })
-            });
+            .named_size("Angle2", &ANGLE, side_angle)
+            .or_else(|| reader.named_size("D2", &ANGLE, side_angle));
         if second.is_none() {
             reader.unread("the second direction of a revolve");
         }
-        let end = if record.parameters.contains_key("Angle") || record.parameters.contains_key("D1")
-        {
-            match reader.turn(sensed) {
-                Some(Span::Between { end, .. }) => end,
-                _ => Box::new(Limit::Unread),
-            }
-        } else {
-            reader.unread("the angle of a revolve");
-            Box::new(Limit::Unread)
-        };
+        let end = reader.first_side(sensed);
         Some(Span::Between {
             start: Box::new(second.map_or(Limit::Unread, Limit::Amount)),
             end,
@@ -293,16 +323,59 @@ pub(in crate::design_v11) fn full_turn(angle: Option<PositiveAngle>) -> bool {
     angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
 }
 
+/// The angle of one side of a two-way revolve. A side can turn by zero.
+fn side_angle(value: f64) -> Option<Angle> {
+    Angle::new(value).filter(|angle| angle.get() >= 0.0)
+}
+
 impl<'a> Reader<'a> {
+    /// The span of a revolve that turns by half its angle to each side of the
+    /// profile. It is the same solid in either sense.
+    fn symmetric_turn(&mut self) -> Span<Angle> {
+        let amount = match self.angle() {
+            Some((name, angle)) => self.bind(name, &ANGLE, angle.map(Angle::from)),
+            None => self.zero_angle(),
+        };
+        if amount.is_none() {
+            self.unread("the angle of a revolve");
+        }
+        Span::Symmetric {
+            amount,
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
+        }
+    }
+
+    /// The first side of a two-way revolve: its dimension `Angle` or `D1`,
+    /// never that of the second side. A first side of zero leaves the turn of
+    /// the second, which has the same sense.
+    fn first_side(&mut self, sensed: bool) -> Box<Limit<Angle>> {
+        // An expression whose value is not read can still hold a turn.
+        let turns = |name| self.value(name, &ANGLE, PositiveAngle::new).is_some();
+        if ["Angle", "D1"].into_iter().any(turns) {
+            if let Some(Span::Between { end, .. }) = self.turn(sensed) {
+                return end;
+            }
+        } else if let Some(zero) = self.zero_angle() {
+            let revolve = (self.feature.id.clone(), self.feature.name.clone());
+            self.out.revolves.sense.push(revolve);
+            self.inferred("definition.operation.value.span");
+            return Box::new(Limit::Amount(zero));
+        } else {
+            self.unread("the angle of a revolve");
+        }
+        Box::new(Limit::Unread)
+    }
+
     /// The span of a revolve, whose record stores its turn sense where it is
     /// `sensed`. A full turn is the same solid in either sense.
     fn turn(&mut self, sensed: bool) -> Option<Span<Angle>> {
         let Some((name, angle)) = self.angle() else {
-            self.unread("the angle of a revolve");
-            return Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Unread),
-            });
+            let end = self.zero_angle();
+            if end.is_none() {
+                self.unread("the angle of a revolve");
+            }
+            return Some(Span::one_side(end.map_or(Limit::Unread, Limit::Amount)));
         };
         if !full_turn(angle) {
             if !sensed {
@@ -314,10 +387,19 @@ impl<'a> Reader<'a> {
             self.inferred("definition.operation.value.span");
         }
         let end = self.bind(name, &ANGLE, angle.map(Angle::from));
-        Some(Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(end.map_or(Limit::Unread, Limit::Amount)),
-        })
+        Some(Span::one_side(end.map_or(Limit::Unread, Limit::Amount)))
+    }
+
+    /// The dimension of an angle of zero. A configuration can set the angle of
+    /// a revolve to zero, and the revolve then makes no body.
+    fn zero_angle(&mut self) -> Option<Dimension<Angle>> {
+        let zero = |name: &&str| {
+            let value = self.value(name, &ANGLE, Angle::new);
+            let value = value.and_then(|value| value.0);
+            value.is_some_and(|value| value.get().abs() <= 0.0)
+        };
+        let name = ["Angle", "D1"].into_iter().find(zero)?;
+        self.bind(name, &ANGLE, Angle::new(0.0))
     }
 
     /// The dimension of the angle, `Angle` or `D1`, else the first that holds
@@ -628,7 +710,15 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
         .collect::<Vec<_>>();
     let mut found: Option<AxisValue> = None;
-    for (point, unit) in context.surfaces.iter().filter_map(revolution_axis) {
+    let axes = context
+        .surfaces
+        .iter()
+        .filter_map(|surface| match &surface.geometry {
+            SurfaceGeometry::Solved(surface) => surface.revolution_axis(),
+            SurfaceGeometry::Procedural { .. } => None,
+        });
+    for (point, unit) in axes {
+        let point = point.get();
         let direction = *unit.as_raw();
         if axis_in_plane(point, direction, origin, normal) != Some(true) {
             continue;
@@ -638,10 +728,12 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             direction,
         };
         if found.as_ref().is_some_and(|axis| {
-            let along = axis.direction.as_raw().cross(direction).norm();
-            along <= EPS_REVOLVE_ANGLE_RAD
-                && line.distance(Vector3::new(axis.origin.x, axis.origin.y, axis.origin.z))
-                    <= LINEAR_RESOLUTION_MM
+            parallel::lines(
+                (point, unit),
+                (axis.origin.get(), axis.direction),
+                EPS_REVOLVE_ANGLE_RAD,
+            )
+            .is_some_and(|(_, distance)| distance <= LINEAR_RESOLUTION_MM)
         }) {
             continue;
         }
@@ -662,16 +754,6 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         });
     }
     found
-}
-
-/// The axis of a surface of revolution: a point on it and its direction.
-fn revolution_axis(
-    surface: &Surface,
-) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
-    let SurfaceGeometry::Solved(solved) = &surface.geometry else {
-        return None;
-    };
-    axis_of_surface(solved)
 }
 
 /// A sketch's plane in model space.
@@ -721,43 +803,26 @@ impl Frame {
     }
 
     /// Whether every curve of `entities` lies on one side of `line` or on it;
-    /// a circle or arc counts with its whole circle, and a point entity bounds
-    /// nothing. `None` where an entity is a curve this does not bound or the
-    /// frame is degenerate.
+    /// a point entity bounds nothing. `None` where a curve has no
+    /// [`LinearForm::side`] or the frame is degenerate.
     fn one_side(&self, entities: &[&SketchEntity<Planar>], line: &Line) -> Option<bool> {
         let (u, normal) = (self.u?, self.normal?);
-        let v = normal.cross(u);
-        let place = |point: cadmpeg_ir::units::FinitePoint2| {
-            let point = point.get();
-            self.origin + u.scale(point.u) + v.scale(point.v)
+        let rate = |offset: Vector3| line.direction.cross(offset).dot(normal);
+        let distance = LinearForm {
+            constant: rate(self.origin - line.origin),
+            slope: [rate(u), rate(normal.cross(u))],
         };
-        let side = |point: Vector3| line.direction.cross(point - line.origin).dot(normal);
-        let (mut positive, mut negative) = (false, false);
-        let mut note = |value: f64| {
-            positive |= value > LINEAR_RESOLUTION_MM;
-            negative |= value < -LINEAR_RESOLUTION_MM;
-        };
+        let mut profile = Side::On;
         for entity in entities {
             let curve = match &entity.definition {
                 EntityDefinition::Free(curve) => curve,
                 EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
             };
-            match curve {
-                PlanarCurve::Point(_) => {}
-                PlanarCurve::Line { start, end } => {
-                    note(side(place(*start)));
-                    note(side(place(*end)));
-                }
-                PlanarCurve::Circle { center, radius }
-                | PlanarCurve::Arc { center, radius, .. } => {
-                    let center = side(place(*center));
-                    note(center + radius.get());
-                    note(center - radius.get());
-                }
-                _ => return None,
+            if !matches!(curve, PlanarCurve::Point(_)) {
+                profile = profile.and(distance.side(curve, LINEAR_RESOLUTION_MM)?);
             }
         }
-        Some(!(positive && negative))
+        Some(profile != Side::Both)
     }
 
     /// Whether the sketch line `entity` lies on `line`, both its ends within

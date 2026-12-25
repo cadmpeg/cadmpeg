@@ -11,9 +11,6 @@ use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sketch::coordinates::{resolved_section_coordinates, resolved_section_points};
 use crate::decode::sketch::equations_scalar::resolved_section_scalar_values;
 use crate::decode::sketch::geometry::{section_line_geometry, section_point_geometry};
-use crate::decode::sketch::intersect::{
-    intersect_section_line_arc, intersect_section_lines, intersect_tangent_section_arcs,
-};
 use crate::decode::sketch::radii::{resolved_section_radii, section_axis_reference_line_geometry};
 use crate::decode::sketch_transfer::constraints::{
     reconcile_constraint_entity_references, reconcile_constraint_parameter_reference,
@@ -36,14 +33,14 @@ use crate::test_support::{model_surface, plane_geometry, surface_row};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::NonZeroLength;
 
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -660,11 +657,11 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
         constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                SectionLocus::End(
+                SketchLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
@@ -700,11 +697,11 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
         function_two_constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                SectionLocus::End(
+                SketchLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
@@ -811,8 +808,8 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
         &emitted
     ));
     let mut distance = SectionRelationKind::DistanceLoci {
-        first: SectionLocus::Start(first.clone()),
-        second: SectionLocus::Center(second.clone()),
+        first: SketchLocus::Start(first.clone()),
+        second: SketchLocus::Center(second.clone()),
         parameter: ParameterId::mint("synthetic:test:id#distance".to_string())
             .expect("identity grammar"),
     };
@@ -1337,96 +1334,6 @@ fn unresolved_material_join_does_not_hide_exact_base_body_candidate() {
     assert!(feature_is_first_material_operation(&scan, 10));
     assert!(!feature_is_first_material_operation(&scan, 20));
     assert!(!feature_is_first_material_operation(&scan, 30));
-}
-
-#[test]
-fn intersects_evaluated_section_carriers() {
-    let horizontal = SectionGeometry::line(
-        cadmpeg_ir::math::Point2::new(-2.0, 1.0),
-        cadmpeg_ir::math::Point2::new(2.0, 1.0),
-    )
-    .expect("valid test fixture");
-    let vertical = SectionGeometry::line(
-        cadmpeg_ir::math::Point2::new(0.5, -3.0),
-        cadmpeg_ir::math::Point2::new(0.5, 3.0),
-    )
-    .expect("valid test fixture");
-    assert_eq!(
-        intersect_section_lines(&horizontal, &vertical),
-        Some([0.5, 1.0])
-    );
-    let vertical_reference = SectionGeometry::reference_line(
-        cadmpeg_ir::math::Point2::new(0.5, 0.0),
-        cadmpeg_ir::math::Point2::new(0.0, 1.0),
-    )
-    .expect("valid test fixture");
-    assert_eq!(
-        intersect_section_lines(&horizontal, &vertical_reference),
-        Some([0.5, 1.0])
-    );
-
-    let circle_half = SectionGeometry::arc(
-        cadmpeg_ir::math::Point2::new(0.0, 0.0),
-        Length::new(2.0).expect("finite length fixture"),
-        Angle::new(0.0).expect("finite angle fixture"),
-        Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
-    )
-    .expect("valid test fixture");
-    let endpoint_line = SectionGeometry::line(
-        cadmpeg_ir::math::Point2::new(2.0, 0.0),
-        cadmpeg_ir::math::Point2::new(3.0, 1.0),
-    )
-    .expect("valid test fixture");
-    let intersection = intersect_section_line_arc(&endpoint_line, &circle_half)
-        .expect("line has one endpoint on the arc");
-    assert!((intersection[0] - 2.0).abs() <= 1.0e-12);
-    assert!(intersection[1].abs() <= 1.0e-12);
-    let one_crossing = SectionGeometry::line(
-        cadmpeg_ir::math::Point2::new(0.0, 0.0),
-        cadmpeg_ir::math::Point2::new(3.0, 0.0),
-    )
-    .expect("valid test fixture");
-    assert_eq!(
-        intersect_section_line_arc(&one_crossing, &circle_half),
-        Some([2.0, 0.0])
-    );
-    let two_crossings = SectionGeometry::line(
-        cadmpeg_ir::math::Point2::new(-3.0, 0.0),
-        cadmpeg_ir::math::Point2::new(3.0, 0.0),
-    )
-    .expect("valid test fixture");
-    assert_eq!(
-        intersect_section_line_arc(&two_crossings, &circle_half),
-        None
-    );
-    let no_crossing = SectionGeometry::line(
-        cadmpeg_ir::math::Point2::new(3.0, 0.0),
-        cadmpeg_ir::math::Point2::new(4.0, 0.0),
-    )
-    .expect("valid test fixture");
-    assert_eq!(intersect_section_line_arc(&no_crossing, &circle_half), None);
-
-    let circle = |center, radius| {
-        SectionGeometry::arc(
-            cadmpeg_ir::math::Point2::new(center, 0.0),
-            Length::new(radius).expect("finite length fixture"),
-            Angle::new(0.0).expect("finite angle fixture"),
-            Angle::new(std::f64::consts::TAU).expect("finite angle fixture"),
-        )
-        .expect("valid test fixture")
-    };
-    assert_eq!(
-        intersect_tangent_section_arcs(&circle(0.0, 2.0), &circle(3.0, 1.0)),
-        Some([2.0, 0.0])
-    );
-    assert_eq!(
-        intersect_tangent_section_arcs(&circle(0.0, 3.0), &circle(2.0, 1.0)),
-        Some([3.0, 0.0])
-    );
-    assert_eq!(
-        intersect_tangent_section_arcs(&circle(0.0, 2.0), &circle(2.0, 2.0)),
-        None
-    );
 }
 
 mod equation_distances;

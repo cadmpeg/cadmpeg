@@ -16,14 +16,16 @@ use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{
-    AxisLimits, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
+    Alignment, AxisLimits, Bounds, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::ids::{
-    BodyId, ColliderId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId, ProductDefinitionId,
+    BodyId, ColliderId, MassPropertiesId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId,
+    ProductDefinitionId,
 };
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -100,6 +102,9 @@ pub(super) struct Plan {
     written_primitives: BTreeSet<ColliderId>,
     /// The primitive colliders with no prim shape.
     unshaped_primitives: Vec<ColliderId>,
+    /// The mass properties whose moments of inertia are about axes that no
+    /// rotation gives.
+    pub(super) unwritten_inertias: Vec<MassPropertiesId>,
     /// The joints to write, each with the name of its prim.
     pub(super) joints: Vec<Feature>,
     /// The solver settings of each joint, by the id of its design joint
@@ -127,64 +132,27 @@ fn schemas(names: &[&str]) -> String {
     )
 }
 
-/// The `(real, i, j, k)` rotation of a transform's linear part.
-fn quaternion(transform: &Transform) -> [f64; 4] {
-    let [r0, r1, r2] = transform.affine_rows();
-    let rotation = [
-        [r0[0], r0[1], r0[2]],
-        [r1[0], r1[1], r1[2]],
-        [r2[0], r2[1], r2[2]],
-    ];
-    let element = |row: usize, column: usize| rotation[row][column];
-    let trace = element(0, 0) + element(1, 1) + element(2, 2);
-    // Each branch divides by the largest of the four squared components.
-    let components = if trace > 0.0 {
-        let root = (trace + 1.0).sqrt() * 2.0;
-        [
-            0.25 * root,
-            (element(2, 1) - element(1, 2)) / root,
-            (element(0, 2) - element(2, 0)) / root,
-            (element(1, 0) - element(0, 1)) / root,
-        ]
-    } else if element(0, 0) > element(1, 1) && element(0, 0) > element(2, 2) {
-        let root = (1.0 + element(0, 0) - element(1, 1) - element(2, 2)).sqrt() * 2.0;
-        [
-            (element(2, 1) - element(1, 2)) / root,
-            0.25 * root,
-            (element(0, 1) + element(1, 0)) / root,
-            (element(0, 2) + element(2, 0)) / root,
-        ]
-    } else if element(1, 1) > element(2, 2) {
-        let root = (1.0 + element(1, 1) - element(0, 0) - element(2, 2)).sqrt() * 2.0;
-        [
-            (element(0, 2) - element(2, 0)) / root,
-            (element(0, 1) + element(1, 0)) / root,
-            0.25 * root,
-            (element(1, 2) + element(2, 1)) / root,
-        ]
-    } else {
-        let root = (1.0 + element(2, 2) - element(0, 0) - element(1, 1)).sqrt() * 2.0;
-        [
-            (element(1, 0) - element(0, 1)) / root,
-            (element(0, 2) + element(2, 0)) / root,
-            (element(1, 2) + element(2, 1)) / root,
-            0.25 * root,
-        ]
-    };
-    let norm = components
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
-    components.map(|value| value / norm)
+/// The `(real, i, j, k)` rotation nearest to a transform's linear part. A
+/// mirrored part has none.
+fn quaternion(transform: &Transform) -> Option<[f64; 4]> {
+    let (rotation, _scale) = transform.scaled_rigid(f64::INFINITY)?;
+    Some(rotation.quaternion())
 }
 
-fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
+/// The mass attributes of `mass`, whose own density or that of its material is
+/// `density`. The moments of inertia about axes that no
+/// rotation gives are left out, and the id of `mass` goes to `unwritten`.
+fn mass_lines(
+    mass: &MassProperties,
+    density: Option<PositiveReal>,
+    length: f64,
+    unwritten: &mut Vec<MassPropertiesId>,
+) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(value) = mass.mass {
         lines.push(format!("float physics:mass = {}", float(value.get())));
     }
-    if let Some(value) = mass.density {
+    if let Some(value) = density {
         lines.push(format!(
             "float physics:density = {}",
             float(value.get() * density_scale(length))
@@ -197,7 +165,14 @@ fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
             floats(&[point.x, point.y, point.z].map(|value| value / length))
         ));
     }
-    if let Some(inertia) = &mass.inertia {
+    let Some(inertia) = &mass.inertia else {
+        return lines;
+    };
+    let axes = match &inertia.axes {
+        Some(axes) => quaternion(axes),
+        None => Some([1.0, 0.0, 0.0, 0.0]),
+    };
+    if let Some(axes) = axes {
         lines.push(format!(
             "float3 physics:diagonalInertia = {}",
             floats(
@@ -206,11 +181,9 @@ fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
                     .map(|moment| moment.get() / (length * length))
             )
         ));
-        let axes = inertia
-            .axes
-            .as_ref()
-            .map_or([1.0, 0.0, 0.0, 0.0], quaternion);
         lines.push(format!("quatf physics:principalAxes = {}", floats(&axes)));
+    } else {
+        unwritten.push(mass.id.clone());
     }
     lines
 }
@@ -353,7 +326,7 @@ impl Plan {
             if joint_type(joint).is_none() {
                 continue;
             }
-            let (Ok(first), Ok(second)) = (
+            let (Some(first), Some(second)) = (
                 crate::joint::side(&joint.connectors[0]),
                 crate::joint::side(&joint.connectors[1]),
             ) else {
@@ -379,11 +352,19 @@ impl Plan {
                 Vec::new(),
             );
         }
+        let mut unwritten_inertias = Vec::new();
+        let densities: BTreeMap<_, _> = model
+            .physical_materials
+            .iter()
+            .filter_map(|material| Some((&material.id, material.density?)))
+            .collect();
         for mass in &model.mass_properties {
+            let material = mass.material.as_ref();
+            let density = mass.density.or_else(|| densities.get(material?).copied());
             add(
                 &mass.target.entity,
                 "PhysicsMassAPI",
-                mass_lines(mass, length),
+                mass_lines(mass, density, length, &mut unwritten_inertias),
             );
         }
         let scope_path = String::new();
@@ -537,6 +518,7 @@ impl Plan {
             definition_primitives,
             written_primitives: BTreeSet::new(),
             unshaped_primitives,
+            unwritten_inertias,
             joints,
             joint_settings,
             material_settings,
@@ -702,84 +684,48 @@ fn joint_type(joint: &Joint) -> Option<&'static str> {
 }
 
 fn generic_limits(joint: &Joint, scale: f64) -> Option<Vec<GenericAxisBounds>> {
+    const LOCKED: [Option<f64>; 2] = [Some(1.0), Some(-1.0)];
     let JointKind::Motion { motion, limits, .. } = &joint.kind else {
         return None;
     };
-    let axes = [DesignAxis::X, DesignAxis::Y, DesignAxis::Z];
-    let names = ["transX", "transY", "transZ", "rotX", "rotY", "rotZ"];
     let mut result = Vec::new();
-    for i in 0..6 {
-        let axis = axes[i % 3];
-        let rotational = i >= 3;
-        let free = match motion {
-            JointMotion::Rigid => false,
-            JointMotion::Revolute { axis: a } => rotational && *a == axis,
-            JointMotion::Slider { axis: a } => !rotational && *a == axis,
-            JointMotion::Cylindrical { axis: a } => *a == axis,
-            JointMotion::Planar { axis: a } => {
-                if rotational {
-                    *a == axis
-                } else {
-                    *a != axis
-                }
-            }
-            JointMotion::Ball => rotational,
-            JointMotion::PinSlot { axis: a, slide } => {
-                if rotational {
-                    *a == axis
-                } else {
-                    *slide == axis
-                }
-            }
-            JointMotion::Native(_) => true,
-        };
-        if !free {
-            result.push((names[i], [Some(1.0), Some(-1.0)]));
+    for freedom in DriveAxis::ALL {
+        let name = crate::joint::instance(freedom);
+        let free = motion.leaves(freedom);
+        if free == Some(false) {
+            result.push((name, LOCKED));
             continue;
         }
-        let bound = limits.iter().find_map(|entry| match entry {
-            AxisLimits::Rotation {
-                axis: a,
-                limits: Some(bounds),
-                ..
-            } if rotational && *a == axis => {
-                let get = |v: &Option<Dimension<cadmpeg_ir::scalar::Angle>>| match v {
-                    Some(Dimension::Literal(v)) => Some(v.get().to_degrees()),
-                    _ => None,
-                };
-                Some([get(&bounds.min), get(&bounds.max)])
-            }
-            AxisLimits::Translation {
-                axis: a,
-                limits: Some(bounds),
-                ..
-            } if !rotational && *a == axis => {
-                let get = |v: &Option<Dimension<cadmpeg_ir::scalar::Length>>| match v {
-                    Some(Dimension::Literal(v)) => Some(v.get() / scale),
-                    _ => None,
-                };
-                Some([get(&bounds.min), get(&bounds.max)])
-            }
-            _ => None,
-        });
-        if let Some(mut bound) = bound {
-            if matches!(motion, JointMotion::Native(_)) && bound == [Some(0.0), Some(0.0)] {
-                bound = [Some(1.0), Some(-1.0)];
-            }
-            if bound.iter().any(Option::is_some) {
-                result.push((names[i], bound));
-            }
+        let bound = limits
+            .iter()
+            .filter(|entry| entry.freedom() == freedom)
+            .find_map(|entry| match entry {
+                AxisLimits::Rotation { limits, .. } => {
+                    Some(literals(limits.as_ref()?, |angle| angle.get().to_degrees()))
+                }
+                AxisLimits::Translation { limits, .. } => {
+                    Some(literals(limits.as_ref()?, |length| length.get() / scale))
+                }
+            });
+        let Some(bound) = bound else {
+            continue;
+        };
+        // A native motion states a locked axis as the range `[0, 0]`.
+        if free.is_none() && bound == [Some(0.0); 2] {
+            result.push((name, LOCKED));
+        } else if bound.iter().any(Option::is_some) {
+            result.push((name, bound));
         }
     }
     Some(result)
 }
 
-fn axis_letter(axis: DesignAxis) -> &'static str {
-    match axis {
-        DesignAxis::X => "X",
-        DesignAxis::Y => "Y",
-        DesignAxis::Z => "Z",
-    }
+/// The literal bounds of a range, each in the unit of `value`.
+fn literals<Q>(bounds: &Bounds<Q>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2] {
+    [&bounds.min, &bounds.max].map(|bound| match bound {
+        Some(Dimension::Literal(bound)) => Some(value(bound)),
+        _ => None,
+    })
 }
 
 fn joint_float(value: f64) -> String {
@@ -796,9 +742,13 @@ impl Writer<'_, '_> {
                     .map(|value| super::canonical_zero(value / self.millimetres_per_unit))
             )
         ));
+        let Some(rotation) = quaternion(frame) else {
+            self.unwritten.joint_properties += 1;
+            return;
+        };
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&quaternion(frame).map(super::canonical_zero))
+            floats(&rotation.map(super::canonical_zero))
         ));
     }
 
@@ -831,15 +781,23 @@ impl Writer<'_, '_> {
             } if !generic => *axis,
             _ => DesignAxis::Z,
         };
-        let Some(turn) = Transform::affine(crate::joint::alignment(axis)) else {
+        let Some(meeting) =
+            crate::joint::Meeting::of(joint, |id| self.occurrences.get(id)?.transform)
+        else {
+            return false;
+        };
+        let turn = crate::joint::alignment(axis);
+        let steps = [meeting.first, meeting.second]
+            .map(|step| Transform::affine(crate::schema::xform::compose(&step, &turn)));
+        let [Some(first), Some(second)] = steps else {
             return false;
         };
         let mut sides = Vec::new();
-        for connector in &joint.connectors {
-            let Ok((body, frame)) = crate::joint::side(connector) else {
+        for (connector, step) in joint.connectors.iter().zip([first, second]) {
+            let Some((body, frame)) = crate::joint::side(connector) else {
                 return false;
             };
-            let Ok(frame) = frame.compose(turn) else {
+            let Ok(frame) = frame.compose(step) else {
                 return false;
             };
             let body = match body {
@@ -858,28 +816,27 @@ impl Writer<'_, '_> {
             sides.swap(0, 1);
         }
         let name = names.unique(feature.name.as_deref().unwrap_or("Joint"));
+        // The frames of a motion state the sense, and not that a solver may
+        // choose it.
+        let sense_unwritten = match &joint.alignment {
+            None => false,
+            Some(Alignment::Aligned | Alignment::Opposed) => {
+                !matches!(joint.kind, JointKind::Motion { .. })
+            }
+            Some(Alignment::Nearest | Alignment::Native(_)) => true,
+        };
         self.unwritten.joint_properties +=
-            usize::from(joint.alignment.is_some()) + joint.source_settings.len();
+            usize::from(sense_unwritten) + meeting.unwritten + joint.source_settings.len();
         let mut applied = Vec::new();
         let mut drives = Vec::new();
         let mut angular = [None, None];
         let mut linear = [None, None];
         if let JointKind::Motion {
-            offset,
             limits,
             drives: stated,
             ..
         } = &joint.kind
         {
-            self.unwritten.joint_properties += [
-                offset.x.is_some(),
-                offset.y.is_some(),
-                offset.z.is_some(),
-                offset.angle.is_some(),
-            ]
-            .into_iter()
-            .filter(|value| *value)
-            .count();
             let mut seen_angular = false;
             let mut seen_linear = false;
             for limit in limits {
@@ -981,10 +938,12 @@ impl Writer<'_, '_> {
                         "linear".to_owned()
                     }
                     ("PhysicsJoint", DriveAxis::Rotation { axis: source }) => {
-                        format!("rot{}", axis_letter(turned(*source)))
+                        let axis = turned(*source);
+                        crate::joint::instance(DriveAxis::Rotation { axis }).to_owned()
                     }
                     ("PhysicsJoint", DriveAxis::Translation { axis: source }) => {
-                        format!("trans{}", axis_letter(turned(*source)))
+                        let axis = turned(*source);
+                        crate::joint::instance(DriveAxis::Translation { axis }).to_owned()
                     }
                     _ => {
                         self.unwritten.joint_drives += 1;
@@ -1059,7 +1018,7 @@ impl Writer<'_, '_> {
             }
             self.frame_lines(side, frame);
         }
-        if matches!(feature.suppressed, Some(Dimension::Literal(true))) {
+        if feature.is_suppressed() {
             self.out.line("bool physics:jointEnabled = 0");
         }
         {

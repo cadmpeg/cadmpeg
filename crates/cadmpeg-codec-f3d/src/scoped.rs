@@ -6,17 +6,6 @@
 //! is spawned and `join` returns its result, so the same code gives the same answer on one
 //! thread.
 
-pub(crate) fn ordered<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let result = cadmpeg_core::parallelism::Schedule {
-        serial_span: std::time::Duration::ZERO,
-        ..Default::default()
-    }
-    .ordered(count, &f, || Some(()), |(), i| f(i));
-    let mut values = result.serial;
-    values.extend(result.parallel);
-    values
-}
-
 pub(crate) fn join<A: Send, B>(
     parallel: bool,
     left: impl FnOnce() -> A + Send,

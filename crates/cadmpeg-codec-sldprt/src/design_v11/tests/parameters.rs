@@ -353,6 +353,7 @@ fn parameters_with_scalars_and_records(
         stated: stated.iter().copied().collect(),
         named: std::collections::HashMap::new(),
         numbered: std::collections::HashSet::new(),
+        shown: std::collections::HashSet::new(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {
@@ -1227,6 +1228,7 @@ fn a_bare_reference_of_the_same_kind_is_a_neutral_link() {
 #[test]
 fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_or_text() {
     use crate::design_read::parameters::ParameterValue as Stored;
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
@@ -1275,11 +1277,14 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         )],
         Some(UnitSymbol::Mm),
     );
-    let text = |text: &str| {
+    let text = |text: &str, names: &str| {
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: vec![ExpressionToken::Text(text.to_owned())],
-            unplaced: Vec::new(),
+            unplaced: vec![ParameterRef {
+                target: RefTarget::Parameter(listed(&parameters, names).id.clone()),
+                through: None,
+            }],
         })
     };
     let wall = listed(&parameters, "wall").id.clone();
@@ -1291,23 +1296,30 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         listed(&parameters, "D1").definition,
         neutral_definition("$0 * 1[mm]", &[&wall])
     );
-    for (name, whole) in [
-        ("D2", "\"wall\""),
-        ("D3", "\"D1@Boss\""),
-        ("D4", "\"D1@Boss\""),
+    for (name, whole, names) in [
+        ("D2", "\"wall\"", "wall"),
+        ("D3", "\"D1@Boss\"", "D1"),
+        ("D4", "\"D1@Boss\"", "D1"),
     ] {
         assert_eq!(
             listed(&parameters, name).kind,
             Some(ValueKind::Quantity(Quantity::ANGLE)),
             "{name}"
         );
-        assert_eq!(listed(&parameters, name).definition, text(whole), "{name}");
+        assert_eq!(
+            listed(&parameters, name).definition,
+            text(whole, names),
+            "{name}"
+        );
     }
     assert_eq!(
         listed(&parameters, "D5").kind,
         Some(ValueKind::Quantity(Quantity::LENGTH))
     );
-    assert_eq!(listed(&parameters, "D5").definition, text("\"wall\""));
+    assert_eq!(
+        listed(&parameters, "D5").definition,
+        text("\"wall\"", "wall")
+    );
     // A global set to a count is one reference, stated with no value to test
     // it against, as an equation-manager line that is one reference is.
     assert_eq!(
@@ -1329,7 +1341,10 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         listed(&parameters, "D8").kind,
         listed(&parameters, "D7").kind
     );
-    assert_eq!(listed(&parameters, "D8").definition, text("\"D7@Pattern\""));
+    assert_eq!(
+        listed(&parameters, "D8").definition,
+        text("\"D7@Pattern\"", "D7")
+    );
     // D7's bare number holds no value, which its own note names.
     let as_text = losses
         .iter()
@@ -1497,6 +1512,7 @@ mod literal_cache;
 mod outside_timeline;
 mod pmi_bounds;
 mod sheet_metal_thickness;
+mod shown;
 mod text;
 mod unclassed;
 mod unread;

@@ -46,6 +46,16 @@ pub(crate) mod central_header {
 pub(crate) mod local_header {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 30;
+    /// Offset of `flags` (`u16`, little-endian). Spec §2.
+    pub(crate) const FLAGS: usize = 6;
+    /// Offset of `compression` (`u16`, little-endian). Spec §2.
+    pub(crate) const COMPRESSION: usize = 8;
+    /// Offset of `crc32` (`u32`, little-endian). Spec §2.
+    pub(crate) const CRC32: usize = 14;
+    /// Offset of `compressed_length` (`u32`, little-endian). Spec §2.
+    pub(crate) const COMPRESSED_LENGTH: usize = 18;
+    /// Offset of `expanded_length` (`u32`, little-endian). Spec §2.
+    pub(crate) const EXPANDED_LENGTH: usize = 22;
     /// Offset of `name_length` (`u16`, little-endian). Spec §2.
     pub(crate) const NAME_LENGTH: usize = 26;
     /// Offset of `extra_length` (`u16`, little-endian). Spec §2.

@@ -10,7 +10,7 @@ use crate::native::operation::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, ProceduralOwners};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -169,10 +169,10 @@ impl<'a> FeatureProjectionIndex<'a> {
                 sphere_surfaces.insert(&surface.id);
             }
         }
-        let owners = crate::decode::procedural_owners::index_surface_owners(arenas.surfaces);
+        let owners = ProceduralOwners::of_surfaces(arenas.surfaces);
         let mut owned_procedurals = BTreeMap::<_, Vec<_>>::new();
         for (position, procedural) in arenas.procedural_surfaces.iter().enumerate() {
-            if let Some(owner) = owners.owner(&procedural.id) {
+            if let Some(owner) = owners.get(procedural.id.as_str()) {
                 owned_procedurals
                     .entry(owner)
                     .or_default()

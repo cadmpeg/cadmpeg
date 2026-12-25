@@ -2,6 +2,7 @@
 
 use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
 use crate::bytes::local_reference_target;
+use crate::design::decode::operands::entity_selections::sole_identity_selection;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::{
     silhouette_split_scope_header as header, silhouette_split_selection_prefix as selection,
@@ -14,7 +15,6 @@ use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
 
 pub(super) const TYPE_GUID: &str = "D1C361B7-FA73-4D59-9406-066780667135";
 
@@ -25,12 +25,12 @@ pub(super) fn decode(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignSilhouetteSplit>, CodecError> {
     if !types
-        .get(&u64::from(scope.record_index))
-        .is_some_and(|(guid, version)| guid.eq_ignore_ascii_case(TYPE_GUID) && *version == 0)
+        .get(u64::from(scope.record_index))
+        .is_some_and(|(guid, version)| guid.eq_ignore_ascii_case(TYPE_GUID) && version == 0)
     {
         return Ok(None);
     }
@@ -45,6 +45,7 @@ pub(super) fn decode(
     };
     Ok(Some(DesignSilhouetteSplit {
         mode_word,
+        planar_cut: false,
         carrier: direction_carrier(ctx, bytes, records, types, carrier, selector)?,
     }))
 }
@@ -113,14 +114,14 @@ fn direction_carrier(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     carrier: u32,
     selector: u32,
 ) -> Result<Option<DesignSilhouetteDirection>, CodecError> {
-    let Some((guid, version)) = types.get(&u64::from(carrier)) else {
+    let Some((guid, version)) = types.get(u64::from(carrier)) else {
         return Ok(None);
     };
-    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) || *version != 4 {
+    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) || version != 4 {
         return Ok(None);
     }
     let mut frames = records.frames(carrier);
@@ -133,7 +134,7 @@ fn direction_carrier(
         start,
         PointDirectionBoundary::Indexed(end),
         carrier,
-        *version,
+        version,
     )?
     else {
         return Ok(None);
@@ -153,6 +154,16 @@ fn direction_carrier(
         position,
         direction,
         reference_type,
+        frame: decoded.frame(bytes, version, |record| {
+            Some((
+                *records.offsets(record).first()?,
+                types.get(u64::from(record))?,
+            ))
+        }),
+        selection: records
+            .offsets(selector)
+            .first()
+            .and_then(|start| sole_identity_selection(bytes, selector, *start)),
     }))
 }
 

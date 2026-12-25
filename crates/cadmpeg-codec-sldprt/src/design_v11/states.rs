@@ -27,12 +27,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeContext, LimitScope, ResourceDimension, ResourceLimit};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{
-    Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
@@ -99,8 +98,7 @@ pub(super) fn configuration_states(
     let current = scope.current.iter().collect::<HashSet<_>>();
     let mut evaluations = Vec::new();
     let mut records = 0;
-    let mut held = BTreeMap::new();
-    let mut index = None;
+    let mut inactive = Inactive::default();
     for configuration in scope.configurations {
         if Some(&configuration.id) == scope.active {
             continue;
@@ -113,23 +111,21 @@ pub(super) fn configuration_states(
         let stale = native.is_some_and(|native| native.needs_update(ir.source.as_ref()));
         let bodies = native.and_then(|native| native.bodies.as_deref());
         let content = match bodies {
-            Some(bodies) if bodies.iter().all(|body| !current.contains(body)) => {
-                admit_state(ctx, 0)?;
-                if index.is_none() {
-                    index = Some(Reach::new(ctx, &ir.geometry)?);
-                }
-                let Some(reach) = &index else {
+            Some(bodies) => {
+                if let Some(note) = shared_bodies(&configuration.id, bodies, &current) {
+                    losses.push(note);
                     continue;
-                };
-                let topology = reach.state(bodies);
+                }
+                let base = BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits)
+                    .link(evaluation_id(&configuration.id))?;
+                let topology = inactive.reach(ctx, &ir.geometry)?.state(bodies);
                 let table = names.entries(&topology, bodies, |feature| depended.contains(feature));
                 records += topology_len(&topology) + table.len();
                 topology_ids(&topology, |id| {
-                    held.entry(id.as_str().to_owned())
-                        .or_insert_with(|| configuration.id.clone());
+                    inactive.hold(id.as_str(), &configuration.id);
                 });
                 Some(StateContent {
-                    base: StateBase::Empty,
+                    base,
                     delta: StateDelta {
                         records: topology,
                         names: table
@@ -139,20 +135,6 @@ pub(super) fn configuration_states(
                         ..StateDelta::default()
                     },
                 })
-            }
-            Some(bodies) => {
-                let shared = bodies
-                    .iter()
-                    .filter(|body| current.contains(body))
-                    .map(BodyId::as_str)
-                    .collect::<Vec<_>>();
-                losses.push(SldprtLossCode::ConfigStateUnstated.note(format!(
-                    "configuration {}: its stored bodies share {} id(s) with the current bodies ({}); its state is not stated.",
-                    configuration.id,
-                    shared.len(),
-                    shared.join(", ")
-                )));
-                continue;
             }
             None => {
                 if let Some(native) = native {
@@ -182,32 +164,91 @@ pub(super) fn configuration_states(
             native_ref: None,
         });
     }
-    if let Some(reach) = index.filter(|_| !held.is_empty()) {
-        let current = reach.state_ids(scope.current);
-        held.retain(|id, _| !current.contains(id.as_str()));
-    }
     Ok(States {
         evaluations,
         records,
-        retired: held,
+        retired: inactive.retired(scope.current),
     })
 }
 
-/// The geometry of inactive configurations that no current body reaches.
+/// The geometry records of the configurations that are not active.
+#[derive(Default)]
+struct Inactive<'g> {
+    /// The index of the geometry, once a configuration needs it.
+    reach: Option<Reach<'g>>,
+    /// Each record that a state holds, by id, with the first configuration
+    /// whose state holds it.
+    held: BTreeMap<String, ConfigurationId>,
+}
+
+impl<'g> Inactive<'g> {
+    fn reach(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        geometry: &'g Topology,
+    ) -> Result<&Reach<'g>, CodecError> {
+        Ok(match &mut self.reach {
+            Some(reach) => reach,
+            slot @ None => slot.insert(Reach::new(ctx, geometry)?),
+        })
+    }
+
+    fn hold(&mut self, id: &str, configuration: &ConfigurationId) {
+        if !self.held.contains_key(id) {
+            self.held.insert(id.to_owned(), configuration.clone());
+        }
+    }
+
+    /// The held records that no body of `current` reaches.
+    fn retired(self, current: &[BodyId]) -> BTreeMap<String, ConfigurationId> {
+        let mut held = self.held;
+        if let Some(reach) = self.reach.filter(|_| !held.is_empty()) {
+            let current = reach.state_ids(current);
+            held.retain(|id, _| !current.contains(id.as_str()));
+        }
+        held
+    }
+}
+
+/// The loss of a configuration that shares stored bodies with the current
+/// state, whose own records cannot be told from the current ones.
+fn shared_bodies(
+    configuration: &ConfigurationId,
+    bodies: &[BodyId],
+    current: &HashSet<&BodyId>,
+) -> Option<LossNote> {
+    let shared = bodies
+        .iter()
+        .filter(|body| current.contains(body))
+        .map(BodyId::as_str)
+        .collect::<Vec<_>>();
+    (!shared.is_empty()).then(|| {
+        SldprtLossCode::ConfigStateUnstated.note(format!(
+            "configuration {configuration}: its stored bodies share {} id(s) with the current bodies ({}); its state is not stated.",
+            shared.len(),
+            shared.join(", ")
+        ))
+    })
+}
+
+/// The geometry of inactive configurations that no current body reaches. A
+/// configuration whose stored bodies share ids with the current bodies keeps
+/// its geometry in the current shape and charges a note to `losses`.
 pub(super) fn retired_records(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     stored: &[Configuration],
     histories: &[FeatureHistory],
     current: &[BodyId],
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, ConfigurationId>, CodecError> {
     let Some((configurations, active)) =
         super::configurations::native_with_active(histories, ir.source.as_ref())
     else {
         return Ok(BTreeMap::new());
     };
-    let mut index = None;
-    let mut retired = BTreeMap::new();
+    let current_ids = current.iter().collect::<HashSet<_>>();
+    let mut inactive = Inactive::default();
     let active = &configurations[active].id;
     for configuration in &configurations {
         if &configuration.id == active {
@@ -215,29 +256,20 @@ pub(super) fn retired_records(
         }
         let Some(bodies) = of_record(stored, &configuration.id)
             .and_then(|native| native.bodies.as_deref())
-            .filter(|bodies| {
-                !bodies.is_empty() && bodies.iter().all(|body| !current.contains(body))
-            })
+            .filter(|bodies| !bodies.is_empty())
         else {
             continue;
         };
-        if index.is_none() {
-            index = Some(Reach::new(ctx, &ir.geometry)?);
+        let owner = neutral_configuration_id(&configuration.id)?;
+        if let Some(note) = shared_bodies(&owner, bodies, &current_ids) {
+            losses.push(note);
+            continue;
         }
-        if let Some(reach) = &index {
-            let owner = neutral_configuration_id(&configuration.id)?;
-            for id in reach.state_ids(bodies) {
-                retired
-                    .entry(id.to_owned())
-                    .or_insert_with(|| owner.clone());
-            }
+        for id in inactive.reach(ctx, &ir.geometry)?.state_ids(bodies) {
+            inactive.hold(id, &owner);
         }
     }
-    if let Some(reach) = index {
-        let current = reach.state_ids(current);
-        retired.retain(|id, _| !current.contains(id.as_str()));
-    }
-    Ok(retired)
+    Ok(inactive.retired(current))
 }
 
 /// The id of each record of `geometry` that the state of a body of `bodies`
@@ -260,22 +292,6 @@ pub(crate) fn unstated_records(
         }
     }
     Ok(records)
-}
-
-fn admit_state(ctx: &DecodeContext<'_>, base_depth: u64) -> Result<(), CodecError> {
-    let limit = ctx.policy().limits.max_state_chain_depth;
-    if base_depth < limit {
-        return Ok(());
-    }
-    Err(ResourceLimit::budget_exceeded(
-        ResourceDimension::RecursionDepth,
-        limit,
-        base_depth,
-        1,
-        "SolidWorks evaluation-chain depth",
-    )
-    .with_scope(LimitScope::Session)
-    .into())
 }
 
 /// The note of the bodies, of the current state `current` and of the states
@@ -363,23 +379,19 @@ fn end_of_tree<'a>(
     scope: &Scope<'a>,
     configuration: &ConfigurationId,
 ) -> Result<(Position, HashSet<&'a FeatureId>), CodecError> {
-    let mut last = None;
-    for (index, feature) in scope.features.iter().enumerate() {
-        if !resolved_stateless(scope.resolver, feature, Some(configuration))? {
-            last = Some(index);
-        }
-    }
+    let features = scope.features.iter().map(|feature| &feature.id);
+    let last = scope
+        .resolver
+        .last_state_change(features.clone(), Some(configuration))
+        .map_err(|error| CodecError::malformed(error.to_string()))?;
     let Some(last) = last else {
         return Ok((Position::Start(scope.timeline.clone()), HashSet::new()));
     };
-    let depended = scope.features[..=last]
-        .iter()
-        .map(|feature| &feature.id)
+    let depended = features
+        .take_while(|feature| *feature != last)
+        .chain([last])
         .collect();
-    Ok((
-        Position::After(Member::Feature(scope.features[last].id.clone())),
-        depended,
-    ))
+    Ok((Position::After(Member::Feature(last.clone())), depended))
 }
 
 fn resolved_stateless(
@@ -389,14 +401,6 @@ fn resolved_stateless(
 ) -> Result<bool, CodecError> {
     ir.is_stateless(&feature.id, configuration)
         .map_err(|error| CodecError::malformed(error.to_string()))
-}
-
-/// `CadIr::is_stateless` in a configuration that overrides nothing (§5.4):
-/// the feature is suppressed, or its operation cannot change a state; an
-/// `Unresolved` operation is judged by its family.
-fn stateless(feature: &Feature) -> bool {
-    matches!(feature.suppressed, Some(Dimension::Literal(true)))
-        || feature.definition.operation.cannot_change_state()
 }
 
 /// The evaluation id of a configuration's state, in the configuration id's

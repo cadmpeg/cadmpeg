@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration contracts over synthesized `FCStd` archives and application graphs.
 
+mod attached_to_edge;
 mod authored_assembly;
 mod authored_binary_shape;
 mod authored_constraints;
@@ -9,10 +10,16 @@ mod authored_gui;
 mod authored_history;
 mod authored_operations;
 mod body_ownership;
+mod bound_steps;
 mod brep_counts;
 mod component_copies;
 mod design_v11;
+mod display_precedence;
 mod distance_joints;
+mod draft_outlines;
+mod drawing_facts;
+mod edge_sizes;
+mod expressions;
 mod free_vertex_incidence;
 mod geometry_depth;
 mod geometry_topology;
@@ -24,13 +31,21 @@ mod missing_shapes;
 mod named_bindings;
 mod native_demand;
 mod non_boundary_edges;
+mod pattern_stages;
 mod placed_pcurve_trims;
 mod primitive_placement;
 mod revolve_direction;
 mod ring_traversal;
 mod shape_placement;
+mod sheet_metal;
+mod sheet_metal_allowance_and_corner;
+mod sheet_metal_corners_and_flats;
+mod sheet_metal_refold;
+mod sheet_metal_walls;
 mod sketch_arc_normal;
 mod sketch_bspline;
+mod sketch_stored_geometry;
+mod text_outlines;
 mod unknown_key_sweep;
 mod unreadable_shapes;
 mod visibility;

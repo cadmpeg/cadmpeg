@@ -11,8 +11,6 @@ mod mint;
 
 mod emission;
 
-mod derived;
-
 mod intersection;
 
 mod refined_chart;
@@ -87,6 +85,7 @@ mod edge_free;
 mod numerical_range;
 mod offset_support;
 mod pruned_inverse;
+mod sphere_poles;
 mod spherical_meridian;
 mod supports;
 

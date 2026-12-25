@@ -11,7 +11,7 @@ use super::{
 };
 use crate::design::test_support::{base_feature_result_body_frame, base_feature_scope};
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+use crate::records::feature::base_feature::{DesignBaseFeatureConstruction, DesignPasteSource};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::references::DesignClassTag;
@@ -284,7 +284,11 @@ fn timeline_object_names_its_scope_after_the_counted_references() {
     assert_eq!(owners.keys().copied().collect::<Vec<_>>(), [51]);
     let (construction, losses) =
         owned_body_runs(&bytes, &scope, owners[&51][0]).expect("owned two-body scope");
-    assert!(losses.is_empty());
+    // The object stores no removal key and no moved bodies.
+    assert_eq!(
+        losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
+        [F3dLossCode::FeaturePasteSourcesUnresolved.kind()]
+    );
     assert_eq!(construction.timeline_owner(), Some(50));
     assert_eq!(
         construction.body_entity_suffixes().collect::<Vec<_>>(),
@@ -490,6 +494,7 @@ fn source_nodes() -> PasteNodes {
             (SOURCE_B.to_owned(), Some(42)),
         ]),
         copies: HashMap::from([(71, PARAMETER_A.to_owned()), (72, PARAMETER_B.to_owned())]),
+        groups: HashMap::new(),
     }
 }
 
@@ -659,7 +664,7 @@ fn a_timeline_object_registered_twice_is_one_owner() {
     assert_eq!(owners[&51].len(), 1);
     assert_eq!(
         owned_with_losses(&bytes, &scope, &owners[&51], &PasteNodes::default()).1,
-        []
+        [F3dLossCode::FeaturePasteSourcesUnresolved.kind()]
     );
 }
 
@@ -780,7 +785,7 @@ fn a_paste_owned_scope_keeps_its_bodies_when_its_guid_pairs_do_not_read() {
         cut_tail.extend(owner_paired_header());
         assert_eq!(
             owned_construction(PASTE_OBJECT, &cut_tail, &trailer, &source_nodes()).1,
-            [],
+            [F3dLossCode::FeaturePasteSourcesUnresolved.kind()],
             "{trailer:?}"
         );
     }
@@ -979,6 +984,82 @@ fn wide_zero_body_frame_reads_its_metadata_at_offset_37() {
     let mut unmarked = bytes;
     unmarked[36] = 0;
     assert_eq!(zero_body_metadata(&unmarked, &scope), None);
+}
+
+/// A zero-body frame of 316 bytes with a `TagBodyBasedOnFaces` property block
+/// and the null history state.
+fn property_zero_body_frame() -> (Vec<u8>, DesignParameterScope) {
+    let (mut bytes, scope) = zero_body_frame_with_kind(316, 214, 85, ("427", "261"));
+    let key = b"TagBodyBasedOnFaces";
+    let kind = b"IntrinsicMetaTypebool";
+    let mut block = vec![1u8];
+    block.extend(1u32.to_le_bytes());
+    for text in [&key[..], &kind[..]] {
+        block.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+        block.extend(text);
+    }
+    block.push(1);
+    bytes[20..74].copy_from_slice(&block);
+    bytes[78] = 1;
+    // The shared fixture stores the GUID count of the 258-byte form.
+    bytes[108] = 0;
+    for (offset, value) in [
+        (112, 36u32),
+        (191, 1),
+        (196, 77),
+        (206, u32::MAX),
+        (210, 12),
+        (238, scope.feature_ordinal.get()),
+    ] {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[195] = 1;
+    (bytes, scope)
+}
+
+#[test]
+fn a_zero_body_frame_with_a_property_block_states_an_empty_result_set() {
+    let (bytes, scope) = property_zero_body_frame();
+    let construction = exact_base_feature_construction(&bytes, &scope)
+        .unwrap()
+        .expect("the property zero-body frame is read");
+    let DesignBaseFeatureConstruction::ResultBodies {
+        bodies,
+        metadata_record,
+        metadata_record_offset,
+        metadata_field,
+        ..
+    } = construction
+    else {
+        panic!("the property zero-body frame selected another form");
+    };
+    assert_eq!(bodies.iter().count(), 0);
+    assert_eq!((metadata_record, metadata_record_offset), (77, 86));
+    assert_eq!(metadata_field, [0; 6]);
+
+    // Each byte that the form fixes refuses another value: the zero runs, the
+    // property name and value, the markers, the GUID count, the repeated
+    // reference, the state and the ordinal.
+    for offset in [
+        11, 19, 30, 73, 74, 77, 78, 79, 84, 85, 86, 100, 111, 112, 188, 191, 195, 196, 200, 206,
+        238,
+    ] {
+        let mut changed = bytes.clone();
+        changed[offset] ^= 2;
+        assert_eq!(zero_body_metadata(&changed, &scope), None, "byte {offset}");
+    }
+    let mut other_state = scope.clone();
+    other_state
+        .try_edit(|draft| draft.history_state_id = Some(5))
+        .unwrap();
+    assert_eq!(zero_body_metadata(&bytes, &other_state), None);
+    let mut stated = bytes;
+    stated[206..210].copy_from_slice(&5u32.to_le_bytes());
+    assert_eq!(
+        zero_body_metadata(&stated, &other_state),
+        Some((0, 77)),
+        "a frame that commits a state"
+    );
 }
 
 /// Whether the frame decodes, and the flag offset its construction keeps.
@@ -1494,6 +1575,17 @@ fn a_paste_object_names_its_timeline_item() {
         (name.kind.value.as_str(), name.ordinal.value),
         ("CopyPasteBodies", 3)
     );
+    assert_eq!(name.label, None);
+    // A custom label follows the ordinal and a zero word.
+    let mut labeled = 3u32.to_le_bytes().to_vec();
+    labeled.extend([0; 4]);
+    crate::test_support::lp_utf16(&mut labeled, "Spare parts");
+    let construction = tail("CopyPasteBodies", u32::MAX, &labeled);
+    let label = construction
+        .owner_timeline_name()
+        .and_then(|name| name.label.as_ref())
+        .expect("a custom label");
+    assert_eq!(label.value, "Spare parts");
     // Another value in place of 0xffffffff names nothing.
     assert!(tail("CopyPasteBodies", 0, &3u32.to_le_bytes())
         .owner_timeline_name()
@@ -1539,5 +1631,132 @@ fn the_one_pair_of_a_one_body_paste_belongs_to_its_body() {
             [42]
         );
         assert_eq!(losses, []);
+    }
+}
+
+/// `source_nodes`, with the body groups 71 and 72 that `owned_frames_with`
+/// counts in the object, which select bodies 43 and 44.
+fn grouped_nodes() -> PasteNodes {
+    let source = |entity_suffix| DesignPasteSource {
+        entity_suffix,
+        node_guid_offset: 0,
+    };
+    PasteNodes {
+        groups: HashMap::from([(71, source(43)), (72, source(44))]),
+        ..source_nodes()
+    }
+}
+
+#[test]
+fn a_paste_without_source_pairs_takes_the_sources_of_its_body_groups() {
+    let mut owner_tail = removal_key(29, NULL_KEY);
+    owner_tail.extend(owner_paired_header());
+    let unknown_source = source_pairs(2, &[(SOURCE_A, PARAMETER_A), (NULL_KEY, PARAMETER_B)]);
+    let mut partial = grouped_nodes();
+    partial.groups.remove(&72);
+    for (trailer, nodes, sources, losses) in [
+        // The pairs decide where they read.
+        (two_source_pairs(), grouped_nodes(), vec![41, 42], vec![]),
+        (
+            Vec::new(),
+            grouped_nodes(),
+            vec![43, 44],
+            vec![F3dLossCode::FeatureOwnedBodyPairingAssumed.kind()],
+        ),
+        (
+            unknown_source,
+            grouped_nodes(),
+            vec![43, 44],
+            vec![F3dLossCode::FeatureOwnedBodyPairingAssumed.kind()],
+        ),
+        // One group without a source leaves every source unread.
+        (
+            Vec::new(),
+            partial,
+            Vec::new(),
+            vec![F3dLossCode::FeaturePasteSourcesUnresolved.kind()],
+        ),
+    ] {
+        let (construction, read_losses) =
+            owned_construction(PASTE_OBJECT, &owner_tail, &trailer, &nodes);
+        assert_eq!(
+            construction
+                .expect("owned two-body scope")
+                .copy_source_suffixes()
+                .collect::<Vec<u64>>(),
+            sources
+        );
+        assert_eq!(read_losses, losses);
+    }
+}
+
+#[test]
+fn the_one_body_group_of_a_one_body_paste_needs_no_pairing() {
+    let mut owner_tail = removal_key(29, NULL_KEY);
+    owner_tail.extend(owner_paired_header());
+    let (bytes, scope) = owned_frames_with(&[(71, 61)], 2, &[0; 10], &owner_tail, &[]);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+    let types = owner_types(PASTE_OBJECT);
+    let owners = timeline_body_owners(&bytes, &records, types.iter());
+    let (construction, losses) = owned_with_losses(&bytes, &scope, &owners[&51], &grouped_nodes());
+    assert_eq!(
+        construction
+            .expect("owned one-body scope")
+            .copy_source_suffixes()
+            .collect::<Vec<_>>(),
+        [43]
+    );
+    assert_eq!(losses, []);
+}
+
+#[test]
+fn a_paste_that_stores_a_removal_key_takes_no_source_from_its_groups() {
+    let cut = removal_key(29, "eeeeeeee-0000-4000-8000-00000000000e");
+    assert!(copy_sources(&cut, &[], &grouped_nodes()).is_empty());
+}
+
+#[test]
+fn only_the_object_of_a_paste_that_keeps_its_sources_is_a_copy_paste() {
+    for (key, copies) in [
+        (NULL_KEY, true),
+        ("eeeeeeee-0000-4000-8000-00000000000e", false),
+    ] {
+        let mut owner_tail = removal_key(29, key);
+        owner_tail.extend(owner_paired_header());
+        let (bytes, _) = owned_frames_with(&[(71, 61)], 2, &[0; 10], &owner_tail, &[]);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+        let types = owner_types(PASTE_OBJECT);
+        let owners = timeline_body_owners(&bytes, &records, types.iter());
+        assert_eq!(owners[&51][0].is_copy_paste(50), copies, "{key}");
+        assert!(!owners[&51][0].is_copy_paste(51), "{key}");
+    }
+}
+
+/// The placement of the bodies stands between the owned-scope reference and
+/// the removal key of an object that moves them.
+#[test]
+fn an_object_that_moves_its_bodies_names_its_timeline_item() {
+    for (owner, kind) in [
+        (PASTE_OBJECT, "CutPasteBodies"),
+        (BODY_TO_COMPONENT_OBJECT, "Body->Comp"),
+    ] {
+        let mut owner_tail = vec![0, 0, 0, 0, 1, 0, 0, 0, 3];
+        owner_tail.extend(removal_key(24, SOURCE_A));
+        owner_tail.extend([0, 0, 0]);
+        owner_tail.extend(2u32.to_le_bytes());
+        for member in [80, 81] {
+            crate::test_support::push_marked_reference(&mut owner_tail, member);
+        }
+        owner_tail.extend(u32::MAX.to_le_bytes());
+        crate::test_support::lp_utf16(&mut owner_tail, kind);
+        owner_tail.extend(2u32.to_le_bytes());
+        owner_tail.extend(owner_paired_header());
+        let construction =
+            owned_construction(owner, &owner_tail, &two_source_pairs(), &source_nodes())
+                .0
+                .expect("owned two-body scope");
+        assert_eq!(construction.copy_source_suffixes().len(), 0);
+        let name = construction.owner_timeline_name().expect("timeline name");
+        assert_eq!((name.kind.value.as_str(), name.ordinal.value), (kind, 2));
     }
 }

@@ -191,8 +191,9 @@ fn discover(
 ) {
     const DESIGN: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let key = |entity: u64, start: usize| (entity, u64::try_from(start).unwrap());
-    let frames = crate::metastream::primary_record_frames(meta, bytes.len()).unwrap();
-    let typed = super::super::occurrence_frames(bytes, meta).unwrap();
+    let index = crate::metastream::RecordIndex::new(bytes, meta).unwrap();
+    let frames = index.frames();
+    let typed = super::super::occurrence_frames(&index);
     let primary = frames
         .iter()
         .map(|frame| key(frame.entity_id, frame.start))
@@ -297,7 +298,6 @@ enum Refusal {
     YieldedToRegistered,
     KeyRepeated,
     FirstMatrix,
-    IdentityOrdinal,
 }
 
 /// The refusals among `losses`, in [`Refusal`] order. Each given-up frame
@@ -333,10 +333,6 @@ fn codes(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<Refusal> {
                 cadmpeg_ir::unknown::part::record_unreadable_kind(),
                 "store a matrix at ordinal one",
             ),
-        ),
-        (
-            Refusal::IdentityOrdinal,
-            given_up("has identity flag 1 and ordinal"),
         ),
     ]
     .into_iter()
@@ -387,17 +383,16 @@ fn an_occurrence_with_a_registered_and_an_unregistered_frame_takes_the_registere
     assert_eq!(occurrences.len(), 1);
     assert_eq!(codes(&losses), [Refusal::YieldedToRegistered]);
 
-    let mut unproven = frame(false);
-    header(&mut unproven, b"256", 253);
-    unproven[46..50].copy_from_slice(&2_u32.to_le_bytes());
-    let (bytes, _) = two_frames(unproven, &unregistered);
+    let mut later_identity = frame(false);
+    header(&mut later_identity, b"256", 253);
+    later_identity[46..50].copy_from_slice(&2_u32.to_le_bytes());
+    let (bytes, _) = two_frames(later_identity, &unregistered);
     let (occurrences, losses, _) = discover(&bytes, &meta);
     assert_eq!(occurrences.len(), 1);
-    assert_eq!(occurrences[0].record_index, 254);
-    assert_eq!(
-        codes(&losses),
-        [Refusal::TypeUnregistered, Refusal::IdentityOrdinal]
-    );
+    assert_eq!(occurrences[0].record_index, 253);
+    assert_eq!(occurrences[0].occurrence_ordinal(), 2);
+    assert_eq!(occurrences[0].transform(), None);
+    assert_eq!(codes(&losses), [Refusal::YieldedToRegistered]);
 
     let mut first = frame(false);
     header(&mut first, b"256", 253);

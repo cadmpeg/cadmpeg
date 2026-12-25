@@ -5,11 +5,12 @@ use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
+use crate::attribute_table::{self, UnstatableAttributeTable};
 use crate::card::{CardScan, ScannedLine, Section};
 
 use crate::directory::{DirectoryEntry, SourceStatus, UseFlag};
-use crate::entities::drawing::drawing_property_value;
 use crate::entities::geometry::{entry_transform, BoundaryEndpoint, BoundaryVertexDerivation};
+use crate::entities::properties::{attached_properties, attached_property, PropertyRead};
 use crate::entities::structure::{
     array_base_type, flow_join_target_valid, placement_affine, signal_string_geometry_target,
     PlacementRejection,
@@ -23,6 +24,7 @@ use crate::parameter::{
     TrailingPointerAnalysis, TrailingPointers,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -1333,52 +1335,6 @@ pub(crate) enum ParameterBoundaryAmbiguity {
     Structural(usize),
 }
 
-/// Why one Type 422 attribute-table instance states no readable row grid.
-///
-/// Each variant is a refusal that names the lane the instance failed in, not a
-/// default: no row is read and the instance's loss states which count could
-/// not be used. None of them stands for a table that holds no row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnstatableAttributeTable {
-    /// The definition record does not state how many attributes the table has.
-    AttributeCount,
-    /// The definition record does not state a usable value count for one
-    /// attribute: the count field lies past the record's parameter end, or the
-    /// record states it as a negative integer, a real or a string.
-    ValueCount { attribute: usize },
-    /// The per-attribute value counts sum past what `usize` can state.
-    ValueTotal,
-    /// The instance record does not state a row count.
-    RowCount,
-    /// The instance record's primary parameters do not hold the rows it
-    /// declares.
-    RowsNotHeld { declared: usize, available: usize },
-}
-
-impl UnstatableAttributeTable {
-    /// The clause naming this refusal in the instance's loss message.
-    pub(crate) fn reason(self) -> String {
-        match self {
-            Self::AttributeCount => {
-                "states no attribute count in its attribute-table definition".to_owned()
-            }
-            Self::ValueCount { attribute } => format!(
-                "states no value count for attribute {attribute} in its attribute-table definition"
-            ),
-            Self::ValueTotal => {
-                "states per-attribute value counts that sum past an addressable row".to_owned()
-            }
-            Self::RowCount => "states no row count".to_owned(),
-            Self::RowsNotHeld {
-                declared,
-                available,
-            } => format!(
-                "declares {declared} attribute rows; its Parameter Data record holds {available} values"
-            ),
-        }
-    }
-}
-
 /// The admitted value grid of one Type 422 attribute-table instance.
 ///
 /// `values` holds exactly `rows * values_per_row` tokens of the instance
@@ -1402,68 +1358,19 @@ fn attribute_table_rows<'a>(
     form: i64,
     record: &'a ParameterRecord,
     instance_end: usize,
-    definition: Option<(&ParameterRecord, usize, usize)>,
-    value_start: usize,
+    definition: Option<(&ParameterRecord, usize)>,
 ) -> Result<Option<AttributeTableRows<'a>>, UnstatableAttributeTable> {
-    let Some((definition_record, stride, definition_end)) = definition else {
+    let Some((definition_record, definition_end)) = definition else {
         return Ok(None);
     };
-    let Some(attribute_count) =
-        definition_record.count_with_stride_before(3, stride, definition_end)
-    else {
-        return Err(UnstatableAttributeTable::AttributeCount);
-    };
-    let mut values_per_row = 0_usize;
-    for attribute in 0..attribute_count {
-        let count_index = 6 + attribute * 3;
-        let declared = match definition_record.value(count_index) {
-            // The definition omits this attribute's count field, or the field
-            // lies past the record's own parameter end. `integer_or` states
-            // the format's default of one value for the first and states
-            // nothing for the second.
-            None | Some(TokenValue::Omitted) => definition_record
-                .integer_or(count_index, 1)
-                .ok_or(UnstatableAttributeTable::ValueCount { attribute })?,
-            Some(TokenValue::Integer(value)) => *value,
-            Some(TokenValue::Real(_) | TokenValue::String(_) | TokenValue::Unreadable(_)) => {
-                return Err(UnstatableAttributeTable::ValueCount { attribute })
-            }
-        };
-        let declared = usize::try_from(declared)
-            .map_err(|_| UnstatableAttributeTable::ValueCount { attribute })?;
-        values_per_row = values_per_row
-            .checked_add(declared)
-            .ok_or(UnstatableAttributeTable::ValueTotal)?;
-    }
+    let values_per_row = attribute_table::values_per_row(definition_record, definition_end)?;
     let Some(values_per_row) = std::num::NonZeroUsize::new(values_per_row) else {
         return Ok(None);
     };
-    let declared_rows = if form == 0 {
-        // A Form 0 instance states one row of the definition's values.
-        1
-    } else {
-        let declared = record
-            .integer(1)
-            .ok_or(UnstatableAttributeTable::RowCount)?;
-        usize::try_from(declared).map_err(|_| UnstatableAttributeTable::RowCount)?
-    };
-    let primary = match record.tokens().get(value_start..instance_end) {
-        Some(primary) => primary,
-        // The record's primary parameters end before its first value, so it
-        // states no attribute value.
-        None => &[],
-    };
-    let admitted = declared_rows
-        .checked_mul(values_per_row.get())
-        .and_then(|required| primary.get(..required));
-    let Some(values) = admitted else {
-        return Err(UnstatableAttributeTable::RowsNotHeld {
-            declared: declared_rows,
-            available: primary.len(),
-        });
-    };
+    let values =
+        attribute_table::instance_values(record, form, values_per_row.get(), instance_end)?;
     Ok(Some(AttributeTableRows {
-        values,
+        values: record.tokens().get(values).unwrap_or(&[]),
         values_per_row,
     }))
 }
@@ -1767,41 +1674,6 @@ struct NativeDrawing {
     units_name: Option<NativeBytes<Vec<u8>>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ambiguous_property_forms: Vec<i64>,
-}
-
-fn choose_drawing_property(
-    trailing: Option<&crate::parameter::ResolvedGroups>,
-    form: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-) -> (Option<u32>, bool) {
-    let mut selected = None;
-    let mut first_value = None;
-    let mut conflicting = false;
-    for sequence in trailing
-        .into_iter()
-        .flat_map(crate::parameter::ResolvedGroups::properties)
-    {
-        if !entries
-            .get(sequence)
-            .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
-        {
-            continue;
-        }
-        let Some(value) = records
-            .get(sequence)
-            .and_then(|record| drawing_property_value(form, record))
-        else {
-            continue;
-        };
-        if first_value.as_ref().is_some_and(|first| *first != value) {
-            conflicting = true;
-        } else if first_value.is_none() {
-            first_value = Some(value);
-        }
-        selected = Some(selected.map_or(*sequence, |current: u32| current.min(*sequence)));
-    }
-    ((!conflicting).then_some(selected).flatten(), conflicting)
 }
 
 #[derive(Clone)]
@@ -2524,34 +2396,12 @@ pub(crate) fn store(
         };
         (entity, entry_edges)
     };
-    let mut entities = if directory.len() < NATIVE_ITEM_CHUNK {
-        let mut entities = Vec::with_capacity(directory.len());
-        for entry in directory {
-            let (entity, entry_edges) = build_entity(entry);
-            parameter_resolver.push_edges(entry.sequence, entry_edges);
-            entities.push(entity);
-        }
-        entities
-    } else {
-        let chunks: Vec<_> = directory.chunks(NATIVE_ITEM_CHUNK).collect();
-        let chunk_fn = |at: usize| -> Vec<(NativeEntity<'_>, Vec<ReferenceEdge>)> {
-            chunks[at].iter().map(&build_entity).collect()
-        };
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            chunks.len(),
-            &chunk_fn,
-            || Some(()),
-            |(): &(), at| chunk_fn(at),
-        );
-        let mut entities = Vec::with_capacity(directory.len());
-        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-            for (entity, entry_edges) in chunk {
-                parameter_resolver.push_edges(entity.directory_sequence, entry_edges);
-                entities.push(entity);
-            }
-        }
-        entities
-    };
+    let built = Schedule::default().map_chunks(directory, NATIVE_ITEM_CHUNK, build_entity);
+    let mut entities = Vec::with_capacity(directory.len());
+    for (entity, entry_edges) in built {
+        parameter_resolver.push_edges(entity.directory_sequence, entry_edges);
+        entities.push(entity);
+    }
     let directions = collect_native_items(
         directory
             .iter()
@@ -2712,25 +2562,12 @@ pub(crate) fn store(
             "color",
         ),
     };
-    let display_attributes = if directory.len() < NATIVE_ITEM_CHUNK {
-        directory.iter().map(build_display_attributes).collect()
-    } else {
-        let chunks: Vec<_> = directory.chunks(NATIVE_ITEM_CHUNK).collect();
-        let chunk_fn = |at: usize| -> Vec<NativeDisplayAttributes> {
-            chunks[at].iter().map(build_display_attributes).collect()
-        };
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            chunks.len(),
-            &chunk_fn,
-            || Some(()),
-            |(): &(), at| chunk_fn(at),
-        );
-        let mut out = Vec::with_capacity(directory.len());
-        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-            out.extend(chunk);
-        }
-        out
-    };
+    let mut display_attributes = Vec::with_capacity(directory.len());
+    display_attributes.extend(Schedule::default().map_chunks(
+        directory,
+        NATIVE_ITEM_CHUNK,
+        build_display_attributes,
+    ));
     let line_fonts = collect_native_items(
         directory
             .iter()
@@ -4492,100 +4329,41 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = if entry.form == 0 {
-                Some(overdeclared_counts.counted_tail(entry.sequence, record, end, 3, 3))
-            } else {
-                record.and_then(|record| record.count_with_stride_before(3, 1, end))
-            };
-            let mut cursor = 4;
-            let mut attributes = Vec::new();
-            let mut complete = true;
-            if let Some(count) = count {
-                for _ in 0..count {
-                    let Some(record) = record else {
-                        complete = false;
-                        break;
-                    };
-                    let attribute_type = record.integer(cursor);
-                    let value_data_type = record.integer(cursor + 1);
-                    let declared_value_count = record.integer(cursor + 2);
-                    let stride = if entry.form == 2 { 2 } else { 1 };
-                    let value_count = if entry.form == 0 {
-                        Some(0)
-                    } else {
-                        match record.value(cursor + 2) {
-                            Some(TokenValue::Omitted) => cursor
-                                .checked_add(3)
-                                .and_then(|start| end.checked_sub(start))
-                                .filter(|available| stride <= *available)
-                                .map(|_| 1),
-                            Some(TokenValue::Integer(_)) => {
-                                record.count_with_stride_before(cursor + 2, stride, end)
-                            }
-                            None
-                            | Some(
-                                TokenValue::Real(_)
-                                | TokenValue::String(_)
-                                | TokenValue::Unreadable(_),
-                            ) => None,
-                        }
-                    };
-                    let Some(value_start) = cursor.checked_add(3) else {
-                        complete = false;
-                        break;
-                    };
-                    let Some(value_count) = value_count else {
-                        complete = false;
-                        break;
-                    };
-                    let Some(next) = value_count
-                        .checked_mul(stride)
-                        .and_then(|width| value_start.checked_add(width))
-                        .filter(|next| *next <= end)
-                    else {
-                        complete = false;
-                        break;
-                    };
-                    let mut values = Vec::new();
-                    if entry.form != 0 {
-                        for offset in 0..value_count {
-                            let value_index = value_start + offset * stride;
-                            let value = record
+            if entry.form == 0 {
+                overdeclared_counts.counted_tail(entry.sequence, record, end, 3, 3);
+            }
+            let attributes = record.and_then(|record| {
+                let (attributes, _) = attribute_table::attributes(record, entry.form, end)?;
+                let native = |attribute: &attribute_table::Attribute| NativeAttributeDefinition {
+                    attribute_type: record.integer(attribute.at),
+                    value_data_type: record.integer(attribute.at + 1),
+                    declared_value_count: record.integer(attribute.at + 2),
+                    values: attribute
+                        .values(entry.form)
+                        .map(|index| NativeAttributeValue {
+                            value: record
                                 .tokens()
-                                .get(value_index)
-                                .map_or(TokenValue::Omitted, |token| token.value.clone());
-                            let display_template = (entry.form == 2)
-                                .then(|| record.integer(value_index + 1))
+                                .get(index)
+                                .map_or(TokenValue::Omitted, |token| token.value.clone()),
+                            display_template: (entry.form == 2)
+                                .then(|| record.integer(index + 1))
                                 .flatten()
                                 .filter(|sequence| *sequence != 0)
                                 .and_then(|sequence| {
                                     parameter_resolver.resolve_type(
                                         entry.sequence,
-                                        value_index + 1,
+                                        index + 1,
                                         sequence,
                                         312,
                                         &[0, 1],
                                     )
                                 })
-                                .map(|sequence| format!("iges:entity:directory#{sequence}"));
-                            values.push(NativeAttributeValue {
-                                value,
-                                display_template,
-                            });
-                        }
-                    }
-                    attributes.push(NativeAttributeDefinition {
-                        attribute_type,
-                        value_data_type,
-                        declared_value_count,
-                        values,
-                    });
-                    cursor = next;
-                }
-            }
-            if !complete {
-                attributes.clear();
-            }
+                                .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                        })
+                        .collect(),
+                };
+                Some(attributes.iter().map(native).collect())
+            });
             Ok(NativeAttributeTableDefinition {
                 id: format!("iges:product:attribute-definition#D{}", entry.sequence),
                 source_entity: format!("iges:entity:directory#{}", entry.sequence),
@@ -4595,7 +4373,7 @@ pub(crate) fn store(
                     .map(|bytes| NativeBytes::from(bytes.to_vec())),
                 attribute_list_type: record.and_then(|record| record.integer(2)),
                 declared_attribute_count: record.and_then(|record| record.integer(3)),
-                attributes,
+                attributes: attributes.unwrap_or_default(),
             })
         },
     )?;
@@ -4610,24 +4388,14 @@ pub(crate) fn store(
             let definition_record =
                 definition_sequence.and_then(|sequence| by_directory.get(&sequence).copied());
             let definition = definition_sequence
-                .and_then(|sequence| Some((sequence, *entries.get(&sequence)?)))
                 .zip(definition_record)
-                .map(|((sequence, definition_entry), definition_record)| {
-                    let stride = if definition_entry.form == 0 { 3 } else { 1 };
-                    (
-                        definition_record,
-                        stride,
-                        clamped_primary_end(sequence, definition_record),
-                    )
-                });
-            let value_start = if entry.form == 0 { 1 } else { 2 };
+                .map(|(sequence, record)| (record, clamped_primary_end(sequence, record)));
             let grid = match record {
                 Some(record) => attribute_table_rows(
                     entry.form,
                     record,
                     clamped_primary_end(entry.sequence, record),
                     definition,
-                    value_start,
                 ),
                 // The instance has no Parameter Data record at all, which the
                 // give-up of its quarantined Parameter Data already names.
@@ -5333,18 +5101,16 @@ pub(crate) fn store(
                 .and_then(|span| span.checked_add(2))
                 .zip(record)
                 .and_then(|(index, record)| record.integer(index));
-            let trailing = trailing_pointer_analysis
-                .get(&entry.sequence)
-                .and_then(|analysis| match analysis {
-                    TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                    _ => None,
-                });
-            let (name_property, name_ambiguous) =
-                choose_drawing_property(trailing, 15, &entries, &by_directory);
-            let (size_property, size_ambiguous) =
-                choose_drawing_property(trailing, 16, &entries, &by_directory);
-            let (units_property, units_ambiguous) =
-                choose_drawing_property(trailing, 17, &entries, &by_directory);
+            let properties = attached_properties(trailing_pointer_analysis, entry.sequence);
+            let property = |form| match attached_property(properties, form, &entries, &by_directory)
+            {
+                PropertyRead::Value { sequence, .. } => (Some(sequence), false),
+                PropertyRead::Conflicting => (None, true),
+                PropertyRead::Absent | PropertyRead::Unreadable => (None, false),
+            };
+            let (name_property, name_ambiguous) = property(15);
+            let (size_property, size_ambiguous) = property(16);
+            let (units_property, units_ambiguous) = property(17);
             let ambiguous_property_forms = collect_native_items(
                 [
                     (15, name_ambiguous),
@@ -5693,51 +5459,17 @@ pub(crate) fn store(
             })
         })?;
     parameter_resolver.append_to(references);
-    if entities.len() < NATIVE_ITEM_CHUNK {
-        for entity in &mut entities {
-            entity.links = native_directory_ids(
-                references
-                    .get(&entity.directory_sequence)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(ReferenceEdge::target_sequence),
-            );
-            entity.references = references
-                .get(&entity.directory_sequence)
-                .cloned()
-                .unwrap_or_default();
-        }
-    } else {
-        let sequences: Vec<u32> = entities
-            .iter()
-            .map(|entity| entity.directory_sequence)
-            .collect();
-        let chunks: Vec<&[u32]> = sequences.chunks(NATIVE_ITEM_CHUNK).collect();
-        let chunk_fn = |at: usize| -> Vec<(Vec<DirectoryId>, Vec<ReferenceEdge>)> {
-            chunks[at]
-                .iter()
-                .map(|seq| {
-                    let edges = references.get(seq).cloned().unwrap_or_default();
-                    let links = native_directory_ids(
-                        edges.iter().filter_map(ReferenceEdge::target_sequence),
-                    );
-                    (links, edges)
-                })
-                .collect()
-        };
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            chunks.len(),
-            &chunk_fn,
-            || Some(()),
-            |(): &(), at| chunk_fn(at),
-        );
-        for (entity, (links, edges)) in entities
-            .iter_mut()
-            .zip(ordered.serial.into_iter().chain(ordered.parallel).flatten())
-        {
-            entity.links = links;
-            entity.references = edges;
-        }
+    let linked = Schedule::default().map_chunks(&entities, NATIVE_ITEM_CHUNK, |entity| {
+        let edges = references
+            .get(&entity.directory_sequence)
+            .cloned()
+            .unwrap_or_default();
+        let links = native_directory_ids(edges.iter().filter_map(ReferenceEdge::target_sequence));
+        (links, edges)
+    });
+    for (entity, (links, edges)) in entities.iter_mut().zip(linked) {
+        entity.links = links;
+        entity.references = edges;
     }
     let Some(native_entity_count) = [
         directions.len(),
@@ -5812,7 +5544,8 @@ pub(crate) fn store(
     }
     let namespace = ir.native.own_mut(token);
     namespace.set_arena_from(ctx, "cards", cards)?;
-    namespace.set_arena_forked(ctx, "entities", &entities, SERIALIZE_CHUNK)?;
+    let schedule = Schedule::default();
+    namespace.set_arena_forked(ctx, schedule, "entities", &entities, SERIALIZE_CHUNK)?;
     drop(entities);
     namespace.set_arena_from(ctx, "directions", directions)?;
     namespace.set_arena_from(ctx, "flashes", flashes)?;
@@ -5821,6 +5554,7 @@ pub(crate) fn store(
     namespace.set_arena_from(ctx, "colors", colors)?;
     namespace.set_arena_forked(
         ctx,
+        schedule,
         "display_attributes",
         &display_attributes,
         SERIALIZE_CHUNK,

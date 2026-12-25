@@ -1,18 +1,84 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Small vector helpers and checked slot access.
+//! Small vector helpers, a grid of cells, and checked slot access.
+
+use std::collections::HashMap;
 
 use cadmpeg_core::convert::truncate_f64_to_i64;
+use cadmpeg_ir::index::FastBuildHasher;
 
 use super::MeshBrepError;
 
 /// A point or vector in millimetres.
 pub(super) type V3 = [f64; 3];
 
-/// Sentinel for "no index" in dense index tables.
-pub(super) const NONE: usize = usize::MAX;
+/// Sentinel for "no index" in dense `u32` index tables.
+pub(super) const NONE: u32 = u32::MAX;
 
 /// One cell of a spatial hash grid.
 pub(super) type Cell = [i64; 3];
+
+/// Convert a `u32` index to `usize`.
+pub(super) fn to_usize(value: u32) -> Result<usize, MeshBrepError> {
+    usize::try_from(value).map_err(|_| MeshBrepError::Internal("index conversion"))
+}
+
+/// Convert a `usize` index to `u32`, excluding [`NONE`].
+pub(super) fn to_u32(value: usize) -> Result<u32, MeshBrepError> {
+    let out = u32::try_from(value).map_err(|_| MeshBrepError::Internal("index overflow"))?;
+    if out == NONE {
+        return Err(MeshBrepError::Internal("index overflow"));
+    }
+    Ok(out)
+}
+
+/// Flat cell-to-items spatial grid without per-cell heap allocations.
+pub(super) struct SpatialGrid {
+    heads: HashMap<Cell, u32, FastBuildHasher>,
+    items: Vec<u32>,
+    next: Vec<u32>,
+}
+
+impl SpatialGrid {
+    pub(super) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            heads: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
+            items: Vec::with_capacity(capacity),
+            next: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub(super) fn insert(&mut self, cell: Cell, item: u32) -> Result<(), MeshBrepError> {
+        let slot = to_u32(self.items.len())?;
+        self.items.push(item);
+        let prev = self.heads.insert(cell, slot).unwrap_or(NONE);
+        self.next.push(prev);
+        Ok(())
+    }
+
+    pub(super) fn iter_cell(&self, cell: Cell) -> CellIter<'_> {
+        let cursor = self.heads.get(&cell).copied().unwrap_or(NONE);
+        CellIter { grid: self, cursor }
+    }
+}
+
+pub(super) struct CellIter<'a> {
+    grid: &'a SpatialGrid,
+    cursor: u32,
+}
+
+impl Iterator for CellIter<'_> {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.cursor == NONE {
+            return None;
+        }
+        let slot = usize::try_from(self.cursor).ok()?;
+        let item = self.grid.items.get(slot).copied()?;
+        self.cursor = self.grid.next.get(slot).copied().unwrap_or(NONE);
+        Some(item)
+    }
+}
 
 /// The cell of `p` in the grid of edge `1 / inverse`.
 pub(super) fn cell_of(p: V3, inverse: f64) -> Result<Cell, MeshBrepError> {
@@ -70,7 +136,7 @@ impl<T> Slot<T> for [T] {
 }
 
 /// Vertex corner `0..3` of a triangle.
-pub(super) fn corner(tri: &[usize; 3], k: usize) -> Result<usize, MeshBrepError> {
+pub(super) fn corner(tri: &[u32; 3], k: usize) -> Result<u32, MeshBrepError> {
     tri.get(k)
         .copied()
         .ok_or(MeshBrepError::Internal("triangle corner out of range"))

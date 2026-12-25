@@ -4,15 +4,16 @@
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendPosition, BendSet, BendSpec, BendZone, Flange, FlangeHeight, FlangeWidth,
-    HeightDatum, Hem, HemForm, HemLengthBasis, HemSide, NormalSide, RadiusSide, SheetMetal,
-    SheetMetalKind, SheetMetalRule,
+    BendAllowance, BendPosition, BendSet, BendSpec, BendZone, Convert, ConvertFrom, Flange,
+    FlangeHeight, FlangeWidth, HeightDatum, Hem, HemForm, HemLengthBasis, HemSide, NormalSide,
+    RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
@@ -23,7 +24,9 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{
+    Angle, FiniteReal, Length, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
+};
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::Exactness;
 
@@ -35,6 +38,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::sheet_metal::contour::{
     DesignContourExtent, DesignContourFlangeOperation,
 };
+use crate::records::feature::sheet_metal::convert::DesignConvertOperation;
 use crate::records::feature::sheet_metal::edge::{
     DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
 };
@@ -48,11 +52,28 @@ use crate::records::feature::sheet_metal::{
     SheetMetalHemBendPosition,
 };
 use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
+use crate::records::sheet_metal_settings::{DesignRuleReliefs, DesignSheetMetalSettings};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// The rules that the settings records name.
+mod contour;
+mod reliefs;
+pub(super) mod seams;
+
+/// A rule record as the native record that names it repeats its values, with
+/// lengths in centimetres.
+struct StoredRule<'a> {
+    name: Option<&'a str>,
+    named_by: &'a str,
+    record: u64,
+    thickness: Option<PositiveReal>,
+    bend_radius: Option<NonNegativeReal>,
+    k_factor: Option<FiniteReal>,
+    reliefs: Option<DesignRuleReliefs>,
+    values_assumed: bool,
+}
+
+/// The rules that the settings records and the conversions name.
 pub(super) fn rules(
     ctx: &DecodeContext<'_>,
     records: &Records,
@@ -60,25 +81,49 @@ pub(super) fn rules(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<SheetMetalRule>, CodecError> {
     let mut rules = BTreeMap::new();
-    for settings in &records.design_sheet_metal_settings {
-        let Some((id, definition)) = native_stream(settings.id()).and_then(|stream| {
+    let named = records
+        .design_sheet_metal_settings
+        .iter()
+        .map(|settings| StoredRule {
+            name: settings.rule_name.as_deref(),
+            named_by: settings.id(),
+            record: settings.rule_record_index,
+            thickness: settings.rule_thickness,
+            bend_radius: settings.rule_bend_radius.map(|radius| radius.value),
+            k_factor: settings.rule_k_factor.map(|factor| factor.value),
+            reliefs: settings.rule_reliefs,
+            values_assumed: settings.rule_values_assumed,
+        });
+    let converted = records.design_parameter_scopes.iter().filter_map(|scope| {
+        let rule = scope.convert_operation()?.rule.as_ref()?;
+        Some(StoredRule {
+            name: rule.name.as_deref(),
+            named_by: &scope.id,
+            record: u64::from(rule.record_index),
+            thickness: rule.thickness.map(|thickness| thickness.value),
+            bend_radius: rule.bend_radius.map(|radius| radius.value),
+            k_factor: rule.k_factor.map(|factor| factor.value),
+            reliefs: rule.reliefs,
+            values_assumed: rule.values_assumed,
+        })
+    });
+    for stored in named.chain(converted) {
+        let Some((id, definition)) = native_stream(stored.named_by).and_then(|stream| {
             let definition = definitions.get(crate::ids::document_prefix(stream))?;
-            let id = crate::ids::neutral_sheet_metal_rule_id(
-                definition,
-                stream,
-                settings.rule_record_index,
-            );
+            let id = crate::ids::neutral_sheet_metal_rule_id(definition, stream, stored.record);
             Some((id, definition))
         }) else {
             continue;
         };
         if let Entry::Vacant(entry) = rules.entry(id.clone()) {
             ctx.charge_entities(1, "project F3D sheet-metal rule")?;
-            let thickness = rule_thickness(settings);
-            let radius = rule_bend_radius(settings);
+            let thickness = stored.thickness.and_then(|value| positive(value.get()));
+            let radius = stored
+                .bend_radius
+                .and_then(|value| NonNegativeLength::new(value.get() * MM_PER_CM));
             let mut retained = Vec::new();
             if thickness.is_none() {
-                retained.push(if settings.rule_thickness.is_some() {
+                retained.push(if stored.thickness.is_some() {
                     "its thickness, which no length represents"
                 } else {
                     "its thickness"
@@ -87,17 +132,37 @@ pub(super) fn rules(
             if radius.is_none() {
                 retained.push("its bend radius");
             }
-            if settings.rule_k_factor.is_none() {
+            if stored.k_factor.is_none() {
                 retained.push("its allowance");
             }
-            retained.push("its gap, relief and corner entries");
-            let retained = retained.join(", ");
-            losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
-                "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
-            )));
-            if settings.rule_values_assumed {
-                let reading = if radius.is_some() || settings.rule_k_factor.is_some() {
-                    "The bend radius and the K factor of version-0 sheet-metal rule"
+            let name = stored.name.and_then(NonBlankString::new);
+            if name.is_none() {
+                retained.push("its name");
+            }
+            let mut native_options = NativeOptions::new();
+            let relief = stored.reliefs.map(|stored| {
+                losses.push(reliefs::assumed(&id, stored));
+                reliefs::project(stored, &mut native_options, &mut retained)
+            });
+            if relief.is_none() {
+                retained.push("its gap, relief and corner entries");
+            }
+            if !retained.is_empty() {
+                let retained = retained.join(", ");
+                losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
+                    "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
+                )));
+            }
+            if !native_options.is_empty() {
+                losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
+                    "Sheet-metal rule {id} keeps its gap, its bend-relief remnant and its corner reliefs as native options."
+                )));
+            }
+            if stored.values_assumed {
+                let from_version_one =
+                    radius.is_some() || stored.k_factor.is_some() || stored.reliefs.is_some();
+                let reading = if from_version_one {
+                    "Each of the bend radius, the relief, corner and gap values and the K factor of version-0 sheet-metal rule"
                 } else {
                     "The thickness, in a record version above 1, of sheet-metal rule"
                 };
@@ -108,19 +173,19 @@ pub(super) fn rules(
             entry.insert(SheetMetalRule {
                 id,
                 scope: definition.clone(),
-                name: None,
+                name,
                 thickness: thickness.map(Dimension::Literal),
                 bend: BendSpec {
                     radius: radius.map(Dimension::Literal),
                     radius_side: radius.map(|_| RadiusSide::Inside),
-                    relief: None,
+                    relief,
                 },
-                allowance: settings
-                    .rule_k_factor
-                    .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor.value))),
-                native_options: NativeOptions::new(),
+                allowance: stored
+                    .k_factor
+                    .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor))),
+                native_options,
                 source_settings: NativeOptions::new(),
-                native_ref: native_record_id(settings.id().to_owned()),
+                native_ref: native_record_id(stored.named_by.to_owned()),
             });
         }
     }
@@ -142,6 +207,7 @@ fn rule_bend_radius(settings: &DesignSheetMetalSettings) -> Option<NonNegativeLe
 fn sheet_metal(kind: SheetMetalKind, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options,
         source_settings: NativeOptions::new(),
     }))
@@ -373,8 +439,13 @@ struct EdgeFlange<'a> {
     /// The target group and the offset owner of a height up to an object.
     height_target: Option<(u32, u32)>,
     flipped: bool,
+    /// Whether the corners between the walls are mitered.
+    mitered: Option<bool>,
     frame: Frame<'a>,
 }
+
+/// The stored roles of the parameters of a partial width.
+const EDGE_WIDTHS: [&str; 3] = ["EdgeWidth", "EdgeWidth_1", "EdgeWidth_2"];
 
 enum Frame<'a> {
     Unread,
@@ -397,6 +468,7 @@ impl<'a> EdgeFlange<'a> {
                 settings: None,
                 height_target: None,
                 flipped: false,
+                mitered: None,
                 frame: Frame::Unread,
             },
             DesignEdgeFlangeScope::Legacy(stored) => Self::classed(stored, class),
@@ -428,6 +500,7 @@ impl<'a> EdgeFlange<'a> {
             settings: Some(stored.settings_record_index),
             height_target: None,
             flipped: false,
+            mitered: None,
             frame: Frame::Classed(stored),
         }
     }
@@ -455,6 +528,7 @@ impl<'a> EdgeFlange<'a> {
             height_target: value(&stored.height_target_group)
                 .zip(value(&stored.height_offset_owner)),
             flipped: stored.flipped.as_ref().is_some_and(|field| field.value),
+            mitered: stored.mitered.as_ref().map(|field| field.value),
             frame: Frame::References(&stored.edges),
         }
     }
@@ -529,6 +603,13 @@ impl<'a> EdgeFlange<'a> {
     ) -> Option<FlangeWidth> {
         let width = match &self.frame {
             Frame::Classed(stored) => classed_width(stored, native_options, source),
+            Frame::References(edges)
+                if !edges.is_empty()
+                    && edges.iter().all(DesignReferenceFlangeEdge::spans_full_edge)
+                    && EDGE_WIDTHS.iter().all(|role| source.held(role).is_empty()) =>
+            {
+                Some(FlangeWidth::Full)
+            }
             Frame::References(edges) => {
                 bounded_width(edges, native_options, source);
                 None
@@ -747,6 +828,17 @@ pub(super) fn edge_flange(
         );
         source.unstated("the flipped side of the wall");
     }
+    if matches!(stored.frame, Frame::References(edges) if edges.len() > 1) {
+        if let Some(mitered) = stored.mitered {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:mitered_corners"),
+                NativeOption::Bool(Dimension::Literal(mitered)),
+            );
+        }
+        if stored.mitered != Some(false) {
+            source.unstated("the miter between adjacent walls");
+        }
+    }
     let height = stored.height(source);
     let angle = stored.angle(source);
     let width = stored.width(&mut native_options, source);
@@ -852,6 +944,7 @@ pub(super) fn edge_flange(
             rule,
             height_datum,
             position,
+            corner: None,
             outline: None,
         }),
         native_options,
@@ -1018,12 +1111,15 @@ fn length_option(value: Dimension<PositiveLength>) -> NativeOption {
     })
 }
 
-/// A contour flange. Its record does not give the side of the profile's plane
-/// that its extent lies on, so its values are native options.
+/// A contour flange. Where its record does not give the extent and the side of
+/// the sheet, or its profile does not read, its values are native options.
 pub(super) fn contour_flange(
     stored: Option<&DesignContourFlangeOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
+    if let Some(typed) = stored.and_then(|stored| contour::typed(stored, source)) {
+        return typed;
+    }
     let mut native_options = NativeOptions::new();
     let role = |role: &str, source: &Source<'_>| {
         source
@@ -1529,6 +1625,78 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
         },
         native_options,
     )
+}
+
+/// A thin solid turned into sheet metal. Its first face group is the face that
+/// stays in place. The scope stores neither its body nor its rule.
+pub(super) fn convert(
+    stored: Option<&DesignConvertOperation>,
+    source: &mut Source<'_>,
+) -> FeatureOperation {
+    let faces = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::ROLE_0X10)
+        .map(|group| group.record_index)
+        .collect::<Vec<_>>();
+    let mut source_settings = NativeOptions::new();
+    let fixed = if let [fixed, second] = faces.as_slice() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("f3d:convert_second_face"),
+            NativeOption::Selection(source.listed([*second], "the second face")),
+        );
+        if stored.is_none_or(|stored| !stored.point_pick_repeats_first_face) {
+            source.assume(
+                F3dLossCode::ConvertFaceOrderAssumed,
+                "the first face group is read as the face that stays in place, because the point pick does not select the same face (DR-4156)",
+            );
+        }
+        source.listed([*fixed], "the face that stays in place")
+    } else {
+        source.unread("the face that stays in place")
+    };
+    let body = source.unread("the converted body");
+    let made = stored.and_then(|stored| {
+        let made = stored.rule.as_ref()?;
+        let rule = source
+            .read
+            .rule_record(source.scope, u64::from(made.record_index))?;
+        Some((made, rule))
+    });
+    if made.is_some() {
+        source.assume(
+            F3dLossCode::ConvertRuleAssumed,
+            "the one sheet-metal rule whose name ends in `(Convert)` is read as the rule of the conversion (DR-4156)",
+        );
+    } else {
+        source.unstated("the sheet-metal rule");
+    }
+    let thickness = made
+        .as_ref()
+        .and_then(|(made, _)| positive(made.thickness?.value.get()));
+    if thickness.is_none() {
+        source.unstated("the thickness");
+    }
+    FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        kind: SheetMetalKind::Convert(Convert {
+            body,
+            fixed,
+            thickness: thickness.map(Dimension::Literal),
+            from: ConvertFrom::ThinSolid,
+            rips: Vec::new(),
+            bend: BendSpec {
+                radius: None,
+                radius_side: None,
+                relief: None,
+            },
+            keep_solid: None,
+            rule: made.map(|(_, rule)| rule),
+        }),
+        allowance: None,
+        native_options: NativeOptions::new(),
+        source_settings,
+    }))
 }
 
 #[cfg(test)]

@@ -18,7 +18,6 @@ use crate::history::body_producers::{
     singleton_body_revision_across_state_chain, singleton_revised_input_body_across_state_chain,
     TopologyStableBodyRevision,
 };
-use crate::history::face_resolution::active_brep_face_matches_source;
 use crate::history::face_resolution::grouped_reference_face_candidate;
 use crate::history::historical_record_archive;
 use crate::history::insert_only_active_record_count;
@@ -72,7 +71,7 @@ fn entity_selection_face_proofs_preserve_history_namespaces() {
             "unrelated",
             1,
             AsmHistoricalTopology {
-                points: vec![18044],
+                points: vec![18044].into(),
                 ..AsmHistoricalTopology::default()
             },
         ),
@@ -83,10 +82,10 @@ fn entity_selection_face_proofs_preserve_history_namespaces() {
             "selected",
             2,
             AsmHistoricalTopology {
-                faces: vec![30],
-                loops: vec![20],
-                coedges: vec![10],
-                pcurves: vec![18044],
+                faces: vec![30].into(),
+                loops: vec![20].into(),
+                coedges: vec![10].into(),
+                pcurves: vec![18044].into(),
                 face_loops: vec![AsmHistoricalRelation {
                     owner_ref: 30,
                     member_refs: vec![20],
@@ -147,7 +146,7 @@ fn entity_selection_face_candidates_do_not_depend_on_other_requested_identities(
                 transition: None,
             },
             Some(AsmHistoricalTopology {
-                faces: vec![30],
+                faces: vec![30].into(),
                 ..AsmHistoricalTopology::default()
             }),
             vec![AsmEntityVersion {
@@ -211,10 +210,10 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
             transition: None,
         },
         Some(AsmHistoricalTopology {
-            faces: vec![30],
-            loops: vec![20],
-            coedges: vec![10],
-            pcurves: vec![18044],
+            faces: vec![30].into(),
+            loops: vec![20].into(),
+            coedges: vec![10].into(),
+            pcurves: vec![18044].into(),
             face_loops: vec![AsmHistoricalRelation {
                 owner_ref: 30,
                 member_refs: vec![20],
@@ -258,7 +257,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         primary_identity_offset: 0,
         secondary: None,
         historical_face_candidates: Vec::new(),
-        placement_face_slot: None,
+        placement_face: None,
         next_record_index: 104,
         next_byte_offset: 0,
     };
@@ -394,7 +393,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
     let previous = state(
         7,
         AsmHistoricalTopology {
-            edges: vec![17, 19],
+            edges: vec![17, 19].into(),
             ..AsmHistoricalTopology::default()
         },
         None,
@@ -431,7 +430,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
             state(
                 7,
                 AsmHistoricalTopology {
-                    edges: vec![17],
+                    edges: vec![17].into(),
                     ..AsmHistoricalTopology::default()
                 },
                 None,
@@ -484,7 +483,7 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
                 transition: None,
             },
             Some(AsmHistoricalTopology {
-                bodies: bodies.to_vec(),
+                bodies: bodies.to_vec().into(),
                 ..Default::default()
             }),
             versions
@@ -496,8 +495,12 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
                 .collect(),
         )
     };
-    let history =
-        |states| crate::test_support::history::history("history".into(), 0, None, false, states);
+    let history = |mut states: Vec<(AsmDeltaState, _, _)>| {
+        for newer in 1..states.len() {
+            states[newer - 1].0.next_ref = Some(states[newer].0.node_index);
+        }
+        crate::test_support::history::history("history".into(), 0, None, false, states)
+    };
     let stable = history(vec![state(11, &[7], &[(7, 2)]), state(10, &[7], &[(7, 1)])]);
     assert_eq!(
         body_revision_without_topology_change(&stable.states()[0]),
@@ -506,12 +509,12 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
 
     let mut carrier_new = state(11, &[7], &[(7, 2), (31, 2), (32, 1), (34, 2)]);
     let mut carrier_old = state(10, &[7], &[(7, 1), (31, 1), (33, 1), (34, 1)]);
-    carrier_new.1.as_mut().unwrap().points = vec![31];
-    carrier_new.1.as_mut().unwrap().surfaces = vec![32];
-    carrier_new.1.as_mut().unwrap().pcurves = vec![34];
-    carrier_old.1.as_mut().unwrap().points = vec![31];
-    carrier_old.1.as_mut().unwrap().curves = vec![33];
-    carrier_old.1.as_mut().unwrap().pcurves = vec![34];
+    carrier_new.1.as_mut().unwrap().points = vec![31].into();
+    carrier_new.1.as_mut().unwrap().surfaces = vec![32].into();
+    carrier_new.1.as_mut().unwrap().pcurves = vec![34].into();
+    carrier_old.1.as_mut().unwrap().points = vec![31].into();
+    carrier_old.1.as_mut().unwrap().curves = vec![33].into();
+    carrier_old.1.as_mut().unwrap().pcurves = vec![34].into();
     let carrier_revisions = history(vec![carrier_new.clone(), carrier_old.clone()]);
     assert_eq!(
         body_revision_without_topology_change(&carrier_revisions.states()[0]),
@@ -526,13 +529,8 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
     intermediate.2[0].record_ref = 2;
     carrier_new.2[0].record_ref = 3;
     let chain = history(vec![carrier_new.clone(), intermediate, carrier_old.clone()]);
-    let states = chain
-        .states()
-        .iter()
-        .map(|state| (state.state_id, Some(state)))
-        .collect();
     assert_eq!(
-        singleton_body_revision_across_state_chain(&chain, &chain.states()[0], 10, &states),
+        singleton_body_revision_across_state_chain(&chain, &chain.states()[0], 10),
         Some(7)
     );
 
@@ -540,38 +538,23 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
         state(21, &[7, 8, 9], &[(7, 2), (8, 1), (9, 1)]),
         state(20, &[7, 8], &[(7, 1), (8, 1)]),
     ]);
-    let states = split
-        .states()
-        .iter()
-        .map(|state| (state.state_id, Some(state)))
-        .collect();
     assert_eq!(
-        singleton_revised_input_body_across_state_chain(&split, &split.states()[0], 20, &states),
+        singleton_revised_input_body_across_state_chain(&split, &split.states()[0], 20),
         Some(7)
     );
     let ambiguous = history(vec![
         state(21, &[7, 8, 9], &[(7, 2), (8, 2), (9, 1)]),
         state(20, &[7, 8], &[(7, 1), (8, 1)]),
     ]);
-    let states = ambiguous
-        .states()
-        .iter()
-        .map(|state| (state.state_id, Some(state)))
-        .collect();
     assert_eq!(
-        singleton_revised_input_body_across_state_chain(
-            &ambiguous,
-            &ambiguous.states()[0],
-            20,
-            &states
-        ),
+        singleton_revised_input_body_across_state_chain(&ambiguous, &ambiguous.states()[0], 20),
         None
     );
 
     carrier_new.0.state_id = 11;
     carrier_new.0.node_index = 11;
-    carrier_new.1.as_mut().unwrap().faces = vec![19];
-    carrier_old.1.as_mut().unwrap().faces = vec![19];
+    carrier_new.1.as_mut().unwrap().faces = vec![19].into();
+    carrier_old.1.as_mut().unwrap().faces = vec![19].into();
     carrier_new.2.push(AsmEntityVersion {
         entity_ref: 19,
         record_ref: 2,
@@ -740,24 +723,6 @@ fn combine_recipe_family_proves_unordered_generated_tools() {
 }
 
 #[test]
-fn active_brep_face_namespace_accepts_default_or_matching_named_source() {
-    use cadmpeg_ir::ids::FaceId;
-
-    assert!(active_brep_face_matches_source(
-        &FaceId::mint("f3d:brep:entity#17").expect("identity grammar"),
-        "history"
-    ));
-    assert!(active_brep_face_matches_source(
-        &FaceId::mint("f3d:brep/history/brep:entity#17").expect("identity grammar"),
-        "history"
-    ));
-    assert!(!active_brep_face_matches_source(
-        &FaceId::mint("f3d:brep/other/brep:entity#17").expect("identity grammar"),
-        "history"
-    ));
-}
-
-#[test]
 fn historical_transition_separates_membership_and_revision_changes() {
     let state = |state_id, versions: &[(i64, i64)], topology| {
         (
@@ -791,9 +756,9 @@ fn historical_transition_separates_membership_and_revision_changes() {
         10,
         &[(1, 10), (4, 40), (8, 80)],
         AsmHistoricalTopology {
-            bodies: vec![1],
-            faces: vec![4],
-            edges: vec![8],
+            bodies: vec![1].into(),
+            faces: vec![4].into(),
+            edges: vec![8].into(),
             ..AsmHistoricalTopology::default()
         },
     );
@@ -801,9 +766,9 @@ fn historical_transition_separates_membership_and_revision_changes() {
         11,
         &[(1, 11), (2, 2), (4, 40), (7, 70)],
         AsmHistoricalTopology {
-            bodies: vec![1, 2],
-            faces: vec![4],
-            edges: vec![7],
+            bodies: vec![1, 2].into(),
+            faces: vec![4].into(),
+            edges: vec![7].into(),
             ..AsmHistoricalTopology::default()
         },
     );
@@ -1346,7 +1311,7 @@ fn reverse_history_builds_complete_entity_version_maps() {
 #[test]
 fn profile_face_group_cardinality_requires_one_changed_surface_family() {
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 11, 12, 20],
+        faces: vec![10, 11, 12, 20].into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -1456,7 +1421,7 @@ fn grouped_face_reference_selects_one_changed_topology_face() {
         0,
     );
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 20],
+        faces: vec![10, 20].into(),
         ..AsmHistoricalTopology::default()
     };
 
@@ -1587,8 +1552,8 @@ fn edge_identity_history_ignores_nested_record_and_group_identity_collisions() {
         None,
         false,
         vec![
-            state(8, vec![25], Some(7)),
-            state(7, vec![13, 19, 25], None),
+            state(8, vec![25].into(), Some(7)),
+            state(7, vec![13, 19, 25].into(), None),
         ],
     );
     let mut operands = vec![

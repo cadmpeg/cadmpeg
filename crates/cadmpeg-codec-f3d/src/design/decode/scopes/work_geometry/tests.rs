@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use cadmpeg_core::decode::u64_from_index;
 
 use super::direct_joint_origin_frame;
@@ -69,7 +67,7 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 })
                 .unwrap();
             scope.source_kind = (source_kind != "JointOrigin").then(|| source_kind.to_owned());
-            let types = HashMap::from([
+            let types = crate::design::decode::meta::StreamTypes::from_iter([
                 (
                     u64::from(OWNER),
                     ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2),
@@ -118,9 +116,15 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 bytes[at..at + size_of::<f64>()].copy_from_slice(&value.to_le_bytes());
             }
             let records = indexed_record_offsets_for_test(&bytes);
-            assert!(direct_joint_origin_frame(&bytes, &records, &scope, &HashMap::new()).is_none());
+            assert!(direct_joint_origin_frame(
+                &bytes,
+                &records,
+                &scope,
+                &crate::design::decode::meta::StreamTypes::default()
+            )
+            .is_none());
             let other_version = if version == 16 { 6 } else { 16 };
-            let other_types = HashMap::from([
+            let other_types = crate::design::decode::meta::StreamTypes::from_iter([
                 (
                     u64::from(OWNER),
                     ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2),
@@ -275,7 +279,7 @@ fn read(
     scope_type: (&'static str, u32),
     placement_version: u32,
 ) -> Option<([[f64; 4]; 4], u64)> {
-    let types = HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (u64::from(SCOPE), scope_type),
         (
             u64::from(CARRIER),
@@ -356,8 +360,8 @@ const IDENTITY: [[f64; 4]; 4] = [
 ];
 
 /// `counted_carrier` with the identity marker in place of the matrix.
-fn identity_carrier(inputs: u32) -> Vec<u8> {
-    let mut bytes = counted_carrier(285, inputs);
+fn identity_carrier(input_count: usize, inputs: u32) -> Vec<u8> {
+    let mut bytes = counted_carrier(input_count, inputs);
     bytes.drain(CARRIER_START + 69..CARRIER_START + 197);
     bytes[CARRIER_START + 68] = 1;
     bytes
@@ -367,7 +371,7 @@ fn identity_carrier(inputs: u32) -> Vec<u8> {
 fn a_joint_origin_carrier_with_the_identity_marker_reads_the_identity_frame() {
     let scope = placed_scope(DesignFeatureKind::JointOrigin);
     for (inputs, length) in [(1, 260), (2, 271), (3, 282), (4, 293)] {
-        let bytes = identity_carrier(inputs);
+        let bytes = identity_carrier(285, inputs);
         let expected = Some((IDENTITY, length));
         assert_eq!(read(&bytes, &scope, JOINT_ORIGIN, 16), expected);
         for (at, value, expected) in [
@@ -399,8 +403,49 @@ fn a_joint_origin_carrier_with_the_identity_marker_reads_the_identity_frame() {
     }
     for inputs in [0, 5] {
         assert_eq!(
-            read(&identity_carrier(inputs), &scope, JOINT_ORIGIN, 16),
+            read(&identity_carrier(285, inputs), &scope, JOINT_ORIGIN, 16),
             None
         );
+    }
+}
+
+#[test]
+fn a_coordinate_system_carrier_with_the_identity_marker_reads_the_identity_frame() {
+    let scope = placed_scope(DesignFeatureKind::CoordinateSystem);
+    for (inputs, length) in [(1, 282), (2, 293), (3, 304), (4, 315)] {
+        let bytes = identity_carrier(307, inputs);
+        assert_eq!(
+            read(&bytes, &scope, COORDINATE_SYSTEM, 16),
+            Some((IDENTITY, length))
+        );
+        for (at, value) in [
+            (48, 0),
+            (60, 1),
+            (67, 1),
+            (68, 0),
+            (68, 2),
+            (179, u8::try_from(inputs + 1).unwrap()),
+            (183, 0),
+            (183 + 11 * (usize::try_from(inputs).unwrap() - 1), 0),
+        ] {
+            let mut other = bytes.clone();
+            other[CARRIER_START + at] = value;
+            assert_eq!(
+                read(&other, &scope, COORDINATE_SYSTEM, 16),
+                None,
+                "{inputs} inputs, {value} at {at}"
+            );
+        }
+        for (scope_type, version) in [
+            (JOINT_ORIGIN, 16),
+            ((COORDINATE_SYSTEM.0, 1), 16),
+            (COORDINATE_SYSTEM, 8),
+        ] {
+            assert_eq!(read(&bytes, &scope, scope_type, version), None);
+        }
+    }
+    for inputs in [0, 5] {
+        let bytes = identity_carrier(307, inputs);
+        assert_eq!(read(&bytes, &scope, COORDINATE_SYSTEM, 16), None);
     }
 }

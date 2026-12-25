@@ -1,7 +1,8 @@
 //! Face, edge, loop and vertex references.
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{before_named_string, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN};
+use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
 
 #[cfg(test)]
@@ -118,20 +119,11 @@ const GUID_HYPHENS: [usize; 4] = [8, 13, 18, 23];
 
 /// Whether the Unicode `CString` at `at` holds a GUID.
 fn guid_at(r: &Reader<'_>, at: usize) -> bool {
-    if !r.eq(at, &[0xff, 0xfe, 0xff]) {
+    let Some(text) = text_range(r.b, at).filter(|text| text.len() == 2 * GUID_UNITS) else {
         return false;
-    }
-    let mut start = at + 4;
-    let mut n = usize::from(r.slice(at + 3, 1).first().copied().unwrap_or(0));
-    if n == 0xff {
-        n = usize::from(r.pu16(at + 4).unwrap_or(0));
-        start = at + 6;
-    }
-    if n != GUID_UNITS {
-        return false;
-    }
+    };
     (0..GUID_UNITS).all(|i| {
-        let Ok(unit) = r.pu16(start + 2 * i) else {
+        let Ok(unit) = r.pu16(text.start + 2 * i) else {
             return false;
         };
         if GUID_HYPHENS.contains(&i) {
@@ -160,8 +152,8 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
         false
     };
     let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c") && r.eq(h + 20, &MARKER);
-    let [from, _] = r.hop_marks();
-    let result = ref_inner(r);
+    let [mut from, _] = r.hop_marks();
+    let result = ref_inner(r, &mut from);
     if edge && result.is_ok() {
         let entries = r.pu32(h + 8)?;
         r.note_edge_ref(h + 20, entries, from);
@@ -172,13 +164,20 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     result
 }
 
+/// The index of the entry of an edge reference that names the edge itself, after the two faces
+/// beside it and what lies at its two ends.
+const EDGE_IDENTITY_ENTRY: u32 = 4;
+
 /// Whether the body of a face, edge, loop or silhouette reference at `body` holds its marker.
 pub(crate) fn marker_at(r: &Reader<'_>, body: usize) -> bool {
     r.eq(body + 20, &MARKER)
 }
 
-fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
+/// The body of a reference, with `from` moved past the hops of a vertex that it holds before its
+/// own.
+fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
     let face = r.last_class().is_some_and(|c| &*c == "moFaceRef_c");
+    let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c");
     r.st.face = face;
     let h = r.p;
     let kind2 = r.eq(h, &[2, 0, 0, 0])
@@ -192,12 +191,25 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("count"));
     }
     if kind2 {
-        r.ptr(Some(&["moVertexRef_c"]))?;
+        // The hops after the counted ones of the vertex are the reference's own.
+        let [before, _] = r.hop_marks();
+        let vertex = r.ptr(Some(&["moVertexRef_c"]))?;
+        if let Ptr::Obj { value, .. } = &vertex {
+            let counted = value.as_int().and_then(|n| usize::try_from(n).ok());
+            *from += counted.unwrap_or(0);
+        } else {
+            // A pointer to an earlier vertex repeats its hops, which are not the reference's.
+            r.forget_hops(before);
+        }
     }
     let mut worded = false;
     let mut last_null = false;
-    for _ in 0..cnt {
+    for entry in 0..cnt {
+        let [before, _] = r.hop_marks();
         last_null = r.ptr(None)?.is_null();
+        if edge && entry == EDGE_IDENTITY_ENTRY {
+            r.note_edge_identity(h + 20, before);
+        }
         if r.eq(r.p, &HOP_WORD) && (hop_at(r, r.p + 4) || r.zeros(r.p + 4, 8)) {
             r.skip(HOP_WORD.len());
             worded = true;
@@ -504,14 +516,40 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
     } else {
         r.expect_bytes(&m, "ref block -12345")?;
     }
+    version_tail(r)
+}
+
+/// The bytes of a handle-only reference before its back-reference.
+const HANDLE_ONLY_LEAD: [u8; 10] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+/// The zero bytes between that back-reference and the handle run.
+const HANDLE_ONLY_ZEROS: usize = 14;
+/// The bytes from the start of a handle-only reference to its handle run.
+const HANDLE_ONLY_RUN: usize = 26;
+
+/// Whether a reference that is a handle block alone stands at the reader.
+pub(crate) fn handle_only_at(r: &Reader<'_>) -> bool {
+    r.eq(r.p, &HANDLE_ONLY_LEAD) && r.eq(r.p + HANDLE_ONLY_RUN, &M12345)
+}
+
+/// The handle block of a reference that writes no reference object: u16 `0`,
+/// u32 `1`, u32 `0`, a back-reference, fourteen zero bytes, three i32
+/// `-12345`, u32 `0` and the version with its tail.
+pub(crate) fn handle_only(r: &mut Reader<'_>) -> Res<()> {
+    r.skip(HANDLE_ONLY_LEAD.len());
+    r.ptr(None)?;
+    r.expect_zeros(HANDLE_ONLY_ZEROS, "handle-only reference zero bytes")?;
+    r.skip(M12345.len());
+    r.expect_zeros(4, "handle-only reference u32 0")?;
+    version_tail(r)
+}
+
+/// The version that follows a handle run, twelve zero bytes and, in one form,
+/// i32 `-1`.
+fn version_tail(r: &mut Reader<'_>) -> Res<()> {
     r.u32()?;
-    if r.ffs(r.p + 12, 4) {
-        let mut x = vec![0; 12];
-        x.extend_from_slice(&[0xff; 4]);
-        r.expect_bytes(&x, "ref block -1")?;
-    } else {
-        // The twelve bytes are zero when no i32 -1 stands before them.
-        r.expect_zeros(12, "ref block 12 zero (no -1)")?;
+    r.expect_zeros(12, "handle block 12 zero")?;
+    if r.ffs(r.p, 4) {
+        r.skip(4);
     }
     Ok(())
 }

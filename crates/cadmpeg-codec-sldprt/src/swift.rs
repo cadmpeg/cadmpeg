@@ -9,13 +9,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::codec_id;
 use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
+use cadmpeg_ir::design::parameter::{DeviationPair, Deviations, Tolerance};
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId, VertexId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
@@ -30,7 +31,9 @@ use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::container::ContainerScan;
+use crate::framed_string::{text_at, text_range};
 use crate::records::FeatureHistory;
+use crate::sole::unanimous_by;
 
 const EPS_SWIFT_RENDERED_NOMINAL_E7: f64 = 1.0e-7;
 const EPS_SWIFT_RENDERED_NOMINAL_E6: f64 = 1.0e-6;
@@ -471,114 +474,12 @@ impl<'a> WalkDepths<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct CycleNode {
-    order: Option<usize>,
-    low: usize,
-    on_stack: bool,
-}
-
-fn lower_cycle_link(nodes: &mut [CycleNode], node: usize, low: usize) {
-    if let Some(state) = nodes.get_mut(node) {
-        state.low = state.low.min(low);
-    }
-}
-
-/// Features on a reference cycle, a self-reference included, found by an
-/// iterative Tarjan walk over child references.
+/// Features on a reference cycle, a self-reference included.
 fn cyclic_features<'a>(entities: &BTreeMap<&'a str, &'a Entity>) -> BTreeSet<&'a str> {
-    let keys = entities.keys().copied().collect::<Vec<_>>();
-    let positions = keys
-        .iter()
-        .enumerate()
-        .map(|(position, key)| (*key, position))
-        .collect::<BTreeMap<_, _>>();
     let children = entities
-        .values()
-        .map(|feature| {
-            child_feature_ids(feature)
-                .filter_map(|child| positions.get(child).copied())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let no_children: &[usize] = &[];
-    let mut nodes = vec![CycleNode::default(); keys.len()];
-    let mut discovered = 0_usize;
-    let mut stack = Vec::new();
-    let mut cyclic = BTreeSet::new();
-    for root in 0..keys.len() {
-        if nodes.get(root).is_none_or(|node| node.order.is_some()) {
-            continue;
-        }
-        let mut frames = Vec::new();
-        let mut next = Some(root);
-        loop {
-            if let Some(node) = next.take() {
-                let Some(state) = nodes.get_mut(node) else {
-                    break;
-                };
-                *state = CycleNode {
-                    order: Some(discovered),
-                    low: discovered,
-                    on_stack: true,
-                };
-                let Some(after) = discovered.checked_add(1) else {
-                    break;
-                };
-                discovered = after;
-                stack.push(node);
-                let edges = children.get(node).map_or(no_children, Vec::as_slice);
-                frames.push((node, edges.iter()));
-            }
-            let Some((node, edges)) = frames.last_mut() else {
-                break;
-            };
-            let node = *node;
-            if let Some(child) = edges.next().copied() {
-                match nodes.get(child).copied() {
-                    Some(CycleNode { order: None, .. }) => next = Some(child),
-                    Some(CycleNode {
-                        order: Some(order),
-                        on_stack: true,
-                        ..
-                    }) => lower_cycle_link(&mut nodes, node, order),
-                    _ => {}
-                }
-                continue;
-            }
-            frames.pop();
-            let Some(state) = nodes.get(node).copied() else {
-                break;
-            };
-            if let Some((parent, _)) = frames.last() {
-                lower_cycle_link(&mut nodes, *parent, state.low);
-            }
-            if state.order != Some(state.low) {
-                continue;
-            }
-            let mut members = Vec::new();
-            while let Some(member) = stack.pop() {
-                if let Some(member_state) = nodes.get_mut(member) {
-                    member_state.on_stack = false;
-                }
-                members.push(member);
-                if member == node {
-                    break;
-                }
-            }
-            let self_reference = children
-                .get(node)
-                .is_some_and(|edges| edges.contains(&node));
-            if members.len() > 1 || self_reference {
-                cyclic.extend(
-                    members
-                        .into_iter()
-                        .filter_map(|member| keys.get(member).copied()),
-                );
-            }
-        }
-    }
-    cyclic
+        .iter()
+        .map(|(&id, &feature)| (id, child_feature_ids(feature)));
+    keyed_cycles(children).members().collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -667,6 +568,23 @@ pub(crate) fn annotations(
             .and_then(|version| version.trim().parse::<u32>().ok()),
         losses,
     )?;
+    let without_datums = projected
+        .iter()
+        .filter(|annotation| {
+            annotation.unstated.is_some()
+                && matches!(
+                    annotation.definition,
+                    PmiDefinition::GeometricTolerance { .. }
+                )
+        })
+        .count();
+    if without_datums > 0 {
+        losses.push(
+            crate::loss::SldprtLossCode::PmiSwiftDatumSystemUnresolved.note(format!(
+                "{without_datums} SWIFT geometric tolerance(s) name datums that do not all read; they were transferred without a datum system."
+            )),
+        );
+    }
     if presentation.is_unframed() {
         losses.push(crate::loss::SldprtLossCode::PmiSwiftPresentationUnframed.note(
             "SWIFT geometric-tolerance displays are declared but their display list is not framed",
@@ -1104,6 +1022,28 @@ impl AnnotationProjection {
                 )),
             );
         }
+        let exchanged_deviations = self
+            .annotations
+            .iter()
+            .filter(|annotation| {
+                matches!(
+                    &annotation.definition,
+                    PmiDefinition::Dimension(PmiDimension {
+                        tolerance: Some(Tolerance::Deviations(_)),
+                        ..
+                    })
+                ) && annotation
+                    .native_options
+                    .contains_key("sldprt:lower_deviation")
+            })
+            .count();
+        if exchanged_deviations > 0 {
+            losses.push(
+                crate::loss::SldprtLossCode::PmiSwiftReversedDeviationsAssumed.note(format!(
+                    "{exchanged_deviations} SWIFT dimension(s) store a lower deviation above the upper deviation; they were exchanged."
+                )),
+            );
+        }
         if self.unresolved_position_targets > 0 {
             losses.push(
                 crate::loss::SldprtLossCode::PmiSwiftPositionTargetUnresolved.note(format!(
@@ -1218,20 +1158,6 @@ fn project_with_feature_index_and_displays(
         });
     }
     let mut datum_ids = BTreeMap::new();
-    for (reference, entity) in root
-        .annotations
-        .references
-        .iter()
-        .zip(&root.annotations.entities)
-    {
-        if short_class(&entity.class) != "GdtDatum" || suppressed(entity) {
-            continue;
-        }
-        let Some(id) = pmi_id(&reference.id) else {
-            continue;
-        };
-        datum_ids.insert(reference.id.as_str(), id);
-    }
     let mut projected = Vec::new();
     let mut unsupported = BTreeMap::new();
     let mut unresolved_implicit_nominals = 0usize;
@@ -1253,6 +1179,7 @@ fn project_with_feature_index_and_displays(
         } else if let Some(annotation) =
             project_datum(ctx, reference, entity, feature_index, topology)?
         {
+            datum_ids.insert(reference.id.as_str(), annotation.id.clone());
             projected.push(annotation);
             AnnotationDisposition::Projected
         } else {
@@ -1292,33 +1219,27 @@ fn project_with_feature_index_and_displays(
                 continue;
             };
             unresolved_position_target = unresolved;
-            let datum_system = if tolerance.references.is_empty() {
-                None
-            } else {
-                match datum_systems.entry(datum_system_key(&tolerance.references)) {
+            let unstated = tolerance
+                .references
+                .is_none()
+                .then_some(cadmpeg_ir::topology::Unstated::Members);
+            let datum_system = match tolerance.references.filter(|datums| !datums.is_empty()) {
+                None => None,
+                Some(references) => match datum_systems.entry(datum_system_key(&references)) {
                     Entry::Occupied(existing) => Some(existing.get().clone()),
                     Entry::Vacant(entry) => {
                         let system_id = format!("{}:datum-system", id.as_str());
                         let system_id = PmiId::mint(system_id)
                             .map_err(|_| CodecError::malformed("invalid SWIFT datum-system ID"))?;
                         entry.insert(system_id.clone());
-                        let datum_system = system_id.clone();
-                        projected.push(PmiAnnotation {
-                            unstated: None,
-                            id: system_id,
-                            name: None,
-                            visible: None,
-                            targets: Vec::new(),
-                            definition: PmiDefinition::DatumSystem {
-                                references: tolerance.references,
-                            },
-                            native_ref: None,
-                            native_options: NativeOptions::new(),
-                            source_settings: NativeOptions::new(),
-                        });
-                        Some(datum_system)
+                        projected.push(PmiAnnotation::new(
+                            system_id.clone(),
+                            Vec::new(),
+                            PmiDefinition::DatumSystem { references },
+                        ));
+                        Some(system_id)
                     }
-                }
+                },
             };
             let mut native_options = NativeOptions::new();
             let (defined_unit, defined_area_unit, defined_area_second_unit) =
@@ -1327,7 +1248,7 @@ fn project_with_feature_index_and_displays(
             let modifiers =
                 tolerance_modifiers(entity, maximum_upper.is_some(), &mut native_options);
             projected.push(PmiAnnotation {
-                unstated: None,
+                unstated,
                 id,
                 name: object_name(entity),
                 visible: None,
@@ -1502,7 +1423,8 @@ fn project_datum(
 struct ProjectedTolerance {
     kind: GeometricToleranceKind,
     magnitude: Option<cadmpeg_ir::pmi::PmiMagnitude>,
-    references: Vec<DatumReference>,
+    /// `None` where a datum that the tolerance names does not transfer.
+    references: Option<Vec<DatumReference>>,
 }
 
 /// The tolerance zones a tolerance record states: a `GdtPosition` whose
@@ -1529,13 +1451,10 @@ fn project_tolerance(
         .get("Tolerance")
         .copied()
         .and_then(length_magnitude);
-    let Some(references) = datum_references(entity, datum_ids)? else {
-        return Ok(None);
-    };
     Ok(Some(ProjectedTolerance {
         kind,
         magnitude,
-        references,
+        references: datum_references(entity, datum_ids)?,
     }))
 }
 
@@ -1876,20 +1795,18 @@ fn project_dimension(
         None
     };
     let nominal = explicit_nominal.or(implicit_nominal);
-    let deviations = match (
-        deviation(entity, nominal, "LowerLimit", "MinusTolerance"),
-        deviation(entity, nominal, "UpperLimit", "PlusTolerance"),
-    ) {
-        (Some(lower), Some(upper)) => Some(Deviations { lower, upper }),
-        _ => None,
+    let stored_deviations = deviation(entity, nominal, "LowerLimit", "MinusTolerance")
+        .zip(deviation(entity, nominal, "UpperLimit", "PlusTolerance"));
+    let (tolerance, kept_deviations) = match stored_deviations
+        .map(|(lower, upper)| DeviationPair::new(lower, upper))
+    {
+        Some(DeviationPair::Ordered(deviations)) => (Some(Tolerance::Deviations(deviations)), None),
+        Some(DeviationPair::Reversed(deviations)) => {
+            (Some(Tolerance::Deviations(deviations)), stored_deviations)
+        }
+        Some(DeviationPair::Equal(_)) => (None, stored_deviations),
+        None => (None, None),
     };
-    let equal_deviations = deviations
-        .as_ref()
-        .filter(|deviations| deviations.lower.get() == deviations.upper.get())
-        .cloned();
-    let tolerance = deviations
-        .filter(|_| equal_deviations.is_none())
-        .map(Tolerance::Deviations);
     let Some(id) = pmi_id(&reference.id) else {
         return Ok(None);
     };
@@ -1926,7 +1843,7 @@ fn project_dimension(
         PmiDefinition::Dimension(dimension),
     );
     annotation.name = object_name(entity);
-    if let Some(Deviations { lower, upper }) = equal_deviations {
+    if let Some((lower, upper)) = kept_deviations {
         for (key, value) in [
             (cadmpeg_ir::codec_name!("sldprt:lower_deviation"), lower),
             (cadmpeg_ir::codec_name!("sldprt:upper_deviation"), upper),
@@ -2059,7 +1976,7 @@ fn diameter_from_applied_geometry(
     let Walk::Done(contributors) = diameter_contributors(ctx, annotation, feature_index)? else {
         return Ok(None);
     };
-    Ok(unique_diameter(contributors.into_iter()))
+    Ok(unique_diameter(contributors))
 }
 
 fn directional_distance(
@@ -2291,7 +2208,7 @@ fn location_projection(
             else {
                 return Ok(None);
             };
-            unique_measurement(projections.into_iter())
+            unique_measurement(projections)
         }
         _ => None,
     })
@@ -2444,19 +2361,12 @@ fn hole_diameter_excluding_counterbore(
     if context.is_empty() {
         return Ok(None);
     }
-    let mut counterbore_diameter: Option<PositiveReal> = None;
-    for candidate in counterbores.applied_to(&context) {
-        let Some(value) = counterbore_from_direct_geometry(candidate, feature_index) else {
-            continue;
-        };
-        if let Some(first) = counterbore_diameter {
-            if !approximately_equal(value.get(), first.get()) {
-                return Ok(None);
-            }
-        } else {
-            counterbore_diameter = Some(value);
-        }
-    }
+    let counterbore_diameter = unique_measurement(
+        counterbores
+            .applied_to(&context)
+            .iter()
+            .filter_map(|candidate| counterbore_from_direct_geometry(candidate, feature_index)),
+    );
     let Some(counterbore_diameter) = counterbore_diameter else {
         return Ok(None);
     };
@@ -2557,26 +2467,17 @@ fn counterbore_depth_from_sibling(
 ) -> Option<PositiveReal> {
     let plane = unique_direct_feature(annotation, feature_index, "GdtPlane")?;
     let context = direct_feature_context(annotation, feature_index, "GdtPlane")?;
-    let mut first: Option<PositiveReal> = None;
-    for candidate in counterbores.applied_to(&context) {
-        let Some(cylinder) = unique_direct_feature(candidate, feature_index, "GdtCylinder") else {
-            continue;
-        };
-        if !plane_terminates_cylinder(plane, cylinder) {
-            continue;
-        }
-        let Some(value) = nominal_cylinder_depth(cylinder) else {
-            continue;
-        };
-        if let Some(prior) = first {
-            if !approximately_equal(value.get(), prior.get()) {
-                return None;
-            }
-        } else {
-            first = Some(value);
-        }
-    }
-    first
+    unique_measurement(
+        counterbores
+            .applied_to(&context)
+            .iter()
+            .filter_map(|candidate| {
+                let cylinder = unique_direct_feature(candidate, feature_index, "GdtCylinder")?;
+                plane_terminates_cylinder(plane, cylinder)
+                    .then(|| nominal_cylinder_depth(cylinder))
+                    .flatten()
+            }),
+    )
 }
 
 fn unique_direct_feature<'a>(
@@ -2800,30 +2701,20 @@ fn rendered_nominal(
     }
 }
 
+/// The bytes of the code units of a string that can render a dimension: 1 to
+/// 128 units.
+const RENDERED_BYTES: std::ops::RangeInclusive<usize> = 2..=256;
+
 fn rendered_projections(payload: &[u8]) -> (Vec<RenderedDimension>, Vec<SphericalDiameterDisplay>) {
-    const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
     let mut dimensions = Vec::new();
     let mut spherical_diameters = Vec::new();
-    for (offset, bytes) in payload.windows(STRING_MARKER.len()).enumerate() {
-        if bytes != STRING_MARKER {
+    for offset in 0..payload.len() {
+        if !text_range(payload, offset).is_some_and(|text| RENDERED_BYTES.contains(&text.len())) {
             continue;
         }
-        let Some(length_offset) = offset.checked_add(STRING_MARKER.len()) else {
+        let Some((text, _)) = text_at(payload, offset) else {
             continue;
         };
-        let Some(units) = payload.get(length_offset).map(|count| usize::from(*count)) else {
-            continue;
-        };
-        if !(1..=128).contains(&units) {
-            continue;
-        }
-        let Some(start) = length_offset.checked_add(1) else {
-            continue;
-        };
-        let mut text = String::new();
-        if decode_rendered_utf16(payload, start, units, &mut text).is_none() {
-            continue;
-        }
         dimensions.extend(rendered_dimension_literals(&text));
         spherical_diameters.extend(spherical_diameter_display_literals(&text));
     }
@@ -2922,41 +2813,6 @@ fn display_value_normalizes_to(
         .filter(|scale| approximately_equal(value.get() * **scale, semantic_value_mm.get()))
         .count();
     matches == 1
-}
-
-fn decode_rendered_utf16(
-    payload: &[u8],
-    start: usize,
-    units: usize,
-    text: &mut String,
-) -> Option<()> {
-    let mut view = View::over_retained(payload);
-    view.seek(start)?;
-    let mut remaining = units;
-    while remaining > 0 {
-        let unit = view.u16_le()?;
-        remaining = remaining.checked_sub(1)?;
-        let codepoint = if (0xd800..=0xdbff).contains(&unit) {
-            if remaining == 0 {
-                return None;
-            }
-            let low = view.u16_le()?;
-            remaining = remaining.checked_sub(1)?;
-            if !(0xdc00..=0xdfff).contains(&low) {
-                return None;
-            }
-            let upper = u32::from(unit & 0x03ff).checked_shl(10)?;
-            0x10000u32
-                .checked_add(upper)?
-                .checked_add(u32::from(low & 0x03ff))?
-        } else if (0xdc00..=0xdfff).contains(&unit) {
-            return None;
-        } else {
-            u32::from(unit)
-        };
-        text.push(char::from_u32(codepoint)?);
-    }
-    Some(())
 }
 
 fn rendered_dimension_literals(text: &str) -> Vec<RenderedDimension> {
@@ -3259,18 +3115,16 @@ fn vector<const N: usize>(entity: &Entity, names: [&str; N]) -> Option<FiniteVec
     FiniteVector::new(components)
 }
 
-fn unique_measurement<T: Copy + Into<f64>>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let first = values.next()?;
-    values
-        .all(|value| approximately_equal(value.into(), first.into()))
-        .then_some(first)
+fn unique_measurement<T: Copy + Into<f64>>(values: impl IntoIterator<Item = T>) -> Option<T> {
+    unanimous_by(values, |&value, &first| {
+        approximately_equal(value.into(), first.into())
+    })
 }
 
-fn unique_diameter<T: Copy + Into<f64>>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let first = values.next()?;
-    values
-        .all(|value| diameters_equivalent(value.into(), first.into()))
-        .then_some(first)
+fn unique_diameter<T: Copy + Into<f64>>(values: impl IntoIterator<Item = T>) -> Option<T> {
+    unanimous_by(values, |&value, &first| {
+        diameters_equivalent(value.into(), first.into())
+    })
 }
 
 fn diameters_equivalent(left: f64, right: f64) -> bool {
@@ -3304,7 +3158,7 @@ fn deviation(
             .and_then(FiniteReal::new)
             .filter(|limit| limit.get() != 0.0),
     ) {
-        return FiniteReal::new(limit.get() - nominal.get());
+        return Deviations::of_limit(nominal, limit);
     }
     tolerance
 }
@@ -3313,8 +3167,9 @@ const PRIMARY_DATUM_PRECEDENCE: NonZeroU32 = NonZeroU32::MIN;
 const SECONDARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(2);
 const TERTIARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(3);
 
-/// The datum references of `entity`, or `None` where a member of a common datum
-/// is not read.
+/// The datum references of `entity`, or `None` where one of the datums that it
+/// names is not in `datum_ids`, the datums of the part that transfer, or where
+/// two collections have one precedence.
 fn datum_references(
     entity: &Entity,
     datum_ids: &BTreeMap<&str, PmiId>,
@@ -3328,30 +3183,24 @@ fn datum_references(
         let precedence = precedence.ok_or_else(|| {
             CodecError::InvalidInput("SWIFT datum precedence must be nonzero".into())
         })?;
-        let Some(collection) = unique_related(entity, name) else {
+        let mut collections = entity.related.iter().filter(|object| object.name == name);
+        let Some(collection) = collections.next() else {
             continue;
         };
-        let applied_count = collection
-            .entity
-            .related
-            .iter()
-            .filter(|object| object.class.ends_with(".GdtAppliedDatum"))
-            .count();
+        if collections.next().is_some() {
+            return Ok(None);
+        }
         for datum in collection
             .entity
             .related
             .iter()
             .filter(|object| object.class.ends_with(".GdtAppliedDatum"))
         {
-            let id = match datum.entity.annotations.references.as_slice() {
-                [reference] => datum_ids.get(reference.id.as_str()),
-                _ => None,
+            let [reference] = datum.entity.annotations.references.as_slice() else {
+                return Ok(None);
             };
-            let Some(id) = id else {
-                if applied_count > 1 {
-                    return Ok(None);
-                }
-                continue;
+            let Some(id) = datum_ids.get(reference.id.as_str()) else {
+                return Ok(None);
             };
             result.push(DatumReference {
                 datum: id.clone(),

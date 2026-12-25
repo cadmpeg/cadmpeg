@@ -37,6 +37,8 @@ pub(crate) enum CreoLossCode {
     /// No persistence-layout discriminant matched, so no layout-specific
     /// decode strategy was applied.
     SourceDialectUnverified,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// Legacy type-3 or type-4 byte-string retains non-UTF-8 source bytes.
     LegacyByteStringEncodingRetained,
     /// Legacy type-0 object array element count differs from declared extents.
@@ -290,6 +292,12 @@ pub(crate) enum CreoLossCode {
     SectionIncidenceNative,
     /// Active section dimension relations retain native operands.
     SectionRelationNative,
+    /// Section relations name a point that their curve does not have.
+    SectionRelationLocusUnplaced,
+    /// Section relations name one point for all operands.
+    SectionRelationSinglePoint,
+    /// Section relations name a parameter that states no quantity.
+    SectionRelationValueUnread,
     /// Full-width section variable lanes retain opaque scalar roles.
     SectionVariableScalarOpaque,
     /// Declared section solver variable rows did not decode.
@@ -321,6 +329,9 @@ pub(crate) enum CreoLossCode {
     TocScanCapped,
     /// Component occurrences reference model files the decode does not open.
     AssemblyComponentsExternal,
+    /// A component occurrence takes a `ConfigName` attribute as its prototype
+    /// family-table configuration name.
+    AssemblyConfigurationNameAssumed,
     /// The component table closes with a row count other than its declared
     /// count.
     AssemblyMemberTableIncomplete,
@@ -345,6 +356,7 @@ impl CreoLossCode {
             Self::SurfaceRowRepeated => "container.surface-row-repeated",
             Self::ReferenceConicPrefixUnresolved => "reference.conic-prefix-unresolved",
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::LegacyByteStringEncodingRetained => "legacy.byte-string-encoding-retained",
             Self::LegacyObjectArrayIncomplete => "legacy.object-array-incomplete",
             Self::LegacyObjectPayloadUndefined => "legacy.object-payload-undefined",
@@ -493,6 +505,9 @@ impl CreoLossCode {
             Self::SectionRelationJoinMissing => "section.relation-join-missing",
             Self::SectionIncidenceNative => "section.incidence-native",
             Self::SectionRelationNative => "section.relation-native",
+            Self::SectionRelationLocusUnplaced => "section.relation-locus-unplaced",
+            Self::SectionRelationSinglePoint => "section.relation-single-point",
+            Self::SectionRelationValueUnread => "section.relation-value-unread",
             Self::SectionVariableScalarOpaque => "section.variable-scalar-opaque",
             Self::SectionSolverVariableMissing => "section.solver-variable-missing",
             Self::SectionDimensionValueUnresolved => "section.dimension-value-unresolved",
@@ -510,6 +525,7 @@ impl CreoLossCode {
             Self::CurveExpressionTextCapped => "curve-expression.text-capped",
             Self::TocScanCapped => "container.toc-scan-capped",
             Self::AssemblyComponentsExternal => "assembly.components-external",
+            Self::AssemblyConfigurationNameAssumed => "assembly.configuration-name-assumed",
             Self::AssemblyMemberTableIncomplete => "assembly.member-table-incomplete",
             Self::AssemblyMemberTableUnread => "assembly.member-table-unread",
             Self::AssemblyMemberReferenceUnresolved => "assembly.member-reference-unresolved",
@@ -597,6 +613,7 @@ impl CreoLossCode {
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
             | Self::SourceDialectUnverified
+            | Self::HeaderControlsOmitted
             | Self::LegacyByteStringEncodingRetained
             | Self::LegacyObjectArrayIncomplete
             | Self::LegacyObjectPayloadUndefined
@@ -653,6 +670,9 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionRelationLocusUnplaced
+            | Self::SectionRelationSinglePoint
+            | Self::SectionRelationValueUnread
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
@@ -671,6 +691,7 @@ impl CreoLossCode {
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyMemberReferenceUnresolved
             | Self::AssemblyConstraintsNotTransferred
+            | Self::AssemblyConfigurationNameAssumed
             | Self::DesignParameterReferenceAsText
             | Self::DesignParameterKindUnresolved
             | Self::TopologyFaceBoundaryUnstated
@@ -817,6 +838,9 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionRelationLocusUnplaced
+            | Self::SectionRelationSinglePoint
+            | Self::SectionRelationValueUnread
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
@@ -835,9 +859,10 @@ impl CreoLossCode {
             Self::DesignParameterReferenceAsText | Self::DesignParameterKindUnresolved => {
                 LossTaxonomy::ParametricRecordOmitted
             }
-            Self::NonVisibleCarrierVisibilityNotStated | Self::GeneralToleranceUnresolved => {
-                LossTaxonomy::MetadataNotTransferred
-            }
+            Self::NonVisibleCarrierVisibilityNotStated
+            | Self::GeneralToleranceUnresolved
+            | Self::HeaderControlsOmitted
+            | Self::AssemblyConfigurationNameAssumed => LossTaxonomy::MetadataNotTransferred,
             Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyConstraintsNotTransferred => {
@@ -900,6 +925,7 @@ mod tests {
                 "container.surface-row-repeated",
                 "reference.conic-prefix-unresolved",
                 "source.dialect-unverified",
+                "metadata.header-controls-omitted",
                 "legacy.byte-string-encoding-retained",
                 "legacy.object-array-incomplete",
                 "legacy.object-payload-undefined",
@@ -1030,6 +1056,9 @@ mod tests {
                 "section.relation-join-missing",
                 "section.incidence-native",
                 "section.relation-native",
+                "section.relation-locus-unplaced",
+                "section.relation-single-point",
+                "section.relation-value-unread",
                 "section.variable-scalar-opaque",
                 "section.solver-variable-missing",
                 "section.dimension-value-unresolved",
@@ -1045,6 +1074,7 @@ mod tests {
                 "curve-expression.text-capped",
                 "container.toc-scan-capped",
                 "assembly.components-external",
+                "assembly.configuration-name-assumed",
                 "assembly.member-table-incomplete",
                 "assembly.member-table-unread",
                 "assembly.member-reference-unresolved",

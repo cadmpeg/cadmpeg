@@ -31,6 +31,7 @@ mod assembly_occurrences;
 pub(super) mod body_selection;
 pub(super) mod expressions;
 pub(super) mod feature_projection;
+mod lineage;
 mod symbolic_thread;
 
 use body_selection::{
@@ -508,7 +509,10 @@ fn attach_records(
             .iter()
             .map(|relation| (relation.configuration.as_str(), relation.id.as_str())),
     );
-    let mut history = History::default();
+    let mut history = History {
+        redundant_marks: model.main_lines.redundant_marks(),
+        ..History::default()
+    };
     attach_configurations(
         &mut history.arrangements,
         model.om.configurations.iter().map(|configuration| {
@@ -662,14 +666,8 @@ fn attach_rm_appearances(
             .derived(&binding_id, "appearance")
             .map_err(cadmpeg_core::CodecError::from)?;
         ir.model.appearance_bindings.push(AppearanceBinding {
-            id: binding_id,
-            target: AppearanceTarget::Unresolved.into(),
-            appearance: appearance_id,
-            precedence: None,
             source_entity_id: Some(binding.source_id),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(binding_id, AppearanceTarget::Unresolved, appearance_id)
         });
     }
     Ok(())
@@ -718,28 +716,14 @@ fn attach_display_jt_color(
         }
     }
     ir.model.appearances.push(Appearance {
-        id: id.clone(),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
         base_color: Some(color),
-        properties: BTreeMap::new(),
-        textures: Vec::new(),
+        ..Appearance::new(id.clone())
     });
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: binding_id,
-        target: AppearanceTarget::Tessellation(tessellation.clone()).into(),
-        appearance: id,
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: BTreeMap::new(),
-        native_ref: None,
-    });
+    ir.model.appearance_bindings.push(AppearanceBinding::new(
+        binding_id,
+        AppearanceTarget::Tessellation(tessellation.clone()),
+        id,
+    ));
     Ok(())
 }
 
@@ -785,17 +769,8 @@ fn ensure_rm_color_appearance(
         .derived(&id, "base_color")
         .map_err(cadmpeg_core::CodecError::from)?;
     ir.model.appearances.push(Appearance {
-        id: id.clone(),
         name: Some(definition.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: Some("UGS::COLOR_table".into()),
-        category: None,
-        base_color: Some(color),
-        properties: BTreeMap::new(),
-        textures: Vec::new(),
+        ..Appearance::of_color(id.clone(), "UGS::COLOR_table", color)
     });
 
     let lookup_id = id.clone();
@@ -992,7 +967,7 @@ fn attach_jpeg_family(
             continue;
         };
         let preview = family.id(ordinal);
-        if crate::decode::jpeg::jpeg_dimensions(bytes).is_none() {
+        if cadmpeg_core::image::JpegFrame::read(bytes).is_none() {
             annotations.note(&preview, &stream, source_offset, Some(invalid_note));
             annotations.exactness(&preview, Exactness::ByteExact);
             ctx.retain_bytes(
@@ -2163,6 +2138,20 @@ fn attach_feature_operations(
             }
         }
     }
+    let writers = features
+        .feature_operation_body_writes
+        .iter()
+        .filter_map(|write| {
+            let feature = feature_ids_by_operation.get(write.operation_label.as_deref()?)?;
+            Some((write.id.as_str(), feature.clone()))
+        })
+        .collect();
+    history.lineages = lineage::lineages(
+        body_write_group_partition_uses,
+        &writers,
+        &parasolid_group_members,
+        &model.main_lines,
+    );
     Ok(())
 }
 
@@ -2239,7 +2228,7 @@ fn feature_result_group_members(
     member_ids: &[String],
     members: &HashMap<&str, Option<&crate::native::parasolid::ParasolidGroupMember>>,
 ) -> Result<ResultMembers, CodecError> {
-    use crate::native::parasolid::group_member::{GroupMemberTarget, GroupNodeFamily};
+    use crate::native::parasolid::group_member::GroupNodeFamily;
     let mut result = ResultMembers::default();
     for member_id in member_ids {
         let Some(Some(member)) = members.get(member_id.as_str()).copied() else {
@@ -2248,27 +2237,38 @@ fn feature_result_group_members(
         if member.primary_stream_ordinal != partition_stream_ordinal {
             continue;
         }
-        let GroupMemberTarget {
-            family,
-            current_xmt: Some(xmt),
-            ..
-        } = member.target
-        else {
+        let Some(identity) = result_member_identity(member) else {
             continue;
         };
-        let (kind, output) = match family {
-            GroupNodeFamily::Face => ("face", &mut result.faces),
-            GroupNodeFamily::Edge => ("edge", &mut result.edges),
-            GroupNodeFamily::Vertex => ("vertex", &mut result.vertices),
+        let output = match member.target.family {
+            GroupNodeFamily::Face => &mut result.faces,
+            GroupNodeFamily::Edge => &mut result.edges,
+            GroupNodeFamily::Vertex => &mut result.vertices,
             _ => continue,
         };
-        let identity = cadmpeg_core::text::NonBlankString::new(format!(
-            "nx:s{partition_stream_ordinal}:{kind}#{xmt}"
-        ))
-        .ok_or_else(|| CodecError::malformed("NX result member identity is blank"))?;
+        let identity = cadmpeg_core::text::NonBlankString::new(identity)
+            .ok_or_else(|| CodecError::malformed("NX result member identity is blank"))?;
         output.push(identity);
     }
     Ok(result)
+}
+
+/// The identity of the current FACE, EDGE, or VERTEX that `member` names.
+fn result_member_identity(
+    member: &crate::native::parasolid::ParasolidGroupMember,
+) -> Option<String> {
+    use crate::native::parasolid::group_member::GroupNodeFamily;
+    let kind = match member.target.family {
+        GroupNodeFamily::Face => "face",
+        GroupNodeFamily::Edge => "edge",
+        GroupNodeFamily::Vertex => "vertex",
+        _ => return None,
+    };
+    let xmt = member.target.current_xmt?;
+    Some(format!(
+        "nx:s{}:{kind}#{xmt}",
+        member.primary_stream_ordinal
+    ))
 }
 
 /// Return primary body fields that are proven to use the segment-object

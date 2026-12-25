@@ -19,6 +19,7 @@ mod body;
 mod recorded;
 pub(super) mod selections;
 mod swept;
+pub(super) use swept::boolean;
 
 pub(super) use selections::{datum_feature, edge_witness, projected_source};
 
@@ -295,9 +296,7 @@ pub(super) fn project(
                 }
             }
             if !controls.is_empty() {
-                if let Some(options) =
-                    super::feature_options::options_mut(&mut definition.operation)
-                {
+                if let Some(options) = definition.operation.native_options_mut() {
                     ctx.charge_entities(
                         cadmpeg_core::decode::u64_from_index(controls.len()),
                         "state Inventor operation controls",
@@ -427,6 +426,7 @@ fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) ->
                 planes.push(plane);
             }
         }
+        FeatureOperation::Draft(draft) => planes.extend(&mut draft.neutral),
         _ => {}
     }
     let mut withheld = false;
@@ -578,6 +578,15 @@ fn bind_operands(
                 _ => {}
             }
         }
+        (Operation::Draft { .. }, FeatureOperation::Draft(draft)) => {
+            use cadmpeg_ir::design::ops::dressup::DraftAngle;
+            if let ([set], Some(id)) = (
+                draft.sets.as_mut_slice(),
+                binding(crate::feature::face_draft::ANGLE_SLOT),
+            ) {
+                set.angle = Some(DraftAngle::One(Dimension::Parameter(id)));
+            }
+        }
         (Operation::OffsetFaces { .. }, FeatureOperation::Offset(offset)) => {
             if let ([set], Some(id)) = (offset.sets.as_mut_slice(), binding(6)) {
                 let negative = set
@@ -665,7 +674,7 @@ fn bind_pattern_pitches(
 }
 
 /// Binds the angular run of a circular pattern to the first parameter its tail
-/// names. A whole-turn run states no angle dimension, so it keeps none.
+/// names.
 fn bind_circular_angle(
     operation: &mut FeatureOperation,
     mut slots: impl Iterator<Item = usize>,

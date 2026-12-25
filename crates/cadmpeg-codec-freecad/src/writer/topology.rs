@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use crate::topology_transfer::occt_parabola_range;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
@@ -93,7 +93,7 @@ impl Shapes<'_> {
             .get(curve_id.as_str())
             .map(|&i| &ir.geometry.curves[i])
             .ok_or_else(|| unsupported("missing curve"))?;
-        let CurveGeometry::Solved(geometry) = &curve.geometry else {
+        let Some(geometry) = curve.geometry.solved() else {
             return Err(unsupported("procedural edge curve"));
         };
         let (text, default_range) = match geometry {
@@ -178,6 +178,11 @@ impl Shapes<'_> {
             .map(cadmpeg_ir::units::FiniteVector::get)
             .or(default_range)
             .ok_or_else(|| unsupported("edge parameter interval is absent"))?;
+        let range = match geometry {
+            SolvedCurveGeometry::Parabola(parabola) => occt_parabola_range(parabola, range)
+                .ok_or_else(|| unsupported("parabola parameter outside the finite range"))?,
+            _ => range,
+        };
         self.curves.push(text);
         self.held.insert(curve.id.to_string());
         let mut children = Vec::new();
@@ -224,18 +229,27 @@ impl Shapes<'_> {
                 .get(face.surface.as_str())
                 .map(|&i| &ir.geometry.surfaces[i])
                 .ok_or_else(|| unsupported("missing surface"))?;
-            let text = match &surface.geometry {
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(p)) => {
+            let solved = surface
+                .geometry
+                .solved()
+                .ok_or_else(|| unsupported("surface family"))?;
+            // The kernel refuses a negative radius and has no reversed torus.
+            let (geometry, chart) = solved.unsigned();
+            let sense = if chart.is_some_and(UnsignedChart::reverses_normal) {
+                face.sense.reversed()
+            } else {
+                face.sense
+            };
+            let text = match geometry.as_ref() {
+                SolvedSurfaceGeometry::Plane(p) => {
                     format!("1 {}\n", frame(p.origin().get(), p.frame()))
                 }
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(c)) => format!(
+                SolvedSurfaceGeometry::Cylinder(c) => format!(
                     "2 {} {}\n",
                     frame(c.origin().get(), c.frame()),
                     c.radius().get()
                 ),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(c))
-                    if c.ratio().get() == 1.0 =>
-                {
+                SolvedSurfaceGeometry::Cone(c) if c.ratio().get() == 1.0 => {
                     format!(
                         "3 {} {} {}\n",
                         frame(c.origin().get(), c.frame()),
@@ -243,18 +257,18 @@ impl Shapes<'_> {
                         c.half_angle().get()
                     )
                 }
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(c)) => format!(
+                SolvedSurfaceGeometry::Sphere(c) => format!(
                     "4 {} {}\n",
                     frame(c.center().get(), c.frame()),
                     c.radius().get()
                 ),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(c)) => format!(
+                SolvedSurfaceGeometry::Torus(c) => format!(
                     "5 {} {} {}\n",
                     frame(c.center().get(), c.frame()),
                     c.major_radius().get(),
                     c.minor_radius().get()
                 ),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
+                SolvedSurfaceGeometry::Nurbs(surface)
                     if !surface.u_periodic()
                         && !surface.v_periodic()
                         && !surface.normal_reversed() =>
@@ -323,10 +337,7 @@ impl Shapes<'_> {
                     edges.push((self.edge(ir, coedge.edge.as_str())?, coedge.sense));
                     self.held.insert(coedge.id.to_string());
                 }
-                wires.push((
-                    self.add(loop_id.as_str(), "Wi\n".to_owned(), edges),
-                    face.sense,
-                ));
+                wires.push((self.add(loop_id.as_str(), "Wi\n".to_owned(), edges), sense));
             }
             let tolerance = face.tolerance.unwrap_or(ir.tolerances.linear).get();
             faces.push((
@@ -335,21 +346,10 @@ impl Shapes<'_> {
                     format!("Fa\n0 {tolerance} {surface_index} 0\n"),
                     wires,
                 ),
-                if reversed {
-                    opposite(face.sense)
-                } else {
-                    face.sense
-                },
+                if reversed { sense.reversed() } else { sense },
             ));
         }
         Ok(self.add(id, "Sh\n".to_owned(), faces))
-    }
-}
-
-fn opposite(sense: Sense) -> Sense {
-    match sense {
-        Sense::Forward => Sense::Reversed,
-        Sense::Reversed => Sense::Forward,
     }
 }
 

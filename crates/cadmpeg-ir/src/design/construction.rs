@@ -18,10 +18,10 @@ use serde::{Deserialize, Serialize};
 use super::dimension::Dimension;
 use super::names::{CodecId, CodecName, NativeNameValue};
 use super::options::NativeOptions;
-use super::selection::OrderedSelection;
-use crate::design::ids::ConfigurationId;
+use super::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
+use crate::design::ids::{ConfigurationId, ContainerId};
 use crate::math::portable::Portable;
-use crate::math::{Point3, Vector3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, FiniteVector3};
@@ -33,9 +33,109 @@ mod sealed {
 
 /// The kind of element that a construction builds. Its `Value` is the
 /// construction's resolved value.
-pub trait ConstructionKind: sealed::Sealed {
+pub trait ConstructionKind: sealed::Sealed + Sized {
     /// The value that a construction of this kind resolves to.
     type Value: Debug + Clone + PartialEq + Serialize + DeserializeOwned;
+
+    /// The kind, as a value.
+    const KIND: Kind;
+
+    /// The construction, by its kind.
+    fn view(construction: &Construction<Self>) -> ConstructionView<'_>;
+}
+
+/// The kind of element a construction builds, as a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A point.
+    Point,
+    /// A direction.
+    Direction,
+    /// An axis.
+    Axis,
+    /// A plane.
+    Plane,
+    /// A coordinate frame.
+    Frame,
+    /// A curve.
+    Curve,
+}
+
+impl Kind {
+    /// The kind's name in a finding.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Point => "point",
+            Self::Direction => "direction",
+            Self::Axis => "axis",
+            Self::Plane => "plane",
+            Self::Frame => "frame",
+            Self::Curve => "curve",
+        }
+    }
+}
+
+/// A borrowed construction, by its kind.
+#[derive(Debug, Clone, Copy)]
+pub enum ConstructionView<'a> {
+    /// A point construction.
+    Point(&'a Construction<kinds::Point>),
+    /// A direction construction.
+    Direction(&'a Construction<kinds::Direction>),
+    /// An axis construction.
+    Axis(&'a Construction<kinds::Axis>),
+    /// A plane construction.
+    Plane(&'a Construction<kinds::Plane>),
+    /// A frame construction.
+    Frame(&'a Construction<kinds::Frame>),
+    /// A curve construction.
+    Curve(&'a Construction<kinds::Curve>),
+}
+
+macro_rules! each_kind {
+    ($view:expr, $construction:ident => $body:expr) => {
+        match $view {
+            ConstructionView::Point($construction) => $body,
+            ConstructionView::Direction($construction) => $body,
+            ConstructionView::Axis($construction) => $body,
+            ConstructionView::Plane($construction) => $body,
+            ConstructionView::Frame($construction) => $body,
+            ConstructionView::Curve($construction) => $body,
+        }
+    };
+}
+
+impl<'a> ConstructionView<'a> {
+    pub(crate) const fn kind(self) -> Kind {
+        match self {
+            Self::Point(_) => Kind::Point,
+            Self::Direction(_) => Kind::Direction,
+            Self::Axis(_) => Kind::Axis,
+            Self::Plane(_) => Kind::Plane,
+            Self::Frame(_) => Kind::Frame,
+            Self::Curve(_) => Kind::Curve,
+        }
+    }
+
+    pub(crate) fn inputs(self) -> &'a [ConstructionInput] {
+        each_kind!(self, construction => &construction.inputs)
+    }
+
+    pub(crate) fn after(self) -> &'a [PostStep] {
+        each_kind!(self, construction => &construction.after)
+    }
+
+    pub(crate) fn solution(self) -> Option<u32> {
+        each_kind!(self, construction => construction.solution)
+    }
+
+    pub(crate) fn has_resolved(self) -> bool {
+        each_kind!(self, construction => construction.resolved.is_some())
+    }
+
+    pub(crate) fn resolved_in(self) -> Vec<&'a ConfigurationId> {
+        each_kind!(self, construction => construction.resolved_in.keys().collect())
+    }
 }
 
 /// The construction kinds: marker types, distinct from the geometry records
@@ -44,7 +144,10 @@ pub mod kinds {
     #[cfg(feature = "schema")]
     use schemars::JsonSchema;
 
-    use super::{AxisValue, ConstructionKind, CurveValue, FrameValue, PlaneValue};
+    use super::{
+        AxisValue, Construction, ConstructionKind, ConstructionView, CurveValue, FrameValue, Kind,
+        PlaneValue,
+    };
     use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
@@ -59,6 +162,12 @@ pub mod kinds {
             impl super::sealed::Sealed for $name {}
             impl ConstructionKind for $name {
                 type Value = $value;
+
+                const KIND: Kind = Kind::$name;
+
+                fn view(construction: &Construction<Self>) -> ConstructionView<'_> {
+                    ConstructionView::$name(construction)
+                }
             }
         )*};
     }
@@ -133,6 +242,45 @@ impl<K: ConstructionKind> Construction<K> {
             resolved,
             resolved_in: BTreeMap::new(),
         }
+    }
+
+    /// The construction that takes its value `resolved` from the elements
+    /// that `selection` picks, by `relation` where the source states it.
+    #[must_use]
+    pub fn on_pick(
+        relation: Option<Relation>,
+        selection: OrderedSelection,
+        resolved: Option<K::Value>,
+    ) -> Self {
+        Self::new(
+            vec![ConstructionInput::whole(relation, selection)],
+            resolved,
+        )
+    }
+}
+
+impl Construction<kinds::Direction> {
+    /// The construction with its result reversed by a source flag. `flip` is
+    /// true in the active configuration.
+    #[must_use]
+    pub fn flipped(mut self, flip: Dimension<bool>) -> Self {
+        self.resolved = self.resolved.map(UnitVector3::reversed);
+        self.after.push(PostStep::Flip(flip));
+        self
+    }
+}
+
+impl Construction<kinds::Axis> {
+    /// The construction with its result's direction reversed by a source
+    /// flag. `flip` is true in the active configuration.
+    #[must_use]
+    pub fn flipped(mut self, flip: Dimension<bool>) -> Self {
+        self.resolved = self.resolved.map(|axis| AxisValue {
+            origin: axis.origin,
+            direction: axis.direction.reversed(),
+        });
+        self.after.push(PostStep::Flip(flip));
+        self
     }
 }
 
@@ -248,14 +396,44 @@ impl ConstructionInput {
     /// The picks that the whole subject is coincident with.
     #[must_use]
     pub fn coincident(reference: OrderedSelection) -> Self {
+        Self::whole(Some(Relation::Coincident), reference)
+    }
+
+    /// The picks that the whole subject holds `relation` with, or picks of no
+    /// stated role.
+    fn whole(relation: Option<Relation>, reference: OrderedSelection) -> Self {
         Self {
-            role: Some(InputRole {
+            role: relation.map(|relation| InputRole {
                 subject: Subject::Whole,
-                relation: Relation::Coincident,
+                relation,
             }),
             reference: Some(InputReference::Picks(reference)),
             value: None,
             reversed: None,
+        }
+    }
+
+    /// The one principal element that the input picks, and the container
+    /// whose origin it belongs to. `None` where the input picks several
+    /// elements or another kind of element, a part of the element, or an
+    /// element of another definition or occurrence.
+    ///
+    /// The state of the selection does not count: a principal element is the
+    /// same in every state.
+    #[must_use]
+    pub fn principal(&self) -> Option<(PrincipalEntity, Option<&ContainerId>)> {
+        let Some(InputReference::Picks(selection)) = &self.reference else {
+            return None;
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            return None;
+        };
+        match picks.as_slice() {
+            [pick] if pick.context.is_none() && pick.domain.is_none() => match &pick.target {
+                PickTarget::Principal { entity, container } => Some((*entity, container.as_ref())),
+                _ => None,
+            },
+            _ => None,
         }
     }
 }
@@ -294,6 +472,19 @@ pub enum AnyConstruction {
     Frame(Construction<kinds::Frame>),
     /// A curve construction.
     Curve(Construction<kinds::Curve>),
+}
+
+impl AnyConstruction {
+    pub(crate) const fn view(&self) -> ConstructionView<'_> {
+        match self {
+            Self::Point(construction) => ConstructionView::Point(construction),
+            Self::Direction(construction) => ConstructionView::Direction(construction),
+            Self::Axis(construction) => ConstructionView::Axis(construction),
+            Self::Plane(construction) => ConstructionView::Plane(construction),
+            Self::Frame(construction) => ConstructionView::Frame(construction),
+            Self::Curve(construction) => ConstructionView::Curve(construction),
+        }
+    }
 }
 
 /// The subject and the relation of a construction input.
@@ -592,6 +783,15 @@ impl FrameValue {
             && self.z_axis == UnitVector3::Z_AXIS
     }
 
+    /// The point of the model at the coordinates `point` along the x and the y
+    /// axis of the frame.
+    #[must_use]
+    pub fn model_point(&self, point: Point2) -> Point3 {
+        let offset =
+            Vector3::from(self.x_axis).scale(point.u) + Vector3::from(self.y_axis).scale(point.v);
+        self.origin.get().translated(offset, 1.0)
+    }
+
     /// The frame of an affine transform: its translation and its columns, or
     /// `None` where a column has no unit direction.
     #[must_use]
@@ -607,6 +807,16 @@ impl FrameValue {
         })
     }
 
+    /// The affine map the frame states: its axes as columns, then its
+    /// origin.
+    #[must_use]
+    pub fn to_transform(&self) -> Transform {
+        let [x, y, z] = [self.x_axis, self.y_axis, self.z_axis]
+            .map(|axis| FiniteVector3::from(axis).components());
+        let origin = self.origin.coordinates();
+        Transform::from_finite_rows([0, 1, 2].map(|row| [x[row], y[row], z[row], origin[row]]))
+    }
+
     /// The right-handed frame whose z axis is `normal` and whose x axis is
     /// `u_axis`, or `None` where an axis has no unit direction.
     #[must_use]
@@ -615,8 +825,22 @@ impl FrameValue {
         normal: FiniteVector3,
         u_axis: FiniteVector3,
     ) -> Option<Self> {
-        let z_axis = UnitVector3::normalized_nonzero(normal)?;
-        let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
+        Self::from_axes(
+            origin,
+            UnitVector3::normalized_nonzero(normal)?,
+            UnitVector3::normalized_nonzero(u_axis)?,
+        )
+    }
+
+    /// The right-handed frame of a z axis and an x axis perpendicular to it,
+    /// or `None` where the two are parallel. The y axis is computed; the
+    /// given axes keep their components.
+    #[must_use]
+    pub fn from_axes(
+        origin: FinitePoint3,
+        z_axis: UnitVector3,
+        x_axis: UnitVector3,
+    ) -> Option<Self> {
         let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
         Some(Self {
             origin,

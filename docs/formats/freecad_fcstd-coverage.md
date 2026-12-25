@@ -188,6 +188,23 @@ Neutral link-occurrence transforms compose the local affine placements and scale
 and per-element scale carriers. This keeps nonuniform scale in its source position relative to
 rotations and translations.
 
+## Joint elements in linked files
+
+The decoder opens one file. A distance joint between elements of linked files has a neutral form
+only where the assembly file proves it (`freecad_fcstd.md` §9). To read the element from the linked
+file, the decoder needs:
+
+- the file that the `file` attribute of the `XLink` names, opened through the companion file source
+  of the decode context (`DecodeContext::open_companion`), which charges the input budget;
+- the object graph and the shape topology of that file, up to the object that `LinkedObject` and the
+  rest of the sub-name reach, with a limit on the nesting depth and a stop at a cycle of files;
+- a check that the mapped name in `shadow` still names the indexed element, because the linked file
+  can be newer than the assembly;
+- a loss for a linked file that is not available, that does not decode, or whose element differs.
+
+The surface or curve type and the radius then go to the same classification as a local element, and
+the saved positions check the result.
+
 ## Rectangular-trimmed face support
 
 A face on a rectangular-trimmed surface binds to the unrestricted basis surface. Nested outer trims
@@ -218,6 +235,17 @@ why the saved list and shape have different counts.
 An admitted edge or vertex color array replaces the corresponding default color bindings on its
 indexed targets. The effective array appearances retain the default line width or point size.
 An empty or mismatched array leaves those default bindings in place.
+The default style comes from `LineColor` or `PointColor`, or from the diffuse color of `LineMaterial`
+or `PointMaterial` where the first is absent. A width or a size without a color is still an
+appearance.
+
+A list with several records on a shape without mapped faces is a count mismatch with the count 0.
+A Body with one material takes the list of its visible `Tip` only when both stored shapes have the
+same faces in the same order. The decoder charges that reading as an assumption.
+
+The material of a link with a true `OverrideMaterial` binds to the occurrences of the link as an
+outer appearance. Overrides of single elements remain native with a loss. The material UUID of an
+object is the physical-material token of its shape appearances; no stored density accompanies it.
 
 ## Exact location identity
 
@@ -279,7 +307,8 @@ containers violate product or feature-tree ownership and refuse the document.
 ## First body feature
 
 The first solid feature of a `PartDesign::Body` decodes with a new-body operation when it adds
-material and both the body and feature `BaseFeature` links are empty. When that first solid feature
+material and both the body and feature `BaseFeature` links are empty. So does a later solid
+feature whose earlier solid features are all suppressed. When that first solid feature
 removes material, it keeps its typed removal operation with an empty input solid and emits
 `fcstd/feature.removal-without-base`. Each body owns its result;
 a feature outside every body keeps its additive operation.
@@ -310,6 +339,12 @@ continues to fail the boundary-order check. Native records retain the non-bounda
 
 A synthetic text BRep test covers a face with no wire on a plane. The face is partial with no
 loop, and `topology.face-boundary-unstated` names it.
+
+## Faces with no surface and no triangulation
+
+A synthetic text BRep test covers a shell with one face on a plane and two faces that state neither
+a surface nor a triangulation. The first face transfers, the shells of the others are marked, and
+`topology.face-surface-unstated` names each face.
 
 ## Faces that enclose no area
 

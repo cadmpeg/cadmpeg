@@ -143,14 +143,14 @@ fn deleted_members(
     frame: std::ops::Range<usize>,
     absent: &[u32],
 ) -> Option<DesignDeletedMembers> {
-    let table_entry_offsets: std::collections::HashSet<usize> =
+    let table_entry_offsets: crate::history_records::fast_map::FastSet<usize> =
         table.entries.iter().copied().collect();
-    let table_entry_values: std::collections::HashSet<u32> = table
+    let table_entry_values: crate::history_records::fast_map::FastSet<u32> = table
         .entries
         .iter()
         .filter_map(|at| View::u32_le_at(bytes, *at))
         .collect();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::history_records::fast_map::FastSet::default();
     let members = absent
         .iter()
         .copied()

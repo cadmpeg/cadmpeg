@@ -5,6 +5,7 @@
 //! (`writer::keywords_text`); this module escapes.
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
@@ -421,7 +422,7 @@ impl KeywordsXml {
         self.out.push(' ');
         self.out.push_str(name);
         self.out.push_str("=\"");
-        self.escaped(value, true);
+        push_xml(&mut self.out, value, XmlPlace::Attribute);
         self.out.push('"');
     }
 
@@ -432,25 +433,8 @@ impl KeywordsXml {
         if self.after_text {
             self.out.push_str("<!---->");
         }
-        self.escaped(value, false);
+        push_xml(&mut self.out, value, XmlPlace::Content);
         self.after_text = true;
-    }
-
-    /// Writes `value` with the characters the reader would read otherwise
-    /// as references.
-    fn escaped(&mut self, value: &str, attribute: bool) {
-        for character in value.chars() {
-            match character {
-                '&' => self.out.push_str("&amp;"),
-                '<' => self.out.push_str("&lt;"),
-                '"' if attribute => self.out.push_str("&quot;"),
-                '>' if !attribute => self.out.push_str("&gt;"),
-                '\r' => self.out.push_str("&#13;"),
-                '\n' if attribute => self.out.push_str("&#10;"),
-                '\t' if attribute => self.out.push_str("&#9;"),
-                character => self.out.push(character),
-            }
-        }
     }
 }
 

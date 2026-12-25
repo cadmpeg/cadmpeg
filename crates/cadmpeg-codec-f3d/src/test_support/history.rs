@@ -56,13 +56,7 @@ pub(crate) fn edge_sample(
     interior: cadmpeg_ir::math::Point3,
     tangent: Option<cadmpeg_ir::math::Vector3>,
 ) -> crate::history_records::AsmHistoricalEdgeSample {
-    crate::history_records::AsmHistoricalEdgeSample {
-        edge,
-        interior,
-        tangent,
-        bounds: None,
-        carrier: None,
-    }
+    crate::history_records::AsmHistoricalEdgeSample::compact(edge, interior, tangent)
 }
 
 pub(crate) type State = (
@@ -209,7 +203,7 @@ pub(crate) fn box_topology() -> AsmHistoricalTopology {
     ];
     let mut topology = AsmHistoricalTopology {
         vertices: (1..=12).collect(),
-        faces: vec![10, 20, 30, 40, 50, 60],
+        faces: vec![10, 20, 30, 40, 50, 60].into(),
         ..AsmHistoricalTopology::default()
     };
     for (face, vertices) in faces {
@@ -260,6 +254,7 @@ pub(crate) fn unlocated_recipe_reference(
         selector_offset: 0,
         token: token.into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference,
         design_reference_offset: 0,
@@ -514,13 +509,52 @@ pub(crate) fn four_face_bounded_operand() -> crate::records::topology::face::Des
     operand
 }
 
+/// [`four_face_bounded_operand`] with a standard recipe prefix.
+pub(crate) fn standard_prefix_operand() -> crate::records::topology::face::DesignFaceOperand {
+    let mut operand = four_face_bounded_operand();
+    let mut prefix = vec![0; 10];
+    for value in [1u32, 3, 4] {
+        prefix.extend_from_slice(&value.to_le_bytes());
+    }
+    operand.recipe_prefix_bytes = prefix.into();
+    operand
+}
+
+/// [`standard_prefix_operand`] where the third prefix operand names a face
+/// that the topology does not hold: the nodes bind two of the three edges of
+/// face 100.
+pub(crate) fn changed_boundary_operand() -> crate::records::topology::face::DesignFaceOperand {
+    let mut operand = standard_prefix_operand();
+    operand.recipe_references[2].token = "gone".into();
+    operand.recipe_references[2].candidate_faces.clear();
+    operand
+}
+
+/// The tag group with which `face` carries the name `token` of `references`.
+pub(crate) fn face_name_tag(
+    face: i64,
+    token: &str,
+    references: &[i64],
+) -> crate::history_records::AsmHistoricalPersistentSubentityTag {
+    crate::history_records::AsmHistoricalPersistentSubentityTag {
+        entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+        entity_ref: face,
+        selector: 1,
+        token: token.into(),
+        token_integer: 0,
+        discriminator: 0,
+        design_references: references.to_vec().into(),
+        ordinal: 0,
+    }
+}
+
 /// A cylinder of the faces `cap`, `wall` and `opposite`, where edge 10 bounds
 /// `cap` and edge 20 bounds `opposite`.
 pub(crate) fn cylinder_topology(cap: i64, wall: i64, opposite: i64) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
-        faces: vec![wall, opposite, cap],
-        edges: vec![10, 20],
-        vertices: vec![1, 2],
+        faces: vec![wall, opposite, cap].into(),
+        edges: vec![10, 20].into(),
+        vertices: vec![1, 2].into(),
         edge_vertices: [(10, 1), (20, 2)]
             .into_iter()
             .map(|(edge, vertex)| AsmHistoricalEdge {
@@ -735,7 +769,7 @@ pub(crate) fn triangle_face_topology(
     let mut topology = AsmHistoricalTopology {
         faces: (100..).take(faces.len()).collect(),
         edges: edge_vertices.iter().map(|&(edge, _, _)| edge).collect(),
-        vertices: vec![1, 2, 3, 4],
+        vertices: vec![1, 2, 3, 4].into(),
         edge_vertices: edge_vertices
             .iter()
             .map(|&(edge, start_vertex, end_vertex)| AsmHistoricalEdge {
@@ -788,6 +822,39 @@ pub(crate) fn tetrahedron_topology() -> AsmHistoricalTopology {
     )
 }
 
+/// The closed tetrahedron of [`tetrahedron_topology`] beside a second one of
+/// faces 104 to 107 and edges 20 to 25.
+pub(crate) fn two_tetrahedra_topology() -> AsmHistoricalTopology {
+    let mut topology = triangle_face_topology(
+        &[
+            (10, 1, 2),
+            (11, 2, 3),
+            (12, 3, 1),
+            (13, 1, 4),
+            (14, 4, 2),
+            (15, 3, 4),
+            (20, 5, 6),
+            (21, 6, 7),
+            (22, 7, 5),
+            (23, 5, 8),
+            (24, 8, 6),
+            (25, 7, 8),
+        ],
+        &[
+            [10, 11, 12],
+            [10, 13, 14],
+            [11, 14, 15],
+            [12, 15, 13],
+            [20, 21, 22],
+            [20, 23, 24],
+            [21, 24, 25],
+            [22, 25, 23],
+        ],
+    );
+    topology.vertices.extend(5..=8);
+    topology
+}
+
 /// Three faces that meet at vertex 40 only, at model point (40, 30, 0) mm.
 pub(crate) fn three_faces_at_one_vertex() -> AsmHistoricalTopology {
     use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalPoint};
@@ -811,12 +878,12 @@ pub(crate) fn three_faces_at_one_vertex() -> AsmHistoricalTopology {
         end_vertex,
     };
     AsmHistoricalTopology {
-        faces: vec![10, 11, 12],
-        loops: vec![110, 111, 112],
+        faces: vec![10, 11, 12].into(),
+        loops: vec![110, 111, 112].into(),
         coedges: (1000..1009).collect(),
         edges: (2000..2009).collect(),
-        vertices: vec![40, 41, 42, 43, 44, 45, 46],
-        points: vec![50],
+        vertices: vec![40, 41, 42, 43, 44, 45, 46].into(),
+        points: vec![50].into(),
         face_loops: vec![
             relation(10, vec![110]),
             relation(11, vec![111]),
@@ -867,36 +934,54 @@ pub(crate) fn three_faces_at_one_vertex() -> AsmHistoricalTopology {
     }
 }
 
-/// History state 4, which holds [`three_faces_at_one_vertex`].
-pub(crate) fn three_face_history() -> AsmHistory {
+/// Let `feature` leave the history state `state_id`.
+pub(crate) fn set_history_state(feature: &mut DesignParameterScope, state_id: i64) {
+    feature
+        .try_edit(|draft| draft.history_state_id = Some(state_id))
+        .unwrap();
+}
+
+/// The history `id`, whose state `state_id` holds
+/// [`three_faces_at_one_vertex`]. The faces 10, 11 and 12 carry `names` under
+/// the Design reference `reference`.
+pub(crate) fn three_face_history(
+    id: &str,
+    state_id: i64,
+    names: [&str; 3],
+    reference: i64,
+) -> AsmHistory {
+    let mut topology = three_faces_at_one_vertex();
+    topology.persistent_subentity_tags = [10, 11, 12]
+        .into_iter()
+        .zip(names)
+        .map(|(face, name)| face_name_tag(face, name, &[reference]))
+        .collect();
+    let state = AsmDeltaState {
+        node_index: 0,
+        ..delta_state(format!("{id}:state#{state_id}"), id, state_id)
+    };
     history(
-        "f3d:history".into(),
+        id.into(),
         0,
         None,
         false,
-        vec![(
-            AsmDeltaState {
-                node_index: 0,
-                ..delta_state("f3d:history:state#4".into(), "f3d:history", 4)
-            },
-            Some(three_faces_at_one_vertex()),
-            Vec::new(),
-        )],
+        vec![(state, Some(topology), Vec::new())],
     )
 }
 
-/// An authored timeline of the two scopes at `records`, in that order.
-pub(crate) fn two_scope_timeline(
+/// An authored timeline of the scopes at `records`, in that order.
+pub(crate) fn authored_timeline(
     stream: &str,
-    records: [u64; 2],
+    records: &[u64],
 ) -> crate::records::entity_header::DesignFeatureTimeline {
     crate::records::entity_header::DesignFeatureTimeline::try_new(
         crate::ids::native_design_feature_timeline_id_in_stream(stream, 0),
         crate::records::entity_header::DesignTimelineFrame::test_items(
             0,
             records
-                .map(|value| crate::records::identity::Located { value, offset: 0 })
-                .to_vec(),
+                .iter()
+                .map(|&value| crate::records::identity::Located { value, offset: 0 })
+                .collect(),
         ),
         crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
         std::num::NonZeroU64::new(1).unwrap(),
@@ -909,7 +994,7 @@ pub(crate) fn two_scope_timeline(
 /// A topology that holds `bodies`, each with no region.
 pub(crate) fn bodies_topology(bodies: &[i64]) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        bodies: bodies.to_vec(),
+        bodies: bodies.to_vec().into(),
         body_regions: bodies
             .iter()
             .map(|&owner_ref| AsmHistoricalRelation {

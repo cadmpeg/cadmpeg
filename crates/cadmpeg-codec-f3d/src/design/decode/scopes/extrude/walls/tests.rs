@@ -5,6 +5,9 @@ use crate::layout::current_extrude_wall_block as block;
 use crate::records::feature::extrude::{
     DesignExtrudePrologue, DesignExtrudeWall, DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
 
 const FIRST: usize = 77;
 const SECOND: usize = FIRST + pair::SECOND_SIDE_EXTENT;
@@ -176,12 +179,40 @@ fn the_wall_block_is_read_behind_an_opaque_target_option() {
             let (prologue, walls) = parse_behind_word(bytes.clone(), word, &members);
             assert_eq!(prologue.opaque_distance_word().unwrap().value.get(), word);
             assert_eq!(walls, expected);
-            assert!(super::stores_wall_block(&prologue, false));
-            assert!(!super::stores_wall_block(&prologue, true));
+            assert!(super::stores_wall_block(&prologue, false, None));
+            assert!(!super::stores_wall_block(&prologue, true, None));
         }
     }
     let (unknown, _) = frame(1, 2, [(0, None), (0, None)]);
     assert_eq!(parse_behind_word(unknown, 5, &members).1, None);
+}
+
+/// The profile-group count takes the place of the block in type versions 5
+/// and 6.
+#[test]
+fn an_early_type_version_stores_no_wall_block() {
+    let (bytes, _) = frame(1, 0, [(0, None), (0, None)]);
+    let (prologue, walls) = parse_behind_word(bytes, 0, &[]);
+    assert!(walls.is_some());
+    for (version, stored) in [
+        (Some(5), false),
+        (Some(6), false),
+        (Some(8), true),
+        (None, true),
+    ] {
+        let mut scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+            DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+                extrude_prologue: Some(prologue),
+                extrude_walls: walls,
+                ..DesignExtrudeScope::default()
+            })),
+            10,
+        );
+        super::withhold_absent_walls(&mut scope, version);
+        let read = scope.extrude_mut().unwrap().extrude_walls;
+        assert_eq!(read, walls.filter(|_| stored));
+    }
 }
 
 #[test]

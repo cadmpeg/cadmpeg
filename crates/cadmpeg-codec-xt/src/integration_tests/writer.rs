@@ -6,7 +6,7 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -221,6 +221,80 @@ fn a_root_part_occurrence_reads_back_as_the_root_part() {
     assert_eq!(roots.len(), 1);
 }
 
+/// A component that is out of the product states no INSTANCE, and its body
+/// reads back nowhere: a BODY that no INSTANCE places is a part of the root.
+#[test]
+fn a_suppressed_component_is_omitted_and_charged() {
+    let mut ir = cadmpeg_test_support::assembly::two_cubes();
+    // The root that `place` states owns neither cube.
+    ir.model.product_definitions.clear();
+    let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
+    let [shown, spare] = [bodies[0].clone(), bodies[1].clone()];
+    for (name, body, x) in [("shown", &shown, 0.0), ("spare", &spare, 40.0)] {
+        let part = part_definition(&format!("test:model:product#{name}"), vec![body.clone()]);
+        let occurrence = placed(name, &part.id, x);
+        ir.model.product_definitions.push(part);
+        place(&mut ir, None, occurrence);
+    }
+    let bodies = |ir: &CadIr| {
+        let owned = ir.model.product_definitions.iter();
+        let owned = owned
+            .map(|definition| definition.bodies.len())
+            .sum::<usize>();
+        (ir.geometry.bodies.len(), owned, ir.model.occurrences.len())
+    };
+    let written = |ir: &CadIr, omitted: Option<&BodyId>| {
+        let (bytes, report) = write(ir).unwrap();
+        let states = |code: XtLossCode, text: &str| {
+            let mut losses = report.losses.iter();
+            losses.any(|loss| loss.code == code.kind() && loss.message.contains(text))
+        };
+        let occurrence = states(XtLossCode::WriterOccurrenceOmitted, "it is suppressed");
+        let body = omitted.map_or("", |body| body.as_str());
+        let body = states(XtLossCode::WriterBodyOmitted, body);
+        assert_eq!([occurrence, body], [omitted.is_some(); 2]);
+        bodies(read(&bytes).ir())
+    };
+    assert_eq!(written(&ir, None), (2, 2, 2));
+    ir.model.occurrences[1].suppressed = Some(true);
+    assert_eq!(written(&ir, Some(&spare)), (1, 1, 1));
+    ir.model.occurrences[0].suppressed = Some(true);
+    assert_eq!(written(&ir, Some(&shown)), (0, 0, 0));
+}
+
+/// The override that one placement of an assembly states for a component
+/// below it changes that placement alone.
+#[test]
+fn a_nested_override_changes_one_placement() {
+    let source = read(&assembly_file());
+    let mut ir = source.ir().clone();
+    let depths = |ir: &CadIr| {
+        let tree = placements(ir);
+        tree.iter().map(|(depth, _, _)| *depth).collect::<Vec<_>>()
+    };
+    let before = depths(&ir);
+    let (root, child) = ir
+        .model
+        .occurrences
+        .iter()
+        .find_map(|root| {
+            let mut definitions = ir.model.product_definitions.iter();
+            let placed = definitions.find(|definition| definition.id == root.prototype)?;
+            Some((root.id.clone(), placed.occurrences.first()?.clone()))
+        })
+        .unwrap();
+    let holder = ir.model.occurrences.iter_mut().find(|row| row.id == root);
+    holder.unwrap().overrides = vec![cadmpeg_ir::products::NestedOverride {
+        path: [child].into_iter().collect(),
+        transform: None,
+        suppressed: Some(true),
+        visible: None,
+        representation: None,
+    }];
+    let decoded = read(&write(&ir).unwrap().0);
+    assert_eq!(depths(decoded.ir()).len(), before.len() - 1);
+}
+
 #[test]
 fn a_placed_root_part_occurrence_reads_back_at_its_placement() {
     let placement = Transform::affine([
@@ -319,6 +393,42 @@ fn an_unranged_line_pcurve_reads_back_on_its_coedge() {
         .losses
         .iter()
         .all(|loss| loss.code != XtLossCode::TopologyFinPcurveRejected.kind()));
+}
+
+/// A face attribute states the colour that a binding alone states of the face.
+#[test]
+fn a_face_binding_colours_the_written_face() {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let face = AppearanceTarget::Face(ir.geometry.faces[0].id.clone());
+    let color = cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0);
+    cadmpeg_test_support::appearance::bind_color(&mut ir, face, "blue", color);
+    let decoded = read(&write(&ir).unwrap().0);
+    let colors = decoded.ir().geometry.faces.iter().map(|face| face.color);
+    assert_eq!(colors.flatten().collect::<Vec<_>>(), [color.unwrap()]);
+}
+
+/// A FACE states the colour that it shows from its body, without the opacity.
+#[test]
+fn a_body_colour_colours_the_written_faces() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let red = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha);
+    ir.geometry.bodies[0].color = red(0.5);
+    let (bytes, report) = write(&ir).unwrap();
+    let decoded = read(&bytes);
+    assert!(decoded
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .all(|face| face.color == red(1.0)));
+    let face = ir.geometry.faces[0].id.as_str();
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "export/value.unwritable"
+            && loss.message.contains(face)));
 }
 
 #[test]
@@ -887,6 +997,57 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
     assert_eq!(pcurve_uses_and_rejections(&read(&bytes)), (0, 0));
 }
 
+/// A FIN runs along its pcurve from the start of the FIN to its end, whether or
+/// not the use states its interval.
+#[test]
+fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::topology::Sense;
+    use cadmpeg_parasolid::test_support::pcurve::{coedge_ends, edge_line_pcurves_cube};
+
+    for stated in [false, true] {
+        let ir = edge_line_pcurves_cube(stated).expect("the pcurve fixture");
+        let (bytes, _) = write(&ir).unwrap();
+        let decoded = read(&bytes);
+        let model = &decoded.ir().geometry;
+        assert_eq!(
+            pcurve_uses_and_rejections(&decoded),
+            (ir.geometry.coedges.len(), 0)
+        );
+        for (index, coedge) in model.coedges.iter().enumerate() {
+            let use_ = &coedge.pcurves[0];
+            let pcurve = model
+                .pcurves
+                .iter()
+                .find(|pcurve| pcurve.id == use_.pcurve)
+                .expect("the read-back pcurve");
+            let [first, last] = use_
+                .parameter_range
+                .map_or([0.0, 1.0], DirectedParameterRange::endpoints);
+            let [start, end] = coedge_ends(decoded.ir(), index).expect("the coedge ends");
+            let expected = match coedge.sense {
+                Sense::Forward => [start, end],
+                Sense::Reversed => [end, start],
+            };
+            for (parameter, expected) in [first, last].into_iter().zip(expected) {
+                let actual = cadmpeg_ir::eval::decode::pcurve_uv(
+                    EvaluationAdmission::Standard,
+                    &pcurve.geometry,
+                    parameter,
+                )
+                .expect("the pcurve has a value")
+                .get();
+                assert!(
+                    (expected.u - actual.u).hypot(expected.v - actual.v) <= POSITION_TOLERANCE,
+                    "stated {stated}, {:?}: {expected:?} {actual:?}",
+                    coedge.id
+                );
+            }
+        }
+    }
+}
+
 /// Whether `report` holds a loss with `code`.
 fn charged(report: &ExportReport, code: XtLossCode) -> bool {
     report.losses.iter().any(|loss| loss.code == code.kind())
@@ -946,6 +1107,35 @@ fn an_edge_on_an_opaque_curve_states_no_curve_and_reads_back() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_face_on_a_cacheless_extrusion_is_omitted_and_the_rest_reads_back() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
+    let omitted = charged_messages(&ir, XtLossCode::WriterFaceOmitted);
+    assert_eq!(omitted.len(), 1);
+    assert!(omitted[0].contains("Extrusion"), "{omitted:?}");
+    let (bytes, _) = write(&ir).unwrap();
+    let decoded = read(&bytes);
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.faces.len(), ir.geometry.faces.len() - 1);
+    assert_eq!(model.edges.len(), ir.geometry.edges.len());
+}
+
+#[test]
+fn an_edge_on_a_cacheless_intersection_states_no_curve() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let edge = cadmpeg_test_support::cacheless::intersect_first_edge(&mut ir);
+    let omitted = charged_messages(&ir, XtLossCode::WriterEdgeCurveOmitted);
+    assert_eq!(omitted.len(), 1);
+    assert!(omitted[0].contains(edge.as_str()), "{omitted:?}");
+    let (bytes, _) = write(&ir).unwrap();
+    let decoded = read(&bytes);
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.faces.len(), ir.geometry.faces.len());
+    let curveless = model.edges.iter().filter(|edge| edge.curve().is_none());
+    assert_eq!(curveless.count(), 1);
 }
 
 #[test]

@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::design::ids::{ParameterId, ParameterProgramId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -17,8 +16,8 @@ use super::expression::Operand;
 use super::program::Program as Statements;
 use super::record::Program;
 use super::{
-    agree, charge_text, is_false, native_text, parameter_target, read_text, reference_tokens,
-    Candidates, Definition, FormulaTransfer,
+    charge_text, is_false, native_text, parameter_target, placed_references, read_text, Candidates,
+    Definition, FormulaTransfer,
 };
 use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::CatiaEntityRecord;
@@ -54,15 +53,14 @@ pub(super) struct Drivers<'a> {
 /// A rule or a law and the outputs that its signature names.
 pub(super) struct Rule<'a> {
     program: Program,
-    /// The tokens of its text, which state a rule that has no neutral body.
-    tokens: Vec<ExpressionToken<ParameterRef>>,
+    /// Its text, which states a rule that has no neutral body.
+    source: ProgramBody,
     /// Every output that is a parameter, with its entity record.
     outputs: Vec<(ParameterId, &'a str)>,
     /// Every output is a parameter that a statement assigns.
     closed: bool,
     checked: bool,
     law: bool,
-    dropped_references: usize,
     /// The records that state the rule.
     pub(super) records: [&'a CatiaEntityRecord; 2],
 }
@@ -234,11 +232,9 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             if *value_kind != kind || matches!(kind, ValueKind::Native(_)) {
                 continue;
             }
-            let checked = match (candidates.stored(output), candidates.stored(input)) {
-                (Some(stored), Some(value)) if agree(&stored, &value) => true,
-                (Some(_), Some(_)) => continue,
-                (None, _) => true,
-                (Some(_), None) => false,
+            let result = candidates.stored(input);
+            let Some(checked) = candidates.confirmed(output, result.as_ref()) else {
+                continue;
             };
             drivers.relations.insert(record.entity.id.as_str());
             drivers.definitions.insert(
@@ -247,7 +243,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                     expression: Expression::Neutral(Neutral(Node::Reference(value.clone()))),
                     inputs: vec![input.clone()],
                     checked,
-                    dropped_references: 0,
                     records: [Some(record.entity), None, None],
                 },
             );
@@ -294,10 +289,8 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         let Some(reading) = read_text(source, &occurrences, &symbols, &kind, candidates) else {
             return Ok(());
         };
-        let checked = match (candidates.stored(output), &reading.result) {
-            (Some(stored), Some(result)) if !agree(&stored, result) => return Ok(()),
-            (Some(_), None) => false,
-            _ => true,
+        let Some(checked) = candidates.confirmed(output, reading.result.as_ref()) else {
+            return Ok(());
         };
         if let Some(candidate) = candidates.0.get_mut(output) {
             let options = &mut candidate.parameter.options;
@@ -332,7 +325,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 expression: reading.expression,
                 inputs: reading.inputs,
                 checked,
-                dropped_references: reading.dropped_references,
                 records: [Some(record.entity), Some(expression), None],
             },
         );
@@ -390,12 +382,13 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             let Some(id) = parameter_target(reference) else {
                 continue;
             };
-            if let Some(stored) = candidates.stored(id) {
-                match outcome.as_ref().map(|outcome| outcome.get(id)) {
-                    Some(Some(Some(value))) if !agree(&stored, value) => return Ok(None),
-                    Some(Some(None)) | None => checked = false,
-                    Some(Some(Some(_)) | None) => {}
-                }
+            let result = outcome.as_ref().map(|outcome| outcome.get(id));
+            if !matches!(result, Some(None)) {
+                let result = result.flatten().and_then(Option::as_ref);
+                let Some(confirmed) = candidates.confirmed(id, result) else {
+                    return Ok(None);
+                };
+                checked &= confirmed;
             }
             outputs.push((id.clone(), target.entity.id.as_str()));
         }
@@ -404,11 +397,16 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 let assigned = read.assigned();
                 outputs.iter().all(|(id, _)| assigned.contains(id))
             });
-        let (tokens, dropped_references) =
-            reference_tokens(source, &relation_symbols(source), &operands);
+        let occurrences = relation_symbols(source);
+        let (tokens, _) =
+            ExpressionToken::split(source, placed_references(&occurrences, &operands));
+        let source = ProgramBody::Source {
+            dialect: ExpressionDialect::Catia,
+            tokens,
+        };
         let body = read
             .and_then(Statements::into_statements)
-            .map_or_else(|| source_body(tokens.clone()), ProgramBody::Neutral);
+            .map_or_else(|| source.clone(), ProgramBody::Neutral);
         let id = crate::ids::neutral_history_id(
             &record.entity.id,
             &cadmpeg_ir::identity_component!("program"),
@@ -420,12 +418,11 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 name: relation_name(record),
                 body,
             },
-            tokens,
+            source,
             outputs,
             closed,
             checked,
             law,
-            dropped_references,
             records: [record.entity, expression],
         }))
     }
@@ -480,12 +477,11 @@ impl Rule<'_> {
     ) {
         let Self {
             mut program,
-            tokens,
+            source,
             outputs,
             closed,
             checked,
             law,
-            dropped_references,
             records: _,
         } = self;
         let assigned = outputs
@@ -494,7 +490,7 @@ impl Rule<'_> {
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
         if !closed || assigned.len() != outputs.len() || outputs.is_empty() {
-            program.body = source_body(tokens);
+            program.body = source;
         }
         for id in assigned {
             if let Some(candidate) = candidates.0.get_mut(id) {
@@ -503,7 +499,6 @@ impl Rule<'_> {
         }
         transfer.unchecked_rule_count += usize::from(!checked);
         transfer.law_count += usize::from(law);
-        transfer.dropped_reference_count += dropped_references;
         transfer.programs.push(program);
     }
 }
@@ -515,13 +510,6 @@ pub(super) fn count_external(record: &NamedRecord<'_>, transfer: &mut FormulaTra
         .into_iter()
         .any(|field| fields.links(field) != 0);
     transfer.external_relation_count += usize::from(external);
-}
-
-fn source_body(tokens: Vec<ExpressionToken<ParameterRef>>) -> ProgramBody {
-    ProgramBody::Source {
-        dialect: ExpressionDialect::Catia,
-        tokens,
-    }
 }
 
 fn symbols<'c>(

@@ -475,39 +475,6 @@ fn history_body_caps_report_the_skipped_body() {
 }
 
 #[test]
-fn the_output_blob_disambiguates_equal_state_identifiers() {
-    let histories = ["a", "b"].map(|source| {
-        AsmHistory::new(
-            format!("f3d:Breps.BlobParts/BREP.{source}:asm-history#0"),
-            0,
-            None,
-            false,
-            Vec::new(),
-        )
-    });
-    assert_eq!(
-        output_history(["f3d:brep/a/entity#1"].into_iter(), &histories, None),
-        Some(histories[0].id.as_str())
-    );
-    assert_eq!(
-        output_history(
-            ["f3d:brep:entity#1"].into_iter(),
-            &histories,
-            Some("Breps.BlobParts/BREP.b")
-        ),
-        Some(histories[1].id.as_str())
-    );
-    assert_eq!(
-        output_history(
-            ["f3d:brep/a/entity#1", "f3d:brep/b/entity#2"].into_iter(),
-            &histories,
-            None
-        ),
-        None
-    );
-}
-
-#[test]
 fn subtype_references_follow_archive_byte_order_across_revisions() {
     use cadmpeg_asm::sab::{Record, Token};
     fn definition(index: usize, offset: usize, z: f64) -> Record {
@@ -579,7 +546,6 @@ fn cube() -> Topology {
 
 fn admitted(topology: Topology) -> bool {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert!(!escapes(&ctx, &topology).expect("references"));
     cadmpeg_ir::admit_closed_topology(&ctx, topology).expect("admission")
 }
 
@@ -626,6 +592,33 @@ fn admission_rejects_a_shell_of_unconnected_faces() {
     }
     cube.shells.push(sides);
     assert!(!admitted(cube));
+}
+
+#[test]
+fn a_body_with_a_composite_edge_curve_is_extracted_with_the_pieces() {
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
+
+    let mut geometry = cadmpeg_ir::examples::unit_cube().expect("cube").geometry;
+    let mut piece = geometry.curves[0].clone();
+    piece.id = cadmpeg_ir::ids::CurveId::mint("test:brep:curve#piece").expect("curve id");
+    geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        segments: vec![CompositeCurveSegment {
+            curve: piece.id.clone(),
+            same_sense: true,
+            transition: CompositeCurveTransition::Continuous,
+        }]
+        .try_into()
+        .expect("one piece"),
+        self_intersect: None,
+    });
+    geometry.curves.push(piece);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let Extract::Nest(topology) =
+        extract(&ctx, &geometry, geometry.bodies[0].id.as_str()).expect("extract cube")
+    else {
+        panic!("the body and the piece are closed");
+    };
+    assert_eq!(topology.curves, geometry.curves);
 }
 
 #[test]

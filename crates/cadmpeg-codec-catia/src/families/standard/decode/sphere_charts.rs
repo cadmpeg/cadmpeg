@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, SphericalGreatCirclePcurve};
@@ -13,6 +14,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
+use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
@@ -368,7 +370,13 @@ impl ArcLocus {
             for index in 0..spans {
                 let stations =
                     [0.2, 0.4, 0.6, 0.8].map(|offset| (f64::from(index) + offset) * step);
-                let lifted = lifted_standard_support_parameters(ctx, surface, &geometry, stations)?;
+                let lifted = lifted_standard_support_parameters(
+                    ctx,
+                    surface,
+                    &ArcChart::default(),
+                    &geometry,
+                    stations,
+                )?;
                 fits = stations.into_iter().zip(lifted).all(|(fraction, point)| {
                     let exact = self.at(fraction);
                     let scale = self.radius / exact.norm();
@@ -404,7 +412,13 @@ impl ArcLocus {
         geometry: &PcurveGeometry,
     ) -> Result<bool, CodecError> {
         let by_azimuth = matches!(geometry, PcurveGeometry::SphericalGreatCircle(_));
-        let lifted = lifted_standard_support_parameters(ctx, surface, geometry, IMAGE_STATIONS)?;
+        let lifted = lifted_standard_support_parameters(
+            ctx,
+            surface,
+            &ArcChart::default(),
+            geometry,
+            IMAGE_STATIONS,
+        )?;
         Ok(IMAGE_STATIONS
             .into_iter()
             .zip(lifted)
@@ -427,11 +441,11 @@ impl ArcLocus {
         );
         let circle_radius = self.cosine.norm();
         let angle = offset.dot(self.sine).atan2(offset.dot(self.cosine));
-        let progress = ((angle - self.start) * self.sweep.signum()).rem_euclid(TAU);
         let slack = self.tolerance / circle_radius;
-        if progress > self.sweep.abs() + slack && progress < TAU - slack {
+        if !angle_in_sweep(angle, self.start, self.start + self.sweep, slack) {
             return false;
         }
+        let progress = ((angle - self.start) * self.sweep.signum()).rem_euclid(TAU);
         self.difference(point, self.at(progress / self.sweep.abs())) <= self.tolerance
     }
 }

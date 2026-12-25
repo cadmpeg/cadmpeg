@@ -811,6 +811,20 @@ pub(crate) fn decode_named_surface_radius(
         return Some((1.0, offset + 1));
     }
     let head = *data.get(offset)?;
+    if head == 0x71
+        && data
+            .len()
+            .checked_sub(offset)
+            .is_some_and(|remaining| remaining >= 8)
+    {
+        return ieee8(data, offset, 0x3f);
+    }
+    if matches!(head, 0x5b..=0xa3) {
+        return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
+    }
+    if head == 0xb7 {
+        return decode_positive_dict(data, offset);
+    }
     if GENERIC_LANE_OPENERS.contains(&head) {
         return decode_in_lane(data, offset, cache);
     }
@@ -819,12 +833,6 @@ pub(crate) fn decode_named_surface_radius(
         view.seek(offset)?;
         let value = crate::assembly::frame_scalar(view.u8()?, &mut view)?;
         return value.is_finite().then_some((value, view.read_len()));
-    }
-    if matches!(head, 0x5b..=0xa3) {
-        return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
-    }
-    if head == 0xb7 {
-        return decode_positive_dict(data, offset);
     }
     decode_in_lane(data, offset, cache)
 }

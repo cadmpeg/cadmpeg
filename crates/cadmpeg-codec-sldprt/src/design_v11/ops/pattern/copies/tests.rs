@@ -254,6 +254,17 @@ fn copies_that_contradict_the_axis_place_a_parallel_axis_through_their_centre() 
 }
 
 #[test]
+fn copies_far_from_the_stated_axis_place_it() {
+    let placed = holes(52)
+        .place([4002.0, 5.5, 7.0])
+        .expect("the four holes place the axis");
+    assert!(
+        placed.distance(Point3::new(2.0, 3.0, 7.0)) <= 1e-9,
+        "{placed:?}"
+    );
+}
+
+#[test]
 fn fewer_than_three_distinct_centres_place_no_axis() {
     let mut solid = Solid::default();
     solid.face(hole(12.0, 3.0), SEED.to_vec());
@@ -295,6 +306,32 @@ fn the_first_copy_directs_the_stated_axis() {
     }
     let (_, direction) = solid.state().expect("the four holes state the axis");
     assert!((direction - Vector3::new(0.0, 0.0, -1.0)).norm() <= 1e-12);
+}
+
+/// Three copies on the second arm, which turns against the axis, a quarter
+/// turn apart from the seed on.
+fn second_arm() -> Solid {
+    let mut solid = Solid::default();
+    solid.face(hole(12.0, 3.0), SEED.to_vec());
+    for instance in 1..4u32 {
+        let turn = -TAU * f64::from(instance) / 4.0;
+        let mut list = vec![124, PATTERN, 200, 0, 0, instance];
+        list.extend(SEED);
+        solid.face(hole(2.0 + 10.0 * turn.cos(), 3.0 + 10.0 * turn.sin()), list);
+    }
+    solid
+}
+
+#[test]
+fn copies_on_the_second_arm_test_and_state_the_axis() {
+    assert!(!second_arm().contradict([2.0, 3.0, 7.0]));
+    assert!(second_arm().contradict([2.0, 3.005, 0.0]));
+    let (point, direction) = second_arm().state().expect("the four holes state the axis");
+    assert!(
+        point.distance(Point3::new(2.0, 3.0, 0.0)) <= 1e-9,
+        "{point:?}"
+    );
+    assert!((direction - Vector3::new(0.0, 0.0, 1.0)).norm() <= 1e-12);
 }
 
 #[test]

@@ -10,13 +10,14 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Targets};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
@@ -421,6 +422,24 @@ fn with_centreline() -> Vec<Line> {
     lines
 }
 
+/// An axis that is the first of several different lines is an assumption.
+#[test]
+fn an_axis_that_is_the_first_of_several_lines_is_named() {
+    let part = part(FULL, &with_centreline(), vec![about_y()]);
+    for several in [false, true] {
+        let mut objects = part.objects();
+        for input in objects.revolutions.inputs.values_mut() {
+            input.first_of_several = several;
+        }
+        let (_, _, typed) =
+            typed_timeline_with_read(&part.ir, &part.native, None, objects, &part.read);
+        let code = SldprtLossCode::DesignRevolveAxisFirstLineAssumed;
+        let note = noted(&typed.operations, code);
+        assert_eq!(note.is_some(), several);
+        assert!(note.is_none_or(|note| note.message.contains(part.feature("Revolve1"))));
+    }
+}
+
 #[test]
 fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
     let part = part(FULL, &with_centreline(), vec![about_y()]);
@@ -512,7 +531,10 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    cadmpeg_ir::design::projection::name_sketch_owners(
+        &mut ir.design,
+        &cadmpeg_ir::codec_id!("sldprt"),
+    );
     ir.design.sketch_entities = typed.sketches.entities;
     ir.design.sketch_constraints = typed.sketches.constraints;
     assert_no_design_findings(&ir);
@@ -891,6 +913,81 @@ fn an_unstored_axis_on_no_line_is_the_one_surface_axis_on_a_profile_line() {
 }
 
 #[test]
+fn the_drawn_part_of_each_profile_curve_decides_the_side_of_a_surface_axis() {
+    use crate::design_read::sketches::{
+        EllipseRadii, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Angle, Length};
+    let angle = |degrees: f64| Angle::new(degrees.to_radians()).unwrap();
+    let length = |value: f64| Length::new(value).unwrap();
+    // The whole circle passes 3 left of the axis `u = 0`.
+    let arc = |start: f64, end: f64| {
+        SketchGeometry::try_from(Geometry::Arc {
+            center: Point2::new(2.0, 10.0),
+            radius: length(5.0),
+            start_angle: angle(start),
+            end_angle: angle(end),
+        })
+        .unwrap()
+    };
+    let ellipse = |u: f64| {
+        SketchGeometry::try_from(Geometry::Ellipse {
+            center: Point2::new(u, 10.0),
+            major_angle: angle(0.0),
+            radii: EllipseRadii {
+                major_radius: length(4.0),
+                minor_radius: length(2.0),
+            },
+            bounds: None,
+        })
+        .unwrap()
+    };
+    let spline = |middle: f64| {
+        SketchGeometry::nurbs(
+            PcurveNurbs::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![
+                    Point2::new(0.0, 0.0),
+                    Point2::new(middle, 10.0),
+                    Point2::new(0.0, 20.0),
+                ],
+                None,
+                false,
+            )
+            .unwrap(),
+        )
+    };
+    for (curve, one_sided) in [
+        (arc(-60.0, 60.0), true),
+        (arc(120.0, 240.0), false),
+        (ellipse(5.0), true),
+        (ellipse(3.0), false),
+        (spline(8.0), true),
+        (spline(-8.0), false),
+    ] {
+        let turn = derived(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+        let mut part = part(FULL, &rectangle(0.0), vec![turn]);
+        part.ir.geometry.surfaces = vec![cylinder("about-left", [0.0; 3], [0.0, 1.0, 0.0])];
+        part.read.sketch_entities.push(SketchEntity::new(
+            SketchEntityId::mint(entity("curve")).unwrap(),
+            SketchId::mint(SKETCH).unwrap(),
+            curve,
+        ));
+        if one_sided {
+            let revolve = read(&part, "Revolve1");
+            assert_eq!(axis_pick(&revolve).0, Some(entity("left")));
+        } else {
+            let revolve = partly_read(&part, "Revolve1", "the axis of a revolve");
+            assert!(axis_unread(&revolve));
+        }
+    }
+}
+
+#[test]
 fn a_partial_turn_without_a_stored_sense_states_no_span() {
     let derived = derived(sensed(about_y(), TurnSense::Stored));
     for turn in [about_y(), derived] {
@@ -1156,19 +1253,119 @@ fn a_sensed_two_sided_turn_binds_both_angles() {
     assert!(!unread.iter().any(|note| note.contains("second direction")));
 }
 
+/// A configuration can set the angle to zero.
 #[test]
-fn a_symmetric_turn_is_not_stated_one_sided() {
-    let mut part = part(
-        QUARTER,
+fn an_angle_of_zero_is_the_extent_of_the_revolve() {
+    let part = part(
+        r#"<Dimension Name="Angle">0deg</Dimension>"#,
+        &with_centreline(),
+        vec![about_y()],
+    );
+    let (revolve, unread) = part.revolve("Revolve1");
+    assert!(matches!(revolve.span, Some(Span::Between { end, .. })
+        if matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
+    assert!(!unread
+        .iter()
+        .any(|note| note.contains("the angle of a revolve")));
+}
+
+/// A second angle without an end condition is an assumption.
+#[test]
+fn a_second_angle_alone_turns_the_revolve_both_ways() {
+    let part = part(
+        r#"<Dimension Name="D1">90deg</Dimension><Dimension Name="D2">30deg</Dimension>"#,
         &with_centreline(),
         vec![sensed(about_y(), TurnSense::Stored)],
     );
-    state_end_condition(&mut part, "Symmetric");
     let (revolve, unread) = part.revolve("Revolve1");
-    assert!(revolve.span.is_none());
-    assert!(unread
+    assert!(matches!(revolve.span, Some(Span::Between { start, end })
+        if matches!(*start, Limit::Amount(Dimension::Parameter(_)))
+            && matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
+    assert!(!unread.iter().any(|note| note.contains("second direction")));
+    let objects = part.objects();
+    let (_, _, typed) = typed_timeline_with_read(&part.ir, &part.native, None, objects, &part.read);
+    let code = SldprtLossCode::DesignRevolveSecondAngleAssumed;
+    assert!(noted(&typed.operations, code).is_some());
+}
+
+/// Each side keeps its own dimension where one of them turns by zero.
+#[test]
+fn a_side_of_zero_does_not_take_the_angle_of_the_other_side() {
+    for (first, second) in [(0.0_f64, 30.0_f64), (30.0, 0.0)] {
+        let dimensions = format!(
+            r#"<Dimension Name="D1">{first}deg</Dimension><Dimension Name="D2">{second}deg</Dimension>"#
+        );
+        let part = part(
+            &dimensions,
+            &with_centreline(),
+            vec![sensed(about_y(), TurnSense::Stored)],
+        );
+        let (revolve, unread) = part.revolve("Revolve1");
+        let Some(Span::Between { start, end }) = revolve.span else {
+            panic!("{:?}", revolve.span)
+        };
+        let named = |limit: &Limit<Angle>, name: &str| {
+            let Limit::Amount(Dimension::Parameter(id)) = limit else {
+                panic!("{limit:?}")
+            };
+            assert!(id.as_str().ends_with(name), "{id:?}");
+        };
+        named(&end, ":0");
+        named(&start, ":1");
+        assert!(!unread.iter().any(|note| note.contains("revolve")));
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveSenseAssumed)
+            .is_some());
+    }
+}
+
+/// An expression that the decoder does not evaluate stays the first side.
+#[test]
+fn a_two_sided_turn_keeps_a_first_side_whose_value_is_not_read() {
+    let mut part = part(
+        r#"<Dimension Name="D1">"turn" * 2</Dimension><Dimension Name="D2">30deg</Dimension>"#,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    state_end_condition(&mut part, "TwoSided");
+    let (revolve, unread) = part.revolve("Revolve1");
+    let Some(Span::Between { start, end }) = revolve.span else {
+        panic!("{:?}", revolve.span)
+    };
+    let parameter = |limit: &Limit<Angle>| match limit {
+        Limit::Amount(Dimension::Parameter(id)) => id.as_str().to_owned(),
+        limit => panic!("{limit:?}"),
+    };
+    assert!(parameter(&end).ends_with(":0"));
+    assert!(parameter(&start).ends_with(":1"));
+    assert!(!unread
         .iter()
-        .any(|note| note.contains("the symmetric extent of a revolve")));
+        .any(|note| note.contains("the angle of a revolve")));
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveSenseAssumed)
+        .is_some());
+}
+
+/// A turn to both sides of the profile is the same solid in either sense.
+#[test]
+fn a_symmetric_turn_states_its_whole_angle() {
+    for turn in [about_y(), sensed(about_y(), TurnSense::Stored)] {
+        let mut part = part(QUARTER, &with_centreline(), vec![turn]);
+        state_end_condition(&mut part, "Symmetric");
+        let (revolve, unread) = part.revolve("Revolve1");
+        assert!(matches!(
+            revolve.span,
+            Some(Span::Symmetric {
+                amount: Some(Dimension::Parameter(_)),
+                measure: Some(SymmetricMeasure::Total),
+                limit: None,
+            })
+        ));
+        assert!(!unread.iter().any(|note| note.contains("revolve")));
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveSenseAssumed)
+            .is_none());
+    }
 }
 
 #[test]

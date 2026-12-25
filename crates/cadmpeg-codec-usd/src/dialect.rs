@@ -6,7 +6,7 @@
 //! text header, or the version bytes of a binary bootstrap header. [`classify`]
 //! is the single construction path for a [`DialectMatch`] in this codec.
 
-use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
+use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch, Grammar};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -28,20 +28,6 @@ const DECLARED_HEADER: &str = "header";
 const DECLARED_VERSION: &str = "version";
 /// Key of the root layer member of a package in [`DialectMatch::declared`].
 const DECLARED_ROOT: &str = "root";
-
-/// A completed classification whose recovery state cannot drift from its
-/// match.
-pub(crate) struct DialectClassification(State);
-
-enum State {
-    /// A declared version: the layer reads with its grammar or the crate
-    /// reader.
-    Admitted(DialectMatch),
-    /// An undeclared text version: the residual identity.
-    Residual(DialectMatch),
-    /// A binary layer of an undeclared version: identified and refused.
-    Refused(DialectMatch),
-}
 
 fn text_row(cookie: Cookie, version: &str) -> Option<DialectId> {
     Some(match (cookie, version) {
@@ -81,54 +67,41 @@ pub(crate) fn package(root: &str) -> DialectMatch {
         .with_declared_entry(cadmpeg_core::nonblank_const!(DECLARED_ROOT), root)
 }
 
-/// Classifies a layer from its header.
-pub(crate) fn classify(header: &Header) -> DialectClassification {
+/// Classifies a layer from its header, with the loss of a text layer of an
+/// undeclared version. A binary layer of an undeclared version is refused.
+pub(crate) fn classify(header: &Header) -> Result<(DialectMatch, Option<LossNote>), CodecError> {
     match header {
         Header::Text { cookie, version } => {
+            let (matched, loss) = match text_row(*cookie, version) {
+                Some(row) => (DialectMatch::admitted(row), None),
+                None => (
+                    DialectMatch::unverified(USD_UNKNOWN, Grammar::of(&USD_USDA_1_3)),
+                    Some(UsdLossCode::SourceDialectUnverified.note(
+                        "the text header names no declared USDA version; the layer was read with \
+                         the USDA 1.3 grammar",
+                    )),
+                ),
+            };
             let declared = format!("{} {version}", cookie.text());
             let key = cadmpeg_core::nonblank_const!(DECLARED_HEADER);
-            match text_row(*cookie, version) {
-                Some(row) => DialectClassification(State::Admitted(
-                    DialectMatch::admitted(row).with_declared_entry(key, &declared),
-                )),
-                None => DialectClassification(State::Residual(
-                    DialectMatch::residual(USD_UNKNOWN).with_declared_entry(key, &declared),
-                )),
-            }
+            Ok((matched.with_declared_entry(key, &declared), loss))
         }
         Header::Binary { version } => {
             let [major, minor, patch] = *version;
             let declared = format!("{major}.{minor}.{patch}");
             let key = cadmpeg_core::nonblank_const!(DECLARED_VERSION);
             match binary_row(*version) {
-                Some(row) => DialectClassification(State::Admitted(
+                Some(row) => Ok((
                     DialectMatch::admitted(row).with_declared_entry(key, &declared),
+                    None,
                 )),
-                None => DialectClassification(State::Refused(
-                    DialectMatch::refused(USD_UNKNOWN).with_declared_entry(key, &declared),
-                )),
+                None => Err(CodecError::UnsupportedDialect {
+                    dialects: Box::new(DialectLayers::of(
+                        DialectMatch::refused(USD_UNKNOWN).with_declared_entry(key, &declared),
+                    )),
+                    message: "the USDC bootstrap header names no declared crate version".to_owned(),
+                }),
             }
-        }
-    }
-}
-
-impl DialectClassification {
-    /// The admitted or residual match of a layer, or the refusal of a
-    /// binary layer of an undeclared version.
-    pub(crate) fn admit(self) -> Result<(DialectMatch, Option<LossNote>), CodecError> {
-        match self.0 {
-            State::Admitted(matched) => Ok((matched, None)),
-            State::Residual(matched) => Ok((
-                matched,
-                Some(UsdLossCode::SourceDialectUnverified.note(
-                    "the text header names no declared USDA version; the layer was read with \
-                     the USDA 1.3 grammar",
-                )),
-            )),
-            State::Refused(matched) => Err(CodecError::UnsupportedDialect {
-                dialects: Box::new(DialectLayers::of(matched)),
-                message: "the USDC bootstrap header names no declared crate version".to_owned(),
-            }),
         }
     }
 }

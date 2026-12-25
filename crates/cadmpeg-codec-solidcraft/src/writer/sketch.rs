@@ -17,6 +17,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,20 +105,11 @@ fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecErro
         PlanarCurve::Circle { center, radius } => {
             json!({"type": "circle", "c": points.add(position(*center)), "r": radius.get()})
         }
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let c = position(*center);
-            let at = |angle: f64| {
-                [
-                    c[0] + radius.get() * angle.cos(),
-                    c[1] + radius.get() * angle.sin(),
-                ]
-            };
-            json!({"type": "arc", "c": points.add(c), "a": points.add(at(start.get())), "b": points.add(at(end.get()))})
+        PlanarCurve::Arc { center, .. } => {
+            let [start, end] = geometry
+                .ends()
+                .ok_or_else(|| refuse("has an arc without finite ends"))?;
+            json!({"type": "arc", "c": points.add(position(*center)), "a": points.add(position(start)), "b": points.add(position(end))})
         }
         PlanarCurve::Ellipse {
             center,
@@ -289,18 +281,6 @@ const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
 /// noise and below a visible sketch angle.
 const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
 
-/// Counter-clockwise sweep from `start` to `end`, in radians. A stored end
-/// that comes before the start is the long turn. A sweep of one full turn is
-/// zero, the same rule the region arrangement uses.
-pub(super) fn ccw_sweep(start: f64, end: f64) -> f64 {
-    let sweep = end - start;
-    if sweep > 0.0 && sweep < std::f64::consts::TAU {
-        sweep
-    } else {
-        sweep.rem_euclid(std::f64::consts::TAU)
-    }
-}
-
 struct Carrier {
     center: [f64; 2],
     radius: f64,
@@ -363,7 +343,7 @@ fn round_carriers(points: &[[f64; 2]], curves: &[Value]) -> Vec<Carrier> {
                 carriers.push(Carrier {
                     center,
                     radius,
-                    span: Some((start_angle, ccw_sweep(start_angle, end_angle))),
+                    span: Some((start_angle, counterclockwise_sweep(start_angle, end_angle))),
                 });
             }
             _ => {}
@@ -382,9 +362,8 @@ fn on_carrier(carrier: &Carrier, point: [f64; 2]) -> bool {
     let Some((start, sweep)) = carrier.span else {
         return true;
     };
-    let along = (dv.atan2(du) - start).rem_euclid(std::f64::consts::TAU);
     let margin = CARRIER_SNAP_MM / carrier.radius;
-    along <= sweep + margin || along >= std::f64::consts::TAU - margin
+    angle_in_sweep(dv.atan2(du), start, start + sweep, margin)
 }
 
 /// Millimetres. Two round carriers count as the same circle when their centers
@@ -1435,52 +1414,34 @@ fn collect_references(ir: &CadIr) -> Result<TextReferences, CodecError> {
     Ok(text)
 }
 
+/// The principal plane that the plane coincides with, where no other setting
+/// of the construction moves it.
 fn principal_plane(
     plane: &cadmpeg_ir::design::construction::Construction<
         cadmpeg_ir::design::construction::kinds::Frame,
     >,
 ) -> Option<PrincipalEntity> {
-    use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
-    use cadmpeg_ir::design::selection::{Anchor, Picks};
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
     if !plane.after.is_empty() || plane.solution.is_some() || plane.mode.is_some() {
         return None;
     }
     let [input] = plane.inputs.as_slice() else {
         return None;
     };
-    if !matches!(
-        input.role.as_ref(),
-        Some(role)
-            if role.subject == Subject::Whole && matches!(role.relation, Relation::Coincident)
-    ) {
+    if input.role
+        != Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Coincident,
+        })
+        || input.value.is_some()
+        || input.reversed == Some(true)
+    {
         return None;
     }
-    if input.value.is_some() || input.reversed == Some(true) {
-        return None;
+    match input.principal()? {
+        (entity, None) => Some(entity),
+        (_, Some(_)) => None,
     }
-    let InputReference::Picks(selection) = input.reference.as_ref()? else {
-        return None;
-    };
-    if selection.at != Anchor::Input || selection.native.is_some() {
-        return None;
-    }
-    let Picks::Named(picks) = &selection.picks else {
-        return None;
-    };
-    let [pick] = picks.as_slice() else {
-        return None;
-    };
-    if pick.context.is_some() || pick.domain.is_some() {
-        return None;
-    }
-    let PickTarget::Principal {
-        entity,
-        container: None,
-    } = &pick.target
-    else {
-        return None;
-    };
-    Some(*entity)
 }
 
 fn principal_origin_plane(
@@ -2057,16 +2018,11 @@ mod tests {
                     at: Anchor::Input,
                     picks: Picks::Named(
                         Members::new(vec![Picked {
-                            target: PickTarget::Principal {
+                            context,
+                            ..Picked::new(PickTarget::Principal {
                                 entity: PrincipalEntity::XyPlane,
                                 container: None,
-                            },
-                            context,
-                            native: None,
-                            domain: None,
-                            witness: None,
-                            resolved: None,
-                            resolution: None,
+                            })
                         }])
                         .unwrap(),
                     ),
@@ -2750,43 +2706,101 @@ mod tests {
             SketchPattern, SketchPatternInstance, SketchPatternLayout,
         };
         use cadmpeg_test_support::design;
-        let mut ir = line_sketch(
+        let ir = line_sketch(
             [[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0], [0.0, -10.0]]
                 .map(|p| design::circle(p, 1.0))
                 .to_vec(),
         );
-        design::push_constraint(
-            &mut ir,
-            "Sketch",
-            "turn",
-            SketchRelation::Pattern(Box::new(SketchPattern {
-                seeds: vec![design::entity_id("Sketch-0")],
-                layout: SketchPatternLayout::Circular {
-                    center: Operand::Frame(PrincipalEntity::Origin),
-                    spacing: Spacing::Fit {
-                        count: Some(Dimension::Literal(4)),
-                    },
-                    sides: None,
-                },
-                instances: (1..=3)
-                    .map(|i| SketchPatternInstance {
-                        index: InstanceIndex(vec![i]),
-                        entities: vec![design::entity_id(&format!("Sketch-{i}"))],
-                        suppressed: None,
-                    })
-                    .collect(),
-            })),
-        );
-        let record = write_sketch(&ir, "Sketch").unwrap();
-        let kind = &record["sketch"]["patterns"][0]["kind"];
-        assert_eq!(kind["angle"], 360.0);
-        assert_eq!(kind["center"], "origin");
-        assert_eq!(kind["count"], 4);
-        let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation else {
-            panic!("unexpected branch")
+        let mut turned = ir.clone();
+        let span = design::push_length(&mut turned, "Sketch", "alpha", std::f64::consts::TAU);
+        turned.design.parameters[0].kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::ANGLE,
+        ));
+        let Dimension::Parameter(alpha) = &span else {
+            panic!("a bound span")
         };
-        pattern.instances[0].suppressed = Some(true);
-        refused(&ir);
+        let mut lineage = super::super::lower::Lineage::default();
+        lineage.parameters.insert(alpha.clone(), "alpha".to_owned());
+        let write = |ir: &CadIr| {
+            record(
+                &SketchSource::new(ir),
+                &design::sketch_id("Sketch"),
+                1,
+                "Sketch",
+                false,
+                false,
+                &lineage,
+            )
+        };
+        let count = Some(Dimension::Literal(4));
+        let rounded = cadmpeg_ir::scalar::Angle::new(std::f64::consts::TAU - 5.0e-10).unwrap();
+        for (mut ir, spacing, expression) in [
+            (
+                ir.clone(),
+                Spacing::Fit {
+                    count: count.clone(),
+                },
+                None,
+            ),
+            (
+                ir.clone(),
+                Spacing::Span {
+                    count: count.clone(),
+                    span: Some(Dimension::Literal(cadmpeg_ir::scalar::Angle::FULL_TURN)),
+                },
+                None,
+            ),
+            (
+                ir.clone(),
+                Spacing::Span {
+                    count: count.clone(),
+                    span: Some(Dimension::Literal(rounded)),
+                },
+                None,
+            ),
+            (
+                turned,
+                Spacing::Span {
+                    count,
+                    span: Some(span),
+                },
+                Some("alpha"),
+            ),
+        ] {
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                "turn",
+                SketchRelation::Pattern(Box::new(SketchPattern {
+                    seeds: vec![design::entity_id("Sketch-0")],
+                    layout: SketchPatternLayout::Circular {
+                        center: Operand::Frame(PrincipalEntity::Origin),
+                        spacing,
+                        sides: None,
+                    },
+                    instances: (1..=3)
+                        .map(|i| SketchPatternInstance {
+                            index: InstanceIndex(vec![i]),
+                            entities: vec![design::entity_id(&format!("Sketch-{i}"))],
+                            suppressed: None,
+                        })
+                        .collect(),
+                })),
+            );
+            let written = write(&ir).unwrap().0;
+            let pattern = &written["sketch"]["patterns"][0];
+            let kind = &pattern["kind"];
+            assert_eq!(kind["angle"], 360.0);
+            assert_eq!(kind["center"], "origin");
+            assert_eq!(kind["count"], 4);
+            assert_eq!(pattern["expressions"]["angle"].as_str(), expression);
+            let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation
+            else {
+                panic!("unexpected branch")
+            };
+            pattern.instances[0].suppressed = Some(true);
+            assert!(matches!(write(&ir), Err(CodecError::NotImplemented(_))));
+        }
     }
 
     fn offset_sketch(curves: Vec<PlanarCurve>) -> CadIr {

@@ -110,6 +110,27 @@ fn mesh_losses_are_emitted() {
 }
 
 #[test]
+fn a_concave_face_with_too_many_vertices_is_reported() {
+    const VERTICES: u32 = 8200;
+    let points: Vec<String> = (0..VERTICES)
+        .map(|at| {
+            let angle = std::f64::consts::TAU * f64::from(at) / f64::from(VERTICES);
+            let radius = f64::from(1 + at % 2);
+            format!("({}, {}, 0)", radius * angle.cos(), radius * angle.sin())
+        })
+        .collect();
+    let indices: Vec<String> = (0..VERTICES).map(|at| at.to_string()).collect();
+    assert_decode_emits(
+        &mesh(&format!(
+            "int[] faceVertexCounts = [{VERTICES}]\nint[] faceVertexIndices = [{}]\npoint3f[] points = [{}]",
+            indices.join(", "),
+            points.join(", ")
+        )),
+        UsdLossCode::MeshFaceCutApproximated,
+    );
+}
+
+#[test]
 fn unusable_color_names_its_prim_and_keeps_the_mesh() {
     let text = mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"vertex\"\n)\nfloat[] primvars:displayOpacity = [0.5]"));
     let result = decode(&text);
@@ -1018,4 +1039,55 @@ fn pmi_mesh_is_not_written_as_geometry() {
         .losses
         .iter()
         .any(|loss| loss.code == UsdLossCode::ExportDisplayMeshNotWritten.kind()));
+}
+
+/// A material that a folded `BrepArray` binds and the layer does not hold is
+/// reported as one that an occurrence binds is.
+#[test]
+fn a_missing_material_of_a_folded_brep_is_reported_as_a_material() {
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/golden/fixtures/brep_array_box.usda",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture");
+    let bound = text
+        .replacen(
+            "def Xform \"Occurrence\"\n{\n",
+            "def Xform \"Occurrence\"\n{\n    rel material:binding = </Looks/Absent>\n",
+            1,
+        )
+        .replacen(
+            "        float3[] extent = [",
+            "        rel material:binding = </Looks/Absent>\n        float3[] extent = [",
+            1,
+        );
+    assert_eq!(bound.matches("</Looks/Absent>").count(), 2, "{bound}");
+    let result = decode(&bound);
+    let messages: Vec<&str> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == UsdLossCode::MaterialNotTransferred.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "material bindings were not transferred: /Occurrence/Brep: material /Looks/Absent, \
+          /Occurrence: material /Looks/Absent"
+        ]
+    );
+}
+
+#[test]
+fn a_default_prim_loses_its_control_characters_with_a_charge() {
+    let result = decode("#usda 1.0\n(\n    defaultPrim = \"Fra\\tme\"\n)\n");
+    assert!(emitted(
+        &result.report().losses,
+        UsdLossCode::HeaderControlsOmitted
+    ));
+    assert_eq!(
+        result.ir().source.as_ref().unwrap().attributes["default_prim"],
+        "Frame"
+    );
 }

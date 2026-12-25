@@ -11,14 +11,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::options::{BodyForm, NativeOption, NativeOptions};
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -108,8 +110,8 @@ pub(super) struct Sources<'a> {
     pub(super) features: Vec<Source<'a>>,
     /// The variable assignments without an id, by their position.
     pub(super) unidentified: Vec<(usize, &'a Value)>,
-    /// Variable names that became ambiguous at a given timeline slot.
-    pub(super) ambiguous_variables: BTreeMap<String, Option<usize>>,
+    /// Variable names that take no readable binding at a given timeline slot.
+    pub(super) unbound_variables: BTreeMap<String, Option<usize>>,
     /// The row of each variable the captured local variable table names once.
     pub(super) variable_rows: BTreeMap<String, usize>,
     /// External Variable Studios registered for `RefTarget::External`.
@@ -264,34 +266,7 @@ impl<'a> Source<'a> {
     }
 
     fn hole_key(&self, key: &'static str) -> &'static str {
-        if self.kind() != Some("hole")
-            || !(features::enabled(self.record, "isV2") == Ok(true)
-                || features::value(self.record, "holeVersion") == Some("V3"))
-        {
-            return key;
-        }
-        let versioned = match key {
-            "style" => "styleV2",
-            "endStyle" => "endStyleV2",
-            "holeDiameter" => "holeDiameterV2",
-            "tapDrillDiameter" => "tapDrillDiameterV2",
-            "majorDiameter" => "majorDiameterV2",
-            "cBoreDiameter" => "cBoreDiameterV2",
-            "cBoreDepth" => "cBoreDepthV2",
-            "cSinkDiameter" => "cSinkDiameterV2",
-            "cSinkAngle" => "cSinkAngleV2",
-            "holeDepth" => "holeDepthV2",
-            "tipAngle" => "tipAngleV2",
-            "depthToTip" => "depthToTipV2",
-            "tappedDepth" => "tappedDepthV2",
-            "isTappedThrough" => "isTappedThroughV2",
-            _ => return key,
-        };
-        if features::parameter(self.record, versioned).is_ok() {
-            versioned
-        } else {
-            key
-        }
+        features::hole_key(self.record, key)
     }
 
     fn peek_tag(&self, key: &'static str) -> Option<&str> {
@@ -553,10 +528,11 @@ impl Source<'_> {
         let native = super::text(self.record, "featureId")?;
         parameter::owner(native)?;
         for &(key, role, dimension) in quantity_roles(self.record) {
-            if features::parameter(self.record, key).is_err() || !self.quantity_active(key) {
+            let row = self.hole_key(key);
+            if features::parameter(self.record, row).is_err() || !self.quantity_active(key) {
                 continue;
             }
-            let id = parameter::mint(&format!("{native}/{key}"))?;
+            let id = parameter::mint(&format!("{native}/{row}"))?;
             if history.parameters.iter().any(|known| known.id == id) {
                 continue;
             }
@@ -567,7 +543,7 @@ impl Source<'_> {
                     role
                 };
             if let Some(parameter) =
-                features::formula(self.record, self.ordinal, key, role, dimension, history)?
+                features::formula(self.record, self.ordinal, row, role, dimension, history)?
             {
                 self.parameters.push(parameter);
             }
@@ -617,7 +593,19 @@ pub(super) fn project<'a>(
             &format!("{reason}; the design states the constraint native"),
         );
     }
-    let definition = owner(ctx, ir)?;
+    // The STEP export states the root definition, or none.
+    let part_studio = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("part-studio"),
+    );
+    let definition = ir
+        .root_definition(
+            ctx,
+            part_studio,
+            cadmpeg_ir::products::ExternalDocument::default(),
+        )?
+        .id
+        .clone();
     for source in &sources.features {
         if source.kind() == Some("sheetMetalStart") {
             ir.design.sheet_metal_rules.push(
@@ -803,7 +791,9 @@ pub(super) fn project<'a>(
         let unstated =
             sketched.unread.contains(&feature) || typed_operation && source.usage.unread();
         let mut operation = operation;
-        attach_dependency_identities(&mut operation, &source.dependency_identities);
+        if let Some(settings) = operation.source_settings_mut() {
+            write_dependency_identities(settings, &source.dependency_identities);
+        }
         designed.push(Feature {
             unstated: unstated.then_some(Unstated::Members),
             id: feature,
@@ -967,50 +957,6 @@ pub(super) fn external_definition_id(
     .map_err(|_| "the pinned Part Studio identity is invalid".into())
 }
 
-fn attach_dependency_identities(
-    operation: &mut FeatureOperation,
-    identities: &DependencyIdentities,
-) {
-    if identities.is_empty() {
-        return;
-    }
-    let settings = match operation {
-        FeatureOperation::Datum(op) => &mut op.source_settings,
-        FeatureOperation::Extrude(op) => &mut op.source_settings,
-        FeatureOperation::Revolve(op) => &mut op.source_settings,
-        FeatureOperation::Sweep(op) => &mut op.source_settings,
-        FeatureOperation::HelicalSweep(op) => &mut op.source_settings,
-        FeatureOperation::Loft(op) => &mut op.source_settings,
-        FeatureOperation::Fillet(op) => &mut op.source_settings,
-        FeatureOperation::Chamfer(op) => &mut op.source_settings,
-        FeatureOperation::Shell(op) => &mut op.source_settings,
-        FeatureOperation::Draft(op) => &mut op.source_settings,
-        FeatureOperation::Thicken(op) => &mut op.source_settings,
-        FeatureOperation::Offset(op) => &mut op.source_settings,
-        FeatureOperation::Hole(op) => &mut op.source_settings,
-        FeatureOperation::Pattern(op) => &mut op.source_settings,
-        FeatureOperation::Combine(op) => &mut op.source_settings,
-        FeatureOperation::Split(op) => &mut op.source_settings,
-        FeatureOperation::DeleteBodies(op) => &mut op.source_settings,
-        FeatureOperation::TransformBodies(op) => &mut op.source_settings,
-        FeatureOperation::MoveFaces(op) => &mut op.source_settings,
-        FeatureOperation::DeleteFaces(op) => &mut op.source_settings,
-        FeatureOperation::Extend(op) => &mut op.source_settings,
-        FeatureOperation::SheetMetal(op) => &mut op.source_settings,
-        FeatureOperation::Stored {
-            source_settings, ..
-        }
-        | FeatureOperation::Unresolved {
-            source_settings, ..
-        }
-        | FeatureOperation::Native {
-            source_settings, ..
-        } => source_settings,
-        _ => return,
-    };
-    write_dependency_identities(settings, identities);
-}
-
 fn write_dependency_identities(settings: &mut NativeOptions, identities: &DependencyIdentities) {
     if identities.is_empty() {
         return;
@@ -1090,15 +1036,13 @@ fn install_scope(
     bar: &RollbackBar,
     definition: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> Result<usize, String> {
-    let container = id("container", "Part Studio");
-    let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
+    let timeline = ContainerId::mint(id("container", "Part Studio")).map_err(|e| e.to_string())?;
     let members: Vec<_> = ir
         .design
         .features
         .iter()
-        .map(|feature| json!({"kind":"feature","value":feature.id}))
+        .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    let count = members.len();
     // The bar stands before the first kept member at or after the stored
     // rollback feature. The current state is the state before the bar.
     let barred = bar.0.iter().find_map(|native| {
@@ -1108,71 +1052,35 @@ fn install_scope(
             .iter()
             .position(|feature| feature.id.as_str() == member)
     });
-    let (rollback, at) = match barred {
-        Some(0) => (
-            json!({"kind":"before","value":members[0]}),
-            json!({"kind":"start","value":container}),
-        ),
-        Some(index) => (
-            json!({"kind":"before","value":members[index]}),
-            json!({"kind":"after","value":members[index - 1]}),
-        ),
-        None => (
-            json!({"kind":"end"}),
-            json!({"kind":"after","value":members[members.len() - 1]}),
-        ),
+    let built = barred.unwrap_or(members.len());
+    let (rollback, at) = Rollback::built_through(&timeline, &members, Some(built));
+    let current = CurrentState {
+        at,
+        bodies: ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
     };
-    push(
-        &mut ir.design.containers,
-        json!({"kind":"ordered","value":{"id":container,"kind":"timeline","members":members,"folders":[],"rollback":rollback}}),
-    )?;
-    push(
-        &mut ir.design.scopes,
-        json!({"definition":definition,"roots":[container],"active_arrangements":[],"occurrences":{},"unproduced":[],
-        "current":[{"at":at,"bodies":bodies,"poses":[],"status":"current"}]}),
-    )?;
-    Ok(barred.unwrap_or(count))
-}
-
-/// Adds the record that `row` states.
-fn push<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, row: Value) -> Result<(), String> {
-    arena.push(
-        json::from_value(row)
-            .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?,
-    );
-    Ok(())
-}
-
-/// The Part Studio's root definition, stated where the STEP export states
-/// none.
-fn owner(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-) -> Result<cadmpeg_ir::ids::ProductDefinitionId, CodecError> {
-    let placed: BTreeSet<_> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| occurrence.prototype.clone())
-        .collect();
-    if let Some(root) = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root() && !placed.contains(&definition.id))
-    {
-        return Ok(root.id.clone());
-    }
-    let stated = cadmpeg_ir::ids::ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("part-studio"),
-    );
-    ir.state_root_definition(
-        ctx,
-        stated.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
-    )?;
-    Ok(stated)
+    ir.design.containers.push(Container::Ordered {
+        id: timeline.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members,
+        folders: Vec::new(),
+        rollback,
+        placement: None,
+    });
+    ir.design.scopes.push(DesignScope {
+        roots: vec![timeline],
+        current: vec![current],
+        ..DesignScope::new(definition.clone())
+    });
+    Ok(built)
 }
 
 #[cfg(test)]

@@ -15,8 +15,10 @@
 
 use cadmpeg_core::decode::View;
 
-use super::line::{self, Line, Segment};
-use super::{counted, REPEAT, STRING};
+use super::line::{Line, Segment};
+use super::{REPEAT, STRING};
+use crate::equation::quoted;
+use crate::framed_string::text_at;
 use crate::layout::equation_dimension_reference_token as reference;
 use crate::layout::equation_expression_separator as separator;
 use crate::layout::equation_token_words as words;
@@ -56,7 +58,7 @@ pub(super) fn read(payload: &[u8], side: usize, form: u8, line: &Line) -> Option
         return None;
     }
     let (assigned, end) = operand(payload, side + 2, &line.name)?;
-    let (_, repeated) = counted(payload, end)?;
+    let (_, repeated) = text_at(payload, end)?;
     let lead = &separator::SEPARATOR_LEAD_VALUE;
     if payload.get(repeated..repeated.checked_add(lead.len())?)? != lead {
         return None;
@@ -113,7 +115,7 @@ fn operand(payload: &[u8], at: usize, name: &str) -> Option<(Option<f64>, usize)
 fn evaluated(payload: &[u8], at: usize, name: usize) -> Option<f64> {
     let mut start = find_from(payload, STRING, at)?;
     while start < name {
-        if let Some((text, _)) = counted(payload, start).filter(|(_, end)| *end == name) {
+        if let Some((text, _)) = text_at(payload, start).filter(|(_, end)| *end == name) {
             let value = text.trim().parse::<f64>().ok()?;
             return value.is_finite().then_some(value);
         }
@@ -181,7 +183,7 @@ fn token(payload: &[u8], at: usize) -> Option<(String, u32, usize)> {
     } else {
         class_end(payload, at)?
     };
-    let (text, end) = counted(payload, start)?;
+    let (text, end) = text_at(payload, start)?;
     let lead = View::u32_le_at(payload, end)?;
     let after = end.checked_add(words::LEN)?;
     (after <= payload.len()).then_some((text, lead, after))
@@ -204,5 +206,5 @@ fn name_token(payload: &[u8], from: usize, name: &str) -> Option<(usize, usize)>
 
 /// Whether a token's text is `name` quoted, in any letter case.
 fn same_name(text: &str, name: &str) -> bool {
-    text.to_lowercase() == line::quoted(name).to_lowercase()
+    text.to_lowercase() == quoted(name).to_lowercase()
 }

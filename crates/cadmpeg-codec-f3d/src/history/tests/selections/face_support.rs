@@ -23,7 +23,7 @@ fn reference() -> DesignRecipeReference {
 #[test]
 fn extrude_support_keeps_the_first_reference_after_context_subtraction() {
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 11, 12, 13],
+        faces: vec![10, 11, 12, 13].into(),
         face_surfaces: (10..14)
             .map(|entity| AsmHistoricalCarrierBinding {
                 entity,
@@ -114,7 +114,7 @@ fn a_support_context_states_the_unique_preceding_plane_or_cylinder() {
     };
     let surface = |cylinders: Vec<AsmHistoricalCylinder>, planes: Vec<AsmHistoricalPlane>| {
         let topology = AsmHistoricalTopology {
-            faces: vec![4],
+            faces: vec![4].into(),
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 4,
                 carrier: 20,

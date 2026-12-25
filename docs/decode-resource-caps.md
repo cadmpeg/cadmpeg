@@ -64,6 +64,8 @@ Decompression output charges decompressed bytes only. Working parse trees and ca
 
 `DecodeContext::scratch` isolates optional evidence work—such as Inventor history bodies, state views, profile wires, and Loft or key probes—in a separate arena whose allowance scales with carrier length. Kept results admit their bytes and entities together into the main session, whereas a refusal drops only that evidence without fusing the session. F3Z composition applies identical evidence allowances at every assembly position.
 
+The SolidWorks replay of stored states reads each state in a `DecodeContext::try_transaction` that it rolls back. The read runs under what the session has left and gives its charges back, because its records leave with it. The replay loop admits the records of the delta that an evaluation keeps, before it reads the next state. A refusal inside a read refuses the session.
+
 ## Scan limits
 
 `ScanLimits` in [`crates/cadmpeg-core/src/scan/mod.rs`](../crates/cadmpeg-core/src/scan/mod.rs) bounds feature-only design scans via a cumulative `ScanBudget`. Exhaustion halts the scan with `StopReason` while preserving already-admitted rows.
@@ -91,13 +93,13 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | --- | --- | --- | --- | --- |
 | `cadmpeg-codec-f3d` | `src/design/decode/operands.rs` (4 sites) | `RECIPE_SIDE_SEARCH_WORK` | `1 << 22` | Edge/face recipe side search (`feature.recipe-search-budget-exceeded`). |
 | `cadmpeg-codec-f3d` | `src/design/decode/scopes/pattern.rs` | `RECTANGULAR_PATTERN_RUN_WORK` | `1 << 20` | Rectangular pattern run search (`feature.pattern-instance-search-capped`). |
-| `cadmpeg-codec-f3d` | `src/design/feature_project.rs` | `PARAMETER_ORDER_WORK` | `1 << 22` | Parameter ordering (`parameter.order-budget-exceeded`). |
 | `cadmpeg-codec-f3d` | `src/design/sketch_project.rs` | `SPATIAL_PROFILE_SEARCH_WORK` | `1 << 24` | Spatial sketch profile search (`sketch.profile-search-capped`). |
 | `cadmpeg-parasolid` | `src/xt/driver.rs` | `transfer_limit` | 8/chart, `1_024..=65_536` | Opposite-chart transfer budget (`intersection.pcurve-completion-bounded`). |
 | `cadmpeg-parasolid` | `src/xt/driver.rs` (3 sites) | `support_uv_limit` | 4/chart sample, `1_024..=1_048_576` | Support-UV validation and direct and coupled completion budgets (same loss). |
 | `cadmpeg-codec-creo` | `src/container.rs` | `data.len()` | input length | `#UGC_TOC` header/row scan (`container.toc-scan-capped`). |
 | `cadmpeg-codec-creo` | `src/decode/sweep/profiles.rs` | `PROFILE_VALIDATION_WORK_PER_PIECE` | `max(256 * pieces, 1 << 22)` | Extrusion profile validation (`topology.extrusion-body-rejected`). |
 | `cadmpeg-parasolid` | `src/xt/emitted/evaluate.rs` (2 sites) | `SURFACE_SOLVER_LOCAL_WORK` | `1_000_000` | NURBS inversion and chord bound (`geometry.surface-solver-work-capped`). |
+| `cadmpeg-codec-step` | `src/reader/geometry.rs` | `OFFSET_FIT_WORK_PER_RECORD` | `max(1 << 26, 1024 * records)` | Spline fits of the `OFFSET_CURVE_3D` curves of a file (`step/decode.warning`). |
 | `cadmpeg-codec-sldprt` | `src/parasolid.rs` | `PROBE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | Zlib header candidate probes (`container.parasolid-probe-capped`). |
 | `cadmpeg-codec-sldprt` | `src/tessellation.rs` | `TESSELLATION_OWNER_WORK` | `max(1 << 30, (1 << 17) * rows)` | Surface-owner trims/containment (`tessellation.owner-work-capped`). |
 | `cadmpeg-codec-sldprt` | `src/pmi.rs`, `src/pmi/patch_slots.rs` | `PMI_PARSE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | MessagePack PMI parse (`pmi.semantic-parse-capped`). |
@@ -130,7 +132,7 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | IGES | Occurrence expansion, Type 124 chains, and composite flattening charge `enter_nested` (clamped to `max_recursion_depth`); planar polyline checks share `PlanarPairBudget`; Bezier operations check `MAX_BEZIER_BLENDS`. |
 | Rhino | Instance expansion uses `ExpansionBudget`; mesh inflation charges decompression ceilings, and `MeshBudget` skips individual meshes without fusing. |
 | NX | `GeometryWorkBudget` slices emit `intersection.pcurve-completion-bounded` or `geometry.adaptive-work-bounded`; source scans, `MAX_STABLE_GRAPH_WORK`, and `MAX_ARITHMETIC_WORK` emit `source.scan-bounded`, `native.record-identity-bounded`, and `container.display-jt-arithmetic-lane-bounded` (unresolvable Display-JT meshes drop with `carrier.display-jt-tessellations-dropped`). |
-| Fusion (`.f3d`) | Recipe, pattern, parameter-order, spatial-profile, extrude-profile, and history-binding bounds emit losses naming their constant; history binding checks `retained_bytes_available()`. |
+| Fusion (`.f3d`) | Recipe, pattern, spatial-profile, extrude-profile, and history-binding bounds emit losses naming their constant; history binding checks `retained_bytes_available()`. |
 | FreeCAD | Link-array occurrences admit against `max_entities` before building; sketch profile chaining uses one `WorkBudget` per sketch. |
 | Creo | Relation evaluation bounds text with `curve-expression.text-capped`; spline, plane-support, and section-sign caps skip individual items with losses. |
 | Inventor | Measures shared parameter expression nodes once, skipping past `MAX_EXPRESSION_TEXT_BYTES` (`parameter.expression-bounded`) and charging emitted text to `retain_bytes`. |

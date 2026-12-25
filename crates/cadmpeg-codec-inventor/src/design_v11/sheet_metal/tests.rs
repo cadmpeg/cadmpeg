@@ -242,11 +242,8 @@ fn projected_document(
         reads.push(ReadParameter {
             id: ParameterId::mint("inventor:design:parameter#kfactor").expect("id"),
             owner: None,
-            source_ordinal: 0,
-            closure_ordinal: 0,
             name: STYLE_FACTOR_NAME.into(),
-            expression: "0.44".into(),
-            dependencies: Vec::new(),
+            formula: crate::test_support::formula("0.44", &[]),
             dimension: PmDcUnitDimension::Dimensionless,
             number: Some(value),
             symbol: None,
@@ -403,11 +400,11 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
     let parameter_read = ReadParameter {
         id: ParameterId::mint("inventor:design:parameter#thickness").expect("id"),
         owner: None,
-        source_ordinal: 0,
-        closure_ordinal: 0,
         name: "Thickness".into(),
-        expression: "width / 2".into(),
-        dependencies: Vec::new(),
+        formula: crate::design::Formula {
+            text: "width / 2".into(),
+            ..Default::default()
+        },
         dimension: PmDcUnitDimension::Length,
         number: Some(FiniteReal::new(0.75).expect("length")),
         symbol: None,
@@ -682,6 +679,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
             vertex_bends: Vec::new(),
             rule: None,
         },
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));

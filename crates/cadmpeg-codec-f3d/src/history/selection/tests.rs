@@ -161,8 +161,8 @@ fn state_faces_checkpoint_chunks_match_visit_topologies() {
         let prev = (step > 1).then_some(state_id - 1);
         let mut s = crate::test_support::history::linked_state(state_id, prev);
         s.1 = Some(AsmHistoricalTopology {
-            faces: vec![1, 2],
-            loops: vec![10],
+            faces: vec![1, 2].into(),
+            loops: vec![10].into(),
             face_loops: vec![AsmHistoricalRelation {
                 owner_ref: 1,
                 member_refs: vec![10],
@@ -215,12 +215,12 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         member_refs,
     };
     let make_body_topo = |edge_base: i64| AsmHistoricalTopology {
-        bodies: vec![1, 4],
-        regions: vec![2, 5],
-        shells: vec![3, 6],
-        faces: vec![10, 11, 12, 20],
-        edges: vec![edge_base, edge_base + 2],
-        surfaces: vec![100, 101, 102, 200],
+        bodies: vec![1, 4].into(),
+        regions: vec![2, 5].into(),
+        shells: vec![3, 6].into(),
+        faces: vec![10, 11, 12, 20].into(),
+        edges: vec![edge_base, edge_base + 2].into(),
+        surfaces: vec![100, 101, 102, 200].into(),
         body_regions: vec![relation(1, vec![2]), relation(4, vec![5])].into(),
         region_shells: vec![relation(2, vec![3]), relation(5, vec![6])].into(),
         shell_faces: vec![relation(3, vec![10, 11, 12]), relation(6, vec![20])].into(),
@@ -455,4 +455,30 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
     assert!(parallel_edges.iter().enumerate().all(
         |(i, op)| op.resolved_edge_slot == Some(i64::from(u32::try_from(i).unwrap()) * 10 + 17)
     ));
+}
+
+#[test]
+fn rows_whose_directions_are_both_off_unit_length_are_one_plane_and_one_axis() {
+    use super::{mirror_planes_coincident, HistoricalMirrorPlane};
+    use crate::history_records::{same_axis_line, AsmHistoricalCylinder};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let direction = Vector3::new(0.0, 0.0, 1.0 + 0.9e-9);
+    let plane = |x| HistoricalMirrorPlane {
+        origin: Point3::new(x, 0.0, 3.0),
+        normal: direction,
+    };
+    assert!(mirror_planes_coincident(&plane(0.0), &plane(5.0)));
+
+    let axis = |z| {
+        AsmHistoricalCylinder {
+            surface: 70,
+            origin: Point3::new(1.0, 2.0, z),
+            axis: direction,
+            radius: 4.0,
+        }
+        .axis_line()
+        .expect("an axis with a length")
+    };
+    assert!(same_axis_line(axis(0.0), axis(5.0)));
 }

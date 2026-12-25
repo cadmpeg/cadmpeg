@@ -210,6 +210,54 @@ fn a_transform_without_a_typed_reading_is_undecoded() {
 }
 
 #[test]
+fn archives_before_50_store_the_packed_definition_with_the_fields_of_its_minor() {
+    let member = [0x20; 16];
+    for (version, archive) in [
+        ("2", ArchiveVersion::V2),
+        ("3", ArchiveVersion::V3),
+        ("4", ArchiveVersion::V4),
+    ] {
+        for minor in 0..=6 {
+            let id = [0x10 + minor; 16];
+            let payload = v5_definition_payload_with_paths(
+                archive,
+                minor,
+                id,
+                &[member],
+                true,
+                "source.3dm",
+                true,
+            );
+            let scan = crate::container::scan_owned(document_with_definitions(
+                version,
+                archive,
+                &[definition_record(archive, &payload)],
+                &[],
+            ))
+            .expect("a framed archive");
+            let [definition] = scan.definitions.definitions.as_slice() else {
+                panic!(
+                    "archive {version} minor {minor}: {:?}",
+                    scan.definitions.diagnostics
+                );
+            };
+            assert_eq!(definition.id(), Uuid::from_wire(id));
+            assert_eq!(definition.members, [Uuid::from_wire(member)]);
+            assert_eq!(definition.kind, super::DefinitionKind::Linked);
+            assert_eq!(definition.legacy_relative_path(), minor >= 3);
+            let units = &definition.units;
+            assert_eq!(units.unit, if minor >= 2 { 2 } else { 0 });
+            assert_eq!(
+                f64::from_bits(units.meters_per_unit_bits()),
+                if minor >= 2 { 0.001 } else { 1.0 }
+            );
+            assert_eq!(definition.linked_depth, i32::from(minor >= 5));
+            assert_eq!(definition.linked_appearance, 1);
+        }
+    }
+}
+
+#[test]
 fn instance_definition_readers_follow_source_minor_boundaries() {
     let definition_id = [0x10; 16];
     let member_id = [0x20; 16];
@@ -1004,7 +1052,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         &mut scan,
         1,
         nested_reference_id,
-        "nested-reference",
+        &Uuid::from_wire(nested_reference_id).to_string(),
         None,
         true,
     );
@@ -1012,7 +1060,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         &mut scan,
         2,
         world_reference_id,
-        "world-reference",
+        &Uuid::from_wire(world_reference_id).to_string(),
         Some([255, 0, 0, 0]),
         false,
     );
@@ -1054,7 +1102,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
 }
 
 #[test]
-pub(crate) fn nil_and_duplicate_reference_ids_use_distinct_record_path_segments() {
+pub(crate) fn references_with_nil_and_duplicate_ids_have_distinct_path_segments() {
     let archive = ArchiveVersion::V5;
     let member_id = [0x53; 16];
     let definition_id = [0x64; 16];
@@ -1122,11 +1170,13 @@ pub(crate) fn nil_and_duplicate_reference_ids_use_distinct_record_path_segments(
                 .clone()
         })
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(paths.len(), 4);
-    assert!(paths
-        .iter()
-        .flatten()
-        .all(|segment| segment.starts_with("record-")));
+    let keys = [
+        "nil-first",
+        "nil-second",
+        "duplicate-first",
+        "duplicate-second",
+    ];
+    assert_eq!(paths, keys.map(|key| vec![key.to_owned()]).into());
     assert_eq!(
         result
             .ir()
@@ -1208,6 +1258,104 @@ pub(crate) fn instance_bakes_mesh_subd_and_normals_without_changing_subd_metadat
     assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
+}
+
+#[test]
+fn a_mirrored_instance_keeps_each_triangle_on_the_side_of_its_normals() {
+    let archive = ArchiveVersion::V5;
+    let mesh_id = [0x54; 16];
+    let definition_id = [0x65; 16];
+    let mirrored = [
+        [-1.0, 0.0, 0.0, 5.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut scan = scan_with_objects(&[
+        object_record_with_payload(archive, 0x20, MESH_CLASS, &mesh_payload()),
+        object_record_with_payload(
+            archive,
+            0x1000,
+            INSTANCE_REFERENCE_CLASS,
+            &instance_reference_payload(definition_id, mirrored),
+        ),
+    ]);
+    set_identity(&mut scan, 0, mesh_id, "mesh", None, true);
+    set_identity(&mut scan, 1, [0x76; 16], "reference", None, true);
+    install_definitions(
+        &mut scan,
+        vec![static_definition(definition_id, &[mesh_id])],
+    );
+
+    let result = crate::decode::decode_for_test(&scan);
+    let mesh = &result.ir().model.tessellations[0];
+    let vertices = mesh.vertices();
+    let corner = |at| vertices[usize::try_from(at).expect("a vertex index")].get();
+    let [first, second, third] = mesh.triangles()[0].map(corner);
+    let outside = second.vector_from(first).cross(third.vector_from(first));
+    assert_eq!(second.vector_from(first).norm(), 1.0);
+    for normal in mesh.vertex_normals() {
+        assert!(outside.dot(normal.get()) > 0.0);
+    }
+}
+
+#[test]
+fn a_mirrored_instance_keeps_the_front_of_each_subd_face() {
+    let archive = ArchiveVersion::V5;
+    let subd_id = [0x55; 16];
+    let definition_id = [0x65; 16];
+    let front = |mirror: f64| {
+        let rows = [
+            [mirror, 0.0, 0.0, 5.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let mut scan = scan_with_objects(&[
+            object_record_with_payload(
+                archive,
+                0x0004_0000,
+                SUBD_CLASS,
+                &crate::subd::tests::quad_payload(archive),
+            ),
+            object_record_with_payload(
+                archive,
+                0x1000,
+                INSTANCE_REFERENCE_CLASS,
+                &instance_reference_payload(definition_id, rows),
+            ),
+        ]);
+        set_identity(&mut scan, 0, subd_id, "subd", None, true);
+        set_identity(&mut scan, 1, [0x76; 16], "reference", None, true);
+        install_definitions(
+            &mut scan,
+            vec![static_definition(definition_id, &[subd_id])],
+        );
+        let result = crate::decode::decode_for_test(&scan);
+        let cage = &result.ir().geometry.subds[0].cage;
+        let point = |at| {
+            cage.vertices()[usize::try_from(at).expect("an index")]
+                .point()
+                .get()
+        };
+        let corners = cage.faces()[0]
+            .edge_uses()
+            .map(|used| {
+                let edge = &cage.edges()[usize::try_from(used.edge).expect("an index")];
+                point(edge.vertices()[usize::from(used.reversed)])
+            })
+            .collect::<Vec<_>>();
+        corners[1]
+            .vector_from(corners[0])
+            .cross(corners[2].vector_from(corners[0]))
+            .unit()
+            .expect("a face with an area")
+    };
+    let [kept, mirrored] = [front(1.0), front(-1.0)];
+    assert_eq!(
+        [mirrored.x, mirrored.y, mirrored.z],
+        [-kept.x, kept.y, kept.z]
+    );
 }
 
 #[test]

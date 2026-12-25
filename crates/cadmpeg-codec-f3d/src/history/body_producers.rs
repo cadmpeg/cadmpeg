@@ -5,9 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::scope_graph::ScopeHistoryGraph;
 use crate::history_records::fast_map::FastMap;
-use crate::history_records::states::{
-    effective_scope_previous_history_state_id, unique_history_state_pair,
-};
+use crate::history_records::states::{effective_scope_previous_history_state_id, scope_state_pair};
 #[cfg(test)]
 use crate::history_records::states::{inserts_body, updates_body};
 use crate::history_records::{AsmDeltaState, AsmHistory};
@@ -42,7 +40,6 @@ pub(super) struct BodyProducerIndex<'a> {
     histories_by_id: FastMap<&'a str, &'a AsmHistory>,
     oldest_first: FastMap<&'a str, Vec<&'a AsmDeltaState>>,
     state_pos: FastMap<(&'a str, i64), usize>,
-    unique_states: FastMap<&'a str, HashMap<i64, Option<&'a AsmDeltaState>>>,
     creators: FastMap<(Option<&'a str>, u32), &'a DesignParameterScope>,
     operands_by_scope: FastMap<(Option<&'a str>, u32), Vec<i64>>,
     inserters_all: FastMap<i64, Option<(&'a str, i64)>>,
@@ -62,7 +59,6 @@ impl<'a> BodyProducerIndex<'a> {
         let mut histories_by_id = FastMap::default();
         let mut oldest_first = FastMap::default();
         let mut state_pos = FastMap::default();
-        let mut unique_states = FastMap::default();
         let mut inserters_all: FastMap<i64, Option<(&'a str, i64)>> = FastMap::default();
         let mut inserters_in_history: FastMap<(&'a str, i64), Option<i64>> = FastMap::default();
         let mut writers_in_history: FastMap<(&'a str, i64), Vec<usize>> = FastMap::default();
@@ -74,10 +70,6 @@ impl<'a> BodyProducerIndex<'a> {
             let is_first = !histories_by_id.contains_key(hid);
             histories_by_id.entry(hid).or_insert(history);
             if is_first {
-                unique_states.insert(
-                    hid,
-                    crate::history_records::states::history_state_index(history),
-                );
                 if let Some(order) = history.states_oldest_first() {
                     let states: Vec<&'a AsmDeltaState> = order
                         .into_iter()
@@ -235,7 +227,6 @@ impl<'a> BodyProducerIndex<'a> {
             histories_by_id,
             oldest_first,
             state_pos,
-            unique_states,
             creators,
             operands_by_scope,
             inserters_all,
@@ -372,40 +363,28 @@ impl<'a> BodyProducerIndex<'a> {
                 created_body(
                     history,
                     creator.history_state_id()?,
-                    effective_scope_previous_history_state_id(creator, &native.asm_histories),
+                    effective_scope_previous_history_state_id(
+                        creator,
+                        std::slice::from_ref(history),
+                    ),
                 )
             }));
         }
         if combine.is_none() && scope.kind() != DesignFeatureKind::Move {
             return slots;
         }
-        let histories = &native.asm_histories;
-        let pair = scope.history_state_id().and_then(|state| {
-            let previous = effective_scope_previous_history_state_id(scope, histories)?;
-            Some((
-                previous,
-                unique_history_state_pair(histories, state, previous)?,
-            ))
-        });
-        let Some((previous, (history, state, _))) = pair else {
+        let histories = history.map_or(&native.asm_histories[..], std::slice::from_ref);
+        let Some((history, state, previous)) = scope_state_pair(scope, histories) else {
             return slots;
         };
-        let states_owned;
-        let states = match self.unique_states.get(history.id.as_str()) {
-            Some(cached) => cached,
-            None => {
-                states_owned = crate::history_records::states::history_state_index(history);
-                &states_owned
-            }
-        };
+        let previous = previous.state_id;
         let Some(operation) = combine else {
             slots.extend(singleton_body_revision_across_state_chain(
-                history, state, previous, states,
+                history, state, previous,
             ));
             return slots;
         };
-        let target =
-            singleton_revised_input_body_across_state_chain(history, state, previous, states);
+        let target = singleton_revised_input_body_across_state_chain(history, state, previous);
         slots.extend(target);
         let tools = operation
             .tools
@@ -542,32 +521,25 @@ fn slots(
             created_body(
                 history,
                 creator.history_state_id()?,
-                effective_scope_previous_history_state_id(creator, &native.asm_histories),
+                effective_scope_previous_history_state_id(creator, std::slice::from_ref(history)),
             )
         }));
     }
     if combine.is_none() && scope.kind() != DesignFeatureKind::Move {
         return slots;
     }
-    let histories = &native.asm_histories;
-    let pair = scope.history_state_id().and_then(|state| {
-        let previous = effective_scope_previous_history_state_id(scope, histories)?;
-        Some((
-            previous,
-            unique_history_state_pair(histories, state, previous)?,
-        ))
-    });
-    let Some((previous, (history, state, _))) = pair else {
+    let histories = history.map_or(&native.asm_histories[..], std::slice::from_ref);
+    let Some((history, state, previous)) = scope_state_pair(scope, histories) else {
         return slots;
     };
-    let states = crate::history_records::states::history_state_index(history);
+    let previous = previous.state_id;
     let Some(operation) = combine else {
         slots.extend(singleton_body_revision_across_state_chain(
-            history, state, previous, &states,
+            history, state, previous,
         ));
         return slots;
     };
-    let target = singleton_revised_input_body_across_state_chain(history, state, previous, &states);
+    let target = singleton_revised_input_body_across_state_chain(history, state, previous);
     slots.extend(target);
     let tools = operation
         .tools
@@ -620,7 +592,7 @@ fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Opti
                     .map(|transition| transition.topology.bodies.inserted.clone()),
             )
         })
-        .collect();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     match chain.outputs(&outputs)?.as_slice() {
         [slot] => Some(*slot),
         _ => None,
@@ -846,20 +818,16 @@ pub(super) fn combine_recipe_family_tool_slots(
     Some(selected.into_iter().collect::<Vec<_>>())
 }
 
-pub(super) fn singleton_revised_input_body_across_state_chain<'a>(
+/// The one body of the preceding state that a transition from it to `state`
+/// updates or deletes.
+pub(super) fn singleton_revised_input_body_across_state_chain(
     history: &AsmHistory,
-    state: &'a AsmDeltaState,
+    state: &AsmDeltaState,
     previous_state_id: i64,
-    states: &HashMap<i64, Option<&'a AsmDeltaState>>,
 ) -> Option<i64> {
-    let mut current = state;
-    let mut visited = HashSet::new();
+    let interval = history.interval(state, previous_state_id)?;
     let mut revised = BTreeSet::new();
-    while current.state_id != previous_state_id {
-        if !visited.insert(current.state_id) {
-            return None;
-        }
-        let transition = current.transition.as_ref()?;
+    for transition in interval.transitions() {
         for &body in transition
             .topology
             .bodies
@@ -869,32 +837,23 @@ pub(super) fn singleton_revised_input_body_across_state_chain<'a>(
         {
             revised.insert(body);
         }
-        let previous_id = transition.previous_state_id?;
-        let Some(Some(previous)) = states.get(&previous_id) else {
-            return None;
-        };
-        current = previous;
     }
-    let input = history.body_slots(current)?;
+    let input = history.body_slots(interval.previous)?;
     let mut candidates = input.iter().filter(|body| revised.contains(body));
     let body = candidates.next().copied()?;
     candidates.next().is_none().then_some(body)
 }
 
-pub(super) fn singleton_body_revision_across_state_chain<'a>(
+/// The one body that the transitions from the preceding state to `state`
+/// revise, where they change no topology.
+pub(super) fn singleton_body_revision_across_state_chain(
     history: &AsmHistory,
-    state: &'a AsmDeltaState,
+    state: &AsmDeltaState,
     previous_state_id: i64,
-    states: &HashMap<i64, Option<&'a AsmDeltaState>>,
 ) -> Option<i64> {
-    let result_bodies = history.body_slots(state)?;
-    let mut current = state;
-    let mut visited = HashSet::new();
+    let interval = history.interval(state, previous_state_id)?;
     let mut selected = None;
-    while current.state_id != previous_state_id {
-        if !visited.insert(current.state_id) {
-            return None;
-        }
+    for current in interval.states() {
         let revision = body_revision_without_topology_change(current)?;
         if let TopologyStableBodyRevision::Revised(body) = revision {
             match selected {
@@ -903,17 +862,10 @@ pub(super) fn singleton_body_revision_across_state_chain<'a>(
                 Some(_) => return None,
             }
         }
-        let previous = current
-            .transition
-            .as_ref()
-            .and_then(|transition| transition.previous_state_id)?;
-        let Some(Some(previous)) = states.get(&previous) else {
-            return None;
-        };
-        current = previous;
     }
     let body = selected?;
-    let input_bodies = history.body_slots(current)?;
+    let result_bodies = history.body_slots(state)?;
+    let input_bodies = history.body_slots(interval.previous)?;
     (result_bodies.contains(&body) && input_bodies.contains(&body)).then_some(body)
 }
 
@@ -1034,7 +986,7 @@ mod tests {
         let mut middle = linked_state(2, Some(1));
         let mut start = linked_state(1, None);
         for row in [&mut end, &mut middle, &mut start] {
-            row.1.as_mut().unwrap().bodies = vec![7];
+            row.1.as_mut().unwrap().bodies = vec![7].into();
         }
         let mut history = history("history".into(), 0, None, false, vec![end, middle, start]);
         history.states_mut()[1]
@@ -1051,8 +1003,8 @@ mod tests {
     fn a_creator_interval_keeps_an_intermediate_insertion() {
         let mut end = linked_state(3, Some(2));
         let mut middle = linked_state(2, Some(1));
-        end.1.as_mut().unwrap().bodies = vec![7];
-        middle.1.as_mut().unwrap().bodies = vec![7];
+        end.1.as_mut().unwrap().bodies = vec![7].into();
+        middle.1.as_mut().unwrap().bodies = vec![7].into();
         let history = history(
             "history".into(),
             0,
@@ -1069,8 +1021,8 @@ mod tests {
         for (final_bodies, expected) in [(vec![], None), (vec![7, 8], None), (vec![8], Some(8))] {
             let mut end = linked_state(3, Some(2));
             let mut middle = linked_state(2, Some(1));
-            end.1.as_mut().unwrap().bodies = final_bodies;
-            middle.1.as_mut().unwrap().bodies = vec![7];
+            end.1.as_mut().unwrap().bodies = final_bodies.into();
+            middle.1.as_mut().unwrap().bodies = vec![7].into();
             let history = history(
                 "history".into(),
                 0,

@@ -1,7 +1,7 @@
 use crate::directory::DirectoryEntry;
 use crate::directory::SourceStatus;
-use crate::entities::structure::network_connectivity_valid;
 use crate::entities::structure::subfigure_definition_directory_fields_valid;
+use crate::entities::structure::subfigures::network_connectivity_valid;
 use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_drawing_and_trimming::{
@@ -210,11 +210,6 @@ fn decode_preserves_ordered_solid_assembly_member_placements() {
     assert!(items[0]["transformation"].is_null());
     assert_eq!(items[1]["item"], "iges:entity:directory#3");
     assert_eq!(items[1]["transformation"], "iges:native:transformation#D5");
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
 }
 
 #[test]

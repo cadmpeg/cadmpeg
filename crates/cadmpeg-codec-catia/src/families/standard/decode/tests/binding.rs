@@ -5,7 +5,6 @@ use crate::families::b2::records::B2OwnerReferenceEncoding;
 use crate::families::standard::decode::associate_standard_freeform_e5_surfaces;
 use crate::families::standard::decode::bind_standard_a5_owner_surfaces;
 use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
-use crate::families::standard::decode::edge_geometry::plane_intersection_line;
 use crate::families::standard::decode::edge_geometry::standard_analytic_curve_parameter_range;
 use crate::families::standard::decode::edge_geometry::standard_oriented_analytic_curve_parameter_range;
 use crate::families::standard::decode::edge_geometry::witness_arc_end;
@@ -45,7 +44,6 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -213,78 +211,55 @@ fn owner_face_bounds_are_not_a_witness_for_other_fixed_nine_dialects() {
 
 #[test]
 fn owner_face_swaps_bind_when_every_complete_matching_has_one_carrier() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![
         vec![(0, vec![7]), (1, vec![7]), (2, vec![7])],
         vec![(0, vec![7]), (1, vec![7])],
     ];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 3, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 3, &WorkBudget::new(1_000)),
         Some(vec![Some(7), Some(7)])
     );
 }
 
 #[test]
 fn owner_face_matching_withholds_carrier_labels_that_change_under_a_swap() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![
         vec![(0, vec![7]), (1, vec![9])],
         vec![(0, vec![9]), (1, vec![7])],
     ];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1_000)),
         Some(vec![None, None])
     );
 }
 
 #[test]
 fn owner_face_matching_removes_labels_outside_every_complete_matching() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![vec![(0, vec![7]), (1, vec![99])], vec![(1, vec![11])]];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1_000)),
         Some(vec![Some(7), Some(11)])
     );
 }
 
 #[test]
+fn a_used_up_owner_face_search_binds_no_carrier() {
+    let domains = vec![vec![(0, vec![7])], vec![(1, vec![7])]];
+    assert_eq!(
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1)),
+        None
+    );
+}
+
+#[test]
 fn owner_face_matching_requires_every_face_to_have_a_distinct_owner() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
     let domains = vec![vec![(0, vec![7])], Vec::new()];
 
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, &WorkBudget::new(1_000))
-            .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 2, &WorkBudget::new(1_000)),
         None
     );
 }
@@ -330,20 +305,6 @@ fn canonical_periodic_range_snaps_roundoff_at_the_turn_seam() {
         .expect("canonical seam range");
     assert_eq!(range[0], 0.0);
     assert!((range[1] - 0.25).abs() < 2e-14);
-}
-
-#[test]
-fn plane_intersection_preserves_tiny_nonzero_angle_and_finite_origin() {
-    let tiny = 1e-200;
-    assert_eq!(
-        plane_intersection_line(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(1.0, tiny, 0.0),
-        ),
-        Some((Point3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0),))
-    );
 }
 
 #[test]
@@ -674,29 +635,18 @@ fn standard_emission_reverses_face_pcurve_range() {
         })
         .expect("valid source object identity");
 
-        let vertex = |last: bool| {
-            VertexId::mint(format!("catia:standard:v#{}", usize::from(last)))
-                .expect("identity grammar")
-        };
         let [loop_] = ir.geometry.loops.as_slice() else {
             panic!("standard edge emission must create one loop");
         };
-        let [vertex_use, closing_use] = loop_.anchored_vertex_uses() else {
-            panic!("standard edge emission must retain both closed-cycle vertex uses");
-        };
-        assert_eq!(vertex_use.vertex, vertex(!reversed));
         assert_eq!(
-            vertex_use.after,
-            cadmpeg_ir::ids::CoedgeId::mint("catia:standard:coedge#0:0:0".to_string())
-                .expect("identity grammar")
+            loop_
+                .coedges()
+                .iter()
+                .map(cadmpeg_ir::ids::CoedgeId::as_str)
+                .collect::<Vec<_>>(),
+            ["catia:standard:coedge#0:0:0", "catia:standard:coedge#0:0:1"]
         );
-
-        assert_eq!(closing_use.vertex, vertex(reversed));
-        assert_eq!(
-            closing_use.after,
-            cadmpeg_ir::ids::CoedgeId::mint("catia:standard:coedge#0:0:1".to_string())
-                .expect("identity grammar")
-        );
+        assert!(loop_.anchored_vertex_uses().is_empty());
 
         let [pcurve] = ir.geometry.coedges[0].pcurves.as_slice() else {
             panic!("standard line occurrence must retain its pcurve");
@@ -705,7 +655,7 @@ fn standard_emission_reverses_face_pcurve_range() {
             pcurve
                 .parameter_range
                 .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
-            reversed.then_some([1.0, 0.0])
+            Some(if reversed { [1.0, 0.0] } else { [0.0, 1.0] })
         );
     }
 }
@@ -824,35 +774,36 @@ fn standard_plane_circle_pcurve_preserves_contained_carrier() {
         )
         .expect("valid CircleCurve fixture"),
     ));
-    let start = Point3::new(radius, 0.0, 0.0);
-    let end = Point3::new(0.0, radius, 0.0);
-    let (geometry, range) = standard_pcurve_geometry(
-        &surface,
-        &support,
-        start,
-        end,
-        None,
-        Some(&carrier),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("contained plane circle pcurve");
-    let mapped = range.map(|parameter| {
-        let uv = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &geometry,
-            parameter,
-        )
-        .expect("plane circle pcurve endpoint");
-        cadmpeg_ir::eval::decode::surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+    let ends = [Point3::new(radius, 0.0, 0.0), Point3::new(0.0, radius, 0.0)];
+    for [start, end] in [ends, [ends[1], ends[0]]] {
+        let (geometry, range) = standard_pcurve_geometry(
             &surface,
-            uv.u,
-            uv.v,
+            &support,
+            start,
+            end,
+            None,
+            Some(&carrier),
+            &mut crate::nurbs::LaneRefusals::new(),
         )
-        .expect("plane circle surface endpoint")
-    });
-    assert!(mapped[0].distance(start) <= 1.0e-9);
-    assert!(mapped[1].distance(end) <= 1.0e-9);
+        .expect("contained plane circle pcurve");
+        let mapped = range.map(|parameter| {
+            let uv = cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &geometry,
+                parameter,
+            )
+            .expect("plane circle pcurve endpoint");
+            cadmpeg_ir::eval::decode::surface_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &surface,
+                uv.u,
+                uv.v,
+            )
+            .expect("plane circle surface endpoint")
+        });
+        assert!(mapped[0].distance(start) <= 1.0e-9);
+        assert!(mapped[1].distance(end) <= 1.0e-9);
+    }
 }
 
 #[test]
@@ -1049,10 +1000,7 @@ fn standard_freeform_face_uses_exact_e5_direct_nurbs_identity() {
 fn invariant_face_carrier_binding_selects_a_sole_candidate() {
     let domains = vec![vec![(0, vec![7])]];
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            invariant_face_carrier_bindings(ctx, &domains, 1, &WorkBudget::new(1_000))
-        })
-        .expect("compute the invariant face carrier bindings"),
+        invariant_face_carrier_bindings(&domains, 1, &WorkBudget::new(1_000)),
         Some(vec![Some(7)])
     );
 }

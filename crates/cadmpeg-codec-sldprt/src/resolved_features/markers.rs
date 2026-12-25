@@ -16,11 +16,11 @@ use super::endpoints::{
 };
 use super::relation_loci::same_dimension_length;
 use super::relation_records::unique_relation_declaration_candidates;
-use super::scalars::{operand_kind, FeatureObjectNames, FeatureObjectStarts};
+use super::scalars::{operand_kind, FeatureObjects};
 use super::selections::{marker_local_links, operand_accepts_marker};
 use super::sketch_lists::{
-    curve_form, kind_offset, point_coordinates, shorter_head_marker, CurveForm, FramedCurve,
-    ListedRecord, SketchRecordLists,
+    curve_form, kind_offset, point_coordinates, shorter_head_marker, spatial_arc, CurveForm,
+    FramedCurve, ListedRecord, SketchRecordLists, SPATIAL_POINT_MASKS,
 };
 
 use super::{
@@ -29,7 +29,8 @@ use super::{
 };
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::spatial_sketches::{
-    SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
+    SpatialArc, SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry,
+    SpatialSketchGeometryDefinition,
 };
 use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputOperandKind, FeatureInputReference,
@@ -68,11 +69,7 @@ pub(crate) fn spatial_sketches(
     let records = crate::records::HistoryFeatures::new(histories);
     let lane_objects = lanes
         .iter()
-        .map(|lane| {
-            let names = FeatureObjectNames::new(&lane.names);
-            let starts = FeatureObjectStarts::new(histories, &names);
-            (names, starts)
-        })
+        .map(|lane| FeatureObjects::new(histories, lane))
         .collect::<Vec<_>>();
     let has_declared_spatial = nodes
         .iter()
@@ -326,23 +323,20 @@ pub(crate) fn spatial_sketches(
             continue;
         }
         let mut candidates = Vec::new();
-        for (lane, (names, starts)) in lanes.iter().zip(&lane_objects) {
-            let Some(name) = names.of(record) else {
+        for (lane, objects) in lanes.iter().zip(&lane_objects) {
+            let Some(span) = objects.span(record) else {
                 continue;
             };
-            let Some(start) = usize::try_from(name.offset).ok() else {
-                continue;
-            };
-            let end = starts.end(name.offset, lane.native_payload.len());
-            let Some(object) = lane.native_payload.get(start..end) else {
-                continue;
-            };
-            let vertices = spatial_vertex_coordinates(object);
+            let vertices = spatial_vertex_coordinates(&lane.native_payload[span]);
             if vertices.len() >= 2 && vertices.len().is_multiple_of(2) {
                 candidates.push((lane, vertices));
             }
         }
-        if let [(lane, vertices)] = candidates.as_slice() {
+        let agreeing = candidates.first().filter(|(_, first)| {
+            let mut others = candidates.iter().map(|(_, vertices)| vertices);
+            others.all(|vertices| vertices == first)
+        });
+        if let Some((lane, vertices)) = agreeing {
             if vertices
                 .chunks_exact(2)
                 .any(|vertices| vertices[0] == vertices[1])
@@ -372,7 +366,9 @@ pub(crate) fn spatial_sketches(
 
             let sketch_record_id = sketch_id.clone();
             let name = node.name.clone();
-            let configuration = lane.configuration.clone();
+            let configuration = (candidates.len() == 1)
+                .then(|| lane.configuration.clone())
+                .flatten();
             let native_lane_ref = lane.id.clone();
             sketches.push(SpatialSketch {
                 id: sketch_record_id,
@@ -454,14 +450,11 @@ struct SpatialLineVertices(usize, Vec<usize>, Vec<FinitePoint3>);
 fn spatial_line_vertices(
     record: &crate::records::Feature,
     lane: &FeatureInputLane,
-    (names, starts): &(FeatureObjectNames<'_>, FeatureObjectStarts),
+    objects: &FeatureObjects<'_, '_>,
 ) -> Option<SpatialLineVertices> {
-    let name = names.of(record)?;
-    let Ok(start) = usize::try_from(name.offset) else {
-        return None;
-    };
-    let end = starts.end(name.offset, lane.native_payload.len());
-    let object = lane.native_payload.get(start..end)?;
+    let span = objects.span(record)?;
+    let start = span.start;
+    let object = &lane.native_payload[span];
     let offsets = spatial_vertex_offsets(object);
     let vertices = spatial_vertex_coordinates(object);
     (offsets.len().is_multiple_of(2)
@@ -510,11 +503,7 @@ fn spatial_framed_lines(
         let Ok(offset) = usize::try_from(marker.offset()) else {
             continue;
         };
-        let Some(ListedRecord::Curve {
-            sketch,
-            later: false,
-        }) = lists.record(offset)
-        else {
+        let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
             continue;
         };
         let Some(first) = sketch.point(0) else {
@@ -528,39 +517,30 @@ fn spatial_framed_lines(
         {
             continue;
         }
-        let Some(CurveForm::Line { start, end }) = curve_form(payload, offset) else {
-            continue;
+        // A listed point of this sketch, with its place.
+        let point = |index: usize| {
+            let at = sketch.point(index)?;
+            let owner = owner_by_offset.get(&at).copied().flatten();
+            if owner.is_some_and(|owner| owner != native_ref) {
+                return None;
+            }
+            Some((at, FinitePoint3::new(spatial_listed_point(payload, at)?)?))
         };
-        let (Some(start_offset), Some(end_offset)) = (sketch.point(start), sketch.point(end))
-        else {
-            continue;
+        let curve = match curve_form(payload, offset) {
+            Some(CurveForm::Line { start, end }) => (|| {
+                let ((start, from), (end, to)) = (point(start)?, point(end)?);
+                let geometry = SpatialSketchGeometry::try_line_from_parts(from, to).ok()?;
+                Some((geometry, start, end))
+            })(),
+            _ => (|| {
+                let ([start, end, center, pole], reversed) = spatial_arc(payload, offset)?;
+                let ((start, from), (end, to)) = (point(start)?, point(end)?);
+                let points = [from, to, point(center)?.1, point(pole)?.1];
+                let arc = SpatialArc::from_points(points, reversed)?;
+                Some((SpatialSketchGeometry::arc(arc), start, end))
+            })(),
         };
-        if owner_by_offset
-            .get(&start_offset)
-            .copied()
-            .flatten()
-            .is_some_and(|owner| owner != native_ref)
-            || owner_by_offset
-                .get(&end_offset)
-                .copied()
-                .flatten()
-                .is_some_and(|owner| owner != native_ref)
-        {
-            continue;
-        }
-        let (Some(start_point), Some(end_point)) = (
-            spatial_listed_point(payload, start_offset),
-            spatial_listed_point(payload, end_offset),
-        ) else {
-            continue;
-        };
-        let (Some(start_point), Some(end_point)) =
-            (FinitePoint3::new(start_point), FinitePoint3::new(end_point))
-        else {
-            continue;
-        };
-        let Ok(geometry) = SpatialSketchGeometry::try_line_from_parts(start_point, end_point)
-        else {
+        let Some((geometry, start_offset, end_offset)) = curve else {
             continue;
         };
         lines.push(FramedSpatialLine {
@@ -594,7 +574,7 @@ fn spatial_listed_point(payload: &[u8], offset: usize) -> Option<Point3> {
         } else {
             head::ZERO_PAD
         };
-        if !matches!(View::u16_le_at(record, tag_offset)?, 0x000e | 0x000f) {
+        if !SPATIAL_POINT_MASKS.contains(&View::u16_le_at(record, tag_offset)?) {
             return None;
         }
         marker_spatial_point(payload, offset.checked_add(tag_offset + 2)?)

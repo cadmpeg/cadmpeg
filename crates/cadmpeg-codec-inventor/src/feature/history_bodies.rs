@@ -7,14 +7,13 @@
 //! reader materializes that state, decodes it, and keeps the state together
 //! with the id that the one body with the checked key has in it.
 
-use cadmpeg_ir::topology::body_reach::BodyIndex;
+use cadmpeg_ir::topology::body_reach::{is_self_contained, BodyIndex, ReachedIds, UsedRecord};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::carriers::StreamCarriers;
 use cadmpeg_asm::brep::inspect_with_source_carriers;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
-use cadmpeg_asm::history::walk_entity_versions;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -26,9 +25,10 @@ use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
 use cadmpeg_ir::UnknownRecord;
 
 use super::history_states::{
-    creates_body, Binding, Closed, FeatureHistoryState, BASE_TAG, NATIVE_BASE_KIND, SPLIT_TAG,
+    creates_body, Binding, Closed, FeatureHistoryState, VisitedState, BASE_TAG, NATIVE_BASE_KIND,
+    SPLIT_TAG,
 };
-use super::history_views::{stream_subtype_table, with_state_table, Decoded};
+use super::history_views::{with_state_table, Decoded};
 use crate::kernel::ActiveCarrier;
 
 /// Cap of history bodies of one part. The states of one carrier stream share
@@ -324,14 +324,7 @@ pub(crate) fn build(
     if wants.is_empty() {
         return Ok(built);
     }
-    let Closed {
-        views,
-        archived_ids,
-        active_count,
-        ..
-    } = closed;
-    let state_count = views.len();
-    let Some(archive) = closed.archive() else {
+    let Some(source) = closed.stream() else {
         built.outcome.undecoded += wants.len();
         for want in &wants {
             built.give_up(want, Unbuilt::Undecoded, records)?;
@@ -340,8 +333,7 @@ pub(crate) fn build(
     };
     let head_work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
     let extra_work = WorkBudget::new(MAX_HISTORY_BODY_EXTRA);
-    let subtypes = stream_subtype_table(archive, header.metadata.save_format_version);
-    let carriers = StreamCarriers::new(&subtypes);
+    let carriers = StreamCarriers::new(source.subtypes);
     let mut by_ordinal = BTreeMap::<u32, Vec<usize>>::new();
     for (index, want) in wants.iter().enumerate() {
         by_ordinal.entry(want.ordinal).or_default().push(index);
@@ -350,29 +342,21 @@ pub(crate) fn build(
         .iter()
         .map(|node| (node.record.as_str(), &node.id))
         .collect::<HashMap<_, _>>();
-    let mut visited = 0_usize;
-    let mut failure = None;
     let mut handled = [false; MAX_HISTORY_BODIES];
     let bytes = carrier.bytes.window();
     let stream = carrier.record_stream();
-    walk_entity_versions(views, *active_count, archived_ids, |slot, versions| {
-        let visit = visited;
-        visited += 1;
-        let Some(ordinal) = state_count
-            .checked_sub(visit + 1)
-            .and_then(|ordinal| u32::try_from(ordinal).ok())
-        else {
-            return;
-        };
-        let Some(indices) = by_ordinal.get(&ordinal) else {
-            return;
-        };
-        if failure.is_some() {
-            return;
-        }
-        let mut visit = || -> Result<(), CodecError> {
+    if let Some((&oldest, _)) = by_ordinal.first_key_value() {
+        closed.walk_back_to(oldest, |state| {
+            let VisitedState {
+                ordinal,
+                view,
+                versions,
+            } = state;
+            let Some(indices) = by_ordinal.get(&ordinal) else {
+                return Ok(());
+            };
             for &index in indices {
-                wants[index].state_id = views[slot].state_id;
+                wants[index].state_id = view.state_id;
             }
             let refused = |why| indices.iter().map(|_| Err(why)).collect::<Vec<_>>();
             let priority = indices
@@ -380,7 +364,7 @@ pub(crate) fn build(
                 .any(|&index| wants[index].index < HISTORY_BODY_PRIORITY);
             let budget = if priority { &head_work } else { &extra_work };
             let (state, candidates) = if budget.charge_by(work_units(versions.len())) {
-                match with_state_table(ctx, archive, versions, |state_ctx, table| {
+                match with_state_table(ctx, source.archive, versions, |state_ctx, table| {
                     let decoded = inspect_with_source_carriers(
                         state_ctx,
                         table,
@@ -464,11 +448,7 @@ pub(crate) fn build(
                 built.states.insert(ordinal, state);
             }
             Ok(())
-        };
-        failure = visit().err();
-    });
-    if let Some(error) = failure {
-        return Err(error);
+        })?;
     }
     for (index, want) in wants.iter().enumerate() {
         if !handled[index] {
@@ -554,7 +534,7 @@ fn history_body_id(ordinal: usize) -> Result<Identity, CodecError> {
 fn closed(
     body: &cadmpeg_ir::topology::Body,
     geometry: &Topology,
-    reached: &HashSet<&str>,
+    reached: &ReachedIds<'_>,
 ) -> Result<(), Open> {
     let faces = || in_body(&geometry.faces, reached);
     if body.kind != BodyKind::Solid || faces().next().is_none() {
@@ -616,7 +596,7 @@ fn collapsed_to_a_point(edge: &cadmpeg_ir::topology::Edge, degenerate: &HashSet<
 /// The records of `records` that the body reaches.
 fn in_body<'a, T: EntitySchema>(
     records: &'a [T],
-    reached: &'a HashSet<&str>,
+    reached: &'a ReachedIds<'_>,
 ) -> impl Iterator<Item = &'a T> {
     records
         .iter()
@@ -625,7 +605,7 @@ fn in_body<'a, T: EntitySchema>(
 
 /// Whether each carrier that the body reaches has solved geometry of a known
 /// shape, of its own or as the cache of the construction that produces it.
-fn solved(geometry: &Topology, reached: &HashSet<&str>) -> bool {
+fn solved(geometry: &Topology, reached: &ReachedIds<'_>) -> bool {
     in_body(&geometry.surfaces, reached).all(|surface| {
         surface
             .geometry
@@ -651,13 +631,12 @@ fn measure(
     measure_indexed(ctx, geometry, &index, body)
 }
 
-fn measure_indexed(
+fn measure_indexed<'a>(
     ctx: &DecodeContext<'_>,
-    geometry: &Topology,
-    index: &BodyIndex<'_>,
+    geometry: &'a Topology,
+    index: &BodyIndex<'a>,
     body: &str,
 ) -> Result<Result<Option<Extent>, Unbuilt>, CodecError> {
-    let (reached, missing) = index.reach(ctx, body)?;
     let Some(root) = geometry
         .bodies
         .iter()
@@ -665,10 +644,11 @@ fn measure_indexed(
     else {
         return Ok(Ok(None));
     };
+    let reached = index.reach(UsedRecord::Body(&root.id));
     if !solved(geometry, &reached) {
         return Ok(Err(Unbuilt::Unsolved));
     }
-    if missing != 0 || in_body(&geometry.bodies, &reached).count() != 1 {
+    if !is_self_contained(ctx, geometry, &reached)? {
         return Ok(Err(Unbuilt::NotClosed(Open::Reference)));
     }
     if let Err(open) = closed(root, geometry, &reached) {

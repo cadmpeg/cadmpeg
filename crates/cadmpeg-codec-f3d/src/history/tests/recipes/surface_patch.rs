@@ -29,6 +29,7 @@ fn surface_patch_recipe_uses_the_unique_common_boundary_edge() {
         selector_offset: 0,
         token: String::new(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: 0,
         design_reference_offset: 0,
@@ -56,7 +57,7 @@ fn surface_patch_recipe_uses_the_unique_common_boundary_edge() {
         reference(Vec::new(), Vec::new()),
     ];
     let topology = AsmHistoricalTopology {
-        faces: vec![10],
+        faces: vec![10].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11],

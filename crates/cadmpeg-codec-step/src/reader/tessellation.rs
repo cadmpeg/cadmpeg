@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -92,7 +93,7 @@ pub(super) fn decode(
         typed.insert(id);
     }
     let body_container_items = declared_items.clone();
-    let mut representation_cache = BTreeMap::new();
+    let mut represented = super::topology::representation_bodies::RepresentationBodies::default();
     let product_representations = product_linked_representations(exchange);
     let product_representation_items =
         product_representation_items(exchange, &product_representations);
@@ -103,14 +104,7 @@ pub(super) fn decode(
         let Some(items) = representation_items(record) else {
             continue;
         };
-        let bodies = super::topology::representation_bodies(
-            id,
-            exchange,
-            topology,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?;
+        let bodies = represented.of(id, exchange, topology, ctx)?;
         let product_linked = product_representations.contains(&id)
             || items
                 .iter()
@@ -140,7 +134,7 @@ pub(super) fn decode(
     }
     drop(product_representation_items);
     drop(product_representations);
-    drop(representation_cache);
+    drop(represented);
     for (&id, record) in exchange.records() {
         if !has_entity(record, "TESSELLATED_ANNOTATION_OCCURRENCE") {
             continue;
@@ -260,7 +254,8 @@ pub(super) fn decode(
                     entity_parameter(record, kind, 2, offset),
                     kind,
                     id,
-                )?
+                    &mut losses,
+                )
             }
         };
         let Some(triangles) = triangles.filter(|triangles| !triangles.is_empty()) else {
@@ -1130,9 +1125,25 @@ fn complex_triangles(
     fans: Option<&Value>,
     kind: &str,
     id: u64,
-) -> Result<Option<Vec<[u32; 3]>>, CodecError> {
-    let strips = index_rows(strips, kind, id, "strip")?;
-    let fans = index_rows(fans, kind, id, "fan")?;
+    losses: &mut Vec<LossNote>,
+) -> Option<Vec<[u32; 3]>> {
+    let mut index_rows = |rows: Option<&Value>, lane: &str| {
+        let rows = rows.and_then(ValueExt::list).unwrap_or_default();
+        let valid = rows
+            .iter()
+            .filter_map(|row| index_list(Some(row)).filter(|indices| indices.len() >= 3))
+            .collect::<Vec<_>>();
+        if valid.len() < rows.len() {
+            losses.push(StepLossCode::TessellationRowInvalid.note(format!(
+                "{kind} #{id}: {} of {} {lane} rows state no triangle and are skipped",
+                rows.len() - valid.len(),
+                rows.len()
+            )));
+        }
+        valid
+    };
+    let strips = index_rows(strips, "strip");
+    let fans = index_rows(fans, "fan");
     let mut triangles = Vec::new();
     for strip in strips {
         for index in 0..strip.len() - 2 {
@@ -1148,38 +1159,7 @@ fn complex_triangles(
             triangles.push([fan[0], fan[index], fan[index + 1]]);
         }
     }
-    Ok((!triangles.is_empty()).then_some(triangles))
-}
-
-fn index_rows(
-    value: Option<&Value>,
-    kind: &str,
-    id: u64,
-    lane: &str,
-) -> Result<Vec<Vec<u32>>, CodecError> {
-    let Some(rows) = value.and_then(ValueExt::list) else {
-        return Ok(Vec::new());
-    };
-    rows.iter()
-        .enumerate()
-        .map(|(row_index, row)| {
-            let invalid = || {
-                CodecError::malformed(format_args!(
-                    "{kind} #{id} {lane} row {} is invalid",
-                    row_index + 1
-                ))
-            };
-            let Some(values) = row.list().filter(|values| values.len() >= 3) else {
-                return Err(invalid());
-            };
-            values
-                .iter()
-                .map(|value| {
-                    u32::try_from(value.integer().ok_or_else(invalid)?).map_err(|_| invalid())
-                })
-                .collect()
-        })
-        .collect()
+    (!triangles.is_empty()).then_some(triangles)
 }
 
 fn normal_rows(value: Option<&Value>) -> Option<Vec<FiniteVector3>> {

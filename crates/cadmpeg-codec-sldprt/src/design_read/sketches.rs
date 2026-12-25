@@ -5,10 +5,11 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector2};
 
 /// A planar sketch.
 #[derive(Debug, Clone, PartialEq)]
@@ -267,6 +268,8 @@ pub(crate) struct SketchEntity {
     pub(crate) construction: bool,
     construction_read: bool,
     projection_instance: Option<String>,
+    /// The entity of the block definition that the entity is a copy of.
+    projection_source: Option<SketchEntityId>,
     /// The id of the record that states the entity.
     pub(crate) native_ref: Option<String>,
     /// The id of the curve carrier the entity lies on.
@@ -289,6 +292,7 @@ impl SketchEntity {
             construction: false,
             construction_read: false,
             projection_instance: None,
+            projection_source: None,
             native_ref: None,
             geometry_ref: None,
             endpoint_refs: Vec::new(),
@@ -336,6 +340,17 @@ impl SketchEntity {
 
     pub(crate) fn projection_instance(&self) -> Option<&str> {
         self.projection_instance.as_deref()
+    }
+
+    /// Sets the entity of the block definition that the entity is a copy of.
+    #[must_use]
+    pub(crate) fn with_projection_source(mut self, source: SketchEntityId) -> Self {
+        self.projection_source = Some(source);
+        self
+    }
+
+    pub(crate) fn projection_source(&self) -> Option<&SketchEntityId> {
+        self.projection_source.as_ref()
     }
 
     #[must_use]
@@ -485,6 +500,77 @@ impl SketchGeometry {
 
     pub(crate) fn definition(&self) -> &SketchGeometryKind {
         &self.0
+    }
+
+    /// The curve that the entity states, where its record is read.
+    pub(crate) fn planar_curve(&self) -> Option<PlanarCurve> {
+        use SketchGeometryDefinition as Definition;
+        Some(match self.definition() {
+            Definition::Point { position } => PlanarCurve::Point(*position),
+            Definition::Line { start, end } => PlanarCurve::Line {
+                start: *start,
+                end: *end,
+            },
+            Definition::Circle { center, radius } => PlanarCurve::Circle {
+                center: *center,
+                radius: *radius,
+            },
+            Definition::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => PlanarCurve::Arc {
+                center: *center,
+                radius: *radius,
+                start: *start_angle,
+                end: *end_angle,
+            },
+            Definition::Ellipse {
+                center,
+                major_angle,
+                radii,
+                bounds,
+            } => {
+                let (sin, cos) = major_angle.get().portable_sin_cos();
+                PlanarCurve::Ellipse {
+                    center: *center,
+                    major: UnitVector2::new([cos, sin])?,
+                    radii: [radii.major(), radii.minor()],
+                    range: *bounds,
+                }
+            }
+            Definition::Nurbs { curve } => PlanarCurve::Nurbs(curve.clone()),
+            Definition::Native { .. } => return None,
+        })
+    }
+
+    /// The start and the end of the curve, where it has two.
+    pub(crate) fn ends(&self) -> Option<[Point2; 2]> {
+        let ends = match self.definition() {
+            SketchGeometryDefinition::Nurbs { curve } => curve.end_poles()?,
+            _ => self.planar_curve()?.ends()?,
+        };
+        Some(ends.map(FinitePoint2::get))
+    }
+
+    /// The ends of an edge on the curve. The edge of a circle and of a full
+    /// ellipse starts and ends at the parameter 0.
+    pub(crate) fn edge_ends(&self) -> Option<[Point2; 2]> {
+        self.ends().or_else(|| {
+            let curve = self.planar_curve().filter(PlanarCurve::closes)?;
+            Some([curve.conic_point(0.0)?.get(); 2])
+        })
+    }
+
+    /// Whether `point` lies within `tolerance` of the curve and of its bounds.
+    pub(crate) fn passes_through(&self, point: Point2, tolerance: f64) -> bool {
+        match self.definition() {
+            SketchGeometryDefinition::Nurbs { curve } => curve.passes_through(point, tolerance),
+            _ => self
+                .planar_curve()
+                .is_some_and(|curve| curve.passes_through(point, tolerance)),
+        }
     }
 }
 

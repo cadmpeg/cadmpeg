@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::face_resolution::historical_brep_source;
+use super::brep_source::{historical_brep_source, sole_history};
 use crate::design::decode::scope_tables::PersistentIdentities;
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::StateLookup;
@@ -43,7 +43,7 @@ impl Ages {
             }
             let rows = &state.transition.as_ref()?.rows.persistent_subentity_tags;
             for tag in rows.set.iter().flat_map(|row| &row.tags) {
-                for reference in &tag.design_references {
+                for reference in tag.design_references.as_ref() {
                     out.identities
                         .entry(reference.unsigned_abs())
                         .or_insert(age);
@@ -167,12 +167,12 @@ pub(crate) fn history<'h>(
 ) -> Option<&'h AsmHistory> {
     let source = scope.identity_history.as_deref()?;
     let document = crate::ids::document_prefix(&scope.id);
-    let mut found = histories.into_iter().filter(|history| {
-        historical_brep_source(&history.id) == Some(source)
-            && crate::ids::document_prefix(&history.id) == document
-    });
-    let history = found.next()?;
-    found.next().is_none().then_some(history)
+    sole_history(
+        histories
+            .into_iter()
+            .filter(|history| crate::ids::document_prefix(&history.id) == document),
+        |held| held == source,
+    )
 }
 
 #[cfg(test)]

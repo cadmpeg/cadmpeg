@@ -238,6 +238,29 @@ fn face_id_list_builds_persistent_words_and_checks_own_width() {
     assert_eq!(super::face_id_list("moUnknown_c", 20, 1, &[]), None);
 }
 
+/// The code and the count of own words of the classes of bent, drafted, blended and side faces.
+#[test]
+fn an_identity_class_gives_its_code_and_takes_its_own_words() {
+    for (class, code, words) in [
+        ("moBendEndSurfIdRep_c", 39, 2),
+        ("moRadiateSurfIdRep_c", 44, 2),
+        ("moThinClosingSurfIdRep_c", 47, 2),
+        ("moUnBendSurfIdRep_c", 48, 2),
+        ("moDraftSurfIdRep_c", 70, 1),
+        ("moFaceBlendSurfIdRep_c", 71, 1),
+        ("moSideFace3IntSurfIdRep_c", 82, 3),
+        ("moMoldPartingGeomSurfIdRep_c", 86, 2),
+        ("moNetSideSurfIdRep_c", 100, 2),
+        ("moPenetratedFace3IntSurfIdRep_c", 101, 3),
+    ] {
+        let own = [3, 0, 0, 0].repeat(words);
+        let mut list = vec![code, 20, 7, 0];
+        list.resize(4 + words, 3);
+        assert_eq!(super::face_id_list(class, 20, 7, &own), Some(list));
+        assert_eq!(super::face_id_list(class, 20, 7, &own[1..]), None);
+    }
+}
+
 #[test]
 fn a_wrapper_list_holds_its_own_words_before_the_wrapped_list() {
     let inner = [36, 47, 5, 0];
@@ -250,7 +273,34 @@ fn a_wrapper_list_holds_its_own_words_before_the_wrapped_list() {
     let long = list("moCirPatternSurfIdRep_c", &[3, 0]);
     assert_eq!(long, copy(&[52, 20, 9, 0, 3]));
     assert_eq!(list("moCirPatternSurfIdRep_c", &[3, 1]), None);
+    let derived = list("moDerivedSurfIdRep2_c", &[2, 0]);
+    assert_eq!(derived, copy(&[109, 20, 9, 0, 2]));
     assert_eq!(list("moPunchSurfIdRep_c", &[1]), None);
+}
+
+#[test]
+fn a_wrapped_list_opens_into_its_hop_its_words_and_the_inner_list() {
+    for (list, words) in [
+        (&[59, 20, 9, 0, 36, 47, 5, 0][..], &[][..]),
+        (&[132, 20, 9, 0, 1, 36, 47, 5, 0], &[1]),
+        (&[124, 20, 9, 0, 0, 2, 36, 47, 5, 0], &[0, 2]),
+    ] {
+        let wrapped = super::split_wrapped(list).expect("a wrapping class");
+        assert_eq!((wrapped.code, wrapped.producer), (list[0], 20));
+        assert_eq!(wrapped.words, words);
+        assert_eq!(wrapped.inner, [36, 47, 5, 0]);
+    }
+    assert!(super::split_wrapped(&[36, 47, 5, 0]).is_none());
+    assert!(super::split_wrapped(&[59, 20, 9, 1, 36, 47, 5, 0]).is_none());
+}
+
+#[test]
+fn a_circular_hop_names_a_signed_instance() {
+    assert_eq!(super::circular_instance(52, &[3]), Some(3));
+    assert_eq!(super::circular_instance(124, &[3, 0]), Some(3));
+    assert_eq!(super::circular_instance(124, &[0, 3]), Some(-3));
+    assert_eq!(super::circular_instance(124, &[1, 3]), None);
+    assert_eq!(super::circular_instance(57, &[1, 0]), None);
 }
 
 #[test]

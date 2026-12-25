@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_archive::{archive_entries, decode_entries};
+use crate::test_support::test_archive::{archive_entries, decode_entries, decode_shape};
 use crate::FcstdCodec;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 use std::fmt::Write;
 use std::io::Cursor;
@@ -96,6 +97,23 @@ fn selected_origins(result: &DecodeResult) -> Vec<f64> {
         .collect()
 }
 
+/// The interval that each coedge states, turned to the direction of the edge.
+fn edge_intervals(result: &DecodeResult) -> Vec<[f64; 2]> {
+    result
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .map(|coedge| {
+            let stated = coedge.pcurves[0].parameter_range.expect("an interval");
+            match coedge.sense {
+                Sense::Forward => stated.endpoints(),
+                Sense::Reversed => stated.reversed().endpoints(),
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn later_matching_pcurve_replaces_curve_and_range() {
     for (representations, origin, range) in [
@@ -105,12 +123,7 @@ fn later_matching_pcurve_replaces_curve_and_range() {
     ] {
         let result = decode_pcurves("Locations 0", representations);
         assert_eq!(selected_origins(&result), [origin, origin]);
-        for coedge in &result.ir().geometry.coedges {
-            assert_eq!(
-                coedge.pcurves[0].parameter_range.unwrap().endpoints(),
-                range,
-            );
-        }
+        assert_eq!(edge_intervals(&result), [range, range]);
     }
 }
 
@@ -170,12 +183,7 @@ fn canonical_location_aliases_select_last_exact_chain_and_ignore_equal_matrices(
             .losses
             .iter()
             .any(|loss| loss.code.local_code() == "pcurve.location-ambiguous"));
-        assert!(result
-            .ir()
-            .geometry
-            .coedges
-            .iter()
-            .all(|coedge| coedge.pcurves[0].parameter_range.unwrap().endpoints() == [2.0, 5.0]));
+        assert_eq!(edge_intervals(&result), [[2.0, 5.0]; 2]);
     }
 }
 
@@ -373,4 +381,45 @@ Co 1001000 +2 0 *
         .code;
     let losses = result.report().losses.iter();
     assert_eq!(losses.filter(|loss| loss.code == code).count(), 1);
+}
+
+#[test]
+fn a_falling_pcurve_range_is_dropped_and_the_shape_is_kept() {
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 2
+1 0 0 1 0
+1 1 0 -1 0
+Curves 2
+1 0 0 0 1 0 0
+1 1 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 6
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 1 0 0 1001000 +6 0 -5 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +5 0 -6 0 *
+Wi 1001000 +4 0 +3 0 *
+Fa 0 0.001 1 0 1001000 +2 0 *
++1 0 *";
+    let result = decode_shape(brep).expect("a face with a falling pcurve range");
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), 1);
+    assert_eq!(geometry.pcurves.len(), 2);
+    let range_on = |pcurve: &str| {
+        geometry
+            .coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+            .find(|used| used.pcurve.as_str().contains(pcurve))
+            .unwrap_or_else(|| panic!("no coedge uses {pcurve}"))
+            .parameter_range
+            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
+    };
+    assert_eq!(range_on("3%3A2%3A1"), None);
+    assert_eq!(range_on("4%3A2%3A1"), Some([0.0, 1.0]));
 }

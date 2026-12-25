@@ -6,7 +6,7 @@ use cadmpeg_ir::design::ops::body::{
     Retention, ScaleFactors, TransformBodies, TransformMode, TransformStep,
 };
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
-use cadmpeg_ir::design::ops::shared::Locus;
+use cadmpeg_ir::design::ops::shared::{Locus, OffsetJoin};
 use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, Solidify, Targets, Thickness,
     WallSide,
@@ -119,6 +119,23 @@ fn a_one_sided_thicken_states_the_side_of_its_signed_thickness() {
             })
         );
         assert_eq!(thicken.boolean, Some(Boolean::NewBody));
+    }
+}
+
+#[test]
+fn a_thicken_states_the_corner_law_of_its_stored_corner_type() {
+    for (rounded_corners, join) in [
+        (None, None),
+        (Some(false), Some(OffsetJoin::Sharp)),
+        (Some(true), Some(OffsetJoin::Round)),
+    ] {
+        let stated = thicken(Some(DesignThickenOperation {
+            rounded_corners,
+            ..stored_thickness(0.2, false)
+        }))
+        .stated();
+        assert!(stated.complete());
+        assert_eq!(thickened(&stated).join, join);
     }
 }
 
@@ -420,7 +437,7 @@ fn a_face_move_states_the_faces_of_the_group_that_it_names() {
     assert_eq!(moved.transformation.resolved.unwrap().affine_rows(), MOVED);
 }
 
-fn scaled(factors: DesignScaleFactors) -> Stated {
+fn scale_document(factors: DesignScaleFactors) -> Document {
     let scope = holding(DesignFeatureKind::Scale, |payload| {
         if let DesignScopePayloadMut::Scale(stored) = payload {
             *stored = Some(DesignScaleOperation {
@@ -436,9 +453,43 @@ fn scaled(factors: DesignScaleFactors) -> Stated {
             });
         }
     });
-    Document::new([scope])
-        .groups([group(0, 100, &[101], BODIES), group(2, 110, &[111], BODIES)])
-        .stated()
+    Document::new([scope]).groups([group(0, 100, &[101], BODIES), group(2, 110, &[111], BODIES)])
+}
+
+#[test]
+fn a_scale_per_axis_takes_the_parameter_of_each_axis() {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+
+    let two = cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap();
+    let mut document = scale_document(DesignScaleFactors::PerAxis {
+        factors: [two; 3],
+        offsets: [0; 3],
+    });
+    for role in ["ScaleZ", "ScaleX"] {
+        document = document.parameter(
+            role,
+            ValueKind::Quantity(Quantity::REAL),
+            ParameterValue::Number(crate::test_support::real(2.0)),
+        );
+    }
+    let [z, x] = [0, 1].map(|index| document.parameters[index].id.clone());
+    let stated = document.stated();
+    let [TransformStep::Scale {
+        factors: Some(ScaleFactors::PerAxis { factors, .. }),
+        ..
+    }] = transformed(&stated).transformation.steps.as_slice()
+    else {
+        panic!("expected a scale per axis")
+    };
+    assert_eq!(
+        *factors,
+        [
+            Some(Dimension::Parameter(x)),
+            NonZeroReal::new(2.0).map(Dimension::Literal),
+            Some(Dimension::Parameter(z)),
+        ]
+    );
 }
 
 #[test]
@@ -464,7 +515,7 @@ fn a_scale_states_its_bodies_its_center_and_its_factors() {
             },
         ),
     ] {
-        let stated = scaled(stored);
+        let stated = scale_document(stored).stated();
         assert!(stated.complete());
         let transform = transformed(&stated);
         assert_eq!(names(&transform.bodies), [101, 111]);

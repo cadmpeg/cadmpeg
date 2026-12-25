@@ -114,6 +114,24 @@ fn record_invalid_names(report: &cadmpeg_ir::report::export::ExportReport, edge:
 }
 
 #[test]
+fn a_face_edge_on_an_arc_keeps_its_arc() {
+    use cadmpeg_test_support::arcs::{without_solved_forms, Arc, ArcCurve};
+
+    let unsolved = Arc::all()
+        .filter(|arc| arc.curve == ArcCurve::Trimmed)
+        .map(|arc| (arc, without_solved_forms(arc.segment())));
+    for (arc, ir) in Arc::all().map(|arc| (arc, arc.segment())).chain(unsolved) {
+        let (report, decoded) = write(&ir);
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            &format!("{arc:?}"),
+            &arc.ranged().segment(),
+            &decoded,
+        )
+        .unwrap_or_else(|error| panic!("{error:?}: {:#?}", report.losses));
+    }
+}
+
+#[test]
 fn an_open_edge_within_the_coincidence_allowance_takes_its_exact_range() {
     let ir = cube_with_unranged_edge(Point3::new(10.0, 0.005, 0.0));
     let edge = ir.geometry.edges[0].id.to_string();
@@ -427,6 +445,49 @@ fn an_open_edge_against_its_nurbs_curve_is_written_with_its_ends_exchanged() {
         .get();
     assert!(start.abs() < EPS_PARAMETER && (end - 2.0).abs() < EPS_PARAMETER);
     assert!(start_position(&decoded, 0).distance(Point3::new(10.0, 0.0, 0.0)) < EPS_PARAMETER);
+    assert_eq!(edge_errors(&decoded, 0), Vec::<String>::new());
+}
+
+/// Both signs of a symmetric interval lie in the knot domain, so only the
+/// written direction of the pcurve tells them apart.
+#[test]
+fn both_uses_of_a_symmetric_interval_run_with_their_coedges() {
+    let mut ir = cube_with_unranged_nurbs_edge(
+        vec![-1.0, -1.0, 1.0, 1.0],
+        vec![Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
+        false,
+    );
+    let edge = &mut ir.geometry.edges[0];
+    let ends = edge.ends.take().expect("edge ends");
+    edge.ends = Some(EdgeEnds::new(ends.end, ends.start));
+    edge.carrier = EdgeCarrier::new(edge.curve().cloned(), Some([-1.0, 1.0])).expect("a range");
+    let edge = edge.id.clone();
+    put_plane_pcurves(&mut ir, [-1.0, 1.0]);
+    for coedge in &mut ir.geometry.coedges {
+        if coedge.edge == edge {
+            coedge.sense = coedge.sense.reversed();
+            let pcurve = coedge.pcurves[0].pcurve.clone();
+            let against = coedge.sense == Sense::Reversed;
+            coedge.pcurves =
+                vec![PcurveUse::over(pcurve, [-1.0, 1.0], against).expect("an interval")];
+        }
+    }
+    assert_eq!(edge_errors(&ir, 0), Vec::<String>::new());
+    let (_, decoded) = write(&ir);
+    let uses = decoded
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.edge == decoded.geometry.edges[0].id)
+        .filter(|coedge| {
+            coedge
+                .pcurves
+                .first()
+                .and_then(|use_| use_.parameter_range)
+                .is_some()
+        })
+        .count();
+    assert_eq!(uses, 2);
     assert_eq!(edge_errors(&decoded, 0), Vec::<String>::new());
 }
 

@@ -3,9 +3,7 @@
 
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
-use crate::history::face_resolution::{
-    historical_brep_source, select_legacy_extrude_face_candidate, LegacyFaceResolution,
-};
+use crate::history::face_resolution::{select_legacy_extrude_face_candidate, LegacyFaceResolution};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::operand_group_frame;
@@ -80,6 +78,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
         selector_offset: 1_411,
         token: token.into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 1_415,
         design_reference,
         design_reference_offset: 1_420,
@@ -163,7 +162,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             state(
                 1,
                 AsmHistoricalTopology {
-                    faces: vec![7, 8, 9, 10],
+                    faces: vec![7, 8, 9, 10].into(),
                     persistent_subentity_tags: [
                         (7, "3", 203),
                         (8, "3", 203),
@@ -178,7 +177,8 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
                             selector: 17,
                             token: token.into(),
                             token_integer: 0,
-                            design_references: vec![design_reference],
+                            discriminator: 0,
+                            design_references: vec![design_reference].into(),
                             ordinal: 0,
                         }
                     })
@@ -264,7 +264,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     let mut cylinder_history = history.clone();
     cylinder_history.id = "f3d:Breps.BlobParts/BREP.input:asm-history#1".into();
     crate::test_support::history::edit(&mut cylinder_history, 1, |topology, _| {
-        topology.surfaces = vec![70, 80];
+        topology.surfaces = vec![70, 80].into();
         topology.face_surfaces = vec![
             AsmHistoricalCarrierBinding {
                 entity: 7,
@@ -404,7 +404,7 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
             .map(|slot| i64::try_from(slot).unwrap())
             .collect::<Vec<_>>();
         AsmHistoricalTopology {
-            faces: slots.clone(),
+            faces: slots.clone().into(),
             surfaces: slots.iter().map(|slot| 100 + slot).collect(),
             face_surfaces: slots
                 .iter()
@@ -483,6 +483,7 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
             construction.extended = external.map(|external| DesignThreadExtended {
                 external,
                 right_handed: None,
+                end: None,
             });
             *slot = Some(construction);
         }
@@ -508,15 +509,6 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
         Some((1, false))
     );
     assert_eq!(resolve(Some(true), &[3.0], &[0]), None);
-}
-
-#[test]
-fn historical_brep_source_qualifies_state_local_candidates() {
-    assert_eq!(
-        historical_brep_source("f3d:asset/Breps.BlobParts/BREP.example.smbh:asm-delta-state#42"),
-        Some("example.smbh")
-    );
-    assert_eq!(historical_brep_source("f3d:unqualified:state#42"), None);
 }
 
 #[test]
@@ -553,7 +545,7 @@ fn legacy_extrude_face_lane_prefers_history_then_source_identity() {
         source_face("new", 21),
     ];
     let topology = AsmHistoricalTopology {
-        faces: vec![20, 21],
+        faces: vec![20, 21].into(),
         ..AsmHistoricalTopology::default()
     };
     let mut changed = HashSet::new();
@@ -595,7 +587,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
     };
     let make_state = |state_id, faces: Vec<i64>, next_ref| {
         let mut topology = AsmHistoricalTopology {
-            faces: faces.clone(),
+            faces: faces.clone().into(),
             ..AsmHistoricalTopology::default()
         };
         for &face in &faces {
@@ -729,7 +721,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         bind_face_operand_history_candidates(
             decode_ctx,
             &mut resolved,
-            &[scope.clone()],
+            std::slice::from_ref(&scope),
             std::slice::from_ref(&group),
             &[],
             BindingHistories::Shared(std::slice::from_ref(&changed_history)),
@@ -739,7 +731,9 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
     .unwrap();
     assert_eq!(resolved[0].resolved_face_slots, [10]);
 
-    // Healing changes candidate face 10 and keeps it, and deletes face 30.
+    // Healing changes candidate face 10 and keeps it. The one member selects
+    // the deleted face where the operation deletes one, and no face where it
+    // deletes two.
     let revised = |state_id, faces, next_ref, record_ref| {
         let (state, topology, _) = make_state(state_id, faces, next_ref);
         let versions = vec![crate::history_records::AsmEntityVersion {
@@ -748,42 +742,52 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         }];
         (state, topology, versions)
     };
-    let kept_history = crate::test_support::history::history(
-        "history".into(),
-        0,
-        None,
-        false,
-        vec![
-            revised(8, vec![10, 20], Some(7), 2),
-            revised(7, vec![10, 20, 30], None, 1),
-        ],
-    );
-    let faces = &kept_history.states()[0]
-        .transition
-        .as_ref()
-        .unwrap()
-        .topology
-        .faces;
-    assert_eq!(
-        (&faces.updated[..], &faces.deleted[..]),
-        (&[10][..], &[30][..])
-    );
-    let mut kept = vec![operand.clone()];
-    crate::test_support::with_decode_context(|decode_ctx| {
-        bind_face_operand_history_candidates(
-            decode_ctx,
-            &mut kept,
-            &[scope.clone()],
-            std::slice::from_ref(&group),
-            &[],
-            BindingHistories::Shared(std::slice::from_ref(&kept_history)),
-            &scope_histories,
-        )
-    })
-    .unwrap();
-    assert!(kept[0].resolved_face_slots.is_empty());
+    let assumed = [crate::loss::F3dLossCode::FeatureDeleteFaceTransitionFacesAssumed.kind()];
+    for (deleted, selected, charged) in [
+        (vec![30], vec![30], &assumed[..]),
+        (vec![30, 40], vec![], &assumed[..0]),
+    ] {
+        let before = [10, 20].into_iter().chain(deleted.iter().copied());
+        let kept_history = crate::test_support::history::history(
+            "history".into(),
+            0,
+            None,
+            false,
+            vec![
+                revised(8, vec![10, 20], Some(7), 2),
+                revised(7, before.collect(), None, 1),
+            ],
+        );
+        let faces = &kept_history.states()[0]
+            .transition
+            .as_ref()
+            .unwrap()
+            .topology
+            .faces;
+        assert_eq!(
+            (&faces.updated[..], &faces.deleted[..]),
+            (&[10][..], &deleted[..])
+        );
+        let mut kept = vec![operand.clone()];
+        let losses = crate::test_support::with_decode_context(|decode_ctx| {
+            bind_face_operand_history_candidates(
+                decode_ctx,
+                &mut kept,
+                std::slice::from_ref(&scope),
+                std::slice::from_ref(&group),
+                &[],
+                BindingHistories::Shared(std::slice::from_ref(&kept_history)),
+                &scope_histories,
+            )
+        })
+        .unwrap();
+        assert_eq!(kept[0].resolved_face_slots, selected);
+        let codes = losses.into_iter().map(|loss| loss.code);
+        assert_eq!(codes.collect::<Vec<_>>(), charged);
+    }
 
-    // Negative: when an unrelated face changed instead of candidate face 10, keep unresolved.
+    // The operation keeps candidate face 10. The one member selects the one
+    // face that the operation deletes, under a loss.
     let unrelated_history = crate::test_support::history::history(
         "history".into(),
         0,
@@ -794,11 +798,11 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             make_state(7, vec![10, 20], None),
         ],
     );
-    let mut unresolved = vec![operand];
-    crate::test_support::with_decode_context(|decode_ctx| {
+    let mut counted = vec![operand];
+    let losses = crate::test_support::with_decode_context(|decode_ctx| {
         bind_face_operand_history_candidates(
             decode_ctx,
-            &mut unresolved,
+            &mut counted,
             &[scope],
             std::slice::from_ref(&group),
             &[],
@@ -807,5 +811,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         )
     })
     .unwrap();
-    assert!(unresolved[0].resolved_face_slots.is_empty());
+    assert_eq!(counted[0].resolved_face_slots, [20]);
+    let codes = losses.into_iter().map(|loss| loss.code);
+    assert_eq!(codes.collect::<Vec<_>>(), assumed);
 }

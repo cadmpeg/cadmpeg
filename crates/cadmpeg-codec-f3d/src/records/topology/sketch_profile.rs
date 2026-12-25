@@ -32,6 +32,14 @@ pub(crate) struct DesignSketchProfileOperand {
     /// Exact nested profile-region selection, when its complete frame closes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) region_selection: Option<DesignSketchProfileRegionSelection>,
+    /// Record index of the Sketch text that a text selection in place of the
+    /// region selection names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) text_record_index: Option<u32>,
+    /// Whether the selection record of the frame is neither a region selection
+    /// nor a text selection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) selection_unread: bool,
     /// Whether the Design stream registers no Sketch entity with the stored
     /// suffix. `entity_id` then spells the suffix with the stream's Sketch
     /// entity prefix.
@@ -63,6 +71,8 @@ impl Clone for DesignSketchProfileOperand {
             entity_reference_offset: self.entity_reference_offset,
             compact_tail_flags: self.compact_tail_flags,
             region_selection: self.region_selection.clone(),
+            text_record_index: self.text_record_index,
+            selection_unread: self.selection_unread,
             sketch_absent: self.sketch_absent,
             paired_class_tag: self.paired_class_tag.clone(),
             paired_byte_offset: self.paired_byte_offset,
@@ -80,6 +90,14 @@ impl DesignSketchProfileOperand {
                 "asset_id_offset/entity_reference_offset/paired_byte_offset must increase".into(),
             );
         }
+        let selections = [
+            draft.region_selection.is_some(),
+            draft.text_record_index.is_some(),
+            draft.selection_unread,
+        ];
+        if selections.into_iter().filter(|held| *held).count() > 1 {
+            return Err("a sketch-profile operand holds one selection".into());
+        }
         let value = Self {
             scope_reference_ordinal: draft.scope_reference_ordinal,
             record_index: draft.record_index,
@@ -91,6 +109,8 @@ impl DesignSketchProfileOperand {
             entity_reference_offset: draft.entity_reference_offset,
             compact_tail_flags: draft.compact_tail_flags,
             region_selection: draft.region_selection,
+            text_record_index: draft.text_record_index,
+            selection_unread: draft.selection_unread,
             sketch_absent: draft.sketch_absent,
             paired_class_tag: draft.paired_class_tag,
             paired_byte_offset: draft.paired_byte_offset,
@@ -110,6 +130,8 @@ impl DesignSketchProfileOperand {
             entity_reference_offset: self.entity_reference_offset,
             compact_tail_flags: self.compact_tail_flags,
             region_selection: self.region_selection,
+            text_record_index: self.text_record_index,
+            selection_unread: self.selection_unread,
             sketch_absent: self.sketch_absent,
             paired_class_tag: self.paired_class_tag,
             paired_byte_offset: self.paired_byte_offset,
@@ -126,8 +148,29 @@ impl DesignSketchProfileOperand {
             u8::from(second),
         )))
     }
-    /// The nested region selection when it names planar Sketch curves:
-    /// every member stores a zero secondary identity.
+    /// The loss of a region selection with a member whose kind is read by
+    /// assumption.
+    pub(crate) fn member_kind_assumption_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        self.has_assumed_member_kind().then(|| {
+            crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
+                "Sketch-profile operand record {} stores curve members of kind {ASSUMED_MEMBER_KIND}, which are read as members of kind 2 (DR-124).",
+                self.record_index
+            ))
+        })
+    }
+    /// Whether the region selection has a member whose kind is read by
+    /// assumption.
+    pub(crate) fn has_assumed_member_kind(&self) -> bool {
+        self.region_selection.as_ref().is_some_and(|selection| {
+            selection
+                .members()
+                .any(|member| member.kind == ASSUMED_MEMBER_KIND)
+        })
+    }
+    /// The nested region selection of a planar Sketch frame. A member that
+    /// stores a nonzero secondary identity names the curve of the Sketch with
+    /// that primary and secondary identity pair, as in a spatial frame; one
+    /// that stores zero names the curve by its primary identity.
     pub(crate) fn planar_region_selection(&self) -> Option<&DesignSketchProfileRegionSelection> {
         self.region_selection.as_ref()
     }
@@ -137,10 +180,6 @@ impl DesignSketchProfileOperand {
     }
     pub(crate) fn paired_byte_offset(&self) -> u64 {
         self.paired_byte_offset
-    }
-
-    pub(crate) fn paired_class_tag(&self) -> &DesignClassTag {
-        &self.paired_class_tag
     }
 }
 
@@ -161,6 +200,10 @@ impl Serialize for DesignSketchProfileOperand {
             compact_tail_flags: Option<[bool; 2]>,
             #[serde(skip_serializing_if = "Option::is_none")]
             region_selection: Option<&'a DesignSketchProfileRegionSelection>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            text_record_index: Option<u32>,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            selection_unread: bool,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             sketch_absent: bool,
             paired_class_tag: &'a str,
@@ -178,6 +221,8 @@ impl Serialize for DesignSketchProfileOperand {
             entity_reference_offset: self.entity_reference_offset,
             compact_tail_flags: self.compact_tail_flags,
             region_selection: self.region_selection.as_ref(),
+            text_record_index: self.text_record_index,
+            selection_unread: self.selection_unread,
             sketch_absent: self.sketch_absent,
             paired_class_tag: self.paired_class_tag.as_str(),
             paired_byte_offset: self.paired_byte_offset,
@@ -208,6 +253,10 @@ pub(crate) struct DesignSketchProfileOperandDraft {
     pub(crate) compact_tail_flags: Option<[bool; 2]>,
     /// Exact nested profile-region selection, when its complete frame closes.
     pub(crate) region_selection: Option<DesignSketchProfileRegionSelection>,
+    /// Record index of the Sketch text that a text selection names.
+    pub(crate) text_record_index: Option<u32>,
+    /// Whether the selection record is neither of the two selections.
+    pub(crate) selection_unread: bool,
     /// Whether the stream registers no Sketch entity with the stored suffix.
     pub(crate) sketch_absent: bool,
     /// Source per-file dynamic three-digit ASCII paired class tag.
@@ -249,6 +298,16 @@ struct DesignSketchProfileOperandWire {
         deserialize_with = "deserialize_region_selection"
     )]
     region_selection: Option<DesignSketchProfileRegionSelection>,
+    /// Record index of the Sketch text that a text selection names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_text_record_index"
+    )]
+    text_record_index: Option<u32>,
+    /// Whether the selection record is neither of the two selections.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    selection_unread: bool,
     /// Whether the stream registers no Sketch entity with the stored suffix.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sketch_absent: bool,
@@ -277,6 +336,8 @@ impl TryFrom<DesignSketchProfileOperandWire> for DesignSketchProfileOperand {
             entity_reference_offset: wire.entity_reference_offset,
             compact_tail_flags: wire.compact_tail_flags,
             region_selection: wire.region_selection,
+            text_record_index: wire.text_record_index,
+            selection_unread: wire.selection_unread,
             sketch_absent: wire.sketch_absent,
             paired_class_tag: wire.paired_class_tag.try_into()?,
             paired_byte_offset: wire.paired_byte_offset,
@@ -301,6 +362,8 @@ impl From<DesignSketchProfileOperand> for DesignSketchProfileOperandWire {
             entity_reference_offset: value.entity_reference_offset,
             compact_tail_flags: value.compact_tail_flags,
             region_selection: value.region_selection,
+            text_record_index: value.text_record_index,
+            selection_unread: value.selection_unread,
             sketch_absent: value.sketch_absent,
             paired_class_tag: value.paired_class_tag.into(),
             paired_byte_offset: value.paired_byte_offset,
@@ -393,12 +456,40 @@ impl DesignSketchProfileRegionSelection {
         Some(rings)
     }
 
-    /// Whether a member names a curve with a nonzero secondary identity.
-    pub(crate) fn has_secondary_identity(&self) -> bool {
+    /// The exterior loops of each selected region that has atomic regions and
+    /// states more than one exterior loop, each loop once.
+    pub(crate) fn exteriors_beside_atomic_regions(&self) -> Vec<&DesignSketchProfileRegion> {
+        self.selected_regions()
+            .into_iter()
+            .filter(|selected| !selected.atomic.is_empty())
+            .map(|selected| {
+                let mut exteriors = Vec::<&DesignSketchProfileRegion>::new();
+                for ring in selected.own.into_iter().filter(|ring| !ring.hole) {
+                    if !exteriors
+                        .iter()
+                        .any(|listed| listed.members == ring.members)
+                    {
+                        exteriors.push(ring);
+                    }
+                }
+                exteriors
+            })
+            .filter(|exteriors| exteriors.len() > 1)
+            .flatten()
+            .collect()
+    }
+
+    /// The members of the selected and the atomic regions.
+    fn members(&self) -> impl Iterator<Item = &DesignSketchProfileRegionMember> {
         self.regions
             .iter()
             .chain(self.atomic_regions.iter().flat_map(|atomic| &atomic.loops))
             .flat_map(|region| &region.members)
+    }
+
+    /// Whether a member names a curve with a nonzero secondary identity.
+    pub(crate) fn has_secondary_identity(&self) -> bool {
+        self.members()
             .any(|member| member.curve_secondary_id.is_some())
     }
 
@@ -473,7 +564,7 @@ impl DesignSketchProfileRegion {
     into = "DesignSketchProfileRegionMemberWire"
 )]
 pub(crate) struct DesignSketchProfileRegionMember {
-    /// Native member-kind code (`2` or `3`).
+    /// Native member-kind code (`0`, `2`, or `3`).
     pub(crate) kind: u32,
     /// Byte offset of the member-kind code.
     pub(crate) kind_offset: u64,
@@ -515,7 +606,7 @@ impl From<DesignRegionIncidence> for u32 {
 /// One fixed-width persistent curve member of a selected sketch region.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct DesignSketchProfileRegionMemberWire {
-    /// Native member-kind code. Profile-region curve members use value three.
+    /// Native member-kind code: zero, two, or three.
     kind: u32,
     /// Byte offset of the member-kind code.
     kind_offset: u64,
@@ -525,22 +616,41 @@ struct DesignSketchProfileRegionMemberWire {
     curve_primary_id_offset: u64,
     /// The member words from offset 8 in source order: a zero word, the
     /// secondary curve identity, a zero word, three incidence values, and two
-    /// zero words.
+    /// zero words. A short member does not store the two last words.
     incidence_words: [u32; 8],
     /// Byte offset of the first incidence word.
     incidence_words_offset: u64,
 }
 
+/// The member kind that is read as the kind `2`, by assumption.
+const ASSUMED_MEMBER_KIND: u32 = 0;
+
 /// Native member-kind word admitted on a profile-region curve member.
-pub(crate) fn valid_member_kind(kind: u32) -> bool {
-    matches!(kind, 2 | 3)
+fn valid_member_kind(kind: u32) -> bool {
+    matches!(kind, ASSUMED_MEMBER_KIND | 2 | 3)
+}
+
+/// The sizes of a profile-region curve member in bytes. All members of one
+/// selection have one size.
+pub(crate) const MEMBER_LENS: [usize; 2] = [
+    crate::layout::sketch_profile_region_member::LEN,
+    crate::layout::sketch_profile_short_region_member::LEN,
+];
+
+/// Whether a profile-region curve member of `len` bytes can have `kind`.
+pub(crate) fn valid_member_form(kind: u32, len: usize) -> bool {
+    if len == crate::layout::sketch_profile_short_region_member::LEN {
+        kind == ASSUMED_MEMBER_KIND
+    } else {
+        valid_member_kind(kind)
+    }
 }
 
 impl TryFrom<DesignSketchProfileRegionMemberWire> for DesignSketchProfileRegionMember {
     type Error = String;
     fn try_from(wire: DesignSketchProfileRegionMemberWire) -> Result<Self, Self::Error> {
         if !valid_member_kind(wire.kind) {
-            return Err("kind must be 2 or 3 for a profile-region curve member".into());
+            return Err("kind must be 0, 2, or 3 for a profile-region curve member".into());
         }
         let curve_primary_id = u32::try_from(wire.curve_primary_id)
             .ok()
@@ -603,6 +713,7 @@ cadmpeg_core::named_optional_field!(
     DesignSketchProfileRegionSelection,
     "region_selection"
 );
+cadmpeg_core::named_optional_field!(deserialize_text_record_index, u32, "text_record_index");
 cadmpeg_core::named_optional_field!(
     deserialize_compact_tail_flags,
     [bool; 2],

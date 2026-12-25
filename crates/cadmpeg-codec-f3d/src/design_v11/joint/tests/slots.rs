@@ -7,6 +7,7 @@ use std::io::{Cursor, Write};
 
 use super::*;
 use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+use crate::records::feature::joint_motion::DesignJointActivation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
@@ -133,7 +134,7 @@ fn motions(freedoms: &[Freedom]) -> Vec<DesignJointMotion> {
     motion_record(&mut bulk, freedoms);
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, options);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
         .unwrap();
@@ -186,12 +187,12 @@ fn projected_within(
             STORED,
         )
     };
-    let fixed = JointForm::Fixed {
-        angle: finite(0.0),
-        offset: [finite(0.0); 3],
+    let form = JointForm::Motion(ScopeMotion {
+        kind: motion.kind(),
         limits,
-    };
-    let joint = joint("slots", SCOPE, fixed, [origin("a"), origin("b")]);
+        ..ScopeMotion::RIGID
+    });
+    let joint = joint("slots", SCOPE, form, [origin("a"), origin("b")]);
     let mut features = [unresolved("slots", &joint)];
     let losses = restate(
         &mut features,
@@ -327,6 +328,120 @@ fn a_planar_joint_keeps_its_kind_where_two_of_its_freedoms_are_driven() {
         crate::test_support::loss_codes(&losses),
         [F3dLossCode::AssemblyJointDriveNative.kind()]
     );
+}
+
+#[test]
+fn a_locked_joint_and_a_joint_without_its_light_bulb_state_it_and_charge_it() {
+    let flag = |value| Located { value, offset: 0 };
+    let mut motions = motions(&[free(2)]);
+    let [motion] = motions.as_mut_slice() else {
+        panic!("one motion")
+    };
+    // The feature states the suppression itself.
+    for (suppressed, locked, light_bulb) in [
+        (false, Some(false), true),
+        (true, Some(false), true),
+        (false, None, true),
+        (false, Some(true), true),
+        (false, Some(false), false),
+        (false, None, false),
+        (true, Some(true), false),
+    ] {
+        motion.activation = Some(DesignJointActivation {
+            locked: locked.map(flag),
+            suppressed: flag(suppressed),
+            light_bulb: flag(light_bulb),
+        });
+        let (kind, options, losses) = projected_from(motion);
+        let JointKind::Motion { motion: stated, .. } = kind else {
+            panic!("a motion")
+        };
+        assert_eq!(stated, JointMotion::Revolute { axis: FrameAxis::Z });
+        let locked = locked == Some(true);
+        let option = |name| options.get(&codec_name(name).unwrap());
+        let literal = |value| NativeOption::Bool(Dimension::Literal(value));
+        assert_eq!(
+            option("joint_locked"),
+            locked.then(|| literal(true)).as_ref()
+        );
+        assert_eq!(
+            option("joint_light_bulb"),
+            (!light_bulb).then(|| literal(false)).as_ref()
+        );
+        let charged = if locked || !light_bulb {
+            vec![F3dLossCode::AssemblyJointStateNative.kind()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(crate::test_support::loss_codes(&losses), charged);
+    }
+}
+
+#[test]
+fn an_as_built_joint_and_a_rigid_group_state_the_state_of_their_motion_record() {
+    let flag = |value| Located { value, offset: 0 };
+    for (group, locked, light_bulb) in [
+        (false, None, true),
+        (false, Some(true), true),
+        (false, None, false),
+        (true, None, true),
+        (true, None, false),
+    ] {
+        let unlimited = locked.map(|_| lanes((0, 0), 0.0, 0.0, None));
+        let codes: &[u32] = if locked.is_some() { &[2] } else { &[] };
+        let mut motion = motion(SCOPE, codes, unlimited);
+        motion.activation = Some(DesignJointActivation {
+            locked: locked.map(flag),
+            suppressed: flag(false),
+            light_bulb: flag(light_bulb),
+        });
+        let pair = joint(
+            "state",
+            SCOPE,
+            fixed(),
+            [connector(on("a"), STORED), connector(on("b"), STORED)],
+        );
+        let mut features = [unresolved("state", &pair)];
+        let losses = restate(
+            &mut features,
+            &[pair],
+            &[(
+                SCOPE,
+                Source {
+                    as_built: !group,
+                    group,
+                    motion: Some(&motion),
+                    ..Source::default()
+                },
+            )],
+        );
+        let options = if group {
+            &rigid_group(&features[0]).native_options
+        } else {
+            &the_joint(&features[0]).native_options
+        };
+        let option = |name| options.get(&codec_name(name).unwrap());
+        let literal = |value| NativeOption::Bool(Dimension::Literal(value));
+        assert_eq!(
+            option("joint_locked"),
+            locked.map(literal).as_ref(),
+            "{group}"
+        );
+        assert_eq!(
+            option("joint_light_bulb"),
+            (!light_bulb).then(|| literal(false)).as_ref(),
+            "{group}"
+        );
+        let mut charged = Vec::new();
+        if locked.is_some() || !light_bulb {
+            charged.push(F3dLossCode::AssemblyJointStateNative.kind());
+        }
+        // The light-bulb byte is that of a joint.
+        if group && !light_bulb {
+            charged.push(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.kind());
+        }
+        assert_eq!(crate::test_support::loss_codes(&losses), charged);
+    }
 }
 
 /// The maximum in the entry of the rotation and that of its lane differ; the
@@ -542,9 +657,9 @@ fn a_ball_joint_with_ranges_charges_that_they_stay_native() {
 }
 
 /// The scope after the joint record binds the motion, and a slide along x
-/// turns the connector frames so that x becomes z.
+/// leaves the connector frames as stored.
 #[test]
-fn a_slide_along_x_binds_to_its_scope_and_turns_its_connector_frames() {
+fn a_slide_along_x_binds_to_its_scope_and_keeps_its_connector_frames() {
     use crate::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyAxialOperandTarget,
         DesignAssemblyOperandFrame, DesignAssemblyOperandQualifier,
@@ -600,17 +715,16 @@ fn a_slide_along_x_binds_to_its_scope_and_turns_its_connector_frames() {
     let [joint] = projection.joints.as_slice() else {
         panic!("one joint: {:?}", projection.joints)
     };
-    assert!(
-        matches!(joint.form, JointForm::Slider { .. }),
-        "{:?}",
-        joint.form
+    assert_eq!(
+        joint.motion().kind,
+        JointMotion::Slider { axis: FrameAxis::X }
     );
-    let turned = frame([
-        [0.0, 0.0, 1.0, 10.0],
-        [1.0, 0.0, 0.0, 20.0],
-        [0.0, 1.0, 0.0, 30.0],
+    let stored = frame([
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 20.0],
+        [0.0, 0.0, 1.0, 30.0],
     ]);
     for connector in &joint.connectors {
-        assert_eq!(connector.frame, turned);
+        assert_eq!(connector.frame, stored);
     }
 }

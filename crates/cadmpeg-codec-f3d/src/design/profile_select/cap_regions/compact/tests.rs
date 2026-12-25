@@ -438,15 +438,17 @@ fn two_sided_lateral_bounds_require_continuations_at_both_ends() {
     };
     let after = prism_moved(Vector3::new(0.0, 0.0, -1.0));
     let outline = [Piece::Line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))];
+    let plane = crate::history_records::AsmHistoricalPlane {
+        surface: 1,
+        origin: Point3::new(0.0, 0.0, 0.0),
+        normal: Vector3::new(0.0, 1.0, 0.0),
+    };
     let side = |low, high| super::DeletedSide {
-        carrier: super::SideCarrier::Plane {
-            origin: Point3::new(0.0, 0.0, 0.0),
-            normal: Vector3::new(0.0, 1.0, 0.0),
-        },
+        carrier: super::Carrier::Plane(&plane),
         low,
         high,
     };
-    let agrees = |deleted: &[super::DeletedSide]| {
+    let agrees = |deleted: &[super::DeletedSide<'_>]| {
         super::inserted_sides_agree(
             &after,
             &[2],
@@ -689,7 +691,10 @@ fn run_intersect(
     operation: DesignExtrudeOperation,
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
-) -> (Option<PlanarProfileRef>, [bool; 13]) {
+) -> (
+    Option<PlanarProfileRef>,
+    crate::design::geometry::AssumedFlags,
+) {
     run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
 }
 
@@ -703,7 +708,10 @@ fn run_intersect_with_gaps(
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
     gaps: &[i64],
-) -> (Option<PlanarProfileRef>, [bool; 13]) {
+) -> (
+    Option<PlanarProfileRef>,
+    crate::design::geometry::AssumedFlags,
+) {
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -1237,10 +1245,10 @@ fn the_extent_interval_follows_the_start_direction_and_sides() {
         interval(from_plane(), forward(), TravelSides::Symmetric(blind(4.0))),
         Some((-2.0, 2.0))
     );
-    // A symmetric extent mirrors across the profile plane, whatever the start.
+    // A symmetric extent has its middle on the start plane.
     assert_eq!(
-        interval(offset(2.0), forward(), TravelSides::Symmetric(blind(4.0))),
-        Some((-2.0, 2.0))
+        interval(offset(3.0), reversed(), TravelSides::Symmetric(blind(4.0))),
+        Some((1.0, 5.0))
     );
     assert_eq!(
         interval(offset(2.0), reversed(), TravelSides::One(blind(1.0))),

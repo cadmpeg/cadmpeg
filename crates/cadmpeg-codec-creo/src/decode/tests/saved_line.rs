@@ -1355,14 +1355,10 @@ fn generated_saved_geometry_forms_closed_profiles() {
         ),
     ];
 
-    let profiles = crate::decode::with_service_context(|ctx| {
-        saved_profile_chains(
-            ctx,
-            &SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture"),
-            &geometries,
-        )
-    })
-    .expect("saved profile chains");
+    let profiles = saved_profile_chains(
+        &SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture"),
+        &geometries,
+    );
 
     assert_eq!(profiles.len(), 2);
     assert_eq!(

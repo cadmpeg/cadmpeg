@@ -20,10 +20,11 @@ use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_measure::{Selection, WorkProfile};
 use serde::Serialize;
 
-use super::render::{name, number};
+use super::render::name;
 use super::{input_summary, require_geometry, run, MeasureBody, Session};
 use crate::application::document::LoadedDocument;
 use crate::application::refusal::{ApplicationError, RefusalStage};
+use crate::digits::number;
 
 /// How the geometry comparison runs.
 #[derive(Debug, Clone, Copy)]

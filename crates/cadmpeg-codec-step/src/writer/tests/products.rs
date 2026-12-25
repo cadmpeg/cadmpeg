@@ -6,15 +6,17 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
-use cadmpeg_test_support::assembly::{part_definition, resolved_transform, translation};
+use cadmpeg_test_support::assembly::{
+    part_definition, push_placing_timeline, resolved_transform, translation,
+};
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::test_support::appearance::{bare_appearance, bare_binding};
 use crate::test_support::exchange::written_and_decoded;
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::{mirror_x_with_translation, root_definition};
 use crate::{StepSchema, StepWriteOptions};
+use cadmpeg_test_support::appearance::{bare_appearance, bare_binding};
 
 fn unnamed_occurrence(id: &str, definition: &str) -> Occurrence {
     Occurrence::new(
@@ -777,6 +779,36 @@ fn writer_places_a_nested_override_in_a_definition_of_its_own() {
 }
 
 #[test]
+fn a_split_definition_steps_over_the_id_of_another_definition() {
+    let mut ir = placed_subassembly();
+    for (key, number) in [("assembly", "A"), ("other", "A-variant-2")] {
+        ir.model
+            .product_definitions
+            .iter_mut()
+            .find(|row| row.id.as_str() == format!("test:model:product-definition#{key}"))
+            .expect("definition")
+            .part_number = Some(number.into());
+    }
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .expect("second assembly")
+        .overrides
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
+    let mut ids = record_ids(&write_named(&ir, "Assembly model"), "PRODUCT_DEFINITION");
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["A", "A-variant-2", "A-variant-3", "Component", "root"]
+    );
+}
+
+#[test]
 fn metadata_and_unchanged_nested_values_do_not_split_the_definition() {
     let mut ir = placed_subassembly();
     let occurrence = ir
@@ -860,6 +892,38 @@ fn writer_omits_a_suppressed_occurrence_and_reports_it() {
         .message
         .contains("test:model:occurrence#first-assembly"));
     assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn writer_omits_an_occurrence_placed_after_the_rollback() {
+    let mut placed = placed_subassembly();
+    placed
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .expect("second assembly")
+        .overrides
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
+    let first = OccurrenceId::mint("test:model:occurrence#first-assembly").unwrap();
+    let written = |built| {
+        let mut ir = placed.clone();
+        push_placing_timeline(&mut ir, &first, built);
+        let (report, translations) = written_body_translations(&ir);
+        assert_eq!(
+            losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+            0
+        );
+        let omitted = losses(&report, StepLossCode::OccurrenceRolledBackOmitted);
+        (translations, omitted)
+    };
+    let (first_body, second_body) = ([11.0, 2.0, 3.0], [5.0, 20.0, 0.0]);
+    assert_eq!(written(false), (vec![second_body], 1));
+    assert_eq!(written(true), (vec![second_body, first_body], 0));
 }
 
 #[test]
@@ -1133,44 +1197,15 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
     assert_eq!(decoded.geometry.bodies.len(), 1);
 }
 
-/// Moves each identity of the unit cube into the `spare` namespace.
-struct IntoSpare<'c> {
-    ctx: &'c cadmpeg_core::decode::DecodeContext<'c>,
-}
-
-impl cadmpeg_ir::document::EntityRewrite for IntoSpare<'_> {
-    type Error = cadmpeg_core::CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, cadmpeg_core::CodecError> {
-        let mut map = cadmpeg_ir::schema::rewrite::typed::IdentityMap::new(|id: &str| {
-            Ok(id.replacen(":cube:", ":spare:", 1))
-        });
-        let entity = entity.rewrite_identities(self.ctx, &mut map)?;
-        map.finish()?;
-        Ok(entity)
-    }
-}
-
 #[test]
 fn writer_writes_a_definition_no_occurrence_places_as_a_top_level_product() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let first_spare_body = ir.geometry.bodies.len();
-    ir.geometry
-        .extend_rewritten(
-            unit_cube().expect("unit cube fixture is admitted").geometry,
-            &mut IntoSpare { ctx: &ctx },
-        )
-        .expect("rewrite the second cube");
+    let mut ir = cadmpeg_test_support::assembly::two_cubes();
     let mut part = root_definition("test:model:product-definition#part", &[]);
     part.bodies = vec![ir.geometry.bodies[0].id.clone()];
     part.label = Some("Part".into());
     let mut spare = part_definition(
         "test:model:product-definition#spare",
-        vec![ir.geometry.bodies[first_spare_body].id.clone()],
+        vec![ir.geometry.bodies[1].id.clone()],
     );
     spare.label = Some("Spare".into());
     ir.model.product_definitions = vec![part, spare];

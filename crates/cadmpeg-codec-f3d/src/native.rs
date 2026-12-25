@@ -7,6 +7,7 @@ use cadmpeg_core::text::hex_value;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::{parallelism, Schedule};
 
 #[cfg(test)]
 thread_local! {
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
 
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmHistoricalTransition, AsmHistory,
 };
@@ -81,46 +83,9 @@ use cadmpeg_asm::brep::records::{
     TransformHints, VertexOwnership, WireTopology,
 };
 
-/// Fast non-cryptographic hasher for internal bounded ID lookup tables.
-#[derive(Default)]
-struct FastStrHasher(u64);
-
-impl std::hash::Hasher for FastStrHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            let word = u64::from_ne_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]);
-            // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-            h = (h.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-        let mut tail = 0_u64;
-        for (i, &b) in chunks.remainder().iter().enumerate() {
-            tail |= u64::from(b) << (i * 8);
-        }
-        if !chunks.remainder().is_empty() {
-            // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-            h = (h.rotate_left(5) ^ tail).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-        let mixed = h ^ cadmpeg_core::decode::u64_from_index(bytes.len());
-        // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-        self.0 = mixed.wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-type FastStrMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastStrHasher>>;
-
-fn owner_indices<'a>(ids: impl ExactSizeIterator<Item = &'a str>) -> FastStrMap<&'a str, usize> {
+fn owner_indices<'a>(ids: impl ExactSizeIterator<Item = &'a str>) -> FastMap<&'a str, usize> {
     let mut indexed =
-        FastStrMap::with_capacity_and_hasher(ids.len(), std::hash::BuildHasherDefault::default());
+        FastMap::with_capacity_and_hasher(ids.len(), std::hash::BuildHasherDefault::default());
     for (ordinal, id) in ids.enumerate() {
         indexed.insert(id, ordinal);
     }
@@ -603,7 +568,7 @@ fn emit_asm_delta_states_inner(
         .flat_map(crate::history_records::AsmHistory::states)
         .map(map_state)
         .collect::<Vec<_>>();
-    namespace.set_arena_par(ctx, arena, &states)
+    namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), arena, &states, 1)
 }
 
 fn emit_asm_delta_states(
@@ -809,9 +774,8 @@ fn emit_asm_history_records(
     Ok(())
 }
 
-/// Batch short records so workers do not contend for the ordered stream
-/// on each row. Admit the whole trace or replay from the first row, which
-/// also preserves the original ordinal on conversion errors.
+/// Store `rows` on workers: many rows in batches, few rows one by one, since
+/// some families hold few but large rows.
 fn store_rows<T: Serialize + Sync>(
     namespace: &mut cadmpeg_ir::NativeNamespace,
     ctx: &DecodeContext<'_>,
@@ -819,26 +783,8 @@ fn store_rows<T: Serialize + Sync>(
     rows: &[T],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     const BATCH: usize = 256;
-    let workers = cadmpeg_core::parallelism();
-    if workers < 2 || rows.len() < 2 * BATCH {
-        return namespace.set_arena_par(ctx, name, rows);
-    }
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
-    let chunks = rows.chunks(BATCH).collect::<Vec<_>>();
-    let batches = local.fork_prefix(workers, &chunks, |decode, chunk| {
-        cadmpeg_ir::native::arena_from(
-            decode,
-            chunk.iter().map(Ok::<_, cadmpeg_ir::NativeConvertError>),
-        )
-        .ok()
-    });
-    if batches.len() == chunks.len() && ctx.accept_trace(&local.take_trace()) {
-        let records = batches.into_iter().flatten().collect();
-        return namespace.set_arena_records(name, records);
-    }
-    drop(batches);
-    namespace.set_arena(ctx, name, rows)
+    let batch = if rows.len() < 2 * BATCH { 1 } else { BATCH };
+    namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), name, rows, batch)
 }
 
 const F3D_FAMILIES: &[F3dFamilyRow] = &[
@@ -2705,21 +2651,18 @@ impl F3dNative {
                     .filter(|(name, _)| !compacted_only || Self::is_compacted_validation_arena(name))
                     .map(|(_, read)| *read)
                     .collect();
-                let workers = cadmpeg_core::parallelism();
-                let mut done = 0;
-                if skipped.is_none() && workers > 1 && readers.len() > 1 {
-                    let results = ctx.fork_each(workers, &readers, |local, read| {
-                        read(local, namespace, None).ok()
-                    });
-                    for result in results {
-                        if !ctx.commit_fork(&result) {
-                            break;
-                        }
-                        (result.value)(&mut native);
-                        done += 1;
-                    }
+                let on_forks = if skipped.is_none() {
+                    ctx.fork_prefix(parallelism(), &readers, |ctx, read| {
+                        read(ctx, namespace, None).ok()
+                    })
+                } else {
+                    Vec::new()
+                };
+                let rest = &readers[on_forks.len()..];
+                for set in on_forks {
+                    set(&mut native);
                 }
-                for read in &readers[done..] {
+                for read in rest {
                     read(ctx, namespace, skipped.as_deref_mut())?(&mut native);
                 }
             }};

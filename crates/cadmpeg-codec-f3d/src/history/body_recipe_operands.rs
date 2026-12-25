@@ -7,8 +7,8 @@ use super::binding_histories::{
 };
 use super::body_closures::{bodies_touching, stable_ref};
 use super::body_index::CompleteBodyIndex;
+use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
 use super::face_boundaries::face_changes_across_state_chain;
-use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
 use super::{finalized_documents, projection_was_finalized, selection};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::{
@@ -17,6 +17,9 @@ use crate::history_records::states::{
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_layout::sole;
+use cadmpeg_core::decode::extend_unique;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -55,22 +58,23 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         let hist_slice = histories.get();
         let chunk_size = (operands.len() / workers).clamp(8, 64);
         let chunks = operands.chunks(chunk_size).collect::<Vec<_>>();
-        crate::scoped::ordered(chunks.len(), |ci| {
-            let base = ci * chunk_size;
-            chunks[ci]
-                .iter()
-                .enumerate()
-                .filter(|(_, operand)| !is_finalized(&operand.id))
-                .filter_map(|(offset, operand)| {
-                    let (history, state, previous) =
-                        body_recipe_operand_state_indexes(operand, &scopes_by_key, hist_slice)?;
-                    Some((history, previous, (base + offset, state)))
-                })
-                .collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect()
+        Schedule::at_once(workers)
+            .map(chunks.len(), |ci| {
+                let base = ci * chunk_size;
+                chunks[ci]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, operand)| !is_finalized(&operand.id))
+                    .filter_map(|(offset, operand)| {
+                        let (history, state, previous) =
+                            body_recipe_operand_state_indexes(operand, &scopes_by_key, hist_slice)?;
+                        Some((history, previous, (base + offset, state)))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect()
     } else {
         operands
             .iter()
@@ -195,8 +199,8 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     // that holds one body. A Combine tool of another history can
                     // have candidate faces here, because a join tags them with it.
                     let mut other_body = false;
-                    if operand.resolved_body_slot.is_none() {
-                        if let [body] = topology.bodies.as_slice() {
+                    if operand.resolved_body_slot.is_none() && topology.bodies.len() == 1 {
+                        if let Some(&body) = topology.bodies.first() {
                             let in_source = operand.references().iter().any(|reference| {
                                 reference
                                     .candidate_faces
@@ -205,15 +209,15 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                             });
                             if in_source {
                                 other_body = is_combine(&operand, &scopes_by_key)
-                                    && made_by_unnamed_feature(&operand, topology, *body);
+                                    && made_by_unnamed_feature(&operand, topology, body);
                                 if !other_body {
-                                    operand.resolved_body_slot = Some(*body);
+                                    operand.resolved_body_slot = Some(body);
                                 }
                                 length_assumed |= other_body
                                     && topology
                                         .body_design_links
                                         .iter()
-                                        .any(|link| link.body == *body && link.length_assumed);
+                                        .any(|link| link.body == body && link.length_assumed);
                             }
                         }
                     }
@@ -428,12 +432,11 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<
 pub(super) fn recipes_by_id(
     recipes: &[crate::records::recipes::ConstructionRecipe],
 ) -> FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>> {
-    let mut out = FastMap::<_, Option<_>>::default();
-    for recipe in recipes {
-        out.entry(recipe.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(recipe));
-    }
+    let mut out = FastMap::default();
+    extend_unique(
+        &mut out,
+        recipes.iter().map(|recipe| (recipe.id.as_str(), recipe)),
+    );
     out
 }
 
@@ -441,31 +444,38 @@ pub(super) fn recipes_by_id(
 #[derive(Clone, Copy)]
 pub(super) struct LinkedBody {
     pub(super) history: usize,
-    body: i64,
+    pub(super) body: i64,
     pub(super) length_assumed: bool,
 }
 
-/// The body that each last persistent design link selects over all states of
-/// the histories of a document.
+/// The bodies that the last persistent design links select over all states of
+/// each history.
 pub(super) struct LastBodyLinks<'h> {
-    /// By document prefix, Design id and Design reference. `None` where the
-    /// link is the last one of two bodies.
-    bodies: FastMap<(&'h str, &'h str, i64), Option<LinkedBody>>,
-    /// The document prefixes of histories with a state that is not read.
-    unread: BTreeSet<&'h str>,
+    /// By history, Design id and Design reference. `None` where the link is the
+    /// last one of two bodies.
+    bodies: FastMap<(usize, &'h str, i64), Option<LinkedBody>>,
+    /// By document prefix, the histories of the document, or `None` where one of
+    /// them has a state that is not read.
+    documents: FastMap<&'h str, Option<Vec<usize>>>,
 }
 
 impl<'h> LastBodyLinks<'h> {
     pub(super) fn new(histories: &'h [AsmHistory]) -> Self {
         let mut out = Self {
             bodies: FastMap::default(),
-            unread: BTreeSet::new(),
+            documents: FastMap::default(),
         };
         for (history_index, history) in histories.iter().enumerate() {
-            let document = crate::ids::document_prefix(&history.id);
+            let document = out
+                .documents
+                .entry(crate::ids::document_prefix(&history.id))
+                .or_insert_with(|| Some(Vec::new()));
+            if let Some(document) = document {
+                document.push(history_index);
+            }
             for state in history.states() {
                 let Some(transition) = &state.transition else {
-                    out.unread.insert(document);
+                    *document = None;
                     continue;
                 };
                 for link in &transition.rows.body_design_links.set {
@@ -475,16 +485,18 @@ impl<'h> LastBodyLinks<'h> {
                         length_assumed: link.length_assumed,
                     };
                     out.bodies
-                        .entry((document, link.design_id.as_str(), link.design_reference))
+                        .entry((
+                            history_index,
+                            link.design_id.as_str(),
+                            link.design_reference,
+                        ))
                         .and_modify(|held| {
-                            *held = held
-                                .filter(|held| {
-                                    (held.history, held.body) == (found.history, found.body)
-                                })
-                                .map(|held| LinkedBody {
+                            *held = held.filter(|held| held.body == found.body).map(|held| {
+                                LinkedBody {
                                     length_assumed: held.length_assumed || found.length_assumed,
                                     ..held
-                                });
+                                }
+                            });
                         })
                         .or_insert(Some(found));
                 }
@@ -493,20 +505,38 @@ impl<'h> LastBodyLinks<'h> {
         out
     }
 
-    /// The body that the Design id and the selector of the recipe of
-    /// `operand` link.
+    /// The one body over all histories of the document of `operand` that the
+    /// Design id and the selector of its recipe link.
     pub(super) fn select(
         &self,
         operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
         recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
     ) -> Option<LinkedBody> {
-        let document = crate::ids::document_prefix(&operand.id);
-        if self.unread.contains(document) {
-            return None;
-        }
+        let histories = self
+            .documents
+            .get(crate::ids::document_prefix(&operand.id))?
+            .as_ref()?;
+        let (design_id, selector) = design_link(operand, recipes_by_id)?;
+        sole(
+            histories
+                .iter()
+                .filter_map(|history| self.bodies.get(&(*history, design_id, selector))),
+        )
+        .copied()
+        .flatten()
+    }
+
+    /// The one body of the history at `history` that the Design id and the
+    /// selector of the recipe of `operand` link.
+    pub(super) fn select_in(
+        &self,
+        history: usize,
+        operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+        recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
+    ) -> Option<LinkedBody> {
         let (design_id, selector) = design_link(operand, recipes_by_id)?;
         self.bodies
-            .get(&(document, design_id, selector))
+            .get(&(history, design_id, selector))
             .copied()
             .flatten()
     }

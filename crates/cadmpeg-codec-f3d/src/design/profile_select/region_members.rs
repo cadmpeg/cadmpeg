@@ -3,11 +3,15 @@
 
 use super::{sketch_profile_member_entity, ScopedExtrudeProfileResolution};
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::geometry::ring_assumptions::RingAssumptions;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use crate::records::topology::sketch_profile::{
+    DesignSketchProfileOperand, DesignSketchProfileRegionSelection,
+};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 
@@ -195,7 +199,7 @@ fn resolve_with_bridge(
         if later_retry {
             return Ok(None);
         }
-        if let Some(resolved) = crate::design::geometry::member_loop_union::resolve_rings(
+        if let Some(mut regions) = crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
             &rings,
@@ -203,10 +207,21 @@ fn resolve_with_bridge(
             resolution.profile_work,
             resolution.ctx,
             allow_assumptions,
-        )?
-        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
-        {
-            return Ok(Some(resolved));
+        )? {
+            if !has_bridge
+                && !add_open_exteriors(
+                    (stream, owner, selection),
+                    (sketch, curves),
+                    resolution,
+                    &unnamed,
+                    &mut regions,
+                )?
+            {
+                return Ok(None);
+            }
+            if let Ok(resolved) = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions) {
+                return Ok(Some(resolved));
+            }
         }
         if !has_bridge && !selection.atomic_regions.is_empty() {
             return resolve_atomic_regions(
@@ -221,45 +236,120 @@ fn resolve_with_bridge(
         }
         return Ok(None);
     };
-    let crossing_runs_assumed = selected.crossing_runs_assumed();
-    if !allow_assumptions
-        && ((selected.assumptions.coincident && !selected.identity_unique)
-            || selected.assumptions.island_absence
-            || selected.assumptions.coincident_circle_piece
-            || crossing_runs_assumed)
+    let assumed = selected.assumed(allow_assumptions);
+    if !allow_assumptions && !RingAssumptions::PIECE_PARTITION.holds(assumed) {
+        return Ok(None);
+    }
+    let mut regions = selected.regions;
+    if !has_bridge
+        && !add_open_exteriors(
+            (stream, owner, selection),
+            (sketch, curves),
+            resolution,
+            &unnamed,
+            &mut regions,
+        )?
     {
         return Ok(None);
     }
-    let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
+    let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
     if profile.is_some() {
         if later_retry {
             resolution.profile_work.note_later_curve_boundary_assumed();
         }
-        if crossing_runs_assumed {
-            resolution.profile_work.note_crossing_runs_assumed();
-        }
-        if selected.assumptions.coincident && (allow_assumptions || !selected.identity_unique) {
-            resolution.profile_work.note_coincident_direction_assumed();
-        }
-        if selected.assumptions.island_absence {
-            resolution.profile_work.note_island_absence_assumed();
-        }
-        if selected.assumptions.coincident_circle_piece {
-            resolution
-                .profile_work
-                .note_coincident_circle_piece_assumed();
-        }
-        if selected.joined_rings != 0 {
-            resolution.profile_work.note_piece_partition_assumed();
-        }
+        assumed.charge(resolution.profile_work);
     }
     Ok(profile)
+}
+
+/// Add the face inside each exterior loop that runs clockwise around a face
+/// that `regions` leave open.
+///
+/// A selected region can state such a loop beside its other exterior loops.
+/// Its atomic regions border the loop from outside, and the exterior byte
+/// states that the loop is no hole. Returns false when a loop leaves an open
+/// area that is not exactly one face, or that only an assumption settles: the
+/// regions are then a part of the selection.
+fn add_open_exteriors(
+    (stream, owner, selection): (&str, u32, &DesignSketchProfileRegionSelection),
+    (sketch, curves): (&Sketch, &[SketchCurveIdentity]),
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    unnamed: &std::collections::HashSet<SketchEntityId>,
+    regions: &mut Vec<SketchProfileRegion>,
+) -> Result<bool, CodecError> {
+    let entities = resolution.entities;
+    let mut all_assumed = RingAssumptions::NONE;
+    for ring in selection.exteriors_beside_atomic_regions() {
+        let members = ring
+            .members
+            .iter()
+            .map(|member| {
+                let entity =
+                    sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)?;
+                Some((
+                    SketchEntityUse {
+                        entity: entity.clone(),
+                        reversed: member.incidence_flag,
+                    },
+                    member.incidence_values.map(u32::from),
+                ))
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(members) = members else {
+            continue;
+        };
+        if !super::group_union::leaves_open_inside(
+            regions,
+            &members,
+            entities,
+            resolution.linear_tolerance,
+            resolution.ctx,
+        )? {
+            continue;
+        }
+        let inside = members
+            .into_iter()
+            .map(|(member, piece)| {
+                (
+                    SketchEntityUse {
+                        reversed: !member.reversed,
+                        ..member
+                    },
+                    piece,
+                )
+            })
+            .collect::<Vec<_>>();
+        let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
+            sketch,
+            entities,
+            &[inside],
+            (unnamed, &std::collections::HashSet::new()),
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+        )?
+        else {
+            return Ok(false);
+        };
+        let assumed = selected.assumed(false);
+        let settled = RingAssumptions::PIECE_PARTITION.holds(assumed);
+        let [face] = selected.regions.as_slice() else {
+            return Ok(false);
+        };
+        if !settled || !super::group_union::borders(regions, face) {
+            return Ok(false);
+        }
+        all_assumed |= assumed;
+        regions.push(face.clone());
+    }
+    all_assumed.charge(resolution.profile_work);
+    Ok(true)
 }
 
 fn resolve_atomic_regions(
     stream: &str,
     owner: u32,
-    selection: &crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection,
+    selection: &DesignSketchProfileRegionSelection,
     sketch: &Sketch,
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -277,11 +367,7 @@ fn resolve_atomic_regions(
     }
     let unnamed = unnamed_curves(curves, sketch, entities);
     let mut all_regions = Vec::new();
-    let mut crossing_runs_assumed = false;
-    let mut coincident_assumed = false;
-    let mut island_absence_assumed = false;
-    let mut coincident_circle_assumed = false;
-    let mut joined_rings = false;
+    let mut all_assumed = RingAssumptions::NONE;
     for ordinal in ordinals {
         let mut first_members = Vec::new();
         for region in stored_regions
@@ -339,13 +425,8 @@ fn resolve_atomic_regions(
             else {
                 return Ok(None);
             };
-            let crossing_runs = selected.crossing_runs_assumed();
-            if !allow_assumptions
-                && ((selected.assumptions.coincident && !selected.identity_unique)
-                    || selected.assumptions.island_absence
-                    || selected.assumptions.coincident_circle_piece
-                    || crossing_runs)
-            {
+            let assumed = selected.assumed(allow_assumptions);
+            if !allow_assumptions && !RingAssumptions::PIECE_PARTITION.holds(assumed) {
                 return Ok(None);
             }
             let Some(resolved) = (selected.regions.len() == 1)
@@ -354,12 +435,7 @@ fn resolve_atomic_regions(
             else {
                 return Ok(None);
             };
-            crossing_runs_assumed |= crossing_runs;
-            coincident_assumed |=
-                selected.assumptions.coincident && (allow_assumptions || !selected.identity_unique);
-            island_absence_assumed |= selected.assumptions.island_absence;
-            coincident_circle_assumed |= selected.assumptions.coincident_circle_piece;
-            joined_rings |= selected.joined_rings != 0;
+            all_assumed |= assumed;
             ordinal_regions.push(resolved);
         }
         if !super::group_union::further_regions_compose_first(
@@ -378,25 +454,18 @@ fn resolve_atomic_regions(
             }
         }
     }
+    if !add_open_exteriors(
+        (stream, owner, selection),
+        (sketch, curves),
+        resolution,
+        &unnamed,
+        &mut all_regions,
+    )? {
+        return Ok(None);
+    }
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), all_regions).ok();
     if profile.is_some() {
-        if crossing_runs_assumed {
-            resolution.profile_work.note_crossing_runs_assumed();
-        }
-        if coincident_assumed {
-            resolution.profile_work.note_coincident_direction_assumed();
-        }
-        if island_absence_assumed {
-            resolution.profile_work.note_island_absence_assumed();
-        }
-        if coincident_circle_assumed {
-            resolution
-                .profile_work
-                .note_coincident_circle_piece_assumed();
-        }
-        if joined_rings {
-            resolution.profile_work.note_piece_partition_assumed();
-        }
+        all_assumed.charge(resolution.profile_work);
     }
     Ok(profile)
 }
@@ -486,33 +555,6 @@ pub(super) fn resolve_later_curve_boundary(
         }
         named.push(ring);
     }
-    let identities = curves
-        .iter()
-        .filter(|curve| {
-            crate::ids::native_stream(&curve.id) == Some(stream)
-                && curve.owner_reference == Some(owner)
-        })
-        .map(|curve| {
-            (
-                crate::ids::neutral_sketch_curve_id(
-                    &sketch.id,
-                    curve.primary_id.get(),
-                    curve.secondary_id,
-                ),
-                curve.primary_id.get(),
-            )
-        })
-        .collect::<std::collections::HashMap<_, _>>();
-    let identity = |entity: &SketchEntity| identities.get(entity.id()).copied();
-    let mut highest = 0;
-    for entity in entities.iter().filter(|entity| entity.sketch == sketch.id) {
-        if named.iter().any(|ring| ring.contains(entity.id())) {
-            let Some(id) = identity(entity) else {
-                return Ok(None);
-            };
-            highest = highest.max(id);
-        }
-    }
     let ignored = unnamed_curves(curves, sketch, entities);
     let mirror_axis = axis.and_then(|axis| {
         let crate::design::sketches::SketchFrame {
@@ -534,15 +576,10 @@ pub(super) fn resolve_later_curve_boundary(
             tolerance: resolution.linear_tolerance,
         })
     });
-    let later = entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id && !entity.construction)
-        .filter(|entity| {
-            !ignored.contains(entity.id()) && !named.iter().any(|ring| ring.contains(entity.id()))
-        })
-        .filter(|entity| identity(entity).is_some_and(|id| id > highest))
-        .map(|entity| entity.id().clone())
-        .collect::<std::collections::HashSet<_>>();
+    let mut later = later_curves(stream, owner, profile, curves, sketch, entities);
+    for entity in entities.iter().filter(|entity| entity.construction) {
+        later.remove(entity.id());
+    }
     let Some(regions) = crate::design::geometry::arrangement_regions_holding_named_curves(
         sketch,
         entities,
@@ -814,20 +851,9 @@ pub(super) fn resolve_named(
     if !selected.permits_named_assumption(allow_assumptions) {
         return Ok(None);
     }
-    let island_absence = selected.assumptions.island_absence;
-    let coincident = selected.assumptions.coincident;
-    let joined_rings = selected.joined_rings;
     let result = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
     if result.is_some() {
-        if island_absence {
-            resolution.profile_work.note_island_absence_assumed();
-        }
-        if coincident {
-            resolution.profile_work.note_coincident_direction_assumed();
-        }
-        if joined_rings != 0 {
-            resolution.profile_work.note_piece_partition_assumed();
-        }
+        selected.assumptions.charge(resolution.profile_work);
     }
     Ok(result)
 }

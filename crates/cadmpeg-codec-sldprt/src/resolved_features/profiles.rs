@@ -13,7 +13,7 @@ use super::curves::{
     lane_sketch_plane_frames, legacy_extended_rectangle_diagonal_endpoint,
     legacy_extended_rectangle_line_endpoints, ordered_rectangle_corners,
     resolve_connected_marker_arcs, resolve_slot_marker_arcs, resolve_two_center_semicircle_profile,
-    tangent_bounded_curve, unique_dimensioned_rectangle_markers,
+    tangent_bounded_curve, unique_dimensioned_rectangle_markers, CompactLine,
 };
 use super::endpoints::{
     auxiliary_profile_record, compact_legacy_code_one_line_endpoint_indices,
@@ -44,7 +44,7 @@ use super::projections::bind_circular_profile_by_dimension;
 use super::reference_geometry::reference_plane_frame_key;
 use super::relation_geometry::{declared_entity_handle_circular_marker, owned_relation_parameters};
 use super::relation_loci::same_dimension_length;
-use super::scalars::FeatureObjectNames;
+use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::sketch_lists::{
     construction_record, external_record, helper_record, listed_entity, off_chord_arc,
     point_coordinates, unchecked_record_conflict, ChordConflict, FramedCurve, ListedEntity,
@@ -55,6 +55,7 @@ use super::stream_readings::{
     addition, is_revolve_profile, marker_reading, note_dropped_reading, EntityIndex, MarkerReading,
     SolidEdges, UnboundMarkerReading, UnboundReason,
 };
+use super::terminations::WalkedFace;
 use super::transforms::{
     sketch_frame_marker_transform, MarkerTransform, COMPACT_SKETCH_KIND, LEGACY_CONFIG_SKETCH_KIND,
     MARKER_SKETCH_KIND,
@@ -63,6 +64,7 @@ use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
 use super::{is_class_token, SKETCH_POINT_TOLERANCE};
+use crate::carchive::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
@@ -70,9 +72,11 @@ use crate::design_read::sketches::{
     EllipseRadii, Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     SketchGeometryKind, SketchPlacement, SketchTextSize,
 };
+use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
 use crate::records::{
     FeatureInputLane, FeatureInputRelationFamily, SketchInputEntity, SketchInputKind,
 };
+use crate::sole;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -121,15 +125,6 @@ impl NodePositions {
     }
 }
 
-/// Bit 15 of a class tag, set over the class's map index.
-const CLASS_TAG_BIT: u16 = 0x8000;
-
-/// The word that opens a long class tag, before a u32.
-const LONG_TAG_WORD: u16 = 0x7fff;
-
-/// The bit of that u32 that a class tag sets beside its class's map index.
-const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
-
 /// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
@@ -143,16 +138,48 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane read a thin wall spec, and its wall type, in
     /// stream order.
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
+    /// Where the walk of each lane read an end of a revolution, and its end
+    /// condition, in stream order.
+    turn_ends: HashMap<String, Vec<(usize, u32)>>,
+    /// Where the walk of each lane read the data of a revolved surface, and its
+    /// reverse byte, in stream order.
+    surface_turns: HashMap<String, Vec<(usize, u32)>>,
+    /// The counted lists of references that the walk of each lane read.
+    reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
+    /// The macro features of each lane that take the mesh of another feature,
+    /// with the number of that feature, and those that hold a mesh.
+    mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
+    /// The sketch lines that the references of each lane name and hold, in
+    /// stream order.
+    lines: HashMap<String, Vec<crate::carchive::reader::WalkedLine>>,
+    /// The closing words of the combines of each lane, with the place of each.
+    combine_words: HashMap<String, Vec<(usize, u32)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// The display dimensions that the walk of each lane read.
+    displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
+    /// The numbers of the child features that each feature object of each lane
+    /// names, by its own number.
+    children: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The surface extensions that the walk of each lane read.
+    extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
+    /// The curves of the contacts of the fill surfaces of each lane.
+    curve_contacts: HashMap<String, Vec<crate::carchive::reader::WalkedCurveContact>>,
+    /// The body mirrors that the walk of each lane read.
+    mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
     /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
+    /// What the components of each object list of a fillet name, by lane.
+    fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
     /// The lists of the edge references of each lane, by the place of their
     /// marker.
     edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
     /// The `moFromEndSpec_c` objects that start at a face, by lane id.
     starts: HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
+    /// The start type of each `moFromEndSpec_c` object of each lane, with its
+    /// place, in stream order.
+    start_types: HashMap<String, Vec<(usize, u32)>>,
     /// The length dimensions that the stream of each lane and its `Config-N` stream measure.
     measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
@@ -164,13 +191,29 @@ pub(crate) struct ExactProfiles {
     /// The sweeps that the walk of each lane read.
     sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
     /// Where the walk of each lane read a component in an assembly context.
-    contexts: HashMap<String, Vec<usize>>,
+    contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The body identifiers that the feature body heads of each lane make.
+    made_bodies: HashMap<String, Vec<(String, Vec<u32>)>>,
+    /// The holes of each lane whose scope lists bodies: the object identifier,
+    /// where the list starts, and its count.
+    hole_targets: HashMap<String, Vec<(u32, usize, usize)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
+    /// The values of the cosmetic threads that the walk of each lane read.
+    thread_values: HashMap<String, Vec<crate::carchive::reader::ThreadValues>>,
+    /// The names of the flat patterns that the walk of each lane read, each
+    /// with the list of its fixed face.
+    flat_faces: HashMap<String, Vec<(String, Vec<u32>)>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     /// The suppression flag fields the walk of each lane read.
     pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
+}
+
+/// The word of the one entry of `words` whose place lies in `span`.
+fn one_word(words: &[(usize, u32)], span: &std::ops::Range<usize>) -> Option<u32> {
+    let held = words.iter().filter(|(at, _)| span.contains(at));
+    sole::sole(held).map(|(_, word)| *word)
 }
 
 impl ExactProfiles {
@@ -232,12 +275,123 @@ impl ExactProfiles {
         self.thin_walls.insert(lane.to_owned(), walls);
     }
 
+    /// Keep the ends of the revolutions of the lane `lane`.
+    pub(crate) fn insert_turn_ends(&mut self, lane: &str, ends: Vec<(usize, u32)>) {
+        self.turn_ends.insert(lane.to_owned(), ends);
+    }
+
+    /// The end condition of the one end of a revolution in `span` of the lane
+    /// `lane`.
+    pub(crate) fn turn_end(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
+        one_word(self.turn_ends.get(lane)?, span)
+    }
+
+    /// Keep the reverse bytes of the revolved surfaces of the lane `lane`.
+    pub(crate) fn insert_surface_turns(&mut self, lane: &str, turns: Vec<(usize, u32)>) {
+        self.surface_turns.insert(lane.to_owned(), turns);
+    }
+
+    /// The turn sense of the one revolved surface in `span` of the lane `lane`.
+    pub(crate) fn surface_turn(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<super::turn_sense::TurnSense> {
+        use super::turn_sense::TurnSense;
+        match one_word(self.surface_turns.get(lane)?, span)? {
+            0 => Some(TurnSense::Stored),
+            1 => Some(TurnSense::Reversed),
+            _ => None,
+        }
+    }
+
+    /// Keep the counted lists of references that the walk of the lane `lane`
+    /// read.
+    pub(crate) fn insert_reference_lists(
+        &mut self,
+        lane: &str,
+        lists: Vec<crate::carchive::references::ReferenceList>,
+    ) {
+        self.reference_lists.insert(lane.to_owned(), lists);
+    }
+
+    /// The counted lists of references in `span` of the lane `lane`, in stream
+    /// order.
+    pub(crate) fn reference_lists(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::references::ReferenceList] {
+        let lists = self
+            .reference_lists
+            .get(lane)
+            .map_or(&[][..], Vec::as_slice);
+        let first = lists.partition_point(|list| list.at < span.start);
+        let last = lists.partition_point(|list| list.at < span.end);
+        lists.get(first..last).unwrap_or_default()
+    }
+
     /// The wall type of the one thin wall spec in `span` of the lane `lane`.
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
-        let walls = self.thin_walls.get(lane)?.iter();
-        let mut walls = walls.filter(|(at, _)| span.contains(at));
-        let (_, wall) = walls.next()?;
-        walls.next().is_none().then_some(*wall)
+        one_word(self.thin_walls.get(lane)?, span)
+    }
+
+    /// Keep the closing words of the combines of the lane `lane`.
+    pub(crate) fn insert_combine_words(&mut self, lane: &str, words: Vec<(usize, u32)>) {
+        self.combine_words.insert(lane.to_owned(), words);
+    }
+
+    /// The closing word of the one combine in `span` of the lane `lane`.
+    pub(crate) fn combine_word(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
+        one_word(self.combine_words.get(lane)?, span)
+    }
+
+    /// Keep where the macro features of the lane `lane` take a mesh from.
+    pub(crate) fn insert_mesh_sources(
+        &mut self,
+        lane: &str,
+        sources: Vec<(u32, crate::carchive::reader::MeshSource)>,
+    ) {
+        self.mesh_sources.insert(lane.to_owned(), sources);
+    }
+
+    /// Where the one macro feature `object` of the lane `lane` takes its mesh
+    /// from.
+    pub(crate) fn mesh_source(
+        &self,
+        lane: &str,
+        object: u32,
+    ) -> Option<crate::carchive::reader::MeshSource> {
+        let sources = self.mesh_sources.get(lane)?.iter();
+        let mut held = sources.filter(|(number, _)| *number == object);
+        let (_, source) = held.next()?;
+        held.next().is_none().then_some(*source)
+    }
+
+    /// Keep the sketch lines that the references of the lane `lane` name.
+    pub(crate) fn insert_lines(
+        &mut self,
+        lane: &str,
+        lines: Vec<crate::carchive::reader::WalkedLine>,
+    ) {
+        self.lines.insert(lane.to_owned(), lines);
+    }
+
+    /// The sketch lines that the references in `span` of the lane `lane`
+    /// name, in stream order. None where the walk stopped before the end of
+    /// the span.
+    pub(crate) fn lines(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::reader::WalkedLine] {
+        if self.stopped_in(lane, span) {
+            return &[];
+        }
+        let lines = self.lines.get(lane).map_or(&[][..], Vec::as_slice);
+        let [first, last] =
+            [span.start, span.end].map(|at| lines.partition_point(|line| line.at < at));
+        lines.get(first..last).unwrap_or_default()
     }
 
     /// Keep the chamfers that the walk of the lane `lane` read.
@@ -256,8 +410,154 @@ impl ExactProfiles {
         name: &str,
     ) -> Option<&crate::carchive::reader::WalkedChamfer> {
         let chamfers = self.chamfers.get(lane)?.iter();
-        let mut named = chamfers.filter(|chamfer| chamfer.name == name);
-        named.next().filter(|_| named.next().is_none())
+        sole::sole(chamfers.filter(|chamfer| chamfer.name == name))
+    }
+
+    /// Keep the display dimensions that the walk of the lane `lane` read.
+    pub(crate) fn insert_displayed(&mut self, lane: &str, displayed: Vec<(usize, Option<f64>)>) {
+        self.displayed.insert(lane.to_owned(), displayed);
+    }
+
+    /// The lengths in metres that the display dimensions of the lane `lane` in
+    /// `span` show. `None` where one of them shows no length, and where the
+    /// walk stopped before the end of the span, which can hold more of them.
+    pub(crate) fn displayed_lengths(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<f64>> {
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let displayed = self.displayed.get(lane)?.iter();
+        displayed
+            .filter(|(at, _)| span.contains(at))
+            .map(|(_, length)| *length)
+            .collect()
+    }
+
+    /// Keep the child features that the objects of the lane `lane` name.
+    pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
+        self.children.insert(lane.to_owned(), children);
+    }
+
+    /// The numbers of the child features that the object of the feature with
+    /// the number `feature` names in the lane `lane`. None where two objects
+    /// differ.
+    pub(crate) fn children(&self, lane: &str, feature: u32) -> &[u32] {
+        let held = self.children.get(lane).into_iter().flatten();
+        let mut held = held.filter(|(owner, _)| *owner == feature);
+        let first = held.next().map_or(&[][..], |(_, children)| children);
+        if held.all(|(_, other)| other == first) {
+            first
+        } else {
+            &[]
+        }
+    }
+
+    /// The edges that the components in `span` of the lane `lane` name, each
+    /// by the lists of its faces. `None` where a component names another kind
+    /// of entity or one that the walk did not read, or the walk stopped
+    /// before the end of the span.
+    pub(crate) fn edges_in(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        use crate::carchive::reader::WalkedEntity;
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let entities = self.entities.get(lane)?;
+        let first = entities.partition_point(|(end, _)| *end <= span.start);
+        let held = entities[first..].iter();
+        held.take_while(|(end, _)| *end <= span.end)
+            .map(|(_, entity)| entity.as_ref())
+            .map(|entity| {
+                entity.filter(|entity| match entity {
+                    WalkedEntity::Edge(_) | WalkedEntity::Beside(_) => true,
+                    WalkedEntity::Identity(hop) => hop.names_edge(),
+                    _ => false,
+                })
+            })
+            .collect()
+    }
+
+    /// Keep the surface extensions that the walk of the lane `lane` read.
+    pub(crate) fn insert_extensions(
+        &mut self,
+        lane: &str,
+        extensions: Vec<crate::carchive::reader::WalkedExtension>,
+    ) {
+        self.extensions.insert(lane.to_owned(), extensions);
+    }
+
+    /// The one surface extension in `span` of the lane `lane`, with the entity
+    /// that the first component after its data names.
+    pub(crate) fn extension(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<(
+        &crate::carchive::reader::WalkedExtension,
+        Option<&crate::carchive::reader::WalkedEntity>,
+    )> {
+        let mut held = self.extensions.get(lane)?.iter();
+        let held = &mut held
+            .by_ref()
+            .filter(|extension| span.contains(&extension.at));
+        let extension = held.next().filter(|_| held.next().is_none())?;
+        let entities = self.entities.get(lane).map_or(&[][..], Vec::as_slice);
+        let after = entities.partition_point(|(end, _)| *end <= extension.at);
+        let limit = entities.get(after).filter(|(end, _)| *end <= span.end);
+        Some((extension, limit.and_then(|(_, entity)| entity.as_ref())))
+    }
+
+    /// Keep the curves of fill surface contacts that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn insert_curve_contacts(
+        &mut self,
+        lane: &str,
+        contacts: Vec<crate::carchive::reader::WalkedCurveContact>,
+    ) {
+        self.curve_contacts.insert(lane.to_owned(), contacts);
+    }
+
+    /// The curves of the contacts in `span` of the lane `lane`, in stream
+    /// order. None where the walk stopped before the end of the span.
+    pub(crate) fn curve_contacts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::reader::WalkedCurveContact] {
+        let contacts = self.curve_contacts.get(lane).map_or(&[][..], Vec::as_slice);
+        if self.stopped_in(lane, span) {
+            return &[];
+        }
+        let [first, last] =
+            [span.start, span.end].map(|at| contacts.partition_point(|contact| contact.end <= at));
+        contacts.get(first..last).unwrap_or_default()
+    }
+
+    /// Keep the body mirrors that the walk of the lane `lane` read.
+    pub(crate) fn insert_mirrors(
+        &mut self,
+        lane: &str,
+        mirrors: Vec<crate::carchive::reader::WalkedMirror>,
+    ) {
+        self.mirrors.insert(lane.to_owned(), mirrors);
+    }
+
+    /// The plane of the one body mirror named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn mirror_plane(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        let mirrors = self.mirrors.get(lane)?.iter();
+        let mirror = sole::sole(mirrors.filter(|mirror| mirror.name == name))?;
+        Some(&mirror.plane)
     }
 
     /// Keep what the components that the walk of the lane `lane` read name.
@@ -267,6 +567,73 @@ impl ExactProfiles {
         entities: Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>,
     ) {
         self.entities.insert(lane.to_owned(), entities);
+    }
+
+    /// The first `count` components that the walk of the lane `lane` read after
+    /// `at`, each by the list of a face of the body that it names. `None` where
+    /// one of them names no body of this part.
+    pub(crate) fn bodies_at(&self, lane: &str, at: usize, count: usize) -> Option<Vec<&Vec<u32>>> {
+        use crate::carchive::reader::WalkedEntity;
+        let entities = self.entities.get(lane)?;
+        let first = entities.partition_point(|(end, _)| *end <= at);
+        let listed = entities.get(first..first.checked_add(count)?)?;
+        let bodies = listed.iter().map(|(_, entity)| match entity {
+            Some(WalkedEntity::Body(list)) => list.as_ref(),
+            _ => None,
+        });
+        bodies.collect()
+    }
+
+    /// Keep the body identifiers that the feature body heads of the lane `lane`
+    /// make.
+    pub(crate) fn insert_made_bodies(&mut self, lane: &str, made: Vec<(String, Vec<u32>)>) {
+        self.made_bodies.insert(lane.to_owned(), made);
+    }
+
+    /// The name of the one feature of the lane `lane` that makes the body `id`.
+    pub(crate) fn maker_of(&self, lane: &str, id: u32) -> Option<&str> {
+        let heads = self.made_bodies.get(lane)?.iter();
+        let mut makers = heads.filter(|(_, made)| made.contains(&id));
+        let (name, _) = makers.next()?;
+        makers.all(|(other, _)| other == name).then_some(name)
+    }
+
+    /// Keep the holes of the lane `lane` whose scope lists bodies.
+    pub(crate) fn insert_hole_targets(&mut self, lane: &str, holes: Vec<(u32, usize, usize)>) {
+        self.hole_targets.insert(lane.to_owned(), holes);
+    }
+
+    /// The bodies that the scope of the one hole `object` of the lane `lane`
+    /// lists, as [`Self::bodies_at`] gives them.
+    pub(crate) fn hole_target(&self, lane: &str, object: u32) -> Option<Vec<&Vec<u32>>> {
+        let holes = self.hole_targets.get(lane)?.iter();
+        let mut holes = holes.filter(|(hole, ..)| *hole == object);
+        let (_, at, count) = *holes.next().filter(|_| holes.next().is_none())?;
+        self.bodies_at(lane, at, count)
+    }
+
+    /// Keep what the object lists of the fillets of the lane `lane` name.
+    pub(crate) fn insert_fillet_lists(
+        &mut self,
+        lane: &str,
+        lists: Vec<crate::carchive::reader::WalkedList>,
+    ) {
+        self.fillet_lists.insert(lane.to_owned(), lists);
+    }
+
+    /// What the object lists of the fillet in `span` of the lane `lane` name,
+    /// each member in order. `None` where the walk stopped in the object.
+    pub(crate) fn fillet_lists(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&[Option<crate::carchive::reader::WalkedEntity>]>> {
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let lists = self.fillet_lists.get(lane)?.iter();
+        let own = lists.filter(|list| span.contains(&list.at));
+        Some(own.map(|list| list.members.as_slice()).collect())
     }
 
     /// Whether the walk of the lane `lane` stopped before the end of `span`.
@@ -346,6 +713,16 @@ impl ExactProfiles {
         self.starts.insert(lane.to_owned(), starts);
     }
 
+    /// Keep the start types of the `moFromEndSpec_c` objects of the lane `lane`.
+    pub(crate) fn insert_start_types(&mut self, lane: &str, types: Vec<(usize, u32)>) {
+        self.start_types.insert(lane.to_owned(), types);
+    }
+
+    /// The start types of the `moFromEndSpec_c` objects, by lane id.
+    pub(crate) fn start_types(&self) -> &HashMap<String, Vec<(usize, u32)>> {
+        &self.start_types
+    }
+
     /// The `moFromEndSpec_c` objects that start at a face, by lane id.
     pub(crate) fn starts(&self) -> &HashMap<String, Vec<crate::carchive::reader::WalkedStart>> {
         &self.starts
@@ -397,12 +774,42 @@ impl ExactProfiles {
         lane: &str,
         name: &str,
     ) -> Option<&crate::carchive::reader::WalkedSweep> {
-        let mut sweeps = self
-            .sweeps
-            .get(lane)?
-            .iter()
-            .filter(|sweep| sweep.name == name);
-        sweeps.next().filter(|_| sweeps.next().is_none())
+        let sweeps = self.sweeps.get(lane)?.iter();
+        sole::sole(sweeps.filter(|sweep| sweep.name == name))
+    }
+
+    /// Keep the values of the cosmetic threads the walk of the lane `lane` read.
+    pub(crate) fn insert_thread_values(
+        &mut self,
+        lane: &str,
+        values: Vec<crate::carchive::reader::ThreadValues>,
+    ) {
+        self.thread_values.insert(lane.to_owned(), values);
+    }
+
+    /// The values of the one cosmetic thread in `span` of the lane `lane`.
+    pub(crate) fn thread_values(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<crate::carchive::reader::ThreadValues> {
+        let values = self.thread_values.get(lane)?.iter();
+        let mut values = values.filter(|values| span.contains(&values.at));
+        values.next().filter(|_| values.next().is_none()).copied()
+    }
+
+    /// Keep the fixed faces of the flat patterns the walk of the lane `lane`
+    /// read.
+    pub(crate) fn insert_flat_faces(&mut self, lane: &str, faces: Vec<(String, Vec<u32>)>) {
+        self.flat_faces.insert(lane.to_owned(), faces);
+    }
+
+    /// The list of the fixed face of the flat pattern named `name` that the
+    /// walk of the lane `lane` read. A stream can hold the object of one flat
+    /// pattern more than once; the objects then name one face.
+    pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
+        let faces = self.flat_faces.get(lane)?.iter();
+        sole::unanimous(faces.filter(|(flat, _)| flat == name).map(|(_, list)| list))
     }
 
     /// Keep the modeled threads the walk of the lane `lane` read.
@@ -420,14 +827,17 @@ impl ExactProfiles {
         lane: &str,
         name: &str,
     ) -> Option<&crate::carchive::reader::WalkedThread> {
-        let threads = self.threads.get(lane)?;
-        let mut threads = threads.iter().filter(|thread| thread.name == name);
-        threads.next().filter(|_| threads.next().is_none())
+        let threads = self.threads.get(lane)?.iter();
+        sole::sole(threads.filter(|thread| thread.name == name))
     }
 
     /// Keep where the walk of the lane `lane` read components in an assembly
     /// context.
-    pub(crate) fn insert_contexts(&mut self, lane: &str, contexts: Vec<usize>) {
+    pub(crate) fn insert_contexts(
+        &mut self,
+        lane: &str,
+        contexts: Vec<crate::carchive::reader::WalkedContext>,
+    ) {
         self.contexts.insert(lane.to_owned(), contexts);
     }
 
@@ -436,18 +846,42 @@ impl ExactProfiles {
     /// component in an assembly context gives none.
     pub(crate) fn sole_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
         let contexts = self.contexts.get(lane).map_or(&[][..], Vec::as_slice);
-        if contexts.iter().any(|at| span.contains(at)) {
+        if contexts.iter().any(|context| span.contains(&context.at)) {
             return None;
         }
-        let mut lists = self
-            .face_refs(lane)
-            .iter()
+        self.one_face(lane, span)
+    }
+
+    /// The one face of another document that the face references of the lane
+    /// `lane` in `span` name through one component of an assembly.
+    pub(crate) fn sole_foreign_face(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<WalkedFace> {
+        let contexts = self.contexts.get(lane)?.iter();
+        let place = |own| {
+            let paths = contexts
+                .clone()
+                .filter(|context| span.contains(&context.at) && context.own == own)
+                .map(|context| &context.path);
+            sole::unanimous(paths).cloned()
+        };
+        Some(WalkedFace {
+            list: self.one_face(lane, span)?,
+            foreign: Some(crate::carchive::reader::ForeignEntity {
+                target: Some(place(false)?),
+                own: place(true),
+            }),
+        })
+    }
+
+    fn one_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
+        let faces = self.face_refs(lane).iter();
+        let lists = faces
             .filter(|face| span.contains(&face.start))
             .map(|face| face.hops.first()?.list());
-        let first = lists.next()??;
-        lists
-            .all(|list| list.as_ref() == Some(&first))
-            .then_some(first)
+        sole::unanimous(lists)?
     }
 
     /// Keep the hole wizard body scopes the walk of the lane `lane` read.
@@ -458,13 +892,9 @@ impl ExactProfiles {
     /// The body identifiers the hole wizard `object` cuts in the lane `lane`,
     /// where the walk read one scope for it.
     pub(crate) fn hole_scope(&self, lane: &str, object: u32) -> Option<&[u32]> {
-        let mut matches = self
-            .hole_scopes
-            .get(lane)?
-            .iter()
-            .filter(|(oid, _)| *oid == object);
-        let (_, ids) = matches.next()?;
-        matches.next().is_none().then_some(ids.as_slice())
+        let scopes = self.hole_scopes.get(lane)?.iter();
+        let (_, ids) = sole::sole(scopes.filter(|(oid, _)| *oid == object))?;
+        Some(ids)
     }
 
     /// The `sgSketch` plane pointers the walk of the lane `lane` read.
@@ -745,10 +1175,7 @@ fn enclosed_general_curve_profile(
     else {
         return false;
     };
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
+    let lane_key = lane.key();
     owner == lane_key
         && offset.parse::<u64>().is_ok_and(|offset| {
             offset > start
@@ -777,7 +1204,6 @@ pub(crate) fn bind_sketch_profiles(
     let native_features = crate::records::HistoryFeatures::new(histories);
     let node_positions = NodePositions::new(nodes);
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
         let mut lane_sketches = Vec::new();
         for (position, sketch) in sketches.iter().enumerate() {
             if sketch.native_ref.as_deref() != Some(lane.id.as_str()) {
@@ -795,26 +1221,19 @@ pub(crate) fn bind_sketch_profiles(
         let lane_holders = exact
             .of(lane.id.as_str())
             .map(|profiles| holders(&lane_sketches, profiles));
-        let mut starts = Vec::<(u64, usize, &crate::records::Feature)>::new();
-        for feature in native_features.iter() {
-            if metadata_ids.contains(feature.id.as_str()) {
-                continue;
-            }
-            let Some(name) = names.of(feature) else {
-                continue;
-            };
-            let ordinal = starts.len();
-            starts.push((name.offset, ordinal, feature));
-        }
-        starts.sort_unstable_by_key(|left| (left.0, left.1));
-        for (index, &(start, _, native_feature)) in starts.iter().enumerate() {
+        let counted = native_features
+            .iter()
+            .filter(|feature| !metadata_ids.contains(feature.id.as_str()));
+        let objects = FeatureObjects::among(counted, lane);
+        for (start, end, native_feature) in objects.intervals() {
             let Some(node) = node_positions
                 .first(native_feature.id.as_str())
                 .and_then(|position| nodes.get_mut(position))
             else {
                 continue;
             };
-            let end = starts.get(index + 1).map(|next| next.0);
+            let start = u64_from_index(start);
+            let end = end.map(u64_from_index);
             let Some(sketch) =
                 profile_position(&lane_sketches, lane_holders.as_deref(), start, end)
                     .and_then(|position| sketches.get_mut(position))
@@ -920,17 +1339,8 @@ fn declared_entity_handle_circular_carriers(
             else {
                 continue;
             };
-            let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
-                &parameter.value
-            else {
+            let Some(radius) = parameter.radius() else {
                 continue;
-            };
-            let radius = match parameter.display {
-                Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
-                Some(crate::design_read::parameters::DimensionDisplay::Diameter) => {
-                    value.get() * 0.5
-                }
-                None => continue,
             };
             let Some((center, encoded_radius)) = declared_entity_handle_circular_marker(
                 lanes,
@@ -1069,7 +1479,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
         };
         let owned_names;
         let names = if let Some(cached) = cached {
-            cached.names()
+            cached.profile_objects().names()
         } else {
             owned_names = FeatureObjectNames::new(&lane.names);
             &owned_names
@@ -1213,10 +1623,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             else {
                 continue;
             };
-            let lane_key = lane
-                .id
-                .rsplit_once('#')
-                .map_or(lane.id.as_str(), |(_, key)| key);
+            let lane_key = lane.key();
             let Some(sketch_id) = compact_sketch_id(lane_key, native_feature.ordinal) else {
                 continue;
             };
@@ -1251,7 +1658,6 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 native_ref: Some(lane.id.clone()),
             };
             let transform = MarkerTransform::identity();
-            let span = start..end;
             let project_point = |[u, v]: [f64; 2]| {
                 let native = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
                 let point = transform.apply(native)?;
@@ -1260,287 +1666,82 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     f64_from_i64(point.1)? * QUANTUM,
                 ))
             };
-            let mut place_texts = || {
-                place_walked_texts(
-                    walked_texts,
-                    lane,
-                    span.clone(),
-                    &sketch_id,
-                    &project_point,
-                    texts,
-                );
-            };
-            if dimensioned_rectangle.is_some() {
-                let entity_start = sketch_entities.len();
-                let points = markers
-                    .iter()
-                    .filter_map(|marker| project_point(marker.coordinates_m?.get()))
-                    .collect::<Vec<_>>();
-                let Some(corners) = ordered_rectangle_corners(&points) else {
-                    continue;
-                };
-                let Some(corner_markers) = corners
-                    .iter()
-                    .map(|corner| {
-                        points
-                            .iter()
-                            .position(|point| point == corner)
-                            .and_then(|index| markers.get(index).copied())
-                    })
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    continue;
-                };
-                let mut profile = Vec::new();
-                for (index, start) in corners.iter().enumerate() {
-                    let end = corners[(index + 1) % corners.len()];
-                    let start_marker = corner_markers[index];
-                    let end_marker = corner_markers[(index + 1) % corner_markers.len()];
-                    let Ok(entity_id) = SketchEntityId::mint(format!(
-                        "sldprt:model:sketch-entity#compact:{lane_key}:{}:{index}",
-                        native_feature.ordinal
-                    )) else {
-                        continue;
-                    };
-                    let Ok(geometry) = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                        start: *start,
-                        end,
-                    }) else {
-                        continue;
-                    };
-                    profile.push(SketchEntityUse {
-                        entity: entity_id.clone(),
-                        reversed: false,
-                    });
-                    let entity = profile_entity(
-                        entity_id,
-                        &sketch_id,
-                        geometry,
-                        Some(start_marker.id()),
-                        Some([start_marker.id(), end_marker.id()]),
-                    );
-                    sketch_entities.push(entity);
-                }
-                let mut sketch = sketch;
-                if profile.is_empty() {
-                    let error = "sketch profile chain must be nonempty";
-                    sketch_entities.truncate(entity_start);
-                    losses.push(
-                        crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
-                            "Sketch {sketch_id} profile was not transferred: {error}"
-                        )),
-                    );
-                    continue;
-                }
-                let profiles = vec![profile];
-                sketch.profiles = profiles.try_into().map_err(CodecError::malformed)?;
-                place_texts();
-                sketches.push(sketch);
-                plane_bindings.record(&sketch_id, binding);
-                nodes[feature_index].role = Role::Sketch(Some(sketch_id));
-                continue;
-            }
-            if let (Some(curves), Some(vertices)) =
-                (region_addresses.as_deref(), chain_addresses.as_deref())
-            {
-                let project =
-                    |marker: &SketchInputEntity| project_point(marker.coordinates_m?.get());
-                let mut lines = Vec::new();
-                for (index, (curve, vertex)) in curves.iter().zip(vertices).enumerate() {
-                    let Some((curve, vertex, start, end)) = (|| {
-                        let curve = markers.get(usize::from(*curve).checked_sub(1)?)?;
-                        let vertex = markers.get(usize::from(*vertex).checked_sub(1)?)?;
-                        let start = project(curve)?;
-                        let end = project(vertex)?;
-                        (start != end).then_some((*curve, *vertex, start, end))
-                    })() else {
-                        continue;
-                    };
-                    let Ok(entity_id) = SketchEntityId::mint(format!(
-                        "sldprt:model:sketch-entity#compact:{lane_key}:{}:{index}",
-                        native_feature.ordinal,
-                    )) else {
-                        continue;
-                    };
-                    lines.push((entity_id, curve, vertex, start, end));
-                }
-                let mut crossing = false;
-                let profile = if let Some(profile) =
-                    complete_ordered_compact_line_profile(ctx, &lines, markers.len())?
-                {
-                    let segments = lines
-                        .iter()
-                        .map(|line| (line.3, line.4))
-                        .collect::<Vec<_>>();
-                    let shape = compact_loop(&segments);
-                    let projected_start = sketch_entities.len();
-                    for (entity_id, marker, vertex, start, end) in lines {
-                        let Ok(geometry) =
-                            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end })
-                        else {
-                            continue;
-                        };
-                        sketch_entities.push(profile_entity(
-                            entity_id,
-                            &sketch_id,
-                            geometry,
-                            Some(marker.id()),
-                            Some([marker.id(), vertex.id()]),
-                        ));
-                    }
-                    if shape != CompactLoop::Rejected
-                        && sketch_entities.len() - projected_start == segments.len()
-                    {
-                        crossing = shape == CompactLoop::Crossing;
-                        profile
-                    } else {
-                        Vec::new()
-                    }
-                } else {
-                    let Some(points) = markers
-                        .iter()
-                        .map(|marker| project(marker))
-                        .collect::<Option<Vec<_>>>()
-                    else {
-                        continue;
-                    };
-                    let Some(corners) = ordered_rectangle_corners(&points) else {
-                        continue;
-                    };
-                    let Some(corner_markers) = corners
-                        .iter()
-                        .map(|corner| {
-                            points
-                                .iter()
-                                .position(|point| point == corner)
-                                .and_then(|index| markers.get(index).copied())
-                        })
-                        .collect::<Option<Vec<_>>>()
-                    else {
-                        continue;
-                    };
-                    let entity_start = sketch_entities.len();
-                    let segments = corners
-                        .iter()
-                        .enumerate()
-                        .map(|(index, start)| (*start, corners[(index + 1) % corners.len()]))
-                        .collect::<Vec<_>>();
-                    let shape = compact_loop(&segments);
-                    let mut profile = Vec::new();
-                    for (index, start) in corners.iter().enumerate() {
-                        let end = corners[(index + 1) % corners.len()];
-                        let start_marker = corner_markers[index];
-                        let end_marker = corner_markers[(index + 1) % corner_markers.len()];
-                        let Ok(entity_id) = SketchEntityId::mint(format!(
-                            "sldprt:model:sketch-entity#compact:{lane_key}:{}:{index}",
-                            native_feature.ordinal
-                        )) else {
-                            continue;
-                        };
-                        let Ok(geometry) =
-                            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                                start: *start,
-                                end,
-                            })
-                        else {
-                            continue;
-                        };
-                        profile.push(SketchEntityUse {
-                            entity: entity_id.clone(),
-                            reversed: false,
-                        });
-                        let entity = profile_entity(
-                            entity_id,
-                            &sketch_id,
-                            geometry,
-                            Some(start_marker.id()),
-                            Some([start_marker.id(), end_marker.id()]),
-                        );
-                        sketch_entities.push(entity);
-                    }
-                    if profile.is_empty() {
-                        sketch_entities.truncate(entity_start);
-                        losses.push(crate::loss::SldprtLossCode::SketchProfileRejected.note(
-                            format!("Sketch {sketch_id} profile is not a simple closed line loop"),
-                        ));
-                        continue;
-                    }
-                    if profile.len() != corners.len() || shape == CompactLoop::Rejected {
-                        profile.clear();
-                    } else {
-                        crossing = shape == CompactLoop::Crossing;
-                    }
-                    profile
-                };
-                let mut sketch = sketch;
-                if profile.is_empty() {
-                    losses.push(
-                        crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
-                            "Sketch {sketch_id} profile is not a simple closed line loop"
-                        )),
-                    );
-                } else {
-                    if crossing {
-                        losses.push(crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(
-                            format!("Sketch {sketch_id} profile crosses itself and is kept"),
-                        ));
-                    }
-                    sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
-                }
-                place_texts();
-                sketches.push(sketch);
-                plane_bindings.record(&sketch_id, binding);
-                nodes[feature_index].role = Role::Sketch(Some(sketch_id));
-                continue;
-            }
-            let Some(addresses) = addresses else {
-                continue;
-            };
-            let points = addresses
-                .iter()
-                .filter_map(|address| {
-                    let marker = markers.get(usize::from(*address).checked_sub(1)?)?;
-                    Some((*marker, project_point(marker.coordinates_m?.get())?))
-                })
-                .collect::<Vec<_>>();
-            if points.len() != addresses.len()
-                || points
-                    .iter()
-                    .enumerate()
-                    .any(|(index, (_, point))| *point == points[(index + 1) % points.len()].1)
-            {
-                continue;
-            }
-            let segments = points
-                .iter()
-                .enumerate()
-                .map(|(index, (_, start))| (*start, points[(index + 1) % points.len()].1))
-                .collect::<Vec<_>>();
-            let shape = compact_loop(&segments);
-            let mut profile = Vec::new();
-            for (index, (marker, start)) in points.iter().enumerate() {
-                let end = points[(index + 1) % points.len()].1;
-                let Ok(entity_id) = SketchEntityId::mint(format!(
+            let project = |marker: &SketchInputEntity| project_point(marker.coordinates_m?.get());
+            let line_id = |index: usize| {
+                SketchEntityId::mint(format!(
                     "sldprt:model:sketch-entity#compact:{lane_key}:{}:{index}",
                     native_feature.ordinal
-                )) else {
-                    continue;
-                };
-                let Ok(geometry) =
-                    SketchGeometry::try_from(SketchGeometryDefinition::Line { start: *start, end })
-                else {
-                    continue;
-                };
-                profile.push(SketchEntityUse {
-                    entity: entity_id.clone(),
-                    reversed: false,
-                });
-                let entity =
-                    profile_entity(entity_id, &sketch_id, geometry, Some(marker.id()), None);
-                sketch_entities.push(entity);
-            }
+                ))
+                .ok()
+            };
+            let rectangle = || {
+                let points = markers
+                    .iter()
+                    .map(|marker| project(marker))
+                    .collect::<Option<Vec<_>>>()?;
+                let corners = ordered_rectangle_corners(&points)?
+                    .into_iter()
+                    .map(|corner| {
+                        let index = points.iter().position(|point| *point == corner)?;
+                        Some((markers[index], corner))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                corner_loop(&corners, line_id)
+            };
+            let line_loop = if let (Some(curves), Some(vertices)) =
+                (region_addresses.as_deref(), chain_addresses.as_deref())
+            {
+                let marker =
+                    |address: u16| markers.get(usize::from(address).checked_sub(1)?).copied();
+                let lines = curves
+                    .iter()
+                    .zip(vertices)
+                    .enumerate()
+                    .filter_map(|(index, (&curve, &vertex))| {
+                        let (curve, vertex) = (marker(curve)?, marker(vertex)?);
+                        let (start, end) = (project(curve)?, project(vertex)?);
+                        (start != end).then_some(())?;
+                        Some((line_id(index)?, curve, vertex, start, end))
+                    })
+                    .collect::<Vec<_>>();
+                complete_ordered_compact_line_profile(&lines, markers.len())
+                    .map(|profile| (lines, profile))
+                    .or_else(rectangle)
+            } else if let Some(addresses) = addresses {
+                let corners = addresses
+                    .iter()
+                    .map(|address| {
+                        let marker = *markers.get(usize::from(*address).checked_sub(1)?)?;
+                        Some((marker, project(marker)?))
+                    })
+                    .collect::<Option<Vec<_>>>();
+                corners.and_then(|corners| corner_loop(&corners, line_id))
+            } else {
+                rectangle()
+            };
+            let Some((lines, profile)) = line_loop else {
+                continue;
+            };
+            let segments = lines
+                .iter()
+                .map(|line| (line.3, line.4))
+                .collect::<Vec<_>>();
+            let shape = compact_loop(&segments);
+            let entities = lines
+                .into_iter()
+                .filter_map(|(id, start_marker, end_marker, start, end)| {
+                    let line = SketchGeometryDefinition::Line { start, end };
+                    Some(profile_entity(
+                        id,
+                        &sketch_id,
+                        SketchGeometry::try_from(line).ok()?,
+                        Some(start_marker.id()),
+                        Some([start_marker.id(), end_marker.id()]),
+                    ))
+                })
+                .collect::<Vec<_>>();
             let mut sketch = sketch;
-            if profile.len() != points.len() || shape == CompactLoop::Rejected {
+            if entities.len() != segments.len() || shape == CompactLoop::Rejected {
                 losses.push(
                     crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
                         "Sketch {sketch_id} profile is not a simple closed line loop"
@@ -1554,13 +1755,49 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 }
                 sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
-            place_texts();
+            if entities.is_empty() {
+                continue;
+            }
+            sketch_entities.extend(entities);
+            place_walked_texts(
+                walked_texts,
+                lane,
+                start..end,
+                &sketch_id,
+                &project_point,
+                texts,
+            );
             sketches.push(sketch);
             plane_bindings.record(&sketch_id, binding);
             nodes[feature_index].role = Role::Sketch(Some(sketch_id));
         }
     }
     Ok(plane_bindings)
+}
+
+/// The lines between consecutive `corners` of a closed loop, and the chain of them. `None` where
+/// two consecutive corners are one point.
+fn corner_loop<'a>(
+    corners: &[(&'a SketchInputEntity, Point2)],
+    id: impl Fn(usize) -> Option<SketchEntityId>,
+) -> Option<(Vec<CompactLine<'a>>, Vec<SketchEntityUse>)> {
+    let lines = corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .enumerate()
+        .map(|(index, (&(start_marker, start), &(end_marker, end)))| {
+            (start != end).then_some(())?;
+            Some((id(index)?, start_marker, end_marker, start, end))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let chain = lines
+        .iter()
+        .map(|(id, ..)| SketchEntityUse {
+            entity: id.clone(),
+            reversed: false,
+        })
+        .collect();
+    Some((lines, chain))
 }
 
 /// How a closed compact line loop reads from its stored segments.
@@ -2095,10 +2332,7 @@ fn walked_texts<'a>(
 
 /// The identifier of the text whose tag starts at `at` in `lane`.
 fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> {
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
+    let lane_key = lane.key();
     SketchEntityId::mint(format!(
         "sldprt:model:sketch-entity#markers:{lane_key}:text:{at}"
     ))
@@ -2349,7 +2583,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         }
         let owned_names;
         let names = if let Some(cached) = cached {
-            cached.names()
+            cached.profile_objects().names()
         } else {
             owned_names = FeatureObjectNames::new(&lane.names);
             &owned_names
@@ -2517,10 +2751,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     Vector3::new(1.0, 0.0, 0.0),
                 ))
             });
-            let lane_key = lane
-                .id
-                .rsplit_once('#')
-                .map_or(lane.id.as_str(), |(_, key)| key);
+            let lane_key = lane.key();
             let Some(sketch_id) = marker_sketch_id(lane_key, native_feature.ordinal) else {
                 continue;
             };
@@ -4272,19 +4503,6 @@ fn marker_sketch_profiles(
     }
 }
 
-/// The key of a sketch assembled from the instances of a block sequence,
-/// after the `#` of its identifier. Such a sketch lies in the plane the first
-/// instance establishes. Any other sketch that holds block copies is the
-/// owning profile's own sketch.
-pub(crate) const BLOCK_PROFILE_SKETCH_KEY: &str = "block-profile:";
-
-#[derive(Clone, Copy)]
-struct SketchBlockAssemblyFrame {
-    origin: Point3,
-    normal: Vector3,
-    u_axis: Vector3,
-}
-
 struct SketchBlockInstancePlacement {
     feature_id: String,
     block_source: u32,
@@ -4327,23 +4545,14 @@ pub(crate) fn project_sketch_block_profiles(
         .collect::<Vec<_>>();
     let node_positions = NodePositions::new(nodes);
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
         for (history, metadata) in histories.iter().zip(&metadata) {
-            let mut objects = Vec::new();
-            for (ordinal, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    if !metadata.contains(feature) {
-                        objects.push((name.offset, feature, ordinal));
-                    }
-                }
-            }
-            objects.sort_unstable_by(
-                |(left_offset, _, left_ordinal), (right_offset, _, right_ordinal)| {
-                    (left_offset, left_ordinal).cmp(&(right_offset, right_ordinal))
-                },
-            );
-
-            for (profile_position, (_, native_profile, _)) in objects.iter().enumerate() {
+            let counted = history
+                .features
+                .iter()
+                .filter(|feature| !metadata.contains(feature));
+            let objects = FeatureObjects::among(counted, lane);
+            let objects = objects.in_order();
+            for (profile_position, &(_, native_profile)) in objects.iter().enumerate() {
                 if !super::component_paths::is_profile_feature_object(native_profile) {
                     continue;
                 }
@@ -4358,18 +4567,18 @@ pub(crate) fn project_sketch_block_profiles(
                     .iter()
                     .enumerate()
                     .skip(profile_position + 1)
-                    .find(|(_, (_, feature, _))| !is_sketch_block_object(feature))
+                    .find(|(_, (_, feature))| !is_sketch_block_object(feature))
                     .map_or(objects.len(), |(index, _)| index);
                 let intervening = &objects[profile_position + 1..end];
                 if !super::component_paths::profile_owns_intervening_sketch_blocks(
                     native_profile,
-                    intervening.iter().map(|(_, feature, _)| *feature),
+                    intervening.iter().map(|(_, feature)| *feature),
                 ) {
                     continue;
                 }
                 let inferred_children = if explicit_children.is_none() {
                     let mut children = HashSet::new();
-                    for (_, feature, _) in intervening.iter().filter(|(_, feature, _)| {
+                    for (_, feature) in intervening.iter().filter(|(_, feature)| {
                         native_object_class(feature.input_class.as_deref().unwrap_or_default())
                             == NativeClassKind::SketchBlockDefinition
                     }) {
@@ -4395,7 +4604,7 @@ pub(crate) fn project_sketch_block_profiles(
                 let mut block_sketches = HashMap::<u32, SketchId>::new();
                 let mut block_feature_ids = HashMap::<u32, String>::new();
                 let mut definitions_complete = true;
-                for (_, native_definition, _) in intervening.iter().filter(|(_, feature, _)| {
+                for (_, native_definition) in intervening.iter().filter(|(_, feature)| {
                     native_object_class(feature.input_class.as_deref().unwrap_or_default())
                         == NativeClassKind::SketchBlockDefinition
                 }) {
@@ -4433,45 +4642,43 @@ pub(crate) fn project_sketch_block_profiles(
                     continue;
                 }
 
-                let mut instances = Vec::new();
-                let mut instances_complete = true;
-                for (_, native_instance, _) in intervening.iter().filter(|(_, feature, _)| {
-                    native_object_class(feature.input_class.as_deref().unwrap_or_default())
-                        == NativeClassKind::SketchBlockInstance
-                }) {
-                    let Some(instance_index) = node_positions.first(native_instance.id.as_str())
-                    else {
-                        instances_complete = false;
-                        break;
-                    };
-                    let Role::Instance {
-                        block: Some((block_source_number, block)),
-                        placement: Some(transform),
-                        ..
-                    } = &nodes[instance_index].role
-                    else {
-                        instances_complete = false;
-                        break;
-                    };
-                    let block_source_number = *block_source_number;
-                    if !block_sketches.contains_key(&block_source_number)
-                        || block_feature_ids
-                            .get(&block_source_number)
-                            .map(String::as_str)
-                            != Some(block.as_str())
-                    {
-                        instances_complete = false;
-                        break;
-                    }
-                    instances.push(SketchBlockInstancePlacement {
-                        feature_id: nodes[instance_index].id.as_str().to_owned(),
-                        block_source: block_source_number,
-                        transform: *transform,
+                let placed = intervening
+                    .iter()
+                    .filter(|(_, feature)| {
+                        native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                            == NativeClassKind::SketchBlockInstance
+                    })
+                    .map(|(_, native_instance)| {
+                        let node = &nodes[node_positions.first(native_instance.id.as_str())?];
+                        let Role::Instance {
+                            block: Some((block_source, block)),
+                            placement: Some(transform),
+                            ..
+                        } = &node.role
+                        else {
+                            return None;
+                        };
+                        (block_feature_ids.get(block_source).map(String::as_str)
+                            == Some(block.as_str()))
+                        .then(|| SketchBlockInstancePlacement {
+                            feature_id: node.id.as_str().to_owned(),
+                            block_source: *block_source,
+                            transform: *transform,
+                        })
                     });
-                }
-                if !instances_complete || instances.is_empty() {
+                // The owning sketch takes the copies of each instance that has a placement in
+                // its plane. A sketch assembled from the copies needs all of them.
+                let instances = if own_host.is_some() {
+                    placed
+                        .flatten()
+                        .filter(|instance| BlockPlane::HOST.place(instance.transform).is_some())
+                        .collect()
+                } else {
+                    placed.collect::<Option<Vec<_>>>().unwrap_or_default()
+                };
+                let Some(first) = instances.first() else {
                     continue;
-                }
+                };
 
                 if let Some(host) = own_host {
                     let copies = assemble_sketch_block_copies(
@@ -4485,17 +4692,14 @@ pub(crate) fn project_sketch_block_profiles(
                             sketches,
                             sketch_entities,
                         },
-                        true,
+                        BlockPlane::HOST,
                     );
                     if let Some(copies) = copies {
                         add_sketch_block_copies_to_host(&host, copies, sketches, sketch_entities);
                     }
                     continue;
                 }
-                let lane_key = lane
-                    .id
-                    .rsplit_once('#')
-                    .map_or(lane.id.as_str(), |(_, key)| key);
+                let lane_key = lane.key();
                 let sketch_text = format!(
                     "sldprt:model:sketch#{BLOCK_PROFILE_SKETCH_KEY}{lane_key}:{}",
                     native_profile.ordinal
@@ -4503,16 +4707,22 @@ pub(crate) fn project_sketch_block_profiles(
                 let Ok(sketch_id) = SketchId::mint(sketch_text) else {
                     continue;
                 };
-                let Some(assembled) = assemble_sketch_block_profile(&SketchBlockProfileInput {
-                    sketch_id: &sketch_id,
-                    native_profile,
-                    native_ref: &lane.id,
-                    configuration: lane.configuration.as_deref(),
-                    block_sketches: &block_sketches,
-                    instances: &instances,
-                    sketches,
-                    sketch_entities,
-                }) else {
+                let Some(plane) = BlockPlane::of_first(first.transform) else {
+                    continue;
+                };
+                let Some(assembled) = assemble_sketch_block_profile(
+                    &SketchBlockProfileInput {
+                        sketch_id: &sketch_id,
+                        native_profile,
+                        native_ref: &lane.id,
+                        configuration: lane.configuration.as_deref(),
+                        block_sketches: &block_sketches,
+                        instances: &instances,
+                        sketches,
+                        sketch_entities,
+                    },
+                    plane,
+                ) else {
                     continue;
                 };
                 if !sketches.iter().any(|sketch| sketch.id == sketch_id) {
@@ -4547,24 +4757,19 @@ fn is_sketch_block_object(feature: &crate::records::Feature) -> bool {
 /// The transformed copies of every definition entity for every instance of a
 /// block sequence, and the profile chains those copies complete.
 struct SketchBlockCopies {
-    frame: SketchBlockAssemblyFrame,
     entities: Vec<SketchEntity>,
     profiles: Vec<Vec<SketchEntityUse>>,
 }
 
 fn assemble_sketch_block_profile(
     input: &SketchBlockProfileInput<'_>,
+    plane: BlockPlane,
 ) -> Option<AssembledSketchBlockProfile> {
-    let copies = assemble_sketch_block_copies(input, false)?;
+    let copies = assemble_sketch_block_copies(input, plane)?;
     if copies.profiles.is_empty() {
         return None;
     }
-    let placement = SketchPlacement::try_resolved(
-        copies.frame.origin,
-        copies.frame.normal,
-        copies.frame.u_axis,
-    )
-    .ok()?;
+    let placement = SketchPlacement::try_resolved(plane.origin, plane.normal, plane.u_axis).ok()?;
     let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(copies.profiles)
     else {
         return None;
@@ -4611,17 +4816,19 @@ fn add_sketch_block_copies_to_host(
     sketch_entities.extend(copies.entities);
 }
 
-/// Transform every definition entity of every instance into the plane of the
-/// owning sketch. With `host_local` the placements are already coordinates of
-/// the owning sketch; otherwise the first instance establishes the plane.
+/// Transform every definition entity of every instance into `plane`.
 fn assemble_sketch_block_copies(
     input: &SketchBlockProfileInput<'_>,
-    host_local: bool,
+    plane: BlockPlane,
 ) -> Option<SketchBlockCopies> {
-    let (placement, rotations) = sketch_block_assembly_frame(input.instances, host_local)?;
     let mut assembled_profiles = Vec::new();
     let mut assembled_entities = Vec::new();
-    for (instance, rotation) in input.instances.iter().zip(rotations) {
+    for instance in input.instances {
+        let copied = BlockCopy {
+            transform: instance.transform,
+            plane,
+            placed: plane.place(instance.transform)?,
+        };
         let source_sketch_id = input.block_sketches.get(&instance.block_source)?;
         let source_sketch = input
             .sketches
@@ -4652,25 +4859,21 @@ fn assemble_sketch_block_copies(
             let Ok(id) = SketchEntityId::mint(id_text) else {
                 return None;
             };
-            entity_ids.insert(entity.id(), id);
+            entity_ids.insert(entity.id(), (id, copied.reverses(&entity.geometry)));
         }
         for source_entity in &source_entities {
             if without_neutral_geometry.contains(source_entity.id()) {
                 continue;
             }
-            let id = entity_ids.get(source_entity.id())?;
-            let geometry = transform_sketch_block_geometry(
-                &source_entity.geometry,
-                instance.transform,
-                placement,
-                rotation,
-            )?;
+            let (id, _) = entity_ids.get(source_entity.id())?;
+            let geometry = copied.geometry(&source_entity.geometry)?;
             let mut entity = SketchEntity::new(id.clone(), input.sketch_id.clone(), geometry)
                 .with_construction(source_entity.construction)
                 .with_projection_instance(Some(instance.feature_id.clone()))
+                .with_projection_source(source_entity.id().clone())
                 .with_native_ref(source_entity.native_ref.clone())
                 .with_geometry_ref(source_entity.geometry_ref.clone())
-                .with_endpoint_refs(source_entity.endpoint_refs.clone())
+                .with_endpoint_refs(copied.endpoint_refs(source_entity))
                 .with_center_ref(source_entity.center_ref.clone());
             if source_entity.construction_read() {
                 entity.read_construction(source_entity.construction);
@@ -4696,17 +4899,16 @@ fn assemble_sketch_block_copies(
             }
             let mut assembled_profile = Vec::new();
             for use_ in profile {
-                let id = entity_ids.get(&use_.entity)?;
+                let (id, reversed) = entity_ids.get(&use_.entity)?;
                 assembled_profile.push(SketchEntityUse {
                     entity: id.clone(),
-                    reversed: use_.reversed,
+                    reversed: use_.reversed != *reversed,
                 });
             }
             assembled_profiles.push(assembled_profile);
         }
     }
     Some(SketchBlockCopies {
-        frame: placement,
         entities: assembled_entities,
         profiles: assembled_profiles,
     })
@@ -4716,178 +4918,127 @@ fn id_key(id: &str) -> &str {
     id.rsplit_once('#').map_or(id, |(_, key)| key)
 }
 
-fn sketch_block_scale(transform: Transform) -> Option<f64> {
-    let mut rows = transform.affine_rows();
-    let scale = rows[0][0].hypot(rows[1][0]).hypot(rows[2][0]);
-    if !scale.is_finite() || scale <= 0.0 {
-        return None;
-    }
-    for row in &mut rows {
-        for value in &mut row[..3] {
-            *value /= scale;
-        }
-    }
-    Transform::affine(rows)?.is_proper_rigid().then_some(scale)
+/// The map from a block definition to its copy for one instance.
+struct BlockCopy {
+    transform: Transform,
+    plane: BlockPlane,
+    placed: BlockInPlane,
 }
 
-fn sketch_block_assembly_frame(
-    instances: &[SketchBlockInstancePlacement],
-    host_local: bool,
-) -> Option<(SketchBlockAssemblyFrame, Vec<f64>)> {
-    const TOLERANCE: f64 = 1.0e-8;
-    let first = instances.first().map(|instance| instance.transform)?;
-    sketch_block_scale(first)?;
-    let (frame, v_axis) = if host_local {
-        (
-            SketchBlockAssemblyFrame {
-                origin: Point3::new(0.0, 0.0, 0.0),
-                normal: Vector3::new(0.0, 0.0, 1.0),
-                u_axis: Vector3::new(1.0, 0.0, 0.0),
+impl BlockCopy {
+    /// Whether the copy of `geometry` runs against the image of `geometry`:
+    /// a mirror turns the counterclockwise sweep of an arc.
+    fn reverses(&self, geometry: &SketchGeometry) -> bool {
+        self.placed.mirrored
+            && matches!(
+                geometry.definition(),
+                SketchGeometryDefinition::Arc { .. }
+                    | SketchGeometryDefinition::Ellipse {
+                        bounds: Some(_),
+                        ..
+                    }
+            )
+    }
+
+    /// The records of the ends of the copy of `source`, in the direction of
+    /// the copy.
+    fn endpoint_refs(&self, source: &SketchEntity) -> Vec<String> {
+        let mut refs = source.endpoint_refs.clone();
+        if self.reverses(&source.geometry) {
+            refs.reverse();
+        }
+        refs
+    }
+
+    fn geometry(&self, geometry: &SketchGeometry) -> Option<SketchGeometry> {
+        let BlockInPlane {
+            angle: rotation,
+            scale,
+            mirrored,
+            ..
+        } = self.placed;
+        let length = |value: cadmpeg_ir::scalar::PositiveLength| {
+            cadmpeg_ir::scalar::PositiveLength::new(value.get() * scale.get())
+        };
+        let point = |value: FinitePoint2| {
+            let image = self
+                .transform
+                .apply_point(Point3::new(value.u, value.v, 0.0))?;
+            self.plane.foot(image.get())
+        };
+        let turned = |value: Angle| -> Option<Angle> {
+            Angle::new(if mirrored {
+                rotation.get() - value.get()
+            } else {
+                value.get() + rotation.get()
+            })
+        };
+        let sweep = |start: Angle, end: Angle| {
+            if mirrored {
+                (end, start)
+            } else {
+                (start, end)
+            }
+        };
+        SketchGeometry::from_parts(match geometry.definition() {
+            SketchGeometryDefinition::Point { position } => SketchGeometryDefinition::Point {
+                position: point(*position)?,
             },
-            Vector3::new(0.0, 1.0, 0.0),
-        )
-    } else {
-        (|| {
-            let origin = first.apply_point(Point3::new(0.0, 0.0, 0.0))?.get();
-            let u_axis = first.apply_vector(Vector3::new(1.0, 0.0, 0.0))?.unit()?;
-            let first_v = first.apply_vector(Vector3::new(0.0, 1.0, 0.0))?.unit()?;
-            let normal = u_axis.cross(first_v).unit()?;
-            let v_axis = normal.cross(u_axis).unit()?;
-            Some((
-                SketchBlockAssemblyFrame {
-                    origin,
-                    normal,
-                    u_axis,
+            SketchGeometryDefinition::Line { start, end } => SketchGeometryDefinition::Line {
+                start: point(*start)?,
+                end: point(*end)?,
+            },
+            SketchGeometryDefinition::Circle { center, radius } => {
+                SketchGeometryDefinition::Circle {
+                    center: point(*center)?,
+                    radius: length(*radius)?,
+                }
+            }
+            SketchGeometryDefinition::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let (start, end) = sweep(*start_angle, *end_angle);
+                SketchGeometryDefinition::Arc {
+                    center: point(*center)?,
+                    radius: length(*radius)?,
+                    start_angle: turned(start)?,
+                    end_angle: turned(end)?,
+                }
+            }
+            SketchGeometryDefinition::Ellipse {
+                center,
+                major_angle,
+                radii,
+                bounds,
+            } => SketchGeometryDefinition::Ellipse {
+                center: point(*center)?,
+                major_angle: turned(*major_angle)?,
+                radii: EllipseRadii {
+                    major_radius: length(radii.major())?,
+                    minor_radius: length(radii.minor())?,
                 },
-                v_axis,
-            ))
-        })()?
-    };
-    let SketchBlockAssemblyFrame {
-        origin,
-        normal,
-        u_axis,
-    } = frame;
-    let mut rotations = Vec::new();
-    for instance in instances {
-        let placement = instance.transform;
-        sketch_block_scale(placement)?;
-        let rotation = (|| {
-            let instance_origin = placement.apply_point(Point3::new(0.0, 0.0, 0.0))?.get();
-            let origin_delta = instance_origin.vector_from(origin);
-            if origin_delta.dot(normal).abs()
-                > TOLERANCE * (1.0 + origin.distance(Point3::new(0.0, 0.0, 0.0)))
-            {
-                return None;
+                // The parameter counts from the major axis, which turns with the copy.
+                bounds: match *bounds {
+                    Some([start, end]) if mirrored => {
+                        Some([Angle::new(-end.get())?, Angle::new(-start.get())?])
+                    }
+                    bounds => bounds,
+                },
+            },
+            SketchGeometryDefinition::Nurbs { curve } => {
+                let mut copied = curve.clone();
+                copied
+                    .try_map_control_points_in_place(|pole| point(pole).ok_or(()))
+                    .ok()?;
+                SketchGeometryDefinition::Nurbs { curve: copied }
             }
-            let instance_u = placement
-                .apply_vector(Vector3::new(1.0, 0.0, 0.0))?
-                .unit()?;
-            let instance_v = placement
-                .apply_vector(Vector3::new(0.0, 1.0, 0.0))?
-                .unit()?;
-            if instance_u.cross(instance_v).dot(normal) < 1.0 - TOLERANCE {
-                return None;
-            }
-            let projected_u = Point2::new(instance_u.dot(u_axis), instance_u.dot(v_axis));
-            let projected_v = Point2::new(instance_v.dot(u_axis), instance_v.dot(v_axis));
-            if (projected_u.u * projected_u.u + projected_u.v * projected_u.v - 1.0).abs()
-                > TOLERANCE
-                || (projected_v.u * projected_v.u + projected_v.v * projected_v.v - 1.0).abs()
-                    > TOLERANCE
-                || (projected_u.u * projected_v.v - projected_u.v * projected_v.u - 1.0).abs()
-                    > TOLERANCE
-            {
-                return None;
-            }
-            Some(projected_u.v.atan2(projected_u.u))
-        })()?;
-        rotations.push(rotation);
+            SketchGeometryDefinition::Native { .. } => return None,
+        })
+        .ok()
     }
-    Some((frame, rotations))
-}
-
-fn transform_sketch_block_geometry(
-    geometry: &SketchGeometry,
-    transform: Transform,
-    frame: SketchBlockAssemblyFrame,
-    rotation: f64,
-) -> Option<SketchGeometry> {
-    let scale = sketch_block_scale(transform)?;
-    let length = |value: cadmpeg_ir::scalar::PositiveLength| {
-        cadmpeg_ir::scalar::PositiveLength::new(value.get() * scale)
-    };
-    let point =
-        |value| transform_sketch_block_point(value, transform, frame).and_then(FinitePoint2::new);
-    let angle = |value: Angle| Angle::new(value.get() + rotation);
-    SketchGeometry::from_parts(match geometry.definition() {
-        SketchGeometryDefinition::Point { position } => SketchGeometryDefinition::Point {
-            position: point(position.get())?,
-        },
-        SketchGeometryDefinition::Line { start, end } => SketchGeometryDefinition::Line {
-            start: point(start.get())?,
-            end: point(end.get())?,
-        },
-        SketchGeometryDefinition::Circle { center, radius } => SketchGeometryDefinition::Circle {
-            center: point(center.get())?,
-            radius: length(*radius)?,
-        },
-        SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => SketchGeometryDefinition::Arc {
-            center: point(center.get())?,
-            radius: length(*radius)?,
-            start_angle: angle(*start_angle)?,
-            end_angle: angle(*end_angle)?,
-        },
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds,
-        } => SketchGeometryDefinition::Ellipse {
-            center: point(center.get())?,
-            major_angle: angle(*major_angle)?,
-            radii: EllipseRadii {
-                major_radius: length(radii.major())?,
-                minor_radius: length(radii.minor())?,
-            },
-            bounds: match bounds {
-                Some([start, end]) => Some([angle(*start)?, angle(*end)?]),
-                None => None,
-            },
-        },
-        SketchGeometryDefinition::Nurbs { curve } => {
-            let mut copied = curve.clone();
-            copied
-                .try_map_control_points_in_place(|pole| point(pole.get()).ok_or(()))
-                .ok()?;
-            SketchGeometryDefinition::Nurbs { curve: copied }
-        }
-        SketchGeometryDefinition::Native { .. } => return None,
-    })
-    .ok()
-}
-
-fn transform_sketch_block_point(
-    point: Point2,
-    transform: Transform,
-    frame: SketchBlockAssemblyFrame,
-) -> Option<Point2> {
-    const TOLERANCE: f64 = 1.0e-8;
-    let transformed = transform.apply_point(Point3::new(point.u, point.v, 0.0))?;
-    let delta = transformed.vector_from(frame.origin);
-    (delta.dot(frame.normal).abs()
-        <= TOLERANCE * (1.0 + frame.origin.distance(Point3::new(0.0, 0.0, 0.0))))
-    .then(|| {
-        Point2::new(
-            delta.dot(frame.u_axis),
-            delta.dot(frame.normal.cross(frame.u_axis)),
-        )
-    })
 }
 
 #[cfg(test)]
@@ -4933,10 +5084,7 @@ fn project_detached_legacy_config_sketches_with_cache(
         .filter(|lane| is_supplemental_config_lane(lane))
     {
         let cached = cache.and_then(|cache| cache.get(lane));
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         let detached_frame = {
             let mut frames = lane
                 .sketch_entities
@@ -5438,6 +5586,7 @@ mod detached_legacy_sketch_tests {
     use crate::design_read::sketches::SketchGeometry;
     use crate::design_read::sketches::SketchGeometryDefinition;
     use crate::design_read::sketches::SketchPlacement;
+    use crate::history::project::sketch::BlockPlane;
     use crate::layout::current_terminal_relation_carrier as terminal;
     use crate::records::FeatureInputLane;
     use crate::records::FeatureSource;
@@ -5549,30 +5698,6 @@ mod detached_legacy_sketch_tests {
         assert_eq!(entities.len(), 4);
         assert!(losses.is_empty());
         assert!(matches!(&node.role, Role::Sketch(Some(id)) if id == &sketches[0].id));
-    }
-
-    #[test]
-    fn block_assembly_accepts_uniform_scale_and_rejects_shear() {
-        let scaled = Transform::affine([
-            [0.0, -2.0, 0.0, 0.0],
-            [2.0, 0.0, 0.0, 20.0],
-            [0.0, 0.0, 2.0, 0.0],
-        ])
-        .unwrap();
-        assert_eq!(super::sketch_block_scale(scaled), Some(2.0));
-        let instances = [super::SketchBlockInstancePlacement {
-            feature_id: "synthetic:instance#scaled".to_owned(),
-            block_source: 1,
-            transform: scaled,
-        }];
-        assert!(super::sketch_block_assembly_frame(&instances, false).is_some());
-        let shear = Transform::affine([
-            [1.0, 1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .unwrap();
-        assert!(super::sketch_block_scale(shear).is_none());
     }
 
     /// A lane whose one name gives object `30` to the sketch `"profile"`.
@@ -6567,16 +6692,19 @@ mod detached_legacy_sketch_tests {
                 transform: offset,
             },
         ];
-        let assembled = assemble_sketch_block_profile(&SketchBlockProfileInput {
-            sketch_id: &read.sketches[0].id,
-            native_profile: &feature(),
-            native_ref: "lane",
-            configuration: None,
-            block_sketches: &HashMap::from([(23, source_id)]),
-            instances: &instances,
-            sketches: &[source],
-            sketch_entities: &[first, second, third],
-        })
+        let assembled = assemble_sketch_block_profile(
+            &SketchBlockProfileInput {
+                sketch_id: &read.sketches[0].id,
+                native_profile: &feature(),
+                native_ref: "lane",
+                configuration: None,
+                block_sketches: &HashMap::from([(23, source_id)]),
+                instances: &instances,
+                sketches: &[source],
+                sketch_entities: &[first, second, third],
+            },
+            BlockPlane::of_first(instances[0].transform).unwrap(),
+        )
         .unwrap();
         assert!(assembled
             .entities
@@ -6657,16 +6785,19 @@ mod detached_legacy_sketch_tests {
         let assembled_id = SketchId::mint("synthetic:test:id#assembled-sketch").unwrap();
         let native = feature();
         let sketches = [source];
-        let assembled = assemble_sketch_block_profile(&SketchBlockProfileInput {
-            sketch_id: &assembled_id,
-            native_profile: &native,
-            native_ref: "lane",
-            configuration: None,
-            block_sketches: &sources,
-            instances: &instances,
-            sketches: &sketches,
-            sketch_entities: &entities,
-        })
+        let assembled = assemble_sketch_block_profile(
+            &SketchBlockProfileInput {
+                sketch_id: &assembled_id,
+                native_profile: &native,
+                native_ref: "lane",
+                configuration: None,
+                block_sketches: &sources,
+                instances: &instances,
+                sketches: &sketches,
+                sketch_entities: &entities,
+            },
+            BlockPlane::of_first(instances[0].transform).unwrap(),
+        )
         .unwrap();
         assert_eq!(assembled.entities.len(), 2);
         let SketchGeometryDefinition::Nurbs { curve } = assembled.entities[1].geometry.definition()
@@ -6760,16 +6891,19 @@ mod detached_legacy_sketch_tests {
                 transform: quarter_turn,
             },
         ];
-        let assembled = assemble_sketch_block_profile(&SketchBlockProfileInput {
-            sketch_id: &assembled_id,
-            native_profile: &feature(),
-            native_ref: "lane",
-            configuration: Some("configuration"),
-            block_sketches: &block_sketches,
-            instances: &instances,
-            sketches: &[block_sketch],
-            sketch_entities: &block_entities,
-        })
+        let assembled = assemble_sketch_block_profile(
+            &SketchBlockProfileInput {
+                sketch_id: &assembled_id,
+                native_profile: &feature(),
+                native_ref: "lane",
+                configuration: Some("configuration"),
+                block_sketches: &block_sketches,
+                instances: &instances,
+                sketches: &[block_sketch],
+                sketch_entities: &block_entities,
+            },
+            BlockPlane::of_first(instances[0].transform).unwrap(),
+        )
         .expect("rigid coplanar block placements assemble");
 
         assert_eq!(assembled.sketch.profiles.len(), 2);
@@ -6817,6 +6951,128 @@ mod detached_legacy_sketch_tests {
         assert_eq!(lines[1], (Point2::new(5.0, 0.0), Point2::new(5.0, 1.0)));
     }
 
+    /// The copy of an arc runs counterclockwise between the images of the ends of the arc, also
+    /// where the instance mirrors the definition, and its profile use keeps the direction.
+    #[test]
+    fn copies_of_arcs_end_at_the_images_of_their_ends() {
+        let block = SketchId::mint("synthetic:test:id#block-sketch").unwrap();
+        let angle = |value| cadmpeg_ir::scalar::Angle::new(value).unwrap();
+        let center = Point2::new(1.0, 2.0);
+        let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
+            center,
+            radius: Length::new(3.0).unwrap(),
+            start_angle: angle(0.2),
+            end_angle: angle(1.7),
+        });
+        let ellipse = SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
+            center,
+            major_angle: angle(0.4),
+            radii: crate::design_read::sketches::EllipseRadii {
+                major_radius: Length::new(3.0).unwrap(),
+                minor_radius: Length::new(1.5).unwrap(),
+            },
+            bounds: Some([angle(0.2), angle(1.7)]),
+        });
+        let ends = |geometry: &SketchGeometry| match geometry.definition() {
+            SketchGeometryDefinition::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => [start_angle, end_angle].map(|at| {
+                let (sin, cos) = at.get().sin_cos();
+                [center.u + radius.get() * cos, center.v + radius.get() * sin]
+            }),
+            SketchGeometryDefinition::Ellipse {
+                center,
+                major_angle,
+                radii,
+                bounds: Some(bounds),
+            } => bounds.map(|at| {
+                let (sin, cos) = at.get().sin_cos();
+                let (along, across) = (radii.major().get() * cos, radii.minor().get() * sin);
+                let (sin, cos) = major_angle.get().sin_cos();
+                [
+                    center.u + along * cos - across * sin,
+                    center.v + along * sin + across * cos,
+                ]
+            }),
+            _ => panic!("an arc"),
+        };
+        for (rows, mirrored) in [
+            (
+                [
+                    [0.0, -2.0, 0.0, 5.0],
+                    [2.0, 0.0, 0.0, 1.0],
+                    [0.0, 0.0, 2.0, 0.0],
+                ],
+                false,
+            ),
+            (
+                [
+                    [0.0, 1.0, 0.0, 5.0],
+                    [1.0, 0.0, 0.0, 1.0],
+                    [0.0, 0.0, -1.0, 0.0],
+                ],
+                true,
+            ),
+        ] {
+            for geometry in [arc.clone().unwrap(), ellipse.clone().unwrap()] {
+                let curve = SketchEntityId::mint("synthetic:test:id#curve").unwrap();
+                let source = Sketch {
+                    id: block.clone(),
+                    profiles: vec![vec![SketchEntityUse {
+                        entity: curve.clone(),
+                        reversed: false,
+                    }]]
+                    .try_into()
+                    .unwrap(),
+                    ..sketch()
+                };
+                let entity = SketchEntity::new(curve, block.clone(), geometry.clone())
+                    .with_endpoint_refs(vec!["start".into(), "end".into()]);
+                let copies = assemble_sketch_block_copies(
+                    &SketchBlockProfileInput {
+                        sketch_id: &sketch().id,
+                        native_profile: &feature(),
+                        native_ref: "lane",
+                        configuration: None,
+                        block_sketches: &HashMap::from([(23, block.clone())]),
+                        instances: &[SketchBlockInstancePlacement {
+                            feature_id: "synthetic:test:id#instance".into(),
+                            block_source: 23,
+                            transform: Transform::affine(rows).unwrap(),
+                        }],
+                        sketches: &[source],
+                        sketch_entities: &[entity],
+                    },
+                    BlockPlane::HOST,
+                )
+                .unwrap();
+                let [copy] = copies.entities.as_slice() else {
+                    panic!("one copy")
+                };
+                let mut expected = ends(&geometry).map(|[u, v]| {
+                    [
+                        rows[0][0] * u + rows[0][1] * v + rows[0][3],
+                        rows[1][0] * u + rows[1][1] * v + rows[1][3],
+                    ]
+                });
+                let mut refs = ["start", "end"];
+                if mirrored {
+                    expected.reverse();
+                    refs.reverse();
+                }
+                let actual = ends(&copy.geometry);
+                for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
+                    assert!((actual - expected).abs() < 1.0e-9, "{actual} {expected}");
+                }
+                assert_eq!(copy.endpoint_refs, refs);
+                assert_eq!(copies.profiles[0][0].reversed, mirrored);
+            }
+        }
+    }
+
     #[test]
     fn sketch_block_copies_in_the_owning_sketch_keep_each_placement() {
         let block_sketch_id = SketchId::mint("synthetic:test:id#block-sketch").unwrap();
@@ -6855,7 +7111,7 @@ mod detached_legacy_sketch_tests {
             block_source: 23,
             transform: quarter_turn,
         }];
-        let copies_of = |sketches: &[Sketch], sketch_entities: &[SketchEntity], host_local| {
+        let copies_of = |sketches: &[Sketch], sketch_entities: &[SketchEntity], plane| {
             assemble_sketch_block_copies(
                 &SketchBlockProfileInput {
                     sketch_id: &host.id,
@@ -6867,16 +7123,21 @@ mod detached_legacy_sketch_tests {
                     sketches,
                     sketch_entities,
                 },
-                host_local,
+                plane,
             )
         };
         let center = |copies: &SketchBlockCopies| match *copies.entities[0].geometry.definition() {
             SketchGeometryDefinition::Circle { center, .. } => center.get(),
             _ => panic!("the copy of a circle is a circle"),
         };
-        let first_frame = copies_of(&sketches, &sketch_entities, false).expect("assembles");
+        let first_frame = copies_of(
+            &sketches,
+            &sketch_entities,
+            BlockPlane::of_first(quarter_turn).unwrap(),
+        )
+        .expect("assembles");
         assert_eq!(center(&first_frame), Point2::new(1.0, 2.0));
-        let local = copies_of(&sketches, &sketch_entities, true).expect("assembles");
+        let local = copies_of(&sketches, &sketch_entities, BlockPlane::HOST).expect("assembles");
         assert_eq!(center(&local), Point2::new(3.0, 1.0));
         assert_eq!(local.profiles.len(), 1);
         assert_eq!(
@@ -6888,7 +7149,7 @@ mod detached_legacy_sketch_tests {
         assert_eq!(sketches[0].profiles.len(), 1);
         assert_eq!(sketch_entities.len(), 2);
         assert_eq!(sketch_entities[1].sketch, host.id);
-        let again = copies_of(&sketches, &sketch_entities, true).expect("assembles");
+        let again = copies_of(&sketches, &sketch_entities, BlockPlane::HOST).expect("assembles");
         add_sketch_block_copies_to_host(&host.id, again, &mut sketches, &mut sketch_entities);
         assert_eq!(sketches[0].profiles.len(), 1);
         assert_eq!(sketch_entities.len(), 2);

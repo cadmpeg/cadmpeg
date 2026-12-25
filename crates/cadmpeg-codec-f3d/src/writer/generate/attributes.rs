@@ -180,7 +180,8 @@ impl<'a> AttributeIndex<'a> {
             }
         }
         for group in face_tags.values_mut().chain(edge_tags.values_mut()) {
-            group.sort_by_key(|tag| tag.ordinal);
+            // One written attribute holds the groups of all of them.
+            group.sort_by_key(|tag| (tag.attribute_id(), tag.ordinal));
         }
         let mut body_timestamps = HashMap::new();
         let mut face_timestamps = HashMap::new();
@@ -862,7 +863,7 @@ fn native_persistent_subentity_attribute(
         for reference in &tag.design_references {
             native_i64(records, *reference);
         }
-        native_i64(records, 0);
+        native_i64(records, i64::from(tag.discriminator));
     }
     Ok(())
 }

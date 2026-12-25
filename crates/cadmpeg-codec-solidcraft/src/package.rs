@@ -22,6 +22,10 @@ use crate::loss::SolidcraftLossCode;
 pub(crate) const MARKER_MEMBER: &str = "container.json";
 /// The design document member.
 pub(crate) const DOCUMENT_MEMBER: &str = "document.json";
+/// Whether `name` is the container marker or the design document.
+pub(crate) fn is_design_member(name: &str) -> bool {
+    name == MARKER_MEMBER || name == DOCUMENT_MEMBER
+}
 /// The drawing document member of a drawing container.
 pub(crate) const DRAWING_MEMBER: &str = "drawing.json";
 /// The marker format of version 1 containers.
@@ -309,6 +313,23 @@ impl<'a> Package<'a> {
         name: &str,
     ) -> Result<View<'a>, CodecError> {
         self.archive.open(ctx, name)
+    }
+
+    /// The bytes of the member `name` names, `None`
+    /// when the archive holds no such member or its content does not expand.
+    pub(crate) fn readable_member(
+        &self,
+        ctx: &DecodeContext<'a>,
+        name: &str,
+    ) -> Result<Option<View<'a>>, CodecError> {
+        if !self.contains(name) {
+            return Ok(None);
+        }
+        match self.member(ctx, name) {
+            Ok(view) => Ok(Some(view)),
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The stored bytes of member `name`, at their offsets in the package.

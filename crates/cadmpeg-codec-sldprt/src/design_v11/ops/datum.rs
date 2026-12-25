@@ -17,12 +17,11 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
 use super::super::read::Read;
 use super::super::typed::{listed, named};
@@ -33,9 +32,10 @@ use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
 use crate::records;
 use crate::resolved_features::datums::{
-    same_plane, AxesFrame, Axis, Offset, OffsetReference, Plane, PlaneFace, PlaneFaceIdentity,
-    PlaneFrame,
+    offset_frame, same_plane, AxesFrame, Axis, Offset, OffsetReference, Plane, PlaneFace,
+    PlaneFaceIdentity, PlaneFrame,
 };
+use crate::resolved_features::terminations::WalkedFace;
 
 /// A datum's id and its name where it has one.
 type Named = (FeatureId, Option<String>);
@@ -150,13 +150,17 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
                         Some(ScalarDimension::Length(Dimension::Literal(length))) => length.get(),
                         _ => 0.0,
                     };
-                    let list = read.plane_reference_face(record);
+                    let list = read.object_face(record);
                     let support = list
                         .as_ref()
                         .map(|list| support(&reader, list, placed.as_ref(), distance));
                     let face = list
                         .filter(|_| support != Some(Support::Contradicted))
-                        .and_then(|list| reader.named_face(&list));
+                        .and_then(|list| reader.named_face(&list))
+                        .or_else(|| {
+                            let WalkedFace { list, foreign } = read.plane_foreign_face(record)?;
+                            reader.foreign(&list, foreign.as_ref()?)
+                        });
                     if let Some(picks) = super::picks::named(std::iter::once(face)) {
                         if support == Some(Support::Absent) {
                             let datum = (reader.feature.id.clone(), reader.feature.name.clone());
@@ -250,11 +254,11 @@ fn support(
         })
         .map(|surface| match surface.geometry.solved() {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
-                Some((plane.origin().get(), *plane.frame().axis().as_raw()))
+                Some((plane.origin().get(), *plane.frame().axis()))
             }
             _ => None,
         });
-    let placed = placed.map(|placed| (placed.origin.get(), *placed.normal.as_raw()));
+    let placed = placed.map(|placed| (placed.origin.get(), placed.normal));
     support_of(faces, placed, distance)
 }
 
@@ -262,19 +266,18 @@ fn support(
 /// face that is not planar, show of the support of the plane `placed` at
 /// `distance`.
 fn support_of(
-    faces: impl Iterator<Item = Option<(Point3, Vector3)>>,
-    placed: Option<(Point3, Vector3)>,
+    faces: impl Iterator<Item = Option<(Point3, UnitVector3)>>,
+    placed: Option<(Point3, UnitVector3)>,
     distance: f64,
 ) -> Support {
     let mut faces = faces.peekable();
     if faces.peek().is_none() {
         return Support::Absent;
     }
-    let confirmed = placed.is_some_and(|(origin, normal)| {
-        faces.flatten().any(|(face, axis)| {
-            let apart = origin.vector_from(face).dot(normal).abs();
-            axis.cross(normal).norm() <= EPS_PARALLEL_FACE
-                && (apart - distance.abs()).abs() <= EPS_OFFSET_FACE
+    let confirmed = placed.is_some_and(|placed| {
+        faces.flatten().any(|face| {
+            parallel::planes(placed, face, EPS_PARALLEL_FACE)
+                .is_some_and(|(_, apart)| (apart.abs() - distance.abs()).abs() <= EPS_OFFSET_FACE)
         })
     });
     if confirmed {
@@ -300,7 +303,7 @@ fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
                 None => {
                     let value = plane
                         .frame
-                        .and_then(|frame| plane_value(frame, read.angular));
+                        .and_then(|frame| plane_value(frame, &read.tolerances));
                     match value {
                         Some(value) if plane.fixed => resolved(value),
                         value => following(value),
@@ -308,7 +311,9 @@ fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
                 }
             })
         }
-        FeatureClass::ReferenceAxis => DatumElement::Axis(axis(datums.axes.get(&record.id), read)),
+        FeatureClass::ReferenceAxis => {
+            DatumElement::Axis(axis(record, datums.axes.get(&record.id), read))
+        }
         FeatureClass::ReferencePoint => DatumElement::Points(vec![following(
             datums
                 .points
@@ -319,7 +324,7 @@ fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
             datums
                 .frames
                 .get(&record.id)
-                .and_then(|frame| frame_value(*frame, read.angular)),
+                .and_then(|frame| frame_value(*frame, &read.tolerances)),
         )),
         _ => return None,
     })
@@ -409,23 +414,12 @@ fn offset_plane(
         Some(OffsetReference::Support(frame)) => Some(*frame),
         _ => None,
     };
-    let placed = base.map(|(origin, normal, u_axis)| {
-        let distance = offset.distance.get() / normal.norm();
-        (
-            cadmpeg_ir::math::Point3::new(
-                origin.x + normal.x * distance,
-                origin.y + normal.y * distance,
-                origin.z + normal.z * distance,
-            ),
-            normal,
-            u_axis,
-        )
-    });
+    let placed = base.map(|base| offset_frame(base, offset.distance, plane.axes()));
     let reference = match reference {
         Some(OffsetReference::Plane(plane)) => datum_pick(plane).unwrap_or_else(unread),
         Some(OffsetReference::Face(face)) => face_pick(Some(face)),
         Some(OffsetReference::Support(_)) if plane.face.is_some() => face_pick(plane.face.as_ref()),
-        Some(OffsetReference::Support(support)) => plane_value(*support, read.angular)
+        Some(OffsetReference::Support(support)) => plane_value(*support, &read.tolerances)
             .map_or_else(unread, |plane| {
                 InputReference::Built(Box::new(AnyConstruction::Plane(resolved(plane))))
             }),
@@ -434,7 +428,7 @@ fn offset_plane(
     let value = placed
         .or_else(|| read.datums.placed.get(&record.id).copied())
         .or(plane.frame)
-        .and_then(|frame| plane_value(frame, read.angular));
+        .and_then(|frame| plane_value(frame, &read.tolerances));
     Construction {
         inputs: vec![ConstructionInput {
             role: Some(InputRole {
@@ -451,7 +445,11 @@ fn offset_plane(
 }
 
 /// The line of a reference axis, coincident with the two planes it names.
-fn axis(axis: Option<&Axis>, read: &Read<'_>) -> Construction<kinds::Axis> {
+fn axis(
+    record: &records::Feature,
+    axis: Option<&Axis>,
+    read: &Read<'_>,
+) -> Construction<kinds::Axis> {
     let value = axis
         .and_then(|axis| axis.line)
         .and_then(|(origin, direction)| {
@@ -465,7 +463,7 @@ fn axis(axis: Option<&Axis>, read: &Read<'_>) -> Construction<kinds::Axis> {
         .and_then(|planes| {
             planes
                 .map(|source| {
-                    let plane = read.record_of_source(source)?;
+                    let plane = read.record_beside(record, source)?;
                     datum_pick(&plane.id)
                 })
                 .into_iter()
@@ -545,43 +543,33 @@ fn unread() -> InputReference {
     })
 }
 
-/// The plane of `frame`, where its u axis is perpendicular to its normal
-/// within the angular tolerance `angular`.
+/// The plane of `frame`, where a design with these tolerances admits it.
 pub(super) fn plane_value(
     (origin, normal, u_axis): PlaneFrame,
-    angular: f64,
+    tolerances: &Tolerances,
 ) -> Option<PlaneValue> {
     let value = PlaneValue {
         origin: FinitePoint3::new(origin)?,
         normal: unit(normal)?,
         x_axis: unit(u_axis)?,
     };
-    (Vector3::from(value.x_axis)
-        .dot(Vector3::from(value.normal))
-        .abs()
-        <= angular.portable_sin())
-    .then_some(value)
+    value.is_orthonormal(tolerances).then_some(value)
 }
 
 fn unit(direction: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_nonzero(FiniteVector3::new(direction)?)
 }
 
-/// The coordinate system of `frame`, where its axes are orthonormal and
-/// right-handed within the angular tolerance `angular`.
-fn frame_value((origin, x, y, z): AxesFrame, angular: f64) -> Option<FrameValue> {
-    let tolerance = angular.portable_sin();
+/// The coordinate system of `frame`, where a design with these tolerances
+/// admits it.
+fn frame_value((origin, x, y, z): AxesFrame, tolerances: &Tolerances) -> Option<FrameValue> {
     let frame = FrameValue {
         origin: FinitePoint3::new(origin)?,
         x_axis: UnitVector3::new(x)?,
         y_axis: UnitVector3::new(y)?,
         z_axis: UnitVector3::new(z)?,
     };
-    (x.dot(y).abs() <= tolerance
-        && y.dot(z).abs() <= tolerance
-        && z.dot(x).abs() <= tolerance
-        && x.cross(y).dot(z) >= 1.0 - tolerance)
-        .then_some(frame)
+    frame.is_orthonormal(tolerances).then_some(frame)
 }
 
 /// A construction that follows references the decoder does not read, and
@@ -609,15 +597,15 @@ pub(super) fn resolved<K: ConstructionKind>(value: K::Value) -> Construction<K> 
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::UnitVector3;
 
     use super::{support_of, Support};
 
     #[test]
     fn the_solid_confirms_a_support_only_in_a_parallel_plane_at_the_distance() {
-        let up = Vector3::new(0.0, 0.0, 1.0);
-        let plane = |z: f64| (Point3::new(3.0, 4.0, z), up);
-        let side = (Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+        let plane = |z: f64| (Point3::new(3.0, 4.0, z), UnitVector3::Z_AXIS);
+        let side = (Point3::new(0.0, 0.0, 0.0), UnitVector3::X_AXIS);
         let placed = Some(plane(5.0));
         for (faces, placed, support) in [
             (vec![Some(plane(0.0))], placed, Support::Confirmed),

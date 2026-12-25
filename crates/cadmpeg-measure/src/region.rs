@@ -18,13 +18,12 @@ mod periodic;
 pub(crate) use finite::FiniteContext;
 pub(crate) use membership::Indicator;
 
-use std::cmp::Ordering;
-
+use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use crate::boundary::{LoopKind, LoopResolution, ResolvedFace, ResolvedLoop};
-use crate::canonical::surface::Chart;
+use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure, Outcome};
 use crate::geom::Aabb;
@@ -53,12 +52,14 @@ pub(crate) struct LoopIntegral {
     pub(crate) base: f64,
 }
 
-/// The polyline of a ring loop, refined against the loop's own size.
-pub(crate) fn loop_shape(
+/// The polyline of a ring loop, refined against the loop's own size, reusing
+/// precomputed per-face span bases when available.
+pub(crate) fn loop_shape_with_bases(
     eval: &Eval<'_, '_>,
     chart: &Chart,
     resolved: &ResolvedLoop<'_>,
     exact_integral: bool,
+    face_bases: Option<&FaceSpanBases>,
 ) -> Measure<LoopShape> {
     let mut coarse: Vec<[f64; 2]> = Vec::new();
     for piece in &resolved.pieces {
@@ -93,11 +94,15 @@ pub(crate) fn loop_shape(
         .fold(f64::INFINITY, f64::min);
     let (integral, integral_exact) = if exact_integral {
         (
-            crate::area::loop_integral(eval, chart, resolved, base, diagonal)?,
+            crate::area::loop_integral_with_bases(
+                eval, chart, resolved, base, diagonal, face_bases,
+            )?,
             true,
         )
     } else {
-        crate::area::loop_integral_for_classification(eval, chart, resolved, base, diagonal)?
+        crate::area::loop_integral_for_classification_with_bases(
+            eval, chart, resolved, base, diagonal, face_bases,
+        )?
     };
     Ok(LoopShape {
         points,
@@ -126,16 +131,8 @@ pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     for (index, a) in polyline.iter().enumerate() {
         let b = polyline[(index + 1) % polyline.len()];
         let (a, b) = (Point2::new(a[0], a[1]), Point2::new(b[0], b[1]));
-        if a.v <= p.v {
-            if b.v > p.v
-                && cadmpeg_ir::math::planar::orientation(a, b, p) == Some(Ordering::Greater)
-            {
-                winding += 1;
-            }
-        } else if b.v <= p.v
-            && cadmpeg_ir::math::planar::orientation(a, b, p) == Some(Ordering::Less)
-        {
-            winding -= 1;
+        if ray_crosses(p, a, b) {
+            winding += if b.v > a.v { 1 } else { -1 };
         }
     }
     winding

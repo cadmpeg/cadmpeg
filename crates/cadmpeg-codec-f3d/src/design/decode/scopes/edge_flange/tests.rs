@@ -35,16 +35,22 @@ fn reference_edge_local_zero_is_distinct_from_a_null_reference() {
     reference(&mut bytes, Some(0), false);
     reference(&mut bytes, None, false);
     let mut view = View::over_retained(&bytes);
-    let present = local(&mut view, &HashMap::new())
-        .expect("local reference")
-        .into_target()
-        .expect("present target");
+    let present = local(
+        &mut view,
+        &crate::design::decode::meta::StreamTypes::default(),
+    )
+    .expect("local reference")
+    .into_target()
+    .expect("present target");
     assert_eq!(present.value, 0);
     assert_eq!(view.position(), 11);
-    assert!(local(&mut view, &HashMap::new())
-        .expect("null reference")
-        .into_target()
-        .is_none());
+    assert!(local(
+        &mut view,
+        &crate::design::decode::meta::StreamTypes::default()
+    )
+    .expect("null reference")
+    .into_target()
+    .is_none());
     assert_eq!(view.position(), 12);
 }
 
@@ -94,7 +100,10 @@ fn reference_edge_reads_counts_padding_reference_widths_and_null_owners() {
                     let mut bytes = operation(count, results, wide, typed, missing_height);
                     bytes.resize(4096, 0);
                     let records = IndexedRecordOffsets::build(&bytes);
-                    let types = HashMap::from([(10, (OPERATION_GUID, if wide { 6 } else { 4 }))]);
+                    let types = crate::design::decode::meta::StreamTypes::from_iter([(
+                        10,
+                        (OPERATION_GUID, if wide { 6 } else { 4 }),
+                    )]);
                     bind(ctx, &bytes, &records, &types, &mut scopes).expect("bounded native read");
                     let parsed = scopes[0].edge_flange_construction().expect("operation");
                     assert!(parsed.valid_for_scope(&scopes[0]));
@@ -140,22 +149,54 @@ fn reference_edge_refuses_truncation_disagreement_and_ambiguous_windows() {
         let bytes = operation(1, 2, false, false, false);
         let mut view = View::over_retained(&bytes);
         view.skip(21).expect("prologue");
-        assert!(candidate(view, &scope, &HashMap::new(), false, false, false).is_some());
+        assert!(candidate(
+            view,
+            &scope,
+            &crate::design::decode::meta::StreamTypes::default(),
+            false,
+            false,
+            false
+        )
+        .is_some());
         for end in 21..bytes.len() {
             let mut view = View::over_retained(&bytes[..end]);
             view.skip(21).expect("bounded prologue");
-            assert!(candidate(view, &scope, &HashMap::new(), false, false, false).is_none());
+            assert!(candidate(
+                view,
+                &scope,
+                &crate::design::decode::meta::StreamTypes::default(),
+                false,
+                false,
+                false
+            )
+            .is_none());
         }
         let mut invalid = bytes.clone();
         invalid[25..29].copy_from_slice(&u32::MAX.to_le_bytes());
         let mut view = View::over_retained(&invalid);
         view.skip(21).expect("prologue");
-        assert!(candidate(view, &scope, &HashMap::new(), false, false, false).is_none());
+        assert!(candidate(
+            view,
+            &scope,
+            &crate::design::decode::meta::StreamTypes::default(),
+            false,
+            false,
+            false
+        )
+        .is_none());
         invalid = bytes.clone();
         invalid[30..38].copy_from_slice(&999_u64.to_le_bytes());
         let mut view = View::over_retained(&invalid);
         view.skip(21).expect("prologue");
-        assert!(candidate(view, &scope, &HashMap::new(), false, false, false).is_none());
+        assert!(candidate(
+            view,
+            &scope,
+            &crate::design::decode::meta::StreamTypes::default(),
+            false,
+            false,
+            false
+        )
+        .is_none());
         let mut duplicate = bytes.clone();
         duplicate.extend(bytes);
         duplicate.resize(4096, 0);
@@ -164,7 +205,7 @@ fn reference_edge_refuses_truncation_disagreement_and_ambiguous_windows() {
             ctx,
             &duplicate,
             &IndexedRecordOffsets::build(&duplicate),
-            &HashMap::from([(10, (OPERATION_GUID, 6))]),
+            &crate::design::decode::meta::StreamTypes::from_iter([(10, (OPERATION_GUID, 6))]),
             &mut scopes,
         )
         .expect("ambiguous read");
@@ -179,10 +220,13 @@ fn reference_edge_requires_its_registered_operation_family_and_version() {
         bytes.resize(4096, 0);
         let records = IndexedRecordOffsets::build(&bytes);
         for types in [
-            HashMap::new(),
-            HashMap::from([(10, (OPERATION_GUID, 3))]),
-            HashMap::from([(10, (OPERATION_GUID, 8))]),
-            HashMap::from([(10, ("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", 4))]),
+            crate::design::decode::meta::StreamTypes::default(),
+            crate::design::decode::meta::StreamTypes::from_iter([(10, (OPERATION_GUID, 3))]),
+            crate::design::decode::meta::StreamTypes::from_iter([(10, (OPERATION_GUID, 8))]),
+            crate::design::decode::meta::StreamTypes::from_iter([(
+                10,
+                ("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", 4),
+            )]),
         ] {
             let mut scopes = [scope()];
             bind(ctx, &bytes, &records, &types, &mut scopes).expect("unsupported registration");
@@ -206,7 +250,7 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
     bytes.push(0);
     reference(&mut bytes, Some(10), false);
     indexed_header(&mut bytes, *b"001", 20);
-    let types = HashMap::from([(20, (OFFSET_WRAPPER_GUID, 1))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(20, (EDGE_WRAPPER_GUID, 1))]);
     let edge = DesignReferenceFlangeEdge {
         wrapper: Some(Located {
             value: 20,
@@ -218,7 +262,7 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
         }),
         ..Default::default()
     };
-    let parsed = offset_wrapper(
+    let parsed = edge_wrapper(
         &bytes,
         &IndexedRecordOffsets::build(&bytes),
         &types,
@@ -231,7 +275,7 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
     assert!(parsed.first_owner.is_none());
     assert_eq!(parsed.second_owner.expect("second offset").value, 73);
     bytes[28..32].copy_from_slice(&2_u32.to_le_bytes());
-    assert!(offset_wrapper(
+    assert!(edge_wrapper(
         &bytes,
         &IndexedRecordOffsets::build(&bytes),
         &types,
@@ -239,6 +283,83 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
         &edge
     )
     .is_none());
+}
+
+/// The record of the full-edge wrapper 20 of the main group 70.
+fn full_edge_wrapper(padding: &[u8], bound: Option<u32>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"000", 20);
+    bytes.extend([0; 13]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    reference(&mut bytes, Some(70), false);
+    for index in [None, None, None, bound] {
+        reference(&mut bytes, index, false);
+    }
+    bytes.extend(padding);
+    reference(&mut bytes, Some(24), false);
+    bytes.push(0);
+    reference(&mut bytes, Some(10), false);
+    indexed_header(&mut bytes, *b"001", 20);
+    bytes
+}
+
+#[test]
+fn a_wrapper_of_the_main_group_alone_spans_the_full_edge() {
+    let read = |bytes: &[u8]| {
+        let types =
+            crate::design::decode::meta::StreamTypes::from_iter([(20, (EDGE_WRAPPER_GUID, 1))]);
+        let located = |value, offset| Some(Located { value, offset });
+        let edge = DesignReferenceFlangeEdge {
+            wrapper: located(20, 29),
+            group: located(70, 150),
+            ..Default::default()
+        };
+        let records = IndexedRecordOffsets::build(bytes);
+        edge_wrapper(bytes, &records, &types, &scope(), &edge)
+    };
+    for padding in [&[0, 0][..], &[1, 0, 0]] {
+        let parsed = read(&full_edge_wrapper(padding, None)).expect("full-edge wrapper");
+        assert!(parsed.spans_full_edge());
+        let mut operation = DesignReferenceEdgeFlange {
+            edges: vec![parsed],
+            ..Default::default()
+        };
+        assert!(operation.valid_for_scope(&scope()));
+        operation.edges[0].first_owner = operation.edges[0].group;
+        assert!(!operation.edges[0].spans_full_edge());
+        assert!(!operation.valid_for_scope(&scope()));
+    }
+    for (padding, bound) in [
+        (&[0, 0][..], Some(73)),
+        (&[1, 0], None),
+        (&[2, 0, 0], None),
+        (&[0, 1], None),
+    ] {
+        assert!(read(&full_edge_wrapper(padding, bound)).is_none());
+    }
+    for (offset, value) in [(24, 5), (24, 2), (28, 1)] {
+        let mut bytes = full_edge_wrapper(&[1, 0, 0], None);
+        bytes[offset] = value;
+        assert!(read(&bytes).is_none(), "{offset} {value}");
+    }
+}
+
+#[test]
+fn a_version_seven_scope_states_its_miter_flag() {
+    let read = |prefix: &[u8]| {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"000", 10);
+        bytes.extend([0; 9]);
+        bytes.extend(prefix);
+        mitered(View::over_retained(&bytes)).map(|flag| (flag.value, flag.offset))
+    };
+    assert_eq!(read(&[0, 0]), Some((false, 21)));
+    assert_eq!(read(&[0, 1]), Some((true, 21)));
+    assert_eq!(read(&[1, 0, 0, 0, 0, 1]), Some((true, 25)));
+    for prefix in [&[0, 2][..], &[2, 1], &[1, 0, 0, 1, 0, 1], &[0]] {
+        assert_eq!(read(prefix), None, "{prefix:?}");
+    }
 }
 
 #[test]
@@ -253,7 +374,8 @@ fn reference_edge_version_seven_reads_ordered_group_slots() {
         );
         bytes.resize(4096, 0);
         let records = IndexedRecordOffsets::build(&bytes);
-        let types = HashMap::from([(10, (OPERATION_GUID, 7))]);
+        let types =
+            crate::design::decode::meta::StreamTypes::from_iter([(10, (OPERATION_GUID, 7))]);
         bind(ctx, &bytes, &records, &types, &mut scopes).expect("bounded native read");
         let parsed = scopes[0].edge_flange_construction().expect("operation");
         assert!(parsed.valid_for_scope(&scopes[0]));
@@ -291,7 +413,8 @@ fn reference_edge_version_seven_reads_the_flip_and_the_height_target() {
         let read = |flip, target| {
             let bytes = version_seven_operation(flip, target);
             let mut scopes = [scope()];
-            let types = HashMap::from([(10, (OPERATION_GUID, 7))]);
+            let types =
+                crate::design::decode::meta::StreamTypes::from_iter([(10, (OPERATION_GUID, 7))]);
             let records = IndexedRecordOffsets::build(&bytes);
             bind(ctx, &bytes, &records, &types, &mut scopes).expect("bounded native read");
             let [scope] = scopes;

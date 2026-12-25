@@ -2,6 +2,9 @@
 //! Draft, pattern, split, thread, and legacy face resolution.
 
 use super::body_closures::stable_ref;
+use super::brep_source::{
+    active_brep_face_matches_source, entity_in_brep_source, historical_brep_source,
+};
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use super::topology_cache::TopologyQueryCache;
 use super::{
@@ -44,15 +47,7 @@ pub(super) fn draft_surface_geometry(
     topology: &crate::history_records::AsmHistoricalTopology,
     face: i64,
 ) -> Option<DraftSurfaceGeometry> {
-    let mut bindings = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face)
-        .map(|binding| binding.carrier);
-    let carrier = bindings.next()?;
-    if bindings.next().is_some() {
-        return None;
-    }
+    let carrier = super::topology_rows::surface_of_face(topology, face)?;
     if let Some(plane) = topology
         .surface_planes
         .iter()
@@ -553,19 +548,6 @@ pub(super) fn cyclic_point_subsequence(
     reversed_matches
 }
 
-pub(crate) fn active_brep_face_matches_source(
-    face: &cadmpeg_ir::ids::FaceId,
-    source: &str,
-) -> bool {
-    face.as_str().starts_with("f3d:brep:entity#") || entity_in_brep_source(face.as_str(), source)
-}
-
-pub(super) fn entity_in_brep_source(id: &str, source: &str) -> bool {
-    id.strip_prefix("f3d:brep/")
-        .and_then(|tail| tail.strip_prefix(source))
-        .is_some_and(|tail| tail.starts_with('/'))
-}
-
 #[derive(Debug, PartialEq)]
 pub(super) enum LegacyFaceResolution {
     Historical(i64),
@@ -612,15 +594,6 @@ pub(super) fn select_legacy_extrude_face_candidate(
     } else {
         None
     }
-}
-
-pub(crate) fn historical_brep_source(state_id: &str) -> Option<&str> {
-    state_id
-        .rsplit_once("/BREP.")
-        .or_else(|| state_id.rsplit_once("BREP."))?
-        .1
-        .split_once(":asm-")
-        .map(|(source, _)| source)
 }
 
 pub(super) fn resolve_direct_face_recipe_clauses(
@@ -692,27 +665,30 @@ pub(super) fn resolve_direct_face_recipe_clauses(
     resolved
 }
 
-/// The referenced candidate slots of the simple face recipe.
-pub(crate) fn datum_referenced_face_slots(
+/// The referenced candidate faces of the simple face recipe and the `past`
+/// ones, each with its slot.
+pub(crate) fn datum_referenced_faces<'a>(
     program: &[i32],
-    candidates: &[cadmpeg_ir::ids::FaceId],
+    candidates: &'a [cadmpeg_ir::ids::FaceId],
     unreferenced: &[cadmpeg_ir::ids::FaceId],
     alternate: &[cadmpeg_ir::ids::FaceId],
-) -> Option<Vec<i64>> {
+    past: &'a [cadmpeg_ir::ids::FaceId],
+) -> Option<Vec<(i64, &'a str)>> {
     if program != [0, -1] || !alternate.is_empty() {
         return None;
     }
-    let slots = candidates
+    let faces = candidates
         .iter()
         .filter(|face| !unreferenced.contains(face))
-        .map(|face| stable_ref(face.as_str()))
+        .chain(past)
+        .map(|face| Some((stable_ref(face.as_str())?, face.as_str())))
         .collect::<Option<BTreeSet<_>>>()?;
-    (!slots.is_empty()).then(|| slots.into_iter().collect())
+    (!faces.is_empty()).then(|| faces.into_iter().collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::datum_referenced_face_slots;
+    use super::datum_referenced_faces;
     use cadmpeg_ir::ids::FaceId;
 
     #[test]
@@ -721,15 +697,15 @@ mod tests {
         let b = FaceId::mint("f3d:brep:entity#8").unwrap();
         let candidates = [a, b.clone()];
         assert_eq!(
-            datum_referenced_face_slots(&[0, -1], &candidates, std::slice::from_ref(&b), &[]),
-            Some(vec![7])
+            datum_referenced_faces(&[0, -1], &candidates, std::slice::from_ref(&b), &[], &[]),
+            Some(vec![(7, "f3d:brep:entity#7")])
         );
         assert_eq!(
-            datum_referenced_face_slots(&[0, -1], &candidates, &[], &[]),
-            Some(vec![7, 8])
+            datum_referenced_faces(&[0, -1], &candidates, &[], &[], &[]),
+            Some(vec![(7, "f3d:brep:entity#7"), (8, "f3d:brep:entity#8")])
         );
         assert_eq!(
-            datum_referenced_face_slots(&[0, -1], &candidates, &[], &[b]),
+            datum_referenced_faces(&[0, -1], &candidates, &[], &[b], &[]),
             None
         );
     }

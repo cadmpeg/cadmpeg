@@ -31,7 +31,7 @@ use super::super::sketch::radii::section_radius_relation_arc;
 use super::super::sketch::skamp::{section_segment_rows, unique_decoded_section_segment};
 use super::super::sketch_ids::{sketch_constraint_id, sketch_entity_id};
 use crate::decode::section::relation::{
-    LocusPair, SameCoordinate, SectionLocus, SectionRelation, SectionRelationKind,
+    LocusPair, SameCoordinate, SectionRelation, SectionRelationKind,
 };
 use crate::decode::sketch_transfer::identity::{
     opaque_section_segment_identity_suffix, section_entity_external_ids,
@@ -41,6 +41,7 @@ use crate::decode::sketch_transfer::loci::{
     section_point_locus, section_point_locus_pair, section_skamp_active, section_skamp_locus,
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::{
     design::ids::ParameterId,
@@ -76,8 +77,8 @@ fn complete_ambiguous_point_ids(
 
 fn section_axis_distance_relation(
     coordinate: SectionAxis,
-    first: SectionLocus,
-    second: SectionLocus,
+    first: SketchLocus,
+    second: SketchLocus,
     parameter: ParameterId,
 ) -> SectionRelationKind {
     match coordinate {
@@ -140,14 +141,11 @@ pub(in super::super) fn reconcile_constraint_entity_references(
         entities.retain(|entity| emitted.contains(entity));
         return true;
     }
-    definition
-        .loci()
-        .iter()
-        .all(|locus| emitted.contains(locus.entity()))
-        && definition
-            .entities()
-            .iter()
-            .all(|entity| emitted.contains(*entity))
+    let (_, stated) = definition.stated();
+    stated
+        .places()
+        .into_iter()
+        .all(|(entity, _)| emitted.contains(entity))
 }
 
 pub(in super::super) fn reconcile_constraint_parameter_reference(
@@ -168,35 +166,21 @@ pub(in super::super) fn reconcile_constraint_parameter_reference(
         .is_none_or(|parameter| emitted.contains(parameter))
 }
 
+/// The one incidence row that the relation's one join names, of complete
+/// solver tables.
 pub(in super::super) fn joined_relation_incidence(
     definition: &crate::feature::definitions::FeatureDefinition,
     relation_id: u32,
 ) -> Option<&crate::feature::definitions::FeatureSkamp> {
-    triple_joined_incidence(definition, |triple| triple.relation_id == Some(relation_id))
-}
-
-/// The one incidence named by the triples that `selects` accepts.
-fn triple_joined_incidence(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    selects: impl Fn(&crate::feature::definitions::FeatureRelationTriple) -> bool,
-) -> Option<&crate::feature::definitions::FeatureSkamp> {
-    let relations = definition.relations.as_ref()?;
-    if !relations
-        .triples
+    let relations = definition
+        .relations
         .as_ref()
-        .is_none_or(SolverSubtable::is_complete)
-        || !relations
-            .skamps
-            .as_ref()
-            .is_none_or(SolverSubtable::is_complete)
-    {
-        return None;
-    }
+        .filter(|table| incidence_joins_complete(table))?;
     let incidence_id = crate::decode::uniqueness::exactly_one(
         relations
             .triples()
             .iter()
-            .filter(|triple| selects(triple))
+            .filter(|triple| triple.relation_id == Some(relation_id))
             .filter_map(|triple| triple.skamp_id),
     )?;
     crate::decode::uniqueness::exactly_one(
@@ -207,36 +191,86 @@ fn triple_joined_incidence(
     )
 }
 
-pub(in super::super) fn section_solver_relation_is_disabled(
+/// Whether the join table and the incidence table hold their declared rows.
+fn incidence_joins_complete(relations: &crate::feature::definitions::FeatureRelationTable) -> bool {
+    relations
+        .triples
+        .as_ref()
+        .is_none_or(SolverSubtable::is_complete)
+        && relations
+            .skamps
+            .as_ref()
+            .is_none_or(SolverSubtable::is_complete)
+}
+
+/// The relations of a complete relation table that the solver has switched
+/// off. A relation id of two rows is not in the set.
+pub(in super::super) fn disabled_relation_ids(
     definition: &crate::feature::definitions::FeatureDefinition,
-    relation_id: u32,
-) -> bool {
+) -> BTreeSet<u32> {
     let Some(relations) = definition
         .relations
         .as_ref()
         .filter(|relations| feature_relation_table_complete(relations))
     else {
-        return false;
+        return BTreeSet::new();
     };
-    if relations
-        .rows
-        .iter()
-        .filter(|relation| relation.relation_id == relation_id)
-        .count()
-        != 1
-    {
-        return false;
+    let mut disabled = disabled_ids(relations, |triple| triple.relation_id);
+    if !disabled.is_empty() {
+        let mut seen = BTreeSet::new();
+        for row in &relations.rows {
+            if !seen.insert(row.relation_id) {
+                disabled.remove(&row.relation_id);
+            }
+        }
     }
-    joined_relation_incidence(definition, relation_id)
-        .is_some_and(|incidence| !section_skamp_active(incidence.status))
+    disabled
 }
 
-pub(in super::super) fn section_solver_equation_is_disabled(
+/// The equations that the solver has switched off.
+pub(in super::super) fn disabled_equation_ids(
     definition: &crate::feature::definitions::FeatureDefinition,
-    equation_id: u32,
-) -> bool {
-    triple_joined_incidence(definition, |triple| triple.equation_id == Some(equation_id))
-        .is_some_and(|incidence| !section_skamp_active(incidence.status))
+) -> BTreeSet<u32> {
+    definition
+        .relations
+        .as_ref()
+        .map(|relations| disabled_ids(relations, |triple| triple.equation_id))
+        .unwrap_or_default()
+}
+
+/// The ids that one join connects to one incidence row whose status is off. A
+/// second join or a second row of the same id makes the status unknown, also
+/// where the rows are equal.
+fn disabled_ids(
+    relations: &crate::feature::definitions::FeatureRelationTable,
+    key: impl Fn(&crate::feature::definitions::FeatureRelationTriple) -> Option<u32>,
+) -> BTreeSet<u32> {
+    if !incidence_joins_complete(relations) {
+        return BTreeSet::new();
+    }
+    let mut statuses = BTreeMap::new();
+    for row in relations.skamps() {
+        statuses
+            .entry(row.id)
+            .and_modify(|status| *status = None)
+            .or_insert(Some(row.status));
+    }
+    let mut joins = BTreeMap::new();
+    for triple in relations.triples() {
+        if let (Some(id), Some(skamp)) = (key(triple), triple.skamp_id) {
+            joins
+                .entry(id)
+                .and_modify(|joined| *joined = None)
+                .or_insert(Some(skamp));
+        }
+    }
+    joins
+        .into_iter()
+        .filter_map(|(id, skamp)| {
+            let status = (*statuses.get(&skamp?)?)?;
+            (!section_skamp_active(status)).then_some(id)
+        })
+        .collect()
 }
 
 pub(in super::super) fn relation_incidence(
@@ -278,7 +312,7 @@ fn relation_incidence_loci(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     relation_id: u32,
-) -> Option<[SectionLocus; 2]> {
+) -> Option<[SketchLocus; 2]> {
     let incidence = relation_incidence(definition, relation_id)?;
     let [first, second] = incidence.items.as_slice() else {
         return None;
@@ -1002,12 +1036,13 @@ pub(in super::super) fn section_equation_native_constraints(
     else {
         return Ok(Vec::new());
     };
+    let disabled = disabled_equation_ids(definition);
     let mut constraints = Vec::new();
     for equation in table.rows {
         if typed_offsets.contains(&equation.offset) {
             continue;
         }
-        let active = !section_solver_equation_is_disabled(definition, equation.equation_id);
+        let active = !disabled.contains(&equation.equation_id);
         let Some(id) =
             sketch_constraint_id(sketch, format_args!("equation:offset:{}", equation.offset))
         else {
@@ -1424,18 +1459,18 @@ fn radius_binding_contradicts(
 fn linear_locus_point_id(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-    locus: &SectionLocus,
+    locus: &SketchLocus,
 ) -> Option<u32> {
     let table = definition.segments.as_ref()?;
     Some(match locus {
-        SectionLocus::Start(entity) | SectionLocus::End(entity) => {
+        SketchLocus::Start(entity) | SketchLocus::End(entity) => {
             let segment =
                 crate::decode::uniqueness::exactly_one(table.rows.ordinary().filter(|segment| {
                     sketch_entity_id(sketch, segment.external_id).as_ref() == Some(entity)
                 }))?;
-            segment.point_ids()[usize::from(matches!(locus, SectionLocus::End(_)))]
+            segment.point_ids()[usize::from(matches!(locus, SketchLocus::End(_)))]
         }
-        SectionLocus::Entity(entity) => crate::decode::uniqueness::exactly_one(
+        SketchLocus::Entity(entity) => crate::decode::uniqueness::exactly_one(
             table
                 .rows
                 .points()
@@ -1461,7 +1496,7 @@ fn linear_locus_point_id(
                         }),
                 ),
         )?,
-        SectionLocus::Center(entity) => crate::decode::uniqueness::exactly_one(
+        SketchLocus::Center(entity) => crate::decode::uniqueness::exactly_one(
             table
                 .rows
                 .ordinary()
@@ -1493,8 +1528,8 @@ fn linear_constraint_contradicts(
     let entity_loci = if let SectionRelationKind::Distance { entities, .. } = constraint {
         if let [first, second] = entities.as_slice() {
             Some([
-                SectionLocus::Entity(first.clone()),
-                SectionLocus::Entity(second.clone()),
+                SketchLocus::Entity(first.clone()),
+                SketchLocus::Entity(second.clone()),
             ])
         } else {
             None
@@ -1543,7 +1578,7 @@ fn linear_constraint_contradicts(
             }
         }
     }
-    let point = |locus: &SectionLocus| {
+    let point = |locus: &SketchLocus| {
         let point_id = linear_locus_point_id(definition, sketch, locus)?;
         let point = coordinates.get(&point_id)?;
         match axis {
@@ -1608,8 +1643,8 @@ fn reference_distance_constraint(
         return None;
     }
     let entity = sketch_entity_id(sketch, external_id)?;
-    let first = SectionLocus::Start(entity.clone());
-    let second = SectionLocus::End(entity);
+    let first = SketchLocus::Start(entity.clone());
+    let second = SketchLocus::End(entity);
     Some(match axis {
         None => SectionRelationKind::DistanceLoci {
             first,
@@ -1834,13 +1869,13 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                                         let [first, second] =
                                             if measured.point_ids() == [first_id, second_id] {
                                                 [
-                                                    SectionLocus::Start(entity.clone()),
-                                                    SectionLocus::End(entity),
+                                                    SketchLocus::Start(entity.clone()),
+                                                    SketchLocus::End(entity),
                                                 ]
                                             } else {
                                                 [
-                                                    SectionLocus::End(entity.clone()),
-                                                    SectionLocus::Start(entity),
+                                                    SketchLocus::End(entity.clone()),
+                                                    SketchLocus::Start(entity),
                                                 ]
                                             };
                                         if let Some(coordinate) = coordinate {
@@ -2243,13 +2278,13 @@ mod tests {
             if let Some(SectionRelationKind::DistanceLoci { first, second, .. }) = constraint {
                 assert_eq!(
                     first,
-                    super::SectionLocus::Start(
+                    super::SketchLocus::Start(
                         super::sketch_entity_id(&sketch, 42).expect("entity")
                     )
                 );
                 assert_eq!(
                     second,
-                    super::SectionLocus::End(super::sketch_entity_id(&sketch, 42).expect("entity"))
+                    super::SketchLocus::End(super::sketch_entity_id(&sketch, 42).expect("entity"))
                 );
             }
         }

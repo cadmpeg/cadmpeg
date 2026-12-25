@@ -3,8 +3,8 @@
 //!
 //! The writer states the text preamble of `parasolid.md` §3.1 with
 //! `FORMAT=binary`, then one neutral-binary transmit stream that holds every
-//! body of the model in one partition, and the ASSEMBLY, INSTANCE, and
-//! TRANSFORM records of the model's occurrences. A region-free body that a
+//! body of the current product in one partition, and the ASSEMBLY, INSTANCE,
+//! and TRANSFORM records of the model's occurrences. A region-free body that a
 //! tessellation names is stated as a body of loopless MESH faces.
 
 use std::borrow::Cow;
@@ -13,15 +13,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
+    without_faces_and_bodies, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
+    ExportBody,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, PcurveId};
+use cadmpeg_ir::products::Presence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::TessellationId;
+use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
 use cadmpeg_parasolid::xt::encode::{
     mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model,
-    write_transmit_stream_with_parts, CarrierFamily, EmitterProfile, MeshBodies, MeshDetail,
+    write_transmit_stream_with_parts, CarrierFamily, EmitterProfile, MeshBodies,
     OccurrenceAssumption, OccurrenceOmission, OmissionReason, OpaqueOmission, PartStructure,
     RestatedBodyKind, SchemaDiscriminant,
 };
@@ -54,6 +56,7 @@ fn emitter_profile() -> EmitterProfile<'static> {
         refused_body_kinds: &[],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
+        inherited_face_colours: true,
         product_label: "XT",
         derived_seam_curve_prefix: None,
         line_edge_trims: true,
@@ -186,13 +189,20 @@ fn has_brep_topology(ir: &CadIr) -> bool {
 /// B-Rep topology, or a carrier family has no transmit writer.
 pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let source = input.ir;
+    let absent = Presence::new(source).absent_parts().bodies;
+    let present = if absent.is_empty() {
+        Cow::Borrowed(source)
+    } else {
+        let absent = absent.iter().map(|body| body.as_str()).collect();
+        Cow::Owned(without_faces_and_bodies(source, &BTreeSet::new(), &absent)?)
+    };
     let MeshBodies {
         ir: meshed,
         unstated: unstated_mesh_details,
         open: open_meshes,
         restated_kinds,
         ..
-    } = mesh_bodies(source)?;
+    } = mesh_bodies(&present)?;
     let (ir, omitted_bodies) = without_region_free_bodies(meshed.as_ref());
     let (ir, extra_pcurves) = without_extra_pcurve_uses(ir);
     let ir = ir.as_ref();
@@ -200,7 +210,7 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let stated = stated_tessellations(ir);
     let writable = writable_model(ir)?;
     let parts = part_structure(&writable.ir);
-    if !has_brep_topology(ir) && !source.geometry.bodies.is_empty() {
+    if !has_brep_topology(ir) && !present.geometry.bodies.is_empty() {
         return Err(CodecError::NotImplemented(
             "the model holds no B-Rep topology for a Parasolid transmit stream".to_owned(),
         ));
@@ -322,11 +332,23 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         )));
     }
     losses.extend(opaque_losses(&writable.opaque));
+    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+        "XT",
+        "states a face colour as red, green and blue and writes each of these faces opaque",
+        profile.faces_without_opacity(&writable.ir),
+    ));
     if let Some(first) = omitted_bodies.first() {
         losses.push(XtLossCode::WriterBodyOmitted.note(format!(
             "the transmit stream omits {} bod(ies) with no B-Rep region and no mesh, first \
              {first}; an XT BODY holds its topology in regions",
             omitted_bodies.len()
+        )));
+    }
+    if let Some(first) = absent.first() {
+        losses.push(XtLossCode::WriterBodyOmitted.note(format!(
+            "the transmit stream omits {} bod(ies) that only components out of the product \
+             show, first {first}; a BODY that no INSTANCE places is a part of the root",
+            absent.len()
         )));
     }
     losses.extend(tessellation_losses(ir, &stated, &unstated_mesh_details));
@@ -401,7 +423,7 @@ fn opaque_losses(opaque: &OpaqueOmission) -> Vec<LossNote> {
 fn tessellation_losses(
     ir: &CadIr,
     stated: &BTreeSet<TessellationId>,
-    unstated: &BTreeMap<MeshDetail, Vec<TessellationId>>,
+    unstated: &BTreeMap<MeshProperty, Vec<TessellationId>>,
 ) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let omitted: Vec<&TessellationId> = ir
@@ -418,12 +440,12 @@ fn tessellation_losses(
             omitted.len()
         )));
     }
-    for (detail, tessellations) in unstated {
+    for (property, tessellations) in unstated {
         if let Some(first) = tessellations.first() {
             losses.push(XtLossCode::WriterMeshDetailOmitted.note(format!(
                 "the MESH records of {} tessellation(s) state no {}, first {first}",
                 tessellations.len(),
-                detail.name()
+                property.name()
             )));
         }
     }
@@ -531,6 +553,7 @@ fn occurrence_losses(parts: &PartStructure) -> Vec<LossNote> {
                 "its parent occurrence states no record or does not reach a root"
             }
             OccurrenceOmission::DepthLimit => "its occurrence path exceeds the deepest stated path",
+            OccurrenceOmission::Absent(absence) => absence.stated(),
         };
         omissions
             .entry(reason)

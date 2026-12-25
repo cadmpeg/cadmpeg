@@ -164,11 +164,8 @@ pub(crate) fn document() -> CadIr {
     });
     let design = &mut ir.design;
     design.scopes.push(DesignScope {
-        definition: id("definition", "part"),
         roots: vec![id("container", "timeline")],
         active_configuration: Some(id("configuration", "base")),
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
         current: vec![CurrentState {
             at: after("fillet"),
             bodies: vec![body],
@@ -176,8 +173,7 @@ pub(crate) fn document() -> CadIr {
             status: EvaluationStatus::Current,
             native_ref: None,
         }],
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(id("definition", "part"))
     });
     design.containers.push(Container::Ordered {
         name: None,

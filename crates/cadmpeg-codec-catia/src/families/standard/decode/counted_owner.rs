@@ -166,7 +166,7 @@ pub(super) fn bind_counted_owner_surfaces(
         }
         face_domains.push(domain);
     }
-    let Some(bindings) = invariant_face_carrier_bindings(ctx, &face_domains, owners.len(), budget)?
+    let Some(bindings) = invariant_face_carrier_bindings(&face_domains, owners.len(), budget)
     else {
         return Ok(0);
     };
@@ -247,9 +247,7 @@ fn face_vertices(ir: &CadIr) -> Vec<Option<Vec<Point3>>> {
             };
             for loop_id in face.loops.boundary()? {
                 let boundary = loops.get(loop_id.as_str())?;
-                if let cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, .. } =
-                    &boundary.boundary
-                {
+                for vertex in boundary.vertices() {
                     add_vertex(vertex)?;
                 }
                 for coedge_id in boundary.coedges() {
@@ -258,9 +256,6 @@ fn face_vertices(ir: &CadIr) -> Vec<Option<Vec<Point3>>> {
                     for id in edge.vertices() {
                         add_vertex(id)?;
                     }
-                }
-                for vertex_use in boundary.anchored_vertex_uses() {
-                    add_vertex(&vertex_use.vertex)?;
                 }
             }
             Some(result)

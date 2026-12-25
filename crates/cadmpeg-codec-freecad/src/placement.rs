@@ -5,8 +5,9 @@ use crate::native::PropertyRecord;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
-use cadmpeg_ir::units::{FiniteVector, UnitVector3};
+use cadmpeg_ir::units::{FiniteVector, ProperRigidTransform, UnitVector3};
 
 pub(crate) fn placement_matrix(
     property: &PropertyRecord,
@@ -122,35 +123,9 @@ pub(crate) fn placement_components(values: &[f64]) -> Option<FiniteFrame> {
 
 fn placement_components_admitted(values: FiniteVector<7>) -> Option<FiniteFrame> {
     let [px, py, pz, x, y, z, w] = values.get();
-    let scale = x.abs().max(y.abs()).max(z.abs()).max(w.abs());
-    if scale == 0.0 {
-        return None;
-    }
-    let (x, y, z, w) = (x / scale, y / scale, z / scale, w / scale);
-    let norm = x.hypot(y).hypot(z).hypot(w);
-    let (x, y, z, w) = (x / norm, y / norm, z / norm, w / norm);
-    FiniteFrame::try_from([
-        [
-            1.0 - 2.0 * (y * y + z * z),
-            2.0 * (x * y - z * w),
-            2.0 * (x * z + y * w),
-            px,
-        ],
-        [
-            2.0 * (x * y + z * w),
-            1.0 - 2.0 * (x * x + z * z),
-            2.0 * (y * z - x * w),
-            py,
-        ],
-        [
-            2.0 * (x * z - y * w),
-            2.0 * (y * z + x * w),
-            1.0 - 2.0 * (x * x + y * y),
-            pz,
-        ],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
-    .ok()
+    let position = FiniteVector3::new(Vector3::new(px, py, pz))?;
+    let rotation = ProperRigidTransform::from_quaternion([w, x, y, z])?;
+    Some(rotation.with_translation(position).into())
 }
 
 /// The tolerance `FreeCAD`'s `Rotation::getYawPitchRoll` uses to detect the
@@ -199,6 +174,58 @@ pub(crate) fn yaw_pitch_roll(rows: [[f64; 4]; 4]) -> (f64, f64, f64) {
     }
 }
 
+/// The axis of the turn that a placement property stores.
+#[derive(Debug, Clone)]
+pub(crate) enum TurnAxis {
+    /// The X, Y, or Z axis, by its place in that order.
+    Frame {
+        axis: usize,
+        /// The turn is about the opposite direction of the axis.
+        reversed: bool,
+    },
+    /// Another axis: the rotation that turns Z onto it, and the inverse.
+    Other(Box<[Transform; 2]>),
+}
+
+/// The axis of the turn that `property` stores. `None` where it stores no axis
+/// and angle, or an axis without a direction.
+pub(crate) fn turn_axis(property: &PropertyRecord) -> Option<TurnAxis> {
+    let (axis, _) = placement_axis_angle(property)?;
+    let axis = UnitVector3::normalized(Vector3::new(axis[0], axis[1], axis[2]))?;
+    let [x, y, z] = [axis.as_raw().x, axis.as_raw().y, axis.as_raw().z];
+    let frame = |axis, component: f64| TurnAxis::Frame {
+        axis,
+        reversed: component < 0.0,
+    };
+    Some(match [x != 0.0, y != 0.0, z != 0.0] {
+        [true, false, false] => frame(0, x),
+        [false, true, false] => frame(1, y),
+        [false, false, true] => frame(2, z),
+        _ => TurnAxis::Other(Box::new(turns_onto([x, y, z])?)),
+    })
+}
+
+/// The shortest rotation that turns Z onto the unit direction `x`, `y`, `z`,
+/// and its inverse. `None` for -Z.
+fn turns_onto([x, y, z]: [f64; 3]) -> Option<[Transform; 2]> {
+    // The scalar part is 1 + z, which loses its digits near -Z.
+    let scalar = if z < 0.0 {
+        (x * x + y * y) / (1.0 - z)
+    } else {
+        1.0 + z
+    };
+    Some([
+        rotation([-y, x, 0.0, scalar])?.transform(),
+        rotation([y, -x, 0.0, scalar])?.transform(),
+    ])
+}
+
+/// The rotation of the quaternion with vector part `x`, `y`, `z` and scalar
+/// part `w`, of any length but zero.
+fn rotation([x, y, z, w]: [f64; 4]) -> Option<FiniteFrame> {
+    placement_components(&[0.0, 0.0, 0.0, x, y, z, w])
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -218,5 +245,31 @@ mod tests {
             );
         }
         assert!(super::placement_components(&[0.0; 7]).is_none());
+    }
+
+    #[test]
+    fn a_turn_onto_an_axis_takes_z_to_it_and_its_inverse_takes_it_back() {
+        use cadmpeg_ir::math::Vector3;
+
+        const EPS_COMPONENT: f64 = 1.0e-14;
+
+        for axis in [
+            Vector3::new(0.6, 0.0, 0.8),
+            Vector3::new(1.0, 1.0, 1.0),
+            Vector3::new(-2.0, 1.0, -2.0),
+            Vector3::new(1.0e-5, 0.0, -1.0),
+            Vector3::new(0.0, -1.0e-9, -1.0),
+        ] {
+            let axis = axis.unit().unwrap();
+            let [onto, back] = super::turns_onto([axis.x, axis.y, axis.z]).unwrap();
+            let z = Vector3::new(0.0, 0.0, 1.0);
+            for (turn, from, to) in [(onto, z, axis), (back, axis, z)] {
+                let turned = *turn.apply_vector(from).unwrap().as_raw();
+                for (actual, expected) in [(turned.x, to.x), (turned.y, to.y), (turned.z, to.z)] {
+                    assert!((actual - expected).abs() <= EPS_COMPONENT, "{axis:?}");
+                }
+            }
+        }
+        assert!(super::turns_onto([0.0, 0.0, -1.0]).is_none());
     }
 }

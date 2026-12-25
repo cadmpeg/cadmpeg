@@ -2,12 +2,13 @@
 //! Edge treatment radius, edge, and face support candidates.
 
 use super::body_closures::stable_ref;
+use super::topology_cache::BoundaryEdges;
+use super::topology_rows::sole_owners;
 use super::treatment_index::TreatmentCache;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
+use crate::history_records::surface_rows::StateRows;
+use crate::history_records::AsmHistoricalTopology;
 
 pub(super) fn terminal_edge_recipe_faces(
     primary: &[cadmpeg_ir::ids::FaceId],
@@ -88,16 +89,13 @@ pub(super) fn treatment_edge_candidates<'a>(
     let index = treatment_cache.get(result, preceding);
     let result_boundaries = &index.result_boundaries;
     let preceding_boundaries = &index.preceding_boundaries;
-    let mut deleted_edge_set = FastSet::default();
-    for edge in deleted_edges {
-        deleted_edge_set.insert(*edge);
-    }
+    let deleted_edge_set = deleted_edges.iter().copied().collect::<FastSet<_>>();
     let mut candidate_edges = FastSet::default();
     for edge in result_candidate_faces
         .into_iter()
         .flatten()
         .filter_map(|face| stable_ref(face.as_str()))
-        .filter_map(|face| result_boundaries.get(&face))
+        .filter_map(|face| result_boundaries.get(face))
         .flatten()
         .copied()
     {
@@ -109,7 +107,7 @@ pub(super) fn treatment_edge_candidates<'a>(
         let Some((carrier, supports)) = index.supports.get(inserted) else {
             continue;
         };
-        let Some(inserted_boundary) = result_boundaries.get(inserted) else {
+        let Some(inserted_boundary) = result_boundaries.get(*inserted) else {
             continue;
         };
 
@@ -120,35 +118,28 @@ pub(super) fn treatment_edge_candidates<'a>(
             .flatten()
             .and_then(cadmpeg_ir::scalar::PositiveReal::new)
             .filter(|_| {
-                candidate_edges.is_empty() || !inserted_boundary.is_disjoint(&candidate_edges)
+                candidate_edges.is_empty()
+                    || inserted_boundary
+                        .iter()
+                        .any(|edge| candidate_edges.contains(edge))
             });
-        for (ordinal, left) in supports.iter().enumerate() {
-            let Some(left_edges) = preceding_boundaries.get(left) else {
+        for (_, edge) in shared_support_edges(supports, preceding_boundaries) {
+            let admitted = deleted_edge_set.contains(&edge)
+                && index
+                    .spines
+                    .get(carrier)
+                    .is_none_or(|spine| spine.admits(index.preceding_edges.geometry(edge)));
+            if !admitted {
                 continue;
-            };
-            for right in supports.iter().skip(ordinal + 1) {
-                let Some(right_edges) = preceding_boundaries.get(right) else {
-                    continue;
-                };
-
-                for edge in left_edges.intersection(right_edges).filter(|edge| {
-                    deleted_edge_set.contains(edge)
-                        && index.spines.get(carrier).is_none_or(|spine| {
-                            spine.admits(
-                                index.preceding_edges.get(edge).copied().unwrap_or_default(),
-                            )
-                        })
-                }) {
-                    transitions_out.push(*edge);
-                    if let Some(radius) = radius {
-                        radii_out.push(
-                            crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
-                                edge_slot: *edge,
-                                radius,
-                            },
-                        );
-                    }
-                }
+            }
+            transitions_out.push(edge);
+            if let Some(radius) = radius {
+                radii_out.push(
+                    crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
+                        edge_slot: edge,
+                        radius,
+                    },
+                );
             }
         }
     }
@@ -165,21 +156,55 @@ pub(super) fn treatment_edge_candidates<'a>(
     (radii_out, transitions_out)
 }
 
+/// Each edge that two of `supports` share, after those two supports, in the
+/// order of `supports`. `boundaries` holds the edges of the faces of the input
+/// state; a support that it lacks shares no edge.
+pub(super) fn shared_support_edges<'a>(
+    supports: &'a [i64],
+    boundaries: &'a BoundaryEdges,
+) -> impl Iterator<Item = ([i64; 2], i64)> + 'a {
+    supports
+        .iter()
+        .enumerate()
+        .flat_map(move |(ordinal, &left)| {
+            supports[ordinal + 1..].iter().flat_map(move |&right| {
+                boundaries
+                    .shared(left, right)
+                    .map(move |edge| ([left, right], edge))
+            })
+        })
+}
+
+/// Each of `inserted_faces` on a carrier that the preceding state lacks, with
+/// that carrier, its support faces in the preceding state, and whether the
+/// supports are complete.
 pub(super) fn treatment_face_supports(
     inserted_faces: &[i64],
     result: &AsmHistoricalTopology,
     preceding: &AsmHistoricalTopology,
-    result_boundaries: &FastMap<i64, FastSet<i64>>,
+    result_boundaries: &BoundaryEdges,
 ) -> Vec<(i64, i64, Vec<i64>, bool)> {
-    let mut preceding_faces = FastSet::default();
-    for face in &preceding.faces {
-        preceding_faces.insert(*face);
-    }
-    let mut preceding_surfaces = FastSet::default();
-    for surface in &preceding.surfaces {
-        preceding_surfaces.insert(*surface);
-    }
+    let preceding_surfaces = preceding.surfaces.iter().copied().collect::<FastSet<_>>();
     let result_carriers = unique_face_carriers(result);
+    let mut candidates = Vec::new();
+    let mut candidate_edges = FastSet::<i64>::default();
+    for &inserted in inserted_faces {
+        let Some(carrier) = result_carriers.get(&inserted).copied().flatten() else {
+            continue;
+        };
+        if preceding_surfaces.contains(&carrier) {
+            continue;
+        }
+        let Some(boundary) = result_boundaries.get(inserted) else {
+            continue;
+        };
+        candidate_edges.extend(boundary);
+        candidates.push((inserted, carrier, boundary));
+    }
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let preceding_faces = preceding.faces.iter().copied().collect::<FastSet<_>>();
     let preceding_carriers = unique_face_carriers(preceding);
     let preceding_carrier_faces = unique_carrier_faces(preceding, &preceding_faces);
     let result_faces = result.faces.iter().copied().collect::<FastSet<_>>();
@@ -188,78 +213,50 @@ pub(super) fn treatment_face_supports(
         .copied()
         .filter(|face| !result_faces.contains(face))
         .collect::<FastSet<_>>();
-    let mut preceding_loop_faces = FastMap::<i64, Option<i64>>::default();
-    for relation in &preceding.face_loops {
-        for loop_slot in &relation.member_refs {
-            preceding_loop_faces
-                .entry(*loop_slot)
-                .and_modify(|face| *face = None)
-                .or_insert(Some(relation.owner_ref));
-        }
-    }
-    let mut result_face_loops = FastMap::<i64, Vec<i64>>::default();
-    for relation in &result.face_loops {
-        result_face_loops
-            .entry(relation.owner_ref)
-            .or_default()
-            .extend(&relation.member_refs);
-    }
+    let preceding_loop_faces = sole_owners(&preceding.face_loops);
+    let result_face_loops = KeyedRows::new(&result.face_loops);
     // The preceding owner of each loop of a result face that a preceding face
     // owned; `None` when a loop had two preceding owners.
     let loop_ancestry = |face: i64| -> Option<Vec<i64>> {
         result_face_loops
-            .get(&face)
-            .map_or(Some(Vec::new()), |loops| {
-                loops
-                    .iter()
-                    .filter_map(|loop_slot| preceding_loop_faces.get(loop_slot).copied())
-                    .collect()
-            })
+            .each(face)
+            .flat_map(|relation| &relation.member_refs)
+            .filter_map(|loop_slot| preceding_loop_faces.get(loop_slot).copied())
+            .collect()
     };
-    let mut adjacent_faces = FastMap::<i64, Vec<i64>>::default();
-    for (face, edges) in result_boundaries {
+    let mut adjacent_faces = FastMap::<i64, Vec<i64>>::with_capacity_and_hasher(
+        candidate_edges.len(),
+        std::hash::BuildHasherDefault::default(),
+    );
+    for (face, edges) in result_boundaries.iter() {
         for edge in edges {
-            adjacent_faces.entry(*edge).or_default().push(*face);
+            if candidate_edges.contains(edge) {
+                adjacent_faces.entry(*edge).or_default().push(face);
+            }
         }
     }
-    // The face that owns each coedge of a result edge, through its loop, or
+    // The face that owns each coedge of a candidate edge, through its loop, or
     // `None` when the coedge or its loop has no single owner.
-    let mut loop_faces = FastMap::<i64, Option<i64>>::default();
-    for relation in &result.face_loops {
-        for loop_slot in &relation.member_refs {
-            loop_faces
-                .entry(*loop_slot)
-                .and_modify(|face| *face = None)
-                .or_insert(Some(relation.owner_ref));
+    let loop_faces = sole_owners(&result.face_loops);
+    let coedges = KeyedRows::new(&result.coedge_topology);
+    let mut edge_owners = FastMap::<i64, Vec<Option<i64>>>::with_capacity_and_hasher(
+        candidate_edges.len(),
+        std::hash::BuildHasherDefault::default(),
+    );
+    for row in &result.coedge_topology {
+        if !candidate_edges.contains(&row.edge) {
+            continue;
         }
-    }
-    let mut coedge_loops = FastMap::<i64, Option<i64>>::default();
-    for row in &result.coedge_topology {
-        coedge_loops
-            .entry(row.coedge)
-            .and_modify(|owner| *owner = None)
-            .or_insert(Some(row.owner_loop));
-    }
-    let mut edge_owners = FastMap::<i64, Vec<Option<i64>>>::default();
-    for row in &result.coedge_topology {
-        let owner = coedge_loops
-            .get(&row.coedge)
-            .copied()
-            .flatten()
-            .and_then(|loop_slot| loop_faces.get(&loop_slot).copied().flatten());
+        let owner = coedges
+            .sole(row.coedge)
+            .and_then(|row| loop_faces.get(&row.owner_loop).copied().flatten());
         edge_owners.entry(row.edge).or_default().push(owner);
     }
-    let mut selected = Vec::new();
-    for inserted in inserted_faces.iter().copied() {
-        let Some(carrier) = result_carriers.get(&inserted).copied().flatten() else {
-            continue;
-        };
-        if preceding_surfaces.contains(&carrier) {
-            continue;
-        }
-        let Some(inserted_boundary) = result_boundaries.get(&inserted) else {
-            continue;
-        };
+    let rows = [const { std::cell::OnceCell::new() }; 2];
+    let preceding_rows = || rows[0].get_or_init(|| StateRows::new(preceding));
+    let result_rows = || rows[1].get_or_init(|| StateRows::new(result));
+    let mut selected = Vec::with_capacity(candidates.len());
+    for (inserted, carrier, inserted_boundary) in candidates {
         // An adjacent face on a preceding carrier, or without one carrier, that
         // maps to no single preceding face leaves the supports incomplete, and
         // so does a boundary edge with no other face, or with a coedge whose
@@ -269,7 +266,7 @@ pub(super) fn treatment_face_supports(
                 owners.iter().any(|owner| *owner != Some(inserted))
                     && owners.iter().all(|owner| {
                         owner.is_some_and(|face| {
-                            face == inserted || result_boundaries.contains_key(&face)
+                            face == inserted || result_boundaries.contains(face)
                         })
                     })
             })
@@ -299,8 +296,8 @@ pub(super) fn treatment_face_supports(
                             before == carrier
                                 || (!preceding_surfaces.contains(&carrier)
                                     && super::blend_spine::same_surface(
-                                        (preceding, before),
-                                        (result, carrier),
+                                        (preceding_rows(), before),
+                                        (result_rows(), carrier),
                                     ))
                         })
                         .then_some(face)?
@@ -335,71 +332,97 @@ pub(super) fn treatment_face_supports(
     selected
 }
 
-pub(super) fn face_boundary_edge_index(
-    topology: &AsmHistoricalTopology,
-) -> FastMap<i64, FastSet<i64>> {
-    fn unique_relations(relations: &[AsmHistoricalRelation]) -> FastMap<i64, Option<&[i64]>> {
-        let mut out = FastMap::<i64, Option<&[i64]>>::default();
-        for relation in relations {
-            out.entry(relation.owner_ref)
-                .and_modify(|members| *members = None)
-                .or_insert(Some(&relation.member_refs));
-        }
-        out
-    }
-    let face_loops = unique_relations(&topology.face_loops);
-    let loop_coedges = unique_relations(&topology.loop_coedges);
-    let mut coedge_edges = FastMap::<i64, Option<i64>>::default();
-    for coedge in &topology.coedge_topology {
-        coedge_edges
-            .entry(coedge.coedge)
-            .and_modify(|edge| *edge = None)
-            .or_insert(Some(coedge.edge));
-    }
-    let mut boundaries = FastMap::default();
-    'faces: for face in &topology.faces {
-        let Some(loops) = face_loops.get(face).copied().flatten() else {
-            continue;
-        };
-        let mut edges = FastSet::default();
-        for loop_slot in loops {
-            let Some(coedges) = loop_coedges.get(loop_slot).copied().flatten() else {
-                continue 'faces;
-            };
-            for coedge in coedges {
-                let Some(edge) = coedge_edges.get(coedge).copied().flatten() else {
-                    continue 'faces;
-                };
-                edges.insert(edge);
-            }
-        }
-        boundaries.insert(*face, edges);
-    }
-    boundaries
-}
-
 pub(super) fn unique_face_carriers(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<i64>> {
-    let mut out = FastMap::default();
-    for binding in &topology.face_surfaces {
-        out.entry(binding.entity)
-            .and_modify(|carrier| *carrier = None)
-            .or_insert(Some(binding.carrier));
-    }
-    out
+    unique_rows(
+        topology
+            .face_surfaces
+            .iter()
+            .map(|binding| (binding.entity, binding.carrier)),
+    )
 }
 
-pub(super) fn unique_carrier_faces(
+fn unique_carrier_faces(
     topology: &AsmHistoricalTopology,
     included_faces: &FastSet<i64>,
 ) -> FastMap<i64, Option<i64>> {
-    let mut out = FastMap::default();
-    for binding in &topology.face_surfaces {
-        if !included_faces.contains(&binding.entity) {
-            continue;
+    unique_rows(
+        topology
+            .face_surfaces
+            .iter()
+            .filter(|binding| included_faces.contains(&binding.entity))
+            .map(|binding| (binding.carrier, binding.entity)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{treatment_face_supports, BoundaryEdges};
+    use crate::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalRelation,
+        AsmHistoricalTopology,
+    };
+
+    fn add_face(
+        topology: &mut AsmHistoricalTopology,
+        (face, carrier): (i64, i64),
+        coedges: [(i64, i64); 2],
+    ) {
+        let owner_loop = face * 100;
+        topology.faces.push(face);
+        topology.surfaces.push(carrier);
+        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+            entity: face,
+            carrier,
+        });
+        topology.face_loops.push(AsmHistoricalRelation {
+            owner_ref: face,
+            member_refs: vec![owner_loop],
+        });
+        topology.loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: owner_loop,
+            member_refs: coedges.map(|(coedge, _)| coedge).to_vec(),
+        });
+        for (coedge, edge) in coedges {
+            topology.coedge_topology.push(AsmHistoricalCoedge {
+                coedge,
+                owner_loop,
+                edge,
+                next: coedge,
+                previous: coedge,
+                radial_next: coedge,
+            });
         }
-        out.entry(binding.carrier)
-            .and_modify(|face| *face = None)
-            .or_insert(Some(binding.entity));
     }
-    out
+
+    #[test]
+    fn an_inserted_face_on_a_new_carrier_has_the_preceding_faces_around_it_as_supports() {
+        let mut preceding = AsmHistoricalTopology::default();
+        add_face(&mut preceding, (1, 10), [(1000, 500), (1001, 501)]);
+        add_face(&mut preceding, (2, 20), [(2000, 500), (2001, 502)]);
+        let mut result = preceding.clone();
+        add_face(&mut result, (3, 30), [(3000, 501), (3001, 502)]);
+
+        let supports = |inserted: &[i64], result: &AsmHistoricalTopology| {
+            treatment_face_supports(inserted, result, &preceding, &BoundaryEdges::new(result))
+        };
+        assert_eq!(supports(&[1, 2, 3], &result), [(3, 30, vec![1, 2], true)]);
+        assert!(supports(&[1, 2], &result).is_empty());
+
+        result.coedge_topology.reverse();
+        result.face_loops.reverse();
+        assert_eq!(supports(&[3], &result), [(3, 30, vec![1, 2], true)]);
+
+        // The owner of a coedge that two rows name is not known.
+        let repeated = result.coedge_topology[0].clone();
+        assert_eq!(repeated.edge, 502);
+        result.coedge_topology.push(AsmHistoricalCoedge {
+            coedge: 4000,
+            ..repeated.clone()
+        });
+        result.coedge_topology.push(AsmHistoricalCoedge {
+            coedge: 4000,
+            ..repeated
+        });
+        assert_eq!(supports(&[3], &result), [(3, 30, vec![1, 2], false)]);
+    }
 }

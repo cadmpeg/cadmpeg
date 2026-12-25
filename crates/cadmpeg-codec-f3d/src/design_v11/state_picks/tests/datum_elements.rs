@@ -6,6 +6,10 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::records::feature::datum_input::{
+    DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
+};
+
 fn bind(slots: Vec<i64>) -> (Picked, Vec<LossNote>) {
     bind_faces(slots, false)
 }
@@ -19,12 +23,29 @@ fn bind_faces_in_states(
     candidates: bool,
     extra_state: bool,
 ) -> (Picked, Vec<LossNote>) {
+    bind_input_in_states(slots, candidates, extra_state, None)
+}
+
+fn bind_input_in_states(
+    slots: Vec<i64>,
+    candidates: bool,
+    extra_state: bool,
+    checked: Option<DesignDatumEntity>,
+) -> (Picked, Vec<LossNote>) {
     let base = feature(
         "f3d:model:feature#base",
         None,
         FeatureOperation::unresolved(OperationFamily::Extrude),
     );
-    let scope = scope_at(DesignFeatureKind::WorkPlane, SCOPE);
+    let mut scope = scope_at(DesignFeatureKind::WorkPlane, SCOPE);
+    scope.datum_inputs = checked
+        .into_iter()
+        .map(|entity| DesignDatumInput {
+            record_index: 101,
+            entity: Some(entity),
+            point_native_id: None,
+        })
+        .collect();
     let operation = json::from_value(cadmpeg_core::json!({
         "kind": "datum", "value": {
             "element": {"kind": "plane", "value": {
@@ -171,6 +192,50 @@ fn datum_referenced_candidate_binds_only_in_the_entering_state() {
     assert!(missing.resolved.is_none());
 }
 
+fn checked_face(slot: i64, ranked: bool) -> DesignDatumEntity {
+    DesignDatumEntity {
+        state_id: 4,
+        kind: DesignDatumEntityKind::Face,
+        slot,
+        brep_source: None,
+        ranked,
+    }
+}
+
+#[test]
+fn a_datum_input_that_agrees_with_the_stored_geometry_binds_an_unresolved_recipe() {
+    for ranked in [false, true] {
+        let (pick, losses) =
+            bind_input_in_states(Vec::new(), false, false, Some(checked_face(7, ranked)));
+        assert_binds(
+            &pick,
+            &losses,
+            EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap()),
+            F3dLossCode::FeatureDatumRecipeAssumed,
+        );
+        assert!(losses.iter().any(|loss| {
+            loss.message.contains("agrees with the stored geometry") != ranked
+                && loss.message.contains("several entities") == ranked
+        }));
+    }
+    let (missing, losses) =
+        bind_input_in_states(Vec::new(), false, false, Some(checked_face(9, false)));
+    assert_element_unresolved(&missing, &losses);
+}
+
+#[test]
+fn a_sole_agreeing_entity_stands_before_the_recipe_slot_and_a_ranked_one_after_it() {
+    for (ranked, slot) in [(false, 7), (true, 8)] {
+        let (pick, _) = bind_input_in_states(vec![8], false, false, Some(checked_face(7, ranked)));
+        assert_eq!(
+            pick.resolved,
+            Some(vec![EntityRef::Face(
+                FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap()
+            )])
+        );
+    }
+}
+
 #[test]
 fn several_referenced_datum_candidates_stay_native() {
     let (pick, losses) = bind_faces(vec![7, 8], true);
@@ -197,7 +262,7 @@ fn datum_edge_recipe_slot_is_a_single_entity_kind() {
     let Some((super::super::EntityKind::Edge, found, false)) = slots.resolve_datum(key) else {
         panic!("expected one edge slot");
     };
-    assert_eq!(found, vec![8]);
+    assert_eq!(found, vec![(8, None)]);
 }
 
 #[test]
@@ -542,7 +607,7 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
             .design_face_operands
             .push(face_operand(101, 0, vec![7]));
         let mut marks = vec![Mark {
-            feature: datum_id.clone(),
+            owner: MarkOwner::Feature(datum_id.clone()),
             field: "value.element.value.inputs.0.reference.value.picks.value.0.witness".to_owned(),
             exactness: Exactness::Inferred,
         }];

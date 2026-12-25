@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Owners named by `srf_array` rows through `topol_ref_data`.
 
+use std::collections::{BTreeSet, HashMap};
+use std::ops::ControlFlow;
+
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::graph::follow;
+
 use crate::psb::exactly_one_match;
 use crate::psb::token;
 
@@ -114,7 +120,8 @@ fn positional_owner(payload: &[u8], start: usize, boundary: usize) -> Option<Sur
 ///
 /// A record states `quilt_id`, `data_type`, `first_geom_ptr`, and
 /// `next_quilt_ptr` by name. Only records whose `data_type` is the quilt type
-/// contribute a root.
+/// contribute a root. A quilt whose `used_by_feat_id` names a feature has been
+/// used up by it: the feature's body owns its rows, so it contributes none.
 pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
     const LABEL: &[u8] = b"qlt_array\0";
     const NEXT_LABELS: [&[u8]; 4] = [LABEL, b"srf_array\0", b"crv_array\0", b"lo_array\0"];
@@ -138,7 +145,8 @@ pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
             let record = &region[start..next];
             let data_type = named_compact_value(record, b"data_type\0");
             let root = named_identifier_value(record, b"first_geom_ptr\0");
-            if data_type == Some(u32::from(LIST_TYPE_QUILT)) {
+            let used = named_identifier_value(record, b"used_by_feat_id\0").is_some();
+            if data_type == Some(u32::from(LIST_TYPE_QUILT)) && !used {
                 if let Some(root) = root.filter(|root| *root != 0) {
                     roots.push(root);
                 }
@@ -164,43 +172,38 @@ fn named_identifier_value(record: &[u8], label: &[u8]) -> Option<u32> {
 
 /// The surface-row identifiers in the complete `next_geom_ptr` chain of each
 /// quilt root.
-pub(crate) fn quilt_geometry_ids(
+///
+/// Visible rows are resolved first; an active-datum row is followed only when
+/// its identifier is absent from the visible rows, and it is traversed without
+/// being reported. A complete chain must end on a visible row.
+pub(crate) fn quilt_geometry_ids<'a>(
     roots: &[u32],
-    rows: &[SurfaceRow],
-) -> std::collections::BTreeSet<u32> {
-    let mut counts = std::collections::BTreeMap::<u32, usize>::new();
-    for row in rows {
-        *counts.entry(row.id).or_default() += 1;
-    }
-    let unique: std::collections::BTreeMap<u32, &SurfaceRow> = rows
-        .iter()
-        .filter(|row| counts.get(&row.id) == Some(&1))
-        .map(|row| (row.id, row))
-        .collect();
-    let mut ids = std::collections::BTreeSet::new();
+    surface_rows: &'a [SurfaceRow],
+    active_datum_rows: &'a [SurfaceRow],
+) -> BTreeSet<u32> {
+    let by_id = |rows: &'a [SurfaceRow]| unique_index(rows.iter().map(|row| (row.id, row)));
+    let visible = by_id(surface_rows);
+    let datums = by_id(active_datum_rows);
+    // The rows of the complete chains have an answer.
+    let mut complete = HashMap::new();
     for root in roots {
-        let mut chain = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        let mut next = *root;
-        let mut complete = false;
-        while next != 0 {
-            if !seen.insert(next) {
-                break;
-            }
-            let Some(row) = unique.get(&next) else {
-                break;
+        follow(*root, &mut complete, |id| {
+            let (row, ends) = match visible.get(&id) {
+                Some(row) => (*row, true),
+                None => (datums.get(&id).copied().flatten(), false),
             };
-            chain.push(next);
-            next = row.next_surface;
-            if next == 0 {
-                complete = true;
+            match row {
+                Some(row) if row.next_surface != 0 => ControlFlow::Continue(row.next_surface),
+                Some(_) if ends => ControlFlow::Break(Some(())),
+                _ => ControlFlow::Break(None),
             }
-        }
-        if complete {
-            ids.extend(chain);
-        }
+        });
     }
-    ids
+    complete
+        .into_iter()
+        .filter(|(id, ends)| ends.is_some() && visible.contains_key(id))
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// `list_id`: a compact integer, a three-byte `f5 <XX> <YY>` identifier, or
@@ -268,16 +271,60 @@ mod tests {
             shell_row(200, 201),
         ];
         assert_eq!(
-            quilt_geometry_ids(&[123, 200], &rows),
+            quilt_geometry_ids(&[123, 200], &rows, &[]),
             std::collections::BTreeSet::from([109, 111, 123])
         );
     }
 
     #[test]
+    fn a_quilt_used_by_a_feature_names_no_quilt_rows() {
+        let payload = |used_by: u8| {
+            let mut bytes = b"\xe0\x00qlt_array\0\xf3\xf8\x01\xe3\
+\xe0\x01quilt_id\0\x76\xe0\x01data_type\0\x39\xe0\x01first_geom_ptr\0\x7b\
+\xe0\x01used_by_feat_id\0"
+                .to_vec();
+            bytes.push(used_by);
+            bytes.extend_from_slice(b"\xe0\x01next_quilt_ptr\0\x00");
+            bytes
+        };
+        assert_eq!(quilt_geometry_roots(&payload(0xf6)), vec![123]);
+        assert!(quilt_geometry_roots(&payload(0x29)).is_empty());
+    }
+
+    #[test]
     fn quilt_geometry_chain_requires_a_complete_root() {
         let rows = [shell_row(109, 0), shell_row(123, 111)];
-        assert!(quilt_geometry_ids(&[123], &rows).is_empty());
-        assert!(quilt_geometry_ids(&[124], &rows).is_empty());
+        assert!(quilt_geometry_ids(&[123], &rows, &[]).is_empty());
+        assert!(quilt_geometry_ids(&[124], &rows, &[]).is_empty());
+    }
+
+    #[test]
+    fn quilt_geometry_chain_crosses_active_datum_row() {
+        let visible = [shell_row(123, 111), shell_row(109, 0)];
+        let active_datum = [shell_row(111, 109)];
+        assert_eq!(
+            quilt_geometry_ids(&[123], &visible, &active_datum),
+            std::collections::BTreeSet::from([109, 123])
+        );
+    }
+
+    #[test]
+    fn quilt_geometry_chain_rejects_active_datum_row_ending() {
+        let visible = [shell_row(123, 111)];
+        let active_datum = [shell_row(111, 0)];
+        assert!(quilt_geometry_ids(&[123], &visible, &active_datum).is_empty());
+    }
+
+    #[test]
+    fn quilt_geometry_ids_prefer_unique_visible_rows_over_active_datum_collisions() {
+        let visible = [shell_row(123, 111), shell_row(111, 0)];
+        let active_datum = [shell_row(111, 109), shell_row(109, 0)];
+        assert_eq!(
+            quilt_geometry_ids(&[123], &visible, &active_datum),
+            std::collections::BTreeSet::from([111, 123])
+        );
+        let ambiguous_visible = [shell_row(123, 111), shell_row(111, 0), shell_row(111, 109)];
+        assert!(quilt_geometry_ids(&[123], &ambiguous_visible, &active_datum).is_empty());
     }
 
     #[test]

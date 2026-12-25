@@ -76,6 +76,15 @@ fn feature_family_tokens_select_canonical_families() {
     assert_eq!(family("SpirePrimitive"), Some(DesignFeatureFamily::Coil));
     assert_eq!(family("Hem"), Some(DesignFeatureFamily::SheetMetalHem));
     assert_eq!(family("Bend"), Some(DesignFeatureFamily::SheetMetalBend));
+    assert_eq!(
+        family("ConvertToSheetMetal"),
+        Some(DesignFeatureFamily::SheetMetalConvert)
+    );
+    assert_eq!(family("Rip"), Some(DesignFeatureFamily::SheetMetalRip));
+    assert_eq!(
+        family("Corner Closure"),
+        Some(DesignFeatureFamily::SheetMetalCornerClosure)
+    );
     assert!(
         crate::design::decode::operands::edge_operands::has_edge_recipe_operands(
             &DesignFeatureKind::Hem
@@ -492,8 +501,7 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
             ..Default::default()
         },
         &mut Vec::new(),
-    )
-    .unwrap();
+    );
     let half = parameters
         .iter()
         .find(|parameter| parameter.name == "Half")

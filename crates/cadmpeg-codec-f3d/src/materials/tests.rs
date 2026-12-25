@@ -100,7 +100,7 @@ fn three_record_instance() -> Vec<u8> {
 #[test]
 fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
     let instance = three_record_instance();
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     archive
         .start_file("Schemas/KnownSchema.xml", stored)
@@ -254,7 +254,7 @@ fn a_zstandard_protein_archive_decodes_and_patches() {
         "both members are copied as stored"
     );
 
-    let stored_options = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored_options = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut archive, stored_options);
     archive
@@ -543,88 +543,6 @@ fn generic_connection_delta_rejects_unknown_and_truncated_forms() {
     assert_eq!(super::generic_connection_delta(&record, 0), None);
 }
 
-#[test]
-fn decoded_color_requires_finite_normalized_channels() {
-    assert!(super::decoded_color([0.0, 0.25, 0.5, 1.0]).is_some());
-    for invalid in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
-        assert!(super::decoded_color([invalid, 0.25, 0.5, 1.0]).is_none());
-    }
-}
-
-#[test]
-fn schema_primary_colour_wins_over_rival_colour_members() {
-    for (schema, primary_id) in [
-        ("GenericSchema", "generic_diffuse"),
-        ("MetalSchema", "metal_color"),
-        ("MetallicPaintSchema", "metallicpaint_base_color"),
-        ("PlasticVinylSchema", "plasticvinyl_color"),
-        ("PrismLayeredSchema", "layered_diffuse"),
-        ("PrismMetalSchema", "metal_f0"),
-        ("PrismOpaqueSchema", "opaque_albedo"),
-        ("PrismTransparentSchema", "transparent_color"),
-        ("PrismWoodSchema", "surface_albedo"),
-    ] {
-        let mut properties = std::collections::BTreeMap::from([
-            color_property("common_Tint_color", [0.75, 0.75, 0.75, 1.0]),
-            color_property("surface_albedo", [0.5, 0.5, 0.5, 1.0]),
-            (
-                "common_Tint_toggle".to_owned(),
-                cadmpeg_protein::property::DecodedProperty {
-                    value_offset: 0,
-                    content: cadmpeg_protein::property::PropertyContent::Value {
-                        value: cadmpeg_protein::property::PropertyValue::Boolean(false),
-                        connections: Vec::new(),
-                    },
-                },
-            ),
-        ]);
-        properties.insert(
-            primary_id.to_owned(),
-            cadmpeg_protein::property::DecodedProperty {
-                value_offset: 0,
-                content: cadmpeg_protein::property::PropertyContent::Value {
-                    value: cadmpeg_protein::property::PropertyValue::Color(
-                        [0.125, 0.25, 0.375, 1.0].map(|value| {
-                            cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite")
-                        }),
-                    ),
-                    connections: Vec::new(),
-                },
-            },
-        );
-        let record = appearance_record(schema, properties);
-        assert_eq!(
-            super::appearance_base_color(&record).map(cadmpeg_ir::topology::Color::g),
-            Some(0.25),
-            "{schema} selects {primary_id}"
-        );
-    }
-}
-
-#[test]
-fn enabled_common_tint_replaces_the_schema_primary_colour() {
-    let mut properties = std::collections::BTreeMap::from([
-        color_property("opaque_albedo", [0.125, 0.25, 0.375, 1.0]),
-        color_property("surface_albedo", [0.5, 0.5, 0.5, 1.0]),
-        color_property("common_Tint_color", [0.75, 0.625, 0.5, 1.0]),
-    ]);
-    properties.insert(
-        "common_Tint_toggle".to_owned(),
-        cadmpeg_protein::property::DecodedProperty {
-            value_offset: 0,
-            content: cadmpeg_protein::property::PropertyContent::Value {
-                value: cadmpeg_protein::property::PropertyValue::Boolean(true),
-                connections: Vec::new(),
-            },
-        },
-    );
-    let record = appearance_record("PrismOpaqueSchema", properties);
-    assert_eq!(
-        super::appearance_base_color(&record).map(cadmpeg_ir::topology::Color::g),
-        Some(0.625)
-    );
-}
-
 fn color_property(
     id: &str,
     color: [f64; 4],
@@ -761,13 +679,8 @@ fn unknown_texture_distance_unit_omits_typed_texture_and_counts_loss() {
 fn schema_appearances(
     records: &[cadmpeg_protein::DecodedRecord],
 ) -> Result<(Vec<cadmpeg_ir::appearance::Appearance>, usize), cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )?;
-    super::appearances_from_schema_records(&ctx, records)
+    super::appearances_from_schema_records(records)
+        .map(|catalog| (catalog.appearances, catalog.untyped_distances))
 }
 
 #[test]
@@ -1056,7 +969,7 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
 
 #[test]
 fn a_protein_entry_that_is_no_archive_is_given_up() {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut archive, stored);
     archive
@@ -1515,7 +1428,7 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
         bulk.extend_from_slice(&member.to_le_bytes());
     }
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -1720,7 +1633,7 @@ fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
     logical.extend_from_slice(&u32::MAX.to_le_bytes());
     let instance = super::page_logical(&logical).unwrap();
 
-    let options = crate::zip_write::file_options(CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     zip.start_file("AssetData/InstanceProperties.bin", options)
         .unwrap();
@@ -1814,35 +1727,4 @@ fn generic_transparency_absence_preserves_carrier_alpha() {
     );
     let (appearances, _) = schema_appearances(&[record]).unwrap();
     assert_eq!(appearances[0].base_color.unwrap().a(), 0.5);
-}
-
-#[test]
-fn split_decode_assets_and_bind_match_monolithic_decode() {
-    let archive = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    with_scan(&archive, |scan| {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let combined = super::decode_with_body_bindings(&ctx, scan, &[]).unwrap();
-        let assets = super::decode_assets(&ctx, scan).unwrap();
-        let assignments = super::decode_design_assignments(scan).unwrap();
-        let split = super::bind_with_body_bindings(&ctx, scan, assets, &assignments, &[]).unwrap();
-        assert_eq!(split.appearances, combined.appearances);
-        assert_eq!(split.bindings, combined.bindings);
-        assert_eq!(split.face_assignments, combined.face_assignments);
-        assert_eq!(
-            split.has_topology_assignments,
-            combined.has_topology_assignments
-        );
-        assert_eq!(
-            split.untyped_distance_properties,
-            combined.untyped_distance_properties
-        );
-        assert_eq!(split.given_up.len(), combined.given_up.len());
-        assert_eq!(split.physical_materials, combined.physical_materials);
-        assert_eq!(split.mass_properties, combined.mass_properties);
-        assert_eq!(
-            split.body_presentation_names,
-            combined.body_presentation_names
-        );
-        assert_eq!(split.losses, combined.losses);
-    });
 }

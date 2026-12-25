@@ -45,7 +45,7 @@ pub(super) fn project(
             .unwrap_or_default();
         let (sketch, entities) =
             sketch_records(source, &owner, support).map_err(CodecError::malformed)?;
-        let constraints = constraints::project(source, &entities);
+        let constraints = constraints::project(ctx, source, &entities)?;
         ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(
                 entities.len() + constraints.points.len() + constraints.relations.len(),
@@ -108,20 +108,7 @@ fn sketch_records(
     };
     let mut entities = source
         .all_entities()
-        .map(|entity| {
-            Ok(SketchEntity {
-                id: entity.id.clone(),
-                sketch: source.id.clone(),
-                definition: entity.geometry.design()?,
-                roles: Vec::new(),
-                construction: Some(entity.construction),
-                centerline: None,
-                native: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-                native_ref: None,
-            })
-        })
+        .map(|entity| entity.planar(&source.id))
         .collect::<Mapping<Vec<_>>>()?;
     for entity in source.all_entities() {
         if let super::super::sketch::SolvedGeometry::Text { anchor, .. } = &entity.geometry {

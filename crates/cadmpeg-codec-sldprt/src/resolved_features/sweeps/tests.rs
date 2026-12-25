@@ -11,7 +11,7 @@ use crate::test_support::history::history;
 use crate::test_support::put_class_declaration;
 use crate::test_support::records::feature_node;
 use crate::test_support::records::input_class;
-use crate::test_support::sketch_records::sketch_record_head;
+use crate::test_support::sketch_records::{coded_point_record, sketch_record_head, spline_record};
 use crate::test_support::sweeps::sweep_operand;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
@@ -103,6 +103,36 @@ pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
     lane
 }
 
+/// A sketch of three points and one spline through them.
+fn spline_sketch() -> FeatureInputLane {
+    let mut bytes = vec![0; 32];
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    for [u, v] in [[0.0, 0.0], [0.01, 0.01], [0.02, 0.0]] {
+        coded_point_record(&mut bytes, 1, u, v);
+    }
+    bytes.extend_from_slice(&[0; 4]);
+    let offset = spline_record(
+        &mut bytes,
+        &[0, 1, 2],
+        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        &[[0.0, 0.0, 0.0], [0.01, 0.02, 0.0], [0.02, 0.0, 0.0]],
+        0,
+    );
+    let mut lane = lane(bytes);
+    let mut marker = SketchInputEntity::new(
+        format!("marker#{offset}"),
+        "lane#1",
+        0,
+        u64::try_from(offset).unwrap(),
+        SketchInputKind::LineOrCircle,
+    );
+    marker.feature_ref = Some("source".into());
+    lane.sketch_entities.push(marker);
+    lane
+}
+
 /// Removes the `sgSketch` frame of the [`sketch`]`(true)` records at the start
 /// of `lane`: the point count becomes `0`, the line indices become one-based
 /// positions, and each point record becomes a primary point marker.
@@ -169,7 +199,11 @@ fn node(id: &str, role: Role) -> Node {
 }
 
 fn input(spatial: bool, circular: bool) -> Input {
-    let mut lane = sketch(spatial);
+    input_along(sketch(spatial), spatial, circular)
+}
+
+/// A sweep along the sketch of `lane`.
+fn input_along(mut lane: FeatureInputLane, spatial: bool, circular: bool) -> Input {
     let consumer = lane.native_payload.len();
     let mut bytes = lane.native_payload.to_vec();
     bytes.extend_from_slice(&[0; 32]);
@@ -464,6 +498,41 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
     assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
 }
 
+/// Two configurations store one sweep at different offsets, because the bytes
+/// before its object differ in length.
+#[test]
+fn lanes_that_store_the_sweep_at_different_offsets_agree() {
+    let mut input = input(false, true);
+    let mut other = input.lane.clone();
+    other.id = "lane#2".into();
+    let consumer = usize::try_from(other.names[1].offset).unwrap();
+    let mut payload = other.native_payload.to_vec();
+    payload.splice(consumer..consumer, [0; 4]);
+    other.native_payload = payload.into();
+    other.names[1].offset += 4;
+    other.classes[0].offset += 4;
+    let lanes = [input.lane, other];
+    let histories = [input.history];
+    let operand = operands(&histories[0].features[1], &histories, &lanes).unwrap();
+    assert_eq!(operand.path.as_deref(), Some("source"));
+    assert_eq!(operand.radius.unwrap().get(), 4.0);
+    let mut losses = Vec::new();
+    sweeps(
+        &input.nodes,
+        &histories,
+        &lanes,
+        Geometry {
+            sketches: &input.sketches,
+            entities: &mut input.entities,
+            spatial_entities: &mut input.spatial_entities,
+        },
+        &mut losses,
+        &|_| None,
+    );
+    assert_eq!(input.entities.len(), 3);
+    assert!(!charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+}
+
 #[test]
 fn an_existing_path_is_not_replaced() {
     let mut input = input(false, false);
@@ -594,19 +663,21 @@ fn an_unframed_spatial_trailer_line_charges_the_roster_assumption() {
 
 #[test]
 fn a_represented_path_curve_keeps_its_model_identity() {
-    let mut input = input(false, false);
-    let first = paths::planar(&input.lane, "source", None)
-        .unwrap()
-        .curves
-        .remove(0);
-    let id = SketchEntityId::mint("test:model:sketch-entity#represented").unwrap();
-    input.entities.push(
-        SketchEntity::new(id.clone(), input.sketches[0].id.clone(), first.geometry)
-            .with_native_ref(Some(first.native)),
-    );
-    apply(&mut input);
-    assert_eq!(input.entities.len(), 3);
-    assert_eq!(input.entities[0].id(), &id);
+    for (lane, curves) in [(sketch(false), 3), (spline_sketch(), 1)] {
+        let mut input = input_along(lane, false, false);
+        let first = paths::planar(&input.lane, "source", None)
+            .unwrap()
+            .curves
+            .remove(0);
+        let id = SketchEntityId::mint("test:model:sketch-entity#represented").unwrap();
+        input.entities.push(
+            SketchEntity::new(id.clone(), input.sketches[0].id.clone(), first.geometry)
+                .with_native_ref(Some(first.native)),
+        );
+        apply(&mut input);
+        assert_eq!(input.entities.len(), curves);
+        assert_eq!(input.entities[0].id(), &id);
+    }
 }
 
 /// A component source at prefix +41 charges only when that prefix is the
@@ -684,18 +755,25 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
         });
         lane
     };
-    let charged = |lane: FeatureInputLane| {
-        source_forms(
-            &history.features[0],
-            std::slice::from_ref(&history),
-            &[lane],
-        )
-        .short
-    };
+    let charged = |lane: FeatureInputLane| forms_of(&history, &lane).short;
     assert!(!charged(lane_with(false, None)));
     assert!(charged(lane_with(true, None)));
     assert!(!charged(lane_with(false, Some(false))));
     assert!(charged(lane_with(false, Some(true))));
+}
+
+/// The unconfirmed placements of the first feature of `history` in `lane`.
+fn forms_of(history: &FeatureHistory, lane: &FeatureInputLane) -> SourceForms {
+    source_forms(
+        &history.features[0],
+        &LaneObjects::new(std::slice::from_ref(history), std::slice::from_ref(lane)),
+    )
+}
+
+/// The child prefix of the cross-section in the whole of `lane`.
+fn section_prefix(lane: &FeatureInputLane) -> Option<usize> {
+    let section = section::section(lane, 0..lane.native_payload.len())?;
+    Some(section.source?.prefix)
 }
 
 /// A cross-section child and the prefix it starts at: the form that states no
@@ -770,15 +848,7 @@ fn a_classless_section_child_states_no_short_source_form() {
             ),
             Some((166, true))
         );
-        let names = FeatureObjectNames::new(&lane.names);
-        let (start, end) = object_span(
-            &history.features[0],
-            std::slice::from_ref(&history),
-            &lane,
-            &names,
-        )
-        .expect("the object span");
-        assert_eq!(used_section_prefix(&lane, start, end), Some(prefix));
+        assert_eq!(section_prefix(&lane), Some(prefix));
         let mut histories = vec![history.clone()];
         enrich_history_sweep_profiles(&mut histories, std::slice::from_ref(&lane));
         let profile = histories[0].features[0]
@@ -789,14 +859,7 @@ fn a_classless_section_child_states_no_short_source_form() {
             profile.ends_with(&format!(":{prefix}")),
             "{profile} names no prefix {prefix}"
         );
-        assert_eq!(
-            source_forms(
-                &history.features[0],
-                std::slice::from_ref(&history),
-                &[lane],
-            ),
-            SourceForms::default()
-        );
+        assert_eq!(forms_of(&history, &lane), SourceForms::default());
     }
 }
 
@@ -824,9 +887,8 @@ fn a_classless_child_does_not_withdraw_a_declared_section() {
         object_id: ObjectId::from_value(31),
         value: "sweep".into(),
     });
-    let end = lane.native_payload.len();
     assert_ne!(declared, later);
-    assert_eq!(used_section_prefix(&lane, 0, end), Some(declared));
+    assert_eq!(section_prefix(&lane), Some(declared));
 }
 
 /// `docs/formats/sldprt.md` §2: a cross-section child of the extended form names
@@ -863,7 +925,6 @@ fn a_section_after_a_header_word_charges_its_placement() {
             bytes[source + at..source + at + 4].copy_from_slice(&(-12345i32).to_le_bytes());
         }
         bytes[source + 48..source + 52].copy_from_slice(&17000u32.to_le_bytes());
-        let end = bytes.len();
         let mut lane = lane(bytes);
         lane.classes = vec![FeatureInputClass {
             id: "section".into(),
@@ -880,12 +941,8 @@ fn a_section_after_a_header_word_charges_its_placement() {
             object_id: ObjectId::from_value(31),
             value: "sweep".into(),
         });
-        assert_eq!(used_section_prefix(&lane, 0, end), Some(prefix));
-        source_forms(
-            &history.features[0],
-            std::slice::from_ref(&history),
-            &[lane],
-        )
+        assert_eq!(section_prefix(&lane), Some(prefix));
+        forms_of(&history, &lane)
     };
     assert_eq!(
         forms(true),

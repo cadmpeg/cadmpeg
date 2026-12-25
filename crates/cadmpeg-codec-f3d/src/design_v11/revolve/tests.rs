@@ -3,17 +3,21 @@
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::options::{BodyForm, Boolean};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, entity, group, names, picks, reference, scope, work_plane, Document, Stated,
+    datum, edge_at, entity, group, names, noted_with, picks, reference, scope, state, work_plane,
+    Document, Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::swept_selection::DesignSweptSelection;
+use crate::records::feature::swept_selection::{DesignAxisSense, DesignSweptSelection};
+use crate::test_support::origin_types::{component_row, origin_design_types};
 
 fn revolution(stored: &serde_json::Value) -> DesignParameterScope {
     let stored = json::from_value(stored.clone()).unwrap();
@@ -21,6 +25,7 @@ fn revolution(stored: &serde_json::Value) -> DesignParameterScope {
     scope.swept_selection = Some(DesignSweptSelection {
         profile: None,
         axis: Some(axis()),
+        axis_sense: None,
         inferred: false,
     });
     scope
@@ -116,6 +121,14 @@ fn a_second_angle_is_the_start_and_a_symmetric_one_is_each_side() {
         revolve(&sides).span,
         Some(between(amount(0.4), amount(1.2)))
     );
+    // A start against a negative angle lies on the side of side one.
+    two["second_side"]["angle"] = cadmpeg_core::json!(-0.4);
+    let within = stated(&two);
+    assert!(within.complete());
+    assert_eq!(
+        revolve(&within).span,
+        Some(between(amount(-0.4), amount(1.2)))
+    );
     two["second_side"]["symmetric"] = cadmpeg_core::json!(true);
     two["second_side"]["angle"] = cadmpeg_core::json!(1.2);
     let each = stated(&two);
@@ -182,15 +195,182 @@ fn a_work_plane_target_is_a_plane() {
     assert_eq!(picks(reference(&at.inputs[0]))[0].target, datum(&plane));
 }
 
-/// The records state no side for either of two targets.
+/// A partial revolution about an axis along `direction`, whose axis group
+/// selects the origin Y axis, or a body edge that runs along +y.
+fn turned_about(direction: UnitVector3, edge: bool) -> Stated {
+    let mut scope = revolution(&turn());
+    let mut selected = scope.swept_selection.take().unwrap();
+    selected.axis = Some(AxisValue {
+        origin: FinitePoint3::ZERO,
+        direction,
+    });
+    if edge {
+        scope
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(4);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let mut side = edge_at(7, FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap());
+        side.witness.endpoints = Some([
+            FinitePoint3::ZERO,
+            FinitePoint3::new(Point3::new(0.0, 10.0, 0.0)).unwrap(),
+        ]);
+        scope.input_states = vec![state(4, vec![side])];
+    }
+    scope.swept_selection = Some(selected);
+    let (identity, slot) = if edge { (900, Some(7)) } else { (41, None) };
+    let mut document = Document::new([scope])
+        .groups(groups())
+        .entities([entity(111, identity, slot)]);
+    if !edge {
+        document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+        document
+            .records
+            .design_types
+            .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    }
+    document.stated()
+}
+
 #[test]
-fn two_targets_are_unread_limits() {
+fn an_axis_against_its_selected_line_reverses_the_input() {
+    let against = UnitVector3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap();
+    for edge in [false, true] {
+        let along = turned_about(UnitVector3::Y_AXIS, edge);
+        let line = revolve(&along).axis.as_ref().unwrap();
+        assert_eq!(line.inputs[0].reversed, None);
+        let stated = turned_about(against, edge);
+        let line = revolve(&stated).axis.as_ref().unwrap();
+        assert_eq!(line.inputs[0].reversed, Some(true));
+        assert_eq!(line.resolved.as_ref().unwrap().direction, against);
+        assert_eq!(
+            stated.inexact(),
+            [
+                (json::to_value(against).unwrap(), Exactness::Derived),
+                (true.into(), Exactness::Derived),
+            ]
+        );
+    }
+    let across = turned_about(UnitVector3::X_AXIS, false);
+    let line = revolve(&across).axis.as_ref().unwrap();
+    assert_eq!(line.inputs[0].reversed, None);
+}
+
+/// An assumed axis direction charges its loss, and the side of the profile
+/// plane that the turn starts toward stays a native option.
+#[test]
+fn an_assumed_axis_direction_is_charged_and_keeps_the_stored_side() {
+    for reversed in [false, true] {
+        let mut stored = turn();
+        stored["reversed"] = reversed.into();
+        for (sense, basis) in [
+            (
+                DesignAxisSense::NamedCurves,
+                "that the profile selection names",
+            ),
+            (DesignAxisSense::SketchCurves, "of the profile sketch"),
+            (DesignAxisSense::SelectedLine, "of the selected line"),
+        ] {
+            let mut scope = revolution(&stored);
+            scope.swept_selection.as_mut().unwrap().axis_sense = Some(sense);
+            let stated = Document::new([scope]).groups(groups()).stated();
+            let code = F3dLossCode::FeatureRevolveAxisSenseAssumed;
+            assert!(noted_with(&stated, code, basis));
+            let revolve = revolve(&stated);
+            assert_eq!(revolve.axis.as_ref().unwrap().resolved, Some(axis()));
+            assert_eq!(
+                revolve.native_options[&cadmpeg_ir::codec_name!("f3d:turns_against_normal")],
+                NativeOption::Bool(Dimension::Literal(reversed))
+            );
+            let direction = json::to_value(UnitVector3::Z_AXIS).unwrap();
+            assert_eq!(stated.inexact(), [(direction, Exactness::Inferred)]);
+        }
+        let shown = self::stated(&stored);
+        assert!(!shown.noted(F3dLossCode::FeatureRevolveAxisSenseAssumed));
+        assert!(revolve(&shown).native_options.is_empty());
+    }
+}
+
+/// f3d.md: a turn to both sides has a side one, and equal sides sweep one body
+/// in both directions of the axis. No record states a side for a turn between
+/// two targets.
+#[test]
+fn an_assumed_axis_direction_names_the_side_that_the_records_state() {
+    let assumed = |stored: &serde_json::Value| {
+        let mut scope = revolution(stored);
+        scope.swept_selection.as_mut().unwrap().axis_sense = Some(DesignAxisSense::SelectedLine);
+        Document::new([scope]).groups(groups()).stated()
+    };
+    let code = F3dLossCode::FeatureRevolveAxisSenseAssumed;
+    let option = cadmpeg_ir::codec_name!("f3d:turns_against_normal");
+    let side_one = "side one of the turn starts toward the normal";
+    let one_body = "both directions sweep the same body";
+
+    let one = assumed(&turn());
+    assert!(noted_with(
+        &one,
+        code,
+        ", and the turn starts toward the normal"
+    ));
+    assert!(!noted_with(&one, code, one_body));
+    for (symmetric, angle, same) in [(true, 1.2, true), (false, 1.2, true), (false, 0.4, false)] {
+        let mut two = turn();
+        two["second_side"] = cadmpeg_core::json!({
+            "symmetric": symmetric, "angle": angle, "angle_record_index": 21, "angle_offset": 3
+        });
+        let two = assumed(&two);
+        assert!(noted_with(&two, code, side_one));
+        assert_eq!(noted_with(&two, code, one_body), same);
+        assert!(revolve(&two).native_options.contains_key(&option));
+    }
+
+    let target = assumed(&to_targets(false));
+    assert!(noted_with(
+        &target,
+        code,
+        "the turn starts toward the normal"
+    ));
+    assert!(revolve(&target).native_options.contains_key(&option));
+    let targets = assumed(&to_targets(true));
+    assert!(targets.noted(code));
+    assert!(!noted_with(&targets, code, "starts"));
+    assert!(!revolve(&targets).native_options.contains_key(&option));
+}
+
+/// The span between two targets starts away from the profile (DR-206), so its
+/// limits are unread and each target is a native option.
+#[test]
+fn two_targets_are_unread_limits_and_native_options() {
+    let plane = work_plane(40);
+    let stated = Document::new([revolution(&to_targets(true)), plane.clone()])
+        .groups(groups())
+        .groups([
+            group(2, 130, &[131], DesignOperandRole::ROLE_0X5),
+            group(3, 120, &[121], DesignOperandRole::ROLE_0X5),
+        ])
+        .entities([entity(121, 39, None)])
+        .stated();
+    assert!(!stated.marked && stated.lost(BETWEEN_TARGETS));
+    assert!(!stated.lost(TARGET));
+    assert!(stated.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    let revolve = revolve(&stated);
+    assert_eq!(revolve.span, Some(between(Limit::Unread, Limit::Unread)));
+    let target = |key: cadmpeg_ir::design::names::CodecName| match &revolve.native_options[&key] {
+        NativeOption::Selection(selection) => selection,
+        other => panic!("expected a selection: {other:?}"),
+    };
+    let one = target(cadmpeg_ir::codec_name!("f3d:side_one_target"));
+    assert_eq!(picks(one)[0].target, datum(&plane));
+    let two = target(cadmpeg_ir::codec_name!("f3d:side_two_target"));
+    assert_eq!(names(two), [131]);
+}
+
+/// A target group that the scope does not have is an unread selection.
+#[test]
+fn two_targets_without_groups_are_unread_selections() {
     let stated = stated(&to_targets(true));
-    assert!(!stated.marked && stated.lost(TARGET));
-    assert_eq!(
-        revolve(&stated).span,
-        Some(between(Limit::Unread, Limit::Unread))
-    );
+    assert!(!stated.marked && stated.lost(BETWEEN_TARGETS) && stated.lost(TARGET));
 }
 
 /// The side of the profile directs the axis of a revolution that does not make

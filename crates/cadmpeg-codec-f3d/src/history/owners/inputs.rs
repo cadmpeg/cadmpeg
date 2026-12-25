@@ -205,6 +205,7 @@ pub(super) fn read(
         },
         &native.design_component_naming_spaces,
         &native.asm_histories,
+        &native.design_feature_timelines,
     );
     let producers = crate::history::body_producers::BodyProducerIndex::new(native, &history);
     let entities = sketches

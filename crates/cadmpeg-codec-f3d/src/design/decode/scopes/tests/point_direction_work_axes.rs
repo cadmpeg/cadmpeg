@@ -65,6 +65,8 @@ impl Carrier {
         bytes.extend_from_slice(&self.reference_type.to_le_bytes());
         if self.version == 4 {
             bytes.push(0);
+        }
+        if self.version != 1 {
             for value in [-1.0_f64; 3] {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
@@ -149,8 +151,11 @@ fn work_axis_scope() -> DesignParameterScope {
     scope
 }
 
-fn carrier_types(version: u32) -> HashMap<u64, (&'static str, u32)> {
-    HashMap::from([(u64::from(CARRIER), (POINT_DIRECTION_TYPE_GUID, version))])
+fn carrier_types(version: u32) -> crate::design::decode::meta::StreamTypes<'static> {
+    crate::design::decode::meta::StreamTypes::from_iter([(
+        u64::from(CARRIER),
+        (POINT_DIRECTION_TYPE_GUID, version),
+    )])
 }
 
 struct ReadAxis {
@@ -190,7 +195,7 @@ impl ReadAxis {
     }
 }
 
-fn read(bytes: &[u8], types: &HashMap<u64, (&str, u32)>) -> ReadAxis {
+fn read(bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>) -> ReadAxis {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, source) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         bytes,
@@ -200,8 +205,8 @@ fn read(bytes: &[u8], types: &HashMap<u64, (&str, u32)>) -> ReadAxis {
     .unwrap();
     let mut scope = work_axis_scope();
     let mut parts = Vec::new();
-    let carrier_version = types.get(&u64::from(CARRIER)).map_or(1, |(_, v)| *v);
-    let point_version = types.get(&u64::from(FIRST_INPUT)).map_or(1, |(_, v)| *v);
+    let carrier_version = types.get(u64::from(CARRIER)).map_or(1, |(_, v)| v);
+    let point_version = types.get(u64::from(FIRST_INPUT)).map_or(1, |(_, v)| v);
     let classes = HashMap::from([
         (421, (POINT_DIRECTION_TYPE_GUID, carrier_version)),
         (443, (POINT_DIRECTION_TYPE_GUID, carrier_version)),
@@ -429,7 +434,7 @@ fn work_axis_missing_competing_carrier_does_not_establish_unique_geometry() {
 fn work_axis_unregistered_or_unsupported_carrier_keeps_metadata_without_geometry() {
     let mut bytes = Vec::new();
     Carrier::new(unassigned_rule_values(), 18).write(&mut bytes);
-    let result = read(&bytes, &HashMap::new());
+    let result = read(&bytes, &crate::design::decode::meta::StreamTypes::default());
     assert!(result.axis().is_none());
     assert_eq!(result.evidence.candidates[0].version, ReadField::Value(1));
     assert!(result.evidence.candidates[0].source.is_none());
@@ -468,6 +473,34 @@ fn point_direction_carrier_reads_version_four_and_typed_inputs() {
     assert!(
         matches!(&read.evidence.candidates[0].source, Some(DesignWorkAxisSource::PointDirection {tangent_prefix: ReadField::Value(0), inputs, ..}) if inputs.references[0].inline_type_guid.value().map(String::as_str) == Some(RECIPE_GUID))
     );
+}
+
+#[test]
+fn point_direction_carrier_reads_the_unprefixed_tangent_of_version_two() {
+    let mut bytes = Vec::new();
+    Carrier {
+        version: 2,
+        ..Carrier::new(unassigned_rule_values(), 6)
+    }
+    .write(&mut bytes);
+    let read = read(&bytes, &carrier_types(2));
+    assert!(read.axis().is_some());
+    let candidate = &read.evidence.candidates[0];
+    assert!(candidate.complete);
+    let Some(DesignWorkAxisSource::PointDirection {
+        tangent_prefix,
+        tangent,
+        inputs,
+        ..
+    }) = &candidate.source
+    else {
+        panic!("the carrier has a source");
+    };
+    assert_eq!(*tangent_prefix, ReadField::Absent);
+    assert!(tangent
+        .iter()
+        .all(|value| value.value().is_some_and(|value| value.get() == -1.0)));
+    assert_eq!(inputs.references.len(), 2);
 }
 
 #[test]
@@ -622,9 +655,12 @@ fn point_direction_work_axis_requires_the_registered_carrier_type() {
     let mut bytes = Vec::new();
     Carrier::new(unassigned_rule_values(), 18).write(&mut bytes);
     for types in [
-        HashMap::new(),
-        HashMap::from([(u64::from(CARRIER), (POINT_DATA_TYPE_GUID, 1))]),
-        carrier_types(2),
+        crate::design::decode::meta::StreamTypes::default(),
+        crate::design::decode::meta::StreamTypes::from_iter([(
+            u64::from(CARRIER),
+            (POINT_DATA_TYPE_GUID, 1),
+        )]),
+        carrier_types(3),
     ] {
         let read = read(&bytes, &types);
         assert!(read.axis().is_none());

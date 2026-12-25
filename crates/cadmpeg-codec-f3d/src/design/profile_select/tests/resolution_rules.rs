@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
-    historical_extrude_to_distance, selection_containing_points,
+    historical_extrude_to_distance, selection_containing_points, selects_explicit_regions,
     transition_inserted_profile_selection, transition_profile_selection, ExtrudeProfileResolution,
     ResolvedProfileSelection,
 };
@@ -25,7 +25,7 @@ use crate::records::topology::extrude_selection::{
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-fn extrude_group(members: Vec<u32>) -> DesignExtrudeSelectionGroup {
+pub(super) fn extrude_group(members: Vec<u32>) -> DesignExtrudeSelectionGroup {
     let member_offsets = vec![37; members.len()];
     DesignExtrudeSelectionGroup::try_from(DesignExtrudeSelectionGroupWire {
         id: "f3d:Design/BulkStream.dat:selection-group#9".into(),
@@ -79,7 +79,7 @@ fn circle_entity(sketch_id: &SketchId, name: &str, center: Point2, radius: f64) 
     )
 }
 
-fn make_member(
+pub(super) fn make_member(
     group_record_index: u32,
     ordinal: u32,
     record_index: u32,
@@ -194,6 +194,7 @@ fn multiloop_fallback_selects_smallest_profile() {
                 history_state_id: None,
                 previous_history_state_id: None,
                 cut: false,
+                reach: None,
             },
         )
         .unwrap();
@@ -201,6 +202,16 @@ fn multiloop_fallback_selects_smallest_profile() {
         assert_eq!(
             resolved,
             ProfileRef::Planar(PlanarProfileRef::sketch_profiles(sk_id, vec![1]).unwrap())
+        );
+        profile_work.finish_selection();
+        let codes: Vec<_> = profile_work
+            .losses()
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect();
+        assert_eq!(
+            codes,
+            [crate::loss::F3dLossCode::FeatureProfileShortestLoopAssumed.kind()]
         );
     });
 }
@@ -244,6 +255,7 @@ fn multiloop_fallback_fails_when_member_not_curve() {
                 history_state_id: None,
                 previous_history_state_id: None,
                 cut: false,
+                reach: None,
             },
         )
         .unwrap();
@@ -259,33 +271,28 @@ fn multiloop_fallback_fails_when_member_not_curve() {
 // 2. Merged vs Explicit Precedence & Negatives
 // ---------------------------------------------------------------------------
 
-/// Whether the merged selection of `regions` stays when the explicit loops are
-/// `explicit_profiles`.
+/// Whether the merged selection of `regions` stays when the explicit regions
+/// are the loops `explicit_profiles`.
 fn keeps_merged(
-    sk_id: SketchId,
-    explicit_profiles: Option<&[u32]>,
+    sk_id: &SketchId,
+    explicit_profiles: &[u32],
     regions: NonEmpty<SketchProfileRegion>,
 ) -> bool {
+    let explicit = explicit_profiles
+        .iter()
+        .map(|&outer| SketchProfileRegion::loops(outer, vec![]).unwrap())
+        .collect::<Vec<_>>();
     let merged = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
-        sketch: sk_id,
+        sketch: sk_id.clone(),
         regions,
     });
-    match (explicit_profiles, &merged) {
-        (None, _) => true,
-        (Some(exp), ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. })) => {
-            regions.as_slice().iter().all(|reg| match reg {
-                SketchProfileRegion::Loops { loops } => exp.contains(&loops.outer()),
-                SketchProfileRegion::Trimmed { .. } => false,
-            })
-        }
-        _ => false,
-    }
+    selects_explicit_regions(&merged, sk_id, &explicit)
 }
 
 #[test]
 fn merged_selection_retained_when_untrimmed_loops_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec").unwrap();
-    let explicit_profiles = Some(vec![0, 1]);
+    let explicit_profiles = [0, 1];
     let regions: NonEmpty<SketchProfileRegion> = vec![
         SketchProfileRegion::loops(0, vec![]).unwrap(),
         SketchProfileRegion::loops(1, vec![]).unwrap(),
@@ -293,13 +300,13 @@ fn merged_selection_retained_when_untrimmed_loops_in_explicit() {
     .try_into()
     .unwrap();
 
-    assert!(keeps_merged(sk_id, explicit_profiles.as_deref(), regions));
+    assert!(keeps_merged(&sk_id, &explicit_profiles, regions));
 }
 
 #[test]
 fn explicit_precedence_when_merged_region_trimmed() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec_trim").unwrap();
-    let explicit_profiles = Some(vec![0]);
+    let explicit_profiles = [0];
     let trimmed = SketchProfileRegion::trimmed(
         vec![SketchProfileBoundaryUse {
             entity: SketchEntityId::mint("synthetic:test:id#entity1").unwrap(),
@@ -314,19 +321,19 @@ fn explicit_precedence_when_merged_region_trimmed() {
     .unwrap();
     let regions: NonEmpty<SketchProfileRegion> = vec![trimmed].try_into().unwrap();
 
-    assert!(!keeps_merged(sk_id, explicit_profiles.as_deref(), regions));
+    assert!(!keeps_merged(&sk_id, &explicit_profiles, regions));
 }
 
 #[test]
 fn explicit_precedence_when_merged_loop_not_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec_outside").unwrap();
-    let explicit_profiles = Some(vec![0]);
+    let explicit_profiles = [0];
     let regions: NonEmpty<SketchProfileRegion> =
         vec![SketchProfileRegion::loops(1, vec![]).unwrap()]
             .try_into()
             .unwrap();
 
-    assert!(!keeps_merged(sk_id, explicit_profiles.as_deref(), regions));
+    assert!(!keeps_merged(&sk_id, &explicit_profiles, regions));
 }
 
 // ---------------------------------------------------------------------------
@@ -350,12 +357,12 @@ fn historical_faces_offset_threshold_gates() {
 fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
     let sketch = make_sketch("f3d:model:sketch#dist_decoy", vec![]);
     let topo0 = AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         ..Default::default()
     };
     let topo1 = AsmHistoricalTopology {
-        bodies: vec![1],
-        points: vec![10, 11],
+        bodies: vec![1].into(),
+        points: vec![10, 11].into(),
         point_positions: vec![
             AsmHistoricalPoint {
                 point: 10,
@@ -379,12 +386,12 @@ fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
 fn historical_extrude_to_distance_omits_below_threshold() {
     let sketch = make_sketch("f3d:model:sketch#dist_threshold", vec![]);
     let topo0 = AsmHistoricalTopology {
-        bodies: vec![1],
+        bodies: vec![1].into(),
         ..Default::default()
     };
     let topo1 = AsmHistoricalTopology {
-        bodies: vec![1],
-        points: vec![10],
+        bodies: vec![1].into(),
+        points: vec![10].into(),
         point_positions: vec![AsmHistoricalPoint {
             point: 10,
             position: Point3::new(0.0, 0.0, 0.00005),
@@ -1462,4 +1469,143 @@ fn historical_face_profile_requires_a_face_off_curved_carriers() {
         Some(PlanarProfileRef::HistoricalFaces { .. })
     ));
     assert_eq!(historical_face_profile_of(true), None);
+}
+
+/// The tracking identity of an Extrude selection member can be the number of
+/// an entity in the state before the Extrude. A profile group of Sketch curves
+/// keeps the area of its rings.
+#[test]
+fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
+    use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+    use crate::records::topology::construction::DesignConstructionOperandRole;
+    use crate::records::topology::extrude_selection::DesignOperandRole;
+
+    // A rectangle, its divider, and a line across the part left of the divider
+    // that the selection does not list.
+    let segments = [
+        (103, (0.0, 0.0), (4.0, 0.0)),
+        (106, (4.0, 0.0), (4.0, 3.0)),
+        (109, (4.0, 3.0), (0.0, 3.0)),
+        (112, (0.0, 3.0), (0.0, 0.0)),
+        (115, (2.0, 0.0), (2.0, 3.0)),
+        (118, (0.0, 1.5), (2.0, 1.5)),
+    ];
+    let left_part = [
+        (103, [0, 1, 2]),
+        (115, [0, 1, 1]),
+        (109, [0, 2, 2]),
+        (112, [0, 1, 1]),
+    ];
+    let mut profile_group = super::group();
+    profile_group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+    let placements = [super::placement()];
+    let sketch_id = super::neutral_sketch_id(&placements[0]);
+    let curves = (31..)
+        .zip(&segments)
+        .map(|(record, (id, ..))| super::stream_sketch_curve(record, *id, 0))
+        .collect::<Vec<_>>();
+    let entities = segments.map(|(id, start, end)| {
+        SketchEntity::new(
+            super::neutral_sketch_curve_id(&sketch_id, id, 0),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
+        )
+    });
+    let sketches = [crate::design::test_support::sketch_of_loops(
+        sketch_id.clone(),
+        vec![entities[..4]
+            .iter()
+            .map(|entity| entity.id().clone())
+            .collect()],
+    )];
+    let selections = [(10, 0), (11, 1)].map(|(record, ordinal)| {
+        let mut selection =
+            super::loop_selection(record, ordinal, &left_part.map(|(id, _)| id), true);
+        for (entry, (_, fields)) in selection.groups[0].region[0]
+            .entries
+            .iter_mut()
+            .zip(left_part)
+        {
+            entry.entry_fields = fields;
+        }
+        selection
+    });
+    let topology = face_member_topology(false);
+    let histories = [history_with_topologies(&[topology.clone(), topology])];
+    let mut tracked = extrude_group(vec![21]);
+    tracked.id = "stream:selection-group".into();
+    let mut member = make_member(tracked.record_index, 0, 21, None);
+    member.id = "stream:selection-member".into();
+    member.historical = Some(crate::records::topology::fillet::HistoricalBinding {
+        kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Loop,
+        entity_ref: 11,
+        state_ids: Vec::new(),
+    });
+    let mut scope =
+        DesignParameterScope::empty("stream:scope#7", DesignScopePayload::Extrude(None), 7);
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 124;
+            draft.paired_byte_offset = 124;
+            draft.history_state_id = Some(1);
+            draft.previous_history_state_id = Some(0);
+            draft.previous_history_state_id_offset = Some(78);
+        })
+        .unwrap();
+    let native = ProfileRef::Planar(PlanarProfileRef::Native(profile_group.id.clone()));
+    let mut extrusion = crate::test_support::extrusion::new_body(&scope, native);
+    let (tracked, members, profile_groups) = ([tracked], [member], [profile_group]);
+    let work = ProfileGeometryWork::new();
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        crate::design::profile_select::bind_extrude_profile_selections(
+            std::slice::from_mut(&mut extrusion),
+            &crate::design::profile_select::ExtrudeBindInputs {
+                groups: &tracked,
+                members: &members,
+                sketches: &sketches,
+                curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
+                    groups: &profile_groups,
+                    operands: &[],
+                    profile_curves: &selections,
+                    placements: &placements,
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &histories,
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: EPS,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: &work,
+                    ctx,
+                },
+            },
+        )
+    })
+    .unwrap();
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &extrusion.profile
+    else {
+        panic!("regions: {:?} {losses:?}", extrusion.profile);
+    };
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("one part: {regions:?}");
+    };
+    assert!(hole_boundaries.is_empty());
+    let bounds = |use_: &SketchProfileBoundaryUse, id| {
+        use_.entity == super::neutral_sketch_curve_id(&sketch_id, id, 0)
+    };
+    for (id, _) in left_part {
+        assert!(outer_boundary.iter().any(|use_| bounds(use_, id)), "{id}");
+    }
+    assert!(!outer_boundary.iter().any(|use_| bounds(use_, 106)));
 }

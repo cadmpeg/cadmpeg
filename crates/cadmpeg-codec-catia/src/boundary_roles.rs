@@ -4,8 +4,11 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::LoopId;
+use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
+use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::FaceLoops;
+use cadmpeg_ir::units::FinitePoint2;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
 /// Fraction of the local length inside which an axial angle is undefined.
@@ -21,94 +24,27 @@ pub(crate) fn strictly_inside_planar_polygon(
     polygon: &[Point2],
     tolerance: f64,
 ) -> bool {
+    let within = |at: f64, a: f64, b: f64| at >= a.min(b) - tolerance && at <= a.max(b) + tolerance;
     let mut inside = false;
-    for (left, right) in polygon
-        .iter()
-        .zip(polygon.iter().cycle().skip(1))
-        .take(polygon.len())
-    {
-        let edge_u = right.u - left.u;
-        let edge_v = right.v - left.v;
-        let point_u = point.u - left.u;
-        let point_v = point.v - left.v;
-        let edge_length = edge_u.hypot(edge_v);
-        let cross = edge_u * point_v - edge_v * point_u;
-        let dot = point_u * (point.u - right.u) + point_v * (point.v - right.v);
-        if edge_length > 0.0
-            && cross.abs() <= tolerance * edge_length
-            && dot <= tolerance * tolerance
+    for (left, right) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
+        if within(point.u, left.u, right.u)
+            && within(point.v, left.v, right.v)
+            && touches_segment(point, *left, *right, tolerance)
         {
             return false;
         }
-        if (left.v > point.v) != (right.v > point.v) {
-            let intersection = left.u + (point.v - left.v) * edge_u / (right.v - left.v);
-            if intersection > point.u {
-                inside = !inside;
-            }
-        }
+        inside ^= ray_crosses(point, *left, *right);
     }
     inside
 }
 
-fn point_on_segment(point: Point2, left: Point2, right: Point2, tolerance: f64) -> bool {
-    let edge_u = right.u - left.u;
-    let edge_v = right.v - left.v;
-    let point_u = point.u - left.u;
-    let point_v = point.v - left.v;
-    let edge_length = edge_u.hypot(edge_v);
-    edge_length > 0.0
-        && (edge_u * point_v - edge_v * point_u).abs() <= tolerance * edge_length
-        && point_u * (point.u - right.u) + point_v * (point.v - right.v) <= tolerance * tolerance
-}
-
-pub(crate) fn segments_intersect_or_touch(
-    left_start: Point2,
-    left_end: Point2,
-    right_start: Point2,
-    right_end: Point2,
-    tolerance: f64,
-) -> bool {
-    let min_u = left_start
-        .u
-        .min(left_end.u)
-        .max(right_start.u.min(right_end.u) - tolerance);
-    let max_u = left_start
-        .u
-        .max(left_end.u)
-        .min(right_start.u.max(right_end.u) + tolerance);
-    let min_v = left_start
-        .v
-        .min(left_end.v)
-        .max(right_start.v.min(right_end.v) - tolerance);
-    let max_v = left_start
-        .v
-        .max(left_end.v)
-        .min(right_start.v.max(right_end.v) + tolerance);
-    if min_u > max_u || min_v > max_v {
-        return false;
+fn touches_segment(point: Point2, left: Point2, right: Point2, tolerance: f64) -> bool {
+    match [point, left, right].map(FinitePoint2::new) {
+        [Some(point), Some(left), Some(right)] => {
+            point_segment_distance(point, left, right) <= tolerance
+        }
+        _ => false,
     }
-    if [
-        (right_start, left_start, left_end),
-        (right_end, left_start, left_end),
-        (left_start, right_start, right_end),
-        (left_end, right_start, right_end),
-    ]
-    .into_iter()
-    .any(|(point, start, end)| point_on_segment(point, start, end, tolerance))
-    {
-        return true;
-    }
-    let orientation = |first: Point2, second: Point2, third: Point2| {
-        (second.u - first.u) * (third.v - first.v) - (second.v - first.v) * (third.u - first.u)
-    };
-    let left_left = orientation(left_start, left_end, right_start);
-    let left_right = orientation(left_start, left_end, right_end);
-    let right_left = orientation(right_start, right_end, left_start);
-    let right_right = orientation(right_start, right_end, left_end);
-    ((left_left > tolerance && left_right < -tolerance)
-        || (left_left < -tolerance && left_right > tolerance))
-        && ((right_left > tolerance && right_right < -tolerance)
-            || (right_left < -tolerance && right_right > tolerance))
 }
 
 fn polygon_boundaries_intersect(
@@ -136,8 +72,7 @@ fn polygon_boundaries_intersect(
             {
                 continue;
             }
-            if segments_intersect_or_touch(left_start, left_end, right_start, right_end, tolerance)
-            {
+            if segments_intersect(left_start, left_end, right_start, right_end, tolerance) {
                 return true;
             }
         }
@@ -530,33 +465,19 @@ fn frame_axes(
     )
 }
 
+/// `raw` with each angle on the turn nearest the angle before it, and the
+/// whole turns from the first angle over the others back to it.
 fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
-    let Some(first) = raw.first().copied() else {
-        return (Vec::new(), 0.0);
+    let mut unwrapped: Vec<f64> = Vec::with_capacity(raw.len());
+    for angle in raw.iter().copied() {
+        let near = unwrapped.last().copied().unwrap_or(angle);
+        unwrapped.push(nearest_turn(angle, near, std::f64::consts::TAU));
+    }
+    let turn = match (unwrapped.first(), unwrapped.last()) {
+        (Some(first), Some(last)) => whole_periods(last - first, std::f64::consts::TAU),
+        _ => 0.0,
     };
-    let mut unwrapped = Vec::with_capacity(raw.len());
-    let mut previous = first;
-    unwrapped.push(previous);
-    let mut turn = 0.0;
-    for angle in raw.iter().skip(1).copied() {
-        let delta = wrap_pi(angle - previous);
-        turn += delta;
-        previous += delta;
-        unwrapped.push(previous);
-    }
-    turn += wrap_pi(first - previous);
     (unwrapped, turn)
-}
-
-const fn wrap_pi(delta: f64) -> f64 {
-    let tau = std::f64::consts::TAU;
-    let mut wrapped = delta % tau;
-    if wrapped <= -std::f64::consts::PI {
-        wrapped += tau;
-    } else if wrapped > std::f64::consts::PI {
-        wrapped -= tau;
-    }
-    wrapped
 }
 
 #[cfg(test)]

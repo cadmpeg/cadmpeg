@@ -98,6 +98,42 @@ fn native_record_text_refuses_the_retained_limit() {
     assert_eq!(json::to_vec(&records[0]).unwrap(), json);
 }
 
+/// A refused record is a finding with its cause. A read that the resource
+/// policy refuses says nothing about the record.
+#[test]
+fn a_conversion_error_is_a_finding_and_a_nested_resource_limit_is_none() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let rule = crate::rule_name!("test.native-records");
+    let in_arena = |source| crate::native::NativeConvertError::Arena {
+        arena: "records".into(),
+        source: Box::new(source),
+    };
+    let finding = in_arena(crate::native::NativeConvertError::InvalidOwner(
+        "test:native:record#child".into(),
+    ))
+    .into_finding(rule.clone(), "the namespace is invalid")
+    .unwrap();
+    assert_eq!(finding.rule, rule);
+    assert_eq!(finding.severity, crate::report::Severity::Error);
+    assert_eq!(
+        finding.message,
+        "the namespace is invalid: native arena records: native record has an invalid owner: \
+         test:native:record#child"
+    );
+
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_retained_bytes = 0;
+    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let limit = limited.retain_bytes(1, "a test record").unwrap_err();
+    assert!(matches!(
+        in_arena(crate::native::NativeConvertError::Resource(limit))
+            .into_finding(rule, "the namespace is invalid"),
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
+}
+
 /// Two equal identities and one identity that sorts before them.
 fn sort_fixture() -> Vec<serde_json::Value> {
     vec![
