@@ -29,6 +29,7 @@ use crate::nurbs::proc_curve::three_surface_patch_layout;
 use crate::nurbs::proc_curve::EmbeddedSurfaceCurve;
 use crate::nurbs::proc_curve::ProjectionTailPatchLayout;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
+use crate::nurbs::proc_surface::OffsetSupport;
 use crate::nurbs::proc_surface::TaperReference;
 use crate::nurbs::toks::lex_test_span;
 use crate::nurbs::toks::test_table;
@@ -87,7 +88,7 @@ fn offset_surface_uses_direct_support_fields_then_cache() {
             };
 
             assert!(
-                matches!(support, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface))
+                matches!(support, OffsetSupport::Surface(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)))
                 if {
                     let origin = plane_surface.origin();
                     (origin.x - 5.0).abs() < f64::EPSILON
