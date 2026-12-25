@@ -12,7 +12,7 @@ fn a_solved_axis_record_takes_precedence_over_an_extended_frame() {
     use crate::design::decode::scopes::pattern::CircularPatternAxisCandidate;
     use crate::records::feature::patterns::DesignCircularPatternAxis;
 
-    let candidate = |axis_record_index| CircularPatternAxisCandidate {
+    let candidate = |(axis_record_index, record_length): (u32, u32)| CircularPatternAxisCandidate {
         separator_flag_offset: None,
         axis: DesignCircularPatternAxis::Inline {
             origin: crate::test_support::reals([1.0, 2.0, 3.0]),
@@ -20,43 +20,31 @@ fn a_solved_axis_record_takes_precedence_over_an_extended_frame() {
             direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
             direction_offset: 53,
             entity_kind: None,
-            record_length: None,
+            record_length: Some(record_length),
         },
         axis_record_index,
         selection_record_index: axis_record_index + 3,
     };
-    let selected = |solved: Vec<u32>, extended: Vec<u32>| {
-        let candidates = super::super::inline_axis_candidates(
-            solved.into_iter().map(candidate).collect(),
-            extended.into_iter().map(candidate).collect(),
-        );
+    let selected = |frames: &[(u32, u32)]| {
+        let candidates =
+            super::super::most_direct_axes(frames.iter().copied().map(candidate).collect());
         select_circular_pattern_axis(&candidates).map(|index| candidates[index].axis_record_index)
     };
-    assert_eq!(selected(vec![10], vec![20]), Some(10));
-    assert_eq!(selected(vec![10], vec![20, 30]), Some(10));
-    assert_eq!(selected(Vec::new(), vec![20]), Some(20));
-    assert_eq!(selected(Vec::new(), vec![20, 30]), None);
-    assert_eq!(selected(vec![10, 11], vec![20]), None);
-    let extended = super::super::inline_axis_candidates(
-        vec![candidate(20)],
-        vec![candidate(30), candidate(40)],
-    );
-    assert_eq!(
-        select_circular_pattern_axis(&extended).map(|index| extended[index].axis_record_index),
-        Some(20)
-    );
-    let extended = super::super::inline_axis_candidates(
-        vec![candidate(20), candidate(21)],
-        vec![candidate(30)],
-    );
-    assert!(select_circular_pattern_axis(&extended).is_none());
+    assert_eq!(selected(&[(20, 221), (10, 195)]), Some(10));
+    assert_eq!(selected(&[(20, 221), (10, 215), (30, 241)]), Some(10));
+    assert_eq!(selected(&[(20, 221)]), Some(20));
+    assert_eq!(selected(&[(20, 221), (30, 241)]), None);
+    assert_eq!(selected(&[(10, 195), (11, 395), (20, 221)]), None);
+    assert_eq!(selected(&[(20, 221), (30, 220), (40, 220)]), Some(20));
+    assert_eq!(selected(&[(20, 221), (21, 221), (30, 220)]), None);
+    assert_eq!(selected(&[(30, 220)]), Some(30));
 }
 
 #[test]
 fn circular_pattern_axis_reads_the_spacing_direction_frame() {
     let bytes = spacing_direction_frame();
     let parse = |bytes: &[u8], paired_at: usize| {
-        super::super::exact_extended_circular_pattern_axis(bytes, 0, paired_at, 20, 23, 10)
+        super::super::exact_circular_pattern_axis(bytes, 0, paired_at, 20, 23, 10)
     };
     assert_eq!(
         parse(&bytes, 221),
@@ -91,9 +79,7 @@ fn circular_pattern_axis_reads_the_spacing_direction_frame() {
 fn a_face_or_a_circular_curve_states_the_axis_of_the_spacing_frame() {
     use crate::records::feature::patterns::DesignCircularPatternAxis;
     let mut bytes = spacing_direction_frame();
-    let parse = |bytes: &[u8]| {
-        super::super::exact_extended_circular_pattern_axis(bytes, 0, 221, 20, 23, 10)
-    };
+    let parse = |bytes: &[u8]| super::super::exact_circular_pattern_axis(bytes, 0, 221, 20, 23, 10);
     let Some(DesignCircularPatternAxis::Inline {
         origin,
         origin_offset,
@@ -130,9 +116,7 @@ fn a_face_or_a_circular_curve_states_the_axis_of_the_spacing_frame() {
 fn circular_axis_control_seven_reads_the_unpadded_direction_frame() {
     let mut bytes = rectangular_pattern_direction_frame(8, [0.0, 2.0, 0.0]);
     bytes[89..93].copy_from_slice(&7u32.to_le_bytes());
-    let parse = |bytes: &[u8]| {
-        super::super::exact_extended_circular_pattern_axis(bytes, 0, 220, 20, 23, 10)
-    };
+    let parse = |bytes: &[u8]| super::super::exact_circular_pattern_axis(bytes, 0, 220, 20, 23, 10);
     assert_eq!(
         parse(&bytes),
         Some(
@@ -396,19 +380,11 @@ fn circular_pattern_axis_reads_linked_spacing_frame() {
     push_marked_reference(&mut links, 60);
     push_marked_reference(&mut links, 70);
     bytes.splice(133..135, links);
-    let parse = |bytes: &[u8]| {
-        super::super::exact_extended_circular_pattern_axis(bytes, 0, 241, 20, 23, 10)
-    };
+    let parse = |bytes: &[u8]| super::super::exact_circular_pattern_axis(bytes, 0, 241, 20, 23, 10);
     let axis = parse(&bytes).expect("linked circular axis");
-    let expected = super::super::exact_extended_circular_pattern_axis(
-        &spacing_direction_frame(),
-        0,
-        221,
-        20,
-        23,
-        10,
-    )
-    .unwrap();
+    let expected =
+        super::super::exact_circular_pattern_axis(&spacing_direction_frame(), 0, 221, 20, 23, 10)
+            .unwrap();
     assert_eq!(axis, with_record_length(expected, 241));
     assert!(
         super::super::exact_rectangular_pattern_direction(&bytes, 0, 241, 20, 23, 10).is_none()

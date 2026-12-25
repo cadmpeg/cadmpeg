@@ -37,7 +37,7 @@ use crate::records::feature::patterns::{
     DesignPlane, AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE, AXIS_ENTITY,
     AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
-use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -132,9 +132,8 @@ fn group_seeds(
         .clone()
         .filter_map(|member| {
             let identity = source.read.entity(scope, member)?.compact_identity()?;
-            let seed = source.read.scope(scope, u32::try_from(identity).ok()?)?;
-            (seed.record_index != scope.record_index && seed.history_state_id().is_some())
-                .then_some(seed)
+            seed_scope(u32::try_from(identity).ok()?, source)
+                .filter(|seed| seed.history_state_id().is_some())
         })
         .collect::<Vec<_>>();
     let features = named
@@ -261,10 +260,9 @@ pub(super) fn mirror(
     stored: Option<&DesignMirrorConstruction>,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    let scope = source.scope;
     let feature = stored
         .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
-        .and_then(|reference| source.read.scope(scope, reference.value))
+        .and_then(|reference| seed_scope(reference.value, source))
         .and_then(|seed| source.read.feature(seed));
     let mut seeds = match (feature, stored) {
         (Some(feature), _) => PatternSeeds::Features {
@@ -275,7 +273,7 @@ pub(super) fn mirror(
             if stored.seed_feature_scope_record_index.is_some() {
                 source.assume(
                     F3dLossCode::FeaturePatternFeatureSeedSubstituted,
-                    "the seeds are those of the seed group, because the scope that the mirror names as its seed is no feature of the design",
+                    "the seeds are those of the seed group, because the scope that the mirror names as its seed is no earlier feature of the design",
                 );
             }
             seeds(source)
@@ -767,11 +765,10 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
     }
 }
 
-/// The earlier feature whose scope has the record index `identity`.
-fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
-    let seed = source
-        .read
-        .scope(source.scope, u32::try_from(identity).ok()?)?;
+/// The scope with the record index `identity`, where it can hold a seed of the
+/// pattern: it is another feature, and no later one.
+fn seed_scope<'a>(identity: u32, source: &Source<'a>) -> Option<&'a DesignParameterScope> {
+    let seed = source.read.scope(source.scope, identity)?;
     let holder = crate::record_ids::neutral_feature_id(source.scope);
     let feature = crate::record_ids::neutral_feature_id(seed);
     (feature != holder
@@ -780,7 +777,7 @@ fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
             .order
             .as_ref()
             .is_none_or(|order| order.precedes(&feature, &holder)))
-    .then(|| source.read.feature(seed))?
+    .then_some(seed)
 }
 
 /// The lines and circular arcs of one planar sketch that a path picks.
@@ -1167,9 +1164,13 @@ pub(super) fn path(
             let picks = identities
                 .into_iter()
                 .map(|identity| {
-                    seed_feature(identity, source).unwrap_or_else(|| {
-                        read::named(PickTarget::Native { within: None }, identity)
-                    })
+                    u32::try_from(identity)
+                        .ok()
+                        .and_then(|identity| seed_scope(identity, source))
+                        .and_then(|seed| source.read.feature(seed))
+                        .unwrap_or_else(|| {
+                            read::named(PickTarget::Native { within: None }, identity)
+                        })
                 })
                 .collect();
             PatternSeeds::Features {

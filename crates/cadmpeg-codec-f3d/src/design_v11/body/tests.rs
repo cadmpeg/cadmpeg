@@ -1137,26 +1137,56 @@ fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
     seed.try_edit(|draft| draft.history_state_id = Some(3))
         .unwrap();
     let id = crate::record_ids::neutral_feature_id(&seed);
+    use cadmpeg_ir::design::container::{Container, ContainerId, Member, OrderedKind};
+    let holder = crate::record_ids::neutral_feature_id(&circular(false));
     let groups = || [group(0, 100, &[101], DesignOperandRole::BODIES_A)];
-    let seeds = |scopes: Vec<DesignParameterScope>| {
-        let stated = Document::new(scopes)
+    let seeds = |scopes: Vec<DesignParameterScope>,
+                 order: &[&cadmpeg_ir::design::ids::FeatureId]| {
+        let mut document = Document::new(scopes)
             .groups(groups())
-            .entities([entity(101, 40, None)])
-            .stated();
+            .entities([entity(101, 40, None)]);
+        if !order.is_empty() {
+            document.ir.design.containers.push(Container::Ordered {
+                name: None,
+                id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
+                kind: OrderedKind::Timeline,
+                members: order
+                    .iter()
+                    .map(|feature| Member::Feature((*feature).clone()))
+                    .collect(),
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            });
+        }
+        let stated = document.stated();
         assert!(stated.complete());
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };
         pattern.seeds
     };
-    let PatternSeeds::Features { features, .. } = seeds(vec![circular(false), seed]) else {
-        panic!("expected feature seeds")
-    };
-    assert_eq!(picks(&features)[0].target, PickTarget::FeatureResult(id));
-    let PatternSeeds::Faces(faces) = seeds(vec![circular(false)]) else {
-        panic!("expected face seeds")
-    };
-    assert_eq!(names(&faces), [101]);
+    for order in [vec![], vec![&id, &holder]] {
+        let PatternSeeds::Features { features, .. } =
+            seeds(vec![circular(false), seed.clone()], &order)
+        else {
+            panic!("expected feature seeds")
+        };
+        assert_eq!(
+            picks(&features)[0].target,
+            PickTarget::FeatureResult(id.clone())
+        );
+    }
+    // No scope, and a scope later in the timeline than the pattern.
+    for (scopes, order) in [
+        (vec![circular(false)], vec![]),
+        (vec![circular(false), seed.clone()], vec![&holder, &id]),
+    ] {
+        let PatternSeeds::Faces(faces) = seeds(scopes, &order) else {
+            panic!("expected face seeds")
+        };
+        assert_eq!(names(&faces), [101]);
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed settings of `PathPattern` scopes.
 
+use super::pattern::LAST_COMPUTE_OPTION;
 use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
 use crate::bytes::finite_reals_at;
 use crate::layout::{
@@ -25,8 +26,6 @@ const SETTINGS_TAIL_LEN: usize = 37;
 const FIXED_CONTROLS_LEN: usize = 267;
 /// The same for a record whose owners stand before the seed group.
 const REORDERED_FIXED_CONTROLS_LEN: usize = 298;
-/// The largest Compute option, Adjust.
-const LAST_COMPUTE_OPTION: u32 = 2;
 
 /// Where a settings record and its controls are.
 struct SettingsFrame {
