@@ -2,7 +2,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{unstated_edge_ranges, EdgeRangePlan};
-use crate::geometry::analytic::{CircleCurve, ParabolaCurve};
+use crate::geometry::analytic::ParabolaCurve;
 use crate::geometry::curve_payloads::SubsetCurveConstruction;
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -106,15 +106,7 @@ fn on_circle(angle: f64) -> Point3 {
 }
 
 fn unit_circle() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("circle"),
-    )
+    crate::test_support::xy_circle(1.0)
 }
 
 fn path(poles: &[[f64; 2]], periodic: bool) -> SolvedCurveGeometry {

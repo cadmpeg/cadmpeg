@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::math::Point3;
 
 fn unit_circle() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("circle frame"),
-    ))
+    CurveGeometry::Solved(cadmpeg_test_support::model::xy_circle(1.0))
 }
 
 #[test]

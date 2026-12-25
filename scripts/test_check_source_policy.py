@@ -181,6 +181,62 @@ class CodecDependencyTests(TempSourceCase):
             findings = self.findings("codec_dependency")
         self.assertEqual([item.message[:6] for item in findings], ["Stale "])
 
+    def test_codec_family_allows_facade_to_helper_only(self) -> None:
+        self.write(
+            "Cargo.toml",
+            '[workspace.dependencies]\n'
+            'native = { package = "cadmpeg-f3d-native", path = "crates/cadmpeg-f3d-native" }\n',
+        )
+        self.manifest("cadmpeg-codec-f3d", "[dependencies]\nnative.workspace = true\n")
+        self.manifest("cadmpeg-f3d-native", "[dependencies]\ncadmpeg-ir.workspace = true\n")
+        self.manifest("cadmpeg-f3d-extra", "[dependencies]\ncadmpeg-ir.workspace = true\n")
+        self.manifest("cadmpeg-sldprt-helper", "[dependencies]\ncadmpeg-ir.workspace = true\n")
+        families = {
+            "f3d": ("cadmpeg-codec-f3d", "cadmpeg-f3d-native", "cadmpeg-f3d-extra"),
+            "sldprt": ("cadmpeg-codec-sldprt", "cadmpeg-sldprt-helper"),
+        }
+        with patch.dict(policy._CODEC_FAMILIES.CODEC_FAMILIES, families, clear=True):
+            self.assertEqual(self.findings("codec_dependency"), [])
+
+            self.manifest("cadmpeg-f3d-native", "[dependencies]\ncadmpeg-codec-f3d.workspace = true\n")
+            reverse = self.findings("codec_dependency")
+            self.assertEqual([(item.path, item.line) for item in reverse],
+                             [("crates/cadmpeg-f3d-native/Cargo.toml", 5)])
+            self.assertIn("helper crate", reverse[0].message)
+
+            self.manifest("cadmpeg-f3d-native", "[dependencies]\ncadmpeg-f3d-extra.workspace = true\n")
+            self.assertEqual(len(self.findings("codec_dependency")), 1)
+
+            self.manifest("cadmpeg-f3d-native", "[dependencies]\ncadmpeg-codec-step.workspace = true\n")
+            self.assertEqual(len(self.findings("codec_dependency")), 1)
+
+            self.manifest("cadmpeg-codec-step", "[dependencies]\ncadmpeg-f3d-native.workspace = true\n")
+            step_findings = [item for item in self.findings("codec_dependency")
+                             if item.path == "crates/cadmpeg-codec-step/Cargo.toml"]
+            self.assertEqual(len(step_findings), 1)
+            self.manifest("cadmpeg-codec-step", "[dependencies]\ncadmpeg-ir.workspace = true\n")
+
+            self.manifest("cadmpeg-f3d-native", "[dependencies]\ncadmpeg-sldprt-helper.workspace = true\n")
+            self.assertEqual(len(self.findings("codec_dependency")), 1)
+
+    def test_codec_family_helper_patterns_measure_and_native_bytes(self) -> None:
+        helper_src = self.write(
+            "crates/cadmpeg-f3d-native/src/native.rs",
+            "use cadmpeg_measure::body_boxes;\n"
+            "#[derive(Serialize)]\n"
+            "struct Wire { bytes: Vec<u8> }\n",
+        )
+        self.manifest("cadmpeg-f3d-native", "[dependencies]\ncadmpeg-measure.workspace = true\n")
+        families = {"f3d": ("cadmpeg-codec-f3d", "cadmpeg-f3d-native")}
+        with patch.dict(policy._CODEC_FAMILIES.CODEC_FAMILIES, families, clear=True):
+            self.assertEqual(len(self.findings("measurement_dependency")), 1)
+            self.assertEqual(len(self.findings("measurement_use")), 1)
+            self.assertEqual(len(self.findings("native_byte_array")), 1)
+            candidates = policy._native_byte_candidates()
+            self.assertIsNotNone(candidates)
+            self.assertIn(helper_src.resolve(), candidates)
+            self.assertEqual(policy._codec_format("cadmpeg-f3d-native"), "f3d")
+
 
 class ForeignNativeNamespaceTests(TempSourceCase):
     src = "crates/cadmpeg-codec-step/src"

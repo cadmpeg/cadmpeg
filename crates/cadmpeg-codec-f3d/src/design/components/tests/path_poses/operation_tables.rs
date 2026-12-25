@@ -48,11 +48,7 @@ struct Decided {
 
 impl Decided {
     fn notes(&self, code: F3dLossCode) -> Vec<&str> {
-        self.losses
-            .iter()
-            .filter(|loss| loss.code == code.kind())
-            .map(|loss| loss.message.as_str())
-            .collect()
+        cadmpeg_test_support::losses::charged_kind(&self.losses, &code.kind())
     }
 
     fn world(&self, id: &OccurrenceId) -> [[f64; 4]; 4] {
