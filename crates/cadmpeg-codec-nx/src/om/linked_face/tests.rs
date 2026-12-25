@@ -42,7 +42,6 @@ fn payload() -> (Vec<u8>, usize) {
     }
     text(&mut b, "");
     let prefix = b.len();
-    // The named-cache contract assigns no grammar to this bounded tail.
     b.extend([255, 0, 17]);
     (b, prefix)
 }

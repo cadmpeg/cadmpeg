@@ -16,7 +16,6 @@ use cadmpeg_ir::scalar::NonNegativeLength;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
 
-/// A surface of degree two on `[0, 4]` in u and degree one on `[0, 2]` in v.
 pub(super) fn curved_spline_surface() -> SurfaceGeometry {
     let row = |v: f64| {
         vec![
@@ -81,8 +80,6 @@ fn a_chart_line_along_a_spline_axis_lifts_to_the_exact_isoparametric_curve() {
     }
 }
 
-/// A quarter rim between a cylinder, whose facet comes first and states the
-/// rim as a chart spline, and a plane, whose facet states it as a circle.
 fn quarter_rim(map_accuracy: f64) -> (E5Topology, [E5Surface; 2]) {
     let cylinder = cylinder_surface(
         Point3::new(0.0, 0.0, 0.0),
@@ -244,8 +241,6 @@ fn a_first_facet_outside_the_result_supplies_its_exact_curve() {
 
 #[test]
 fn one_of_two_co_facets_supplies_the_curve_of_a_first_facet_outside_the_result() {
-    // The first facet has no carrier. The cylinder states the rim as a chart
-    // spline, and the plane states it as a circle.
     for (map_accuracy, exact) in [(1.0e-3, true), (1.0e-2, false)] {
         let (mut topology, carriers) = quarter_rim(map_accuracy);
         let E5EdgeSupport::Read(support) = topology.curve_supports.get_mut(&300).expect("support")
@@ -397,7 +392,6 @@ fn a_facet_takes_the_widest_accuracy_of_its_supports() {
     assert_eq!(accuracies[&20].get(), 1.0e-3);
 }
 
-/// The cylinder of the quarter rim, wider than the rim circle by `gap`.
 fn wide_cylinder(gap: f64) -> SurfaceGeometry {
     cylinder_surface(
         Point3::new(0.0, 0.0, 0.0),
@@ -435,7 +429,6 @@ fn a_refused_plan_states_each_refused_lane_once() {
         assert_eq!(refused.faces, HashSet::from([1]));
         assert_eq!(refused.refusal.note_count(), 1);
     });
-    // The carrier of the face goes, and the rim of the plane places the edge.
     let bounds = |parameter, code| crate::families::e5::graph::E5Bounds {
         entries: vec![crate::families::e5::graph::E5BoundEntry {
             representation: 21,

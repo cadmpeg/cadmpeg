@@ -9,7 +9,6 @@ use crate::test_support::builders::cuboid;
 
 const LABEL: &str = "fixture";
 
-/// The `Display` text and the `Debug` text that `expect` prints.
 fn messages(error: &RoundTripError) -> [String; 2] {
     let display = error.to_string();
     let debug = format!("{error:?}");
@@ -17,7 +16,6 @@ fn messages(error: &RoundTripError) -> [String; 2] {
     [display, debug]
 }
 
-/// The message names no body identity and prints no number.
 fn assert_states_no_document_text(message: &str, documents: &[&CadIr]) {
     assert!(
         !message.chars().any(|character| character.is_ascii_digit()),

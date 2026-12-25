@@ -22,10 +22,6 @@ use super::selections::{picked_record, unread};
 use super::StaleRecords;
 use crate::loss::CatiaLossCode;
 
-/// Pick by its record each target in the current geometry that belongs to a
-/// feature on which no current state depends. A member of an unordered
-/// container can also pick such a datum or sketch, which has no result.
-/// Returns the loss that counts the states without a transferred body.
 pub(super) fn settle(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -74,7 +70,6 @@ pub(super) fn settle(
     }))
 }
 
-/// Add a current state without a body at each of `positions`.
 fn state(ir: &mut CadIr, positions: &[Position], stale: &StaleRecords) {
     let states = positions
         .iter()
@@ -89,7 +84,6 @@ fn state(ir: &mut CadIr, positions: &[Position], stale: &StaleRecords) {
     }
 }
 
-/// The features on which no current state of the part depends.
 struct Outside {
     all: BTreeSet<FeatureId>,
     /// Those that have a result.
@@ -116,7 +110,6 @@ fn outside(ir: &CadIr, held: &BTreeSet<FeatureId>) -> Result<Outside, CodecError
     Ok(outside)
 }
 
-/// The owners and the records of the design's sketches and of their entities.
 struct Records {
     sketches: BTreeMap<SketchId, FeatureId>,
     /// The record of each sketch.
@@ -167,7 +160,6 @@ impl Records {
         }
     }
 
-    /// The selections of `features` and of the sketches that they own.
     fn members(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -244,7 +236,6 @@ impl Records {
             .is_some_and(|owner| self.outside.contains(owner))
     }
 
-    /// `pick` by its record. `None` where no record states its target.
     fn record(&self, pick: &Picked) -> Result<Option<Picked>, CodecError> {
         let target = PickTarget::Native { within: None };
         if pick.native.is_some() {
@@ -311,7 +302,6 @@ impl VisitMut for Records {
     }
 }
 
-/// What a list of picks is after each target outside the states is a record.
 enum Settled {
     /// The list keeps a target.
     Kept,
@@ -337,8 +327,6 @@ mod tests {
     use crate::test_support::test_container::outer_container_catpart;
     use crate::test_support::test_feature_tree::{named_part, NamedEntity};
 
-    /// A plane outside the body stays a datum pick where a current state
-    /// depends on the plane, and is picked by its record where none does.
     #[test]
     fn an_unbuilt_member_picks_a_plane_by_its_record() {
         let stream = named_part(
@@ -834,7 +822,6 @@ mod tests {
                 ));
             }
         }
-        // Only the rolled-back Pad2 references u1 -> neither u1 nor u2 should be pulled in.
         ir.design
             .features
             .iter_mut()
@@ -877,8 +864,6 @@ mod tests {
         assert_eq!(pad2_source.at, Anchor::Input);
         assert!(matches!(pad2_source.picks, Picks::Unread));
 
-        // When held Pad1 references u1 (which references u2), design dependencies hold both,
-        // so u1 stays a FeatureResult pick without adding an untransferred current state.
         ir.design
             .features
             .iter_mut()

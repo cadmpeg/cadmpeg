@@ -99,7 +99,6 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
     };
 }
 
-/// The law of a helix of `dimensions`, and the names of its native options.
 fn law(
     dimensions: &[(&str, &str)],
     check: impl FnOnce(&HelixLaw, Vec<&str>, &dyn Fn(&str) -> ParameterId),

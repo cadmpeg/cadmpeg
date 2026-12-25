@@ -9,10 +9,8 @@ use crate::sketch::project;
 use crate::sketch::{degenerate_line, degenerate_line_loss, PmDcSketchEntityKind, SketchInventory};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Native reference of the first square side.
 const FIRST_SIDE: &str = "inventor:pmdc:sketch-entity#segment-7";
 
-/// Index of the first square side in the entity list.
 fn first_side(inventory: &SketchInventory) -> usize {
     inventory
         .entities
@@ -21,7 +19,6 @@ fn first_side(inventory: &SketchInventory) -> usize {
         .expect("square side")
 }
 
-/// Makes the first square side end at its own start point.
 fn collapse_first_side(inventory: &mut SketchInventory) {
     let index = first_side(inventory);
     inventory.entities[index].edit(|payload| {
@@ -44,14 +41,12 @@ fn a_zero_length_line_stays_native_and_the_sketch_closes() {
     assert_eq!(projected.native_degenerate_lines, 1);
     assert_eq!(projected.native_carrier_conflicts, 0);
     assert_eq!(projected.unresolved_entities, 1);
-    // Four points and three sides; the collapsed line has no neutral geometry.
     assert_eq!(projected.reads.entities.len(), 7);
     assert!(projected
         .reads
         .entities
         .iter()
         .all(|entity| entity.native_ref.as_deref() != Some(FIRST_SIDE)));
-    // Three sides close no profile.
     assert!(projected.reads.sketches[0].profiles.is_empty());
 }
 
@@ -88,13 +83,10 @@ fn the_predicate_compares_the_resolved_positions_of_the_endpoints() {
         points.references()[0].index(),
         points.references()[1].index()
     );
-    // Two point records at one position: a zero-length line.
     assert!(degenerate_line(line, |_, _| Some([real(2.0), real(0.0)])));
-    // Different positions along the carrier: a segment.
     assert!(!degenerate_line(line, |_, reference| {
         Some([real(f64::from(reference)), real(0.0)])
     }));
-    // An unresolved endpoint is not a degenerate line.
     assert!(!degenerate_line(line, |_, reference| {
         (reference == points.references()[0].index()).then(|| [real(0.0), real(0.0)])
     }));
@@ -127,8 +119,6 @@ fn endpoints_that_differ_by_rounding_are_one_position() {
             Some([real(x), real(base)])
         }
     };
-    // A difference of four units of rounding is one position under the
-    // rounding reading; exact equality needs no such reading.
     assert!(degenerate_line(line, rounded(4.0)));
     assert!(crate::sketch::rounded_degenerate_line(line, rounded(4.0)));
     assert!(degenerate_line(line, rounded(0.0)));
@@ -140,9 +130,7 @@ fn endpoints_that_differ_by_rounding_are_one_position() {
         "sketch.line-endpoints-rounding-assumed"
     );
     assert!(crate::sketch::rounded_line_loss(0).is_none());
-    // A difference of eight units of rounding is a segment.
     assert!(!degenerate_line(line, rounded(8.0)));
-    // A zero coordinate has no rounding allowance.
     assert!(!degenerate_line(line, |_, reference| {
         Some([
             real(if reference == first { 0.0 } else { 1e-300 }),

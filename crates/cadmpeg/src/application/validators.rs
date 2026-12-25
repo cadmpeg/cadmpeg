@@ -10,9 +10,6 @@ use cadmpeg_registry::{GeometryFindings, InputCatalog};
 use super::document::LoadedDocument;
 use super::refusal::{ApplicationError, RefusalStage};
 
-/// Validate a loaded document under one session and retain check-stage
-/// refusals. `work` sets the allowance of the measurement findings pass, and
-/// `geometry` the measurement findings it adds.
 pub(crate) fn validate_loaded(
     inputs: &InputCatalog,
     document: &LoadedDocument,
@@ -30,7 +27,6 @@ pub(crate) fn validate_loaded(
     )
 }
 
-/// Validate a conversion with the same native selection as its decode.
 pub(crate) fn validate_loaded_with_demand(
     inputs: &InputCatalog,
     document: &LoadedDocument,

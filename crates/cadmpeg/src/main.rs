@@ -89,7 +89,6 @@ struct InputArgs {
     input_format: Option<ForcedInput>,
 }
 
-/// How much of a report the terminal lists.
 #[derive(Debug, Clone, Copy, Args)]
 struct ListingArgs {
     /// List each kind of loss, note, and entity count on the terminal.
@@ -107,8 +106,6 @@ struct DecodeArgs {
     policy: DecodePolicyArgs,
 }
 
-/// The decode policy half of [`DecodeArgs`], without the container-only
-/// depth switch.
 #[derive(Debug, Clone, Args)]
 struct DecodePolicyArgs {
     /// Fail if required content cannot be decoded. Salvage is off.
@@ -123,7 +120,6 @@ struct DecodePolicyArgs {
     max_input_bytes: Option<u64>,
 }
 
-/// The `--missing-states` values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum MissingStates {
     /// The current geometry is written exactly.
@@ -144,7 +140,6 @@ impl From<MissingStates> for cadmpeg_ir::codec::write::MissingStateForm {
     }
 }
 
-/// Which caller-owned resource-limit profile a decode runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum LimitProfile {
     /// Generous ceilings for interactive desktop use.
@@ -154,13 +149,10 @@ enum LimitProfile {
 }
 
 impl DecodeArgs {
-    /// Options for a full decode, or a container-only one on request.
     fn options(&self) -> cadmpeg_ir::DecodeOptions {
         self.options_for(cadmpeg_core::decode::DecodeDemand::everything())
     }
 
-    /// Options for a decode that reads `demand`, or a container-only one on
-    /// request.
     fn options_for(&self, demand: cadmpeg_core::decode::DecodeDemand) -> cadmpeg_ir::DecodeOptions {
         let demand = if self.container_only {
             cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Container)
@@ -172,7 +164,6 @@ impl DecodeArgs {
 }
 
 impl DecodePolicyArgs {
-    /// Options for a decode that reads `demand`.
     fn options_for(&self, demand: cadmpeg_core::decode::DecodeDemand) -> cadmpeg_ir::DecodeOptions {
         cadmpeg_ir::DecodeOptions {
             demand,
@@ -188,7 +179,6 @@ impl DecodePolicyArgs {
 }
 
 impl LimitProfile {
-    /// The measurement work profile of this resource profile.
     const fn work_profile(self) -> cadmpeg_measure::WorkProfile {
         match self {
             LimitProfile::Desktop => cadmpeg_measure::WorkProfile::Desktop,
@@ -208,7 +198,6 @@ impl LimitProfile {
     }
 }
 
-/// The target, destination, and write-policy flags of `convert` and `edit`.
 #[derive(Debug, Args)]
 struct WriteArgs {
     /// Output format and dialect: `FORMAT`, `FORMAT:DIALECT`, or a bare
@@ -261,7 +250,6 @@ struct WriteArgs {
     missing_states: MissingStates,
 }
 
-/// The check results that refuse a write.
 #[derive(Debug, Args)]
 struct WriteRefusals {
     /// Do not write if the check finds an error in what the output writes
@@ -275,7 +263,6 @@ struct WriteRefusals {
 }
 
 impl WriteArgs {
-    /// The conversion arguments of these flags.
     fn conversion(
         self,
         full_decode: bool,
@@ -662,7 +649,6 @@ enum Command {
 }
 
 impl Command {
-    /// Whether the command lists each kind of note and entity count.
     const fn verbose(&self) -> bool {
         match self {
             #[cfg(feature = "sldprt")]
@@ -681,7 +667,6 @@ impl Command {
         }
     }
 
-    /// The single-file input of a command that reads one.
     fn file_mut(&mut self) -> Option<&mut inspect::FileArg> {
         match self {
             #[cfg(feature = "sldprt")]
@@ -701,7 +686,6 @@ impl Command {
     }
 }
 
-/// Parse a `--mesh` chord or angle: finite and greater than 0.
 fn parse_mesh_tolerance(text: &str) -> Result<f64, String> {
     let value: f64 = text
         .parse()
@@ -713,7 +697,6 @@ fn parse_mesh_tolerance(text: &str) -> Result<f64, String> {
     }
 }
 
-/// Parse a material density in kilograms per cubic metre.
 fn parse_density(text: &str) -> Result<cadmpeg_measure::Density, String> {
     let value: f64 = text
         .parse()
@@ -722,7 +705,6 @@ fn parse_density(text: &str) -> Result<cadmpeg_measure::Density, String> {
         .ok_or_else(|| format!("{text} is not a finite positive density in kg/m³"))
 }
 
-/// Parse a relative comparison floor.
 fn parse_relative_floor(text: &str) -> Result<f64, String> {
     let value: f64 = text
         .parse()

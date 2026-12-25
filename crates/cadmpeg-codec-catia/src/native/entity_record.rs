@@ -14,7 +14,6 @@ use crate::wire::source_frame::compact;
 use crate::{entity_table, value_block};
 use serde::{Deserialize, Serialize};
 
-/// Inline or nested body of one `7C05` entity-table record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CatiaEntityRecordBody {
     /// Complete alternate inline body, including its lead byte.
@@ -32,8 +31,6 @@ pub(crate) enum CatiaEntityRecordBody {
     },
 }
 
-/// Cached tokenized value fields and packets populated once during native
-/// projection so reporting and wire serialization do not re-parse the payload.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CachedValueViews(
     Option<(
@@ -101,7 +98,6 @@ impl CatiaEntityRecordBody {
 }
 
 impl CatiaEntityRecord {
-    /// Total framed byte length.
     pub(crate) fn byte_len(&self) -> u64 {
         match &self.body {
             CatiaEntityRecordBody::Inline(bytes) => 6 + u64_from_index(bytes.len()),
@@ -556,7 +552,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_inline_body,
     cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,

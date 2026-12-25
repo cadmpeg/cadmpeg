@@ -44,7 +44,7 @@ use cadmpeg_ir::native::Native;
 use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_test_support::design;
 use roxmltree::Node;
 use zip::ZipArchive;
@@ -676,9 +676,6 @@ fn losses_of<'r>(report: &'r ExportReport, code: &str) -> Vec<&'r str> {
         .collect()
 }
 
-/// `FreeCAD` has no form for the history of `ir`, for the reason `text`. The
-/// written file holds every evaluated body, and the report states that the
-/// history is lost and why.
 fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, text: &str) {
     let refused = super::super::parametric::plan(ir).expect_err("the history has no FreeCAD form");
     assert!(
@@ -815,9 +812,6 @@ fn arithmetic_rejects_domain_errors_and_incompatible_quantities_despite_caches()
     }
 }
 
-/// A spreadsheet cannot hold a cycle. The first parameter of it that has a
-/// stored value is written as that value. A cycle with no stored value is left
-/// out, and a feature that takes its length from it refuses the history.
 #[test]
 fn a_parameter_that_closes_a_cycle_is_written_as_its_stored_value() {
     let mut ir = authored_design(false);
@@ -1227,8 +1221,6 @@ fn an_unsupported_history_whose_bodies_have_no_freecad_form_is_refused() {
 
 type Edit = fn(&mut cadmpeg_ir::CadIr);
 
-/// Edits that each repeat an identity or name an absent record, with the text
-/// of the refusal.
 fn malformed_edits() -> [(Edit, &'static str); 11] {
     [
         (
@@ -1298,7 +1290,6 @@ fn malformed_edits() -> [(Edit, &'static str); 11] {
 
 #[test]
 fn a_malformed_history_is_refused_although_the_document_has_bodies() {
-    // Edits that FreeCAD has no form for, from the first check to the last.
     let unsupported: [Edit; 4] = [
         |_| (),
         |ir| ir.design.scopes[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members),
@@ -1360,7 +1351,6 @@ fn bodies_of_a_stale_state_are_written_with_the_stale_loss() {
     assert!(stale[0].contains(design::feature_id("Pocket").as_str()));
 }
 
-/// The content of the sheet cell with `alias`.
 fn cell_content(bytes: &[u8], alias: &str) -> String {
     let xml = xml_text(bytes);
     let document = roxmltree::Document::parse(&xml).expect("valid Document.xml");
@@ -1393,7 +1383,6 @@ fn functions_and_conditions_are_written_in_the_freecad_expression_language() {
         ("ceil($0 / 3[mm]) * 1[mm]", "=(ceil((A2 / 3 mm)) * 1 mm)"),
     ] {
         ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
-        // The cell holds the formula, so the value the source stored is not needed.
         ir.design.parameters[0].value = None;
         let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
         assert!(losses_of(plan.report(), "parameter.flattened").is_empty());
@@ -1423,7 +1412,6 @@ fn an_expression_without_a_freecad_form_is_written_as_its_stored_value() {
     ] {
         let mut ir = base.clone();
         ir.design.parameters[0].definition = definition;
-        // A cell that reads the parameter keeps its formula.
         ir.design.parameters[1].definition = formula("$0 / 5", &[&base.design.parameters[0].id]);
         let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
         assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
@@ -1671,6 +1659,50 @@ fn parametric_unread_support_reports_the_assumed_xy_plane() {
     };
     plane.resolved = Some(frame_at_z(1.0));
     assert_unsupported(&ir);
+}
+
+#[test]
+fn an_infinite_line_is_a_construction_segment_with_a_reported_length() {
+    let mut ir = single_profile();
+    ir.design.sketch_entities.push(design::entity(
+        &ir.design.sketches[0].id.clone(),
+        "axis",
+        PlanarCurve::InfiniteLine {
+            through: design::point(3.0, 4.0),
+            direction: UnitVector2::new([0.6, 0.8]).unwrap(),
+        },
+    ));
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(plan.report().losses.iter().any(|note| {
+        note.code.local_code() == "writer.line-length-assumed"
+            && note.message.contains(design::entity_id("axis").as_str())
+    }));
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(encoded(&ir)),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let segment = decoded
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .find_map(|entity| {
+            let EntityDefinition::Free(PlanarCurve::Line { start, end }) = &entity.definition
+            else {
+                return None;
+            };
+            let (start, end) = (start.get(), end.get());
+            (entity.construction == Some(true) && start.v != end.v).then_some((start, end))
+        });
+    let (start, end) = segment.expect("a construction line");
+    assert!((start.u + end.u - 6.0).abs() < 1.0e-12 && (start.v + end.v - 8.0).abs() < 1.0e-12);
+    let across = (end.u - start.u) * 0.8 - (end.v - start.v) * 0.6;
+    assert!(across.abs() < 1.0e-12 && end.u > start.u);
 }
 
 #[test]

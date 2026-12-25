@@ -9,10 +9,8 @@ use super::{read_list, InstanceNames, MateAlignment, MateRecord, Mates};
 const EPS_VALUE: f64 = 1.0e-12;
 const EPS_ANGLE: f64 = 1.0e-12;
 
-/// The class-map index of the first class of a synthetic list.
 const BASE: u16 = 0x00c8;
 
-/// The class tag of a record: a declaration or a reference.
 #[derive(Clone, Copy)]
 enum Class {
     New(&'static str),
@@ -31,7 +29,6 @@ fn class_tag(class: Class) -> Vec<u8> {
     }
 }
 
-/// A name and the first `length` bytes of its name tail.
 fn named(name: &str, id: u32, suppressed: u8, length: usize) -> Vec<u8> {
     let mut tail = vec![0; length];
     tail[4..8].copy_from_slice(&0x4000_0000_u32.to_le_bytes());
@@ -44,14 +41,11 @@ fn named(name: &str, id: u32, suppressed: u8, length: usize) -> Vec<u8> {
     bytes
 }
 
-/// One side of a synthetic record: the two class tags, the side mark and the
-/// strings that follow it.
 struct Side {
     wrapper: Class,
     texts: Vec<&'static str>,
 }
 
-/// The marker of the side marks of the synthetic lists.
 const MARKER: [u8; 2] = [0x9a, 0x01];
 
 fn side(wrapper: Class, texts: &[&'static str]) -> Side {
@@ -132,7 +126,6 @@ fn record(mate: &Mate) -> Vec<u8> {
     bytes
 }
 
-/// The end of a concentric record with the rotation lock word `lock`.
 fn concentric_tail(lock: u32) -> Vec<u8> {
     let mut bytes = [cstring(""), cstring("")].concat();
     bytes.extend(lock.to_le_bytes());
@@ -140,14 +133,12 @@ fn concentric_tail(lock: u32) -> Vec<u8> {
     bytes
 }
 
-/// The end of a distance record with the flip word `word`.
 fn distance_tail(word: u16) -> Vec<u8> {
     let mut bytes = word.to_le_bytes().to_vec();
     bytes.extend([1, 0, 3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
     bytes
 }
 
-/// The end of an angle record with the flip word `word`.
 fn angle_tail(word: u32) -> Vec<u8> {
     let mut bytes = 24_u32.to_le_bytes().to_vec();
     bytes.extend(word.to_le_bytes());
@@ -190,7 +181,6 @@ fn read(bytes: &[u8]) -> Mates {
     mates
 }
 
-/// A mate whose record ends with an unlocked concentric tail.
 fn concentric(class: Class, name: &'static str, id: u32) -> Mate {
     let mut mate = mate(class, name, id);
     mate.tail = concentric_tail(0);
@@ -411,7 +401,6 @@ fn a_flip_word_of_zero_is_a_flipped_dimension_and_the_reading_is_named() {
         let mut angle = mate(Class::New("moMatePlanarAngleDim_c"), "Angle1", 32);
         angle.value = Some(std::f64::consts::FRAC_PI_6);
         angle.tail = angle_tail(u32::from(word));
-        // A record ends where the next record starts.
         let mates = read(&list(2, &[distance, angle]));
         assert_eq!(mates.unread, Vec::<String>::new());
         assert_eq!(mates.records[0].dimension_flip, Some(flip));
@@ -452,7 +441,6 @@ fn a_record_without_the_operand_head_keeps_its_name_and_components() {
         1,
         &[mate(Class::New("moMateCoincident"), "Coincident1", 30)],
     );
-    // The marker of the operand-list head.
     let marker = bytes
         .windows(9)
         .position(|window| window == [1, 0, 1, 0, 0, 2, 0, 0, 0])
@@ -558,8 +546,6 @@ fn compact_list_count_survives_an_unread_mate_body() {
     );
 }
 
-/// A coincident mate between two faces, one of each of the components
-/// `left-1` and `right-1`.
 fn faces(class: Class, second: Class) -> Mate {
     let mut stored = mate(Class::New("moMateCoincident"), "Coincident1", 30);
     stored.texts = Vec::new();

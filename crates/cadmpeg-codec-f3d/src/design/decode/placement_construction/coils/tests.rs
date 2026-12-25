@@ -224,8 +224,6 @@ fn version_twelve_placement() -> DesignPlacementConstruction {
     placement
 }
 
-/// `scope` reshaped to a version-12 form of `frame_length` bytes with
-/// `references`.
 fn version_twelve(
     mut scope: DesignParameterScope,
     frame_length: u64,

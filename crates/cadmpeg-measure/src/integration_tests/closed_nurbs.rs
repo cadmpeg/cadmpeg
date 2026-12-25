@@ -128,10 +128,6 @@ fn a_loopless_doubly_periodic_nurbs_torus_encloses_its_volume() {
     );
 }
 
-/// A clamped degree-1 prism over the triangle `(0, 0)`, `(4, 0)`, `(0, 3)`
-/// of height 2, whose first and last pole columns are both the corner at
-/// the origin, with one face from the middle of the third side across that
-/// seam to the middle of the first side.
 fn prism_across_its_seam() -> cadmpeg_ir::CadIr {
     let mut builder = Builder::new();
     let corners = [[0.0, 0.0], [4.0, 0.0], [0.0, 3.0], [0.0, 0.0]];
@@ -178,7 +174,6 @@ fn a_face_across_the_seam_of_a_clamped_closed_nurbs_measures_its_area() {
     let [face] = report.faces().as_slice() else {
         panic!("one face");
     };
-    // The two half sides from the corner, times the height.
     let area = (1.5 + 2.0) * 2.0;
     assert_measured(face.measures().area(), area, area);
 }

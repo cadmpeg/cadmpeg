@@ -44,28 +44,11 @@ use crate::presentation;
 use crate::product::structure::Structure;
 use crate::sketch;
 
-/// Decodes a `.CATPart` reader into an IR document and decode report.
-///
-/// When [`DecodeOptions::container_only`] is set, the result contains source
-/// metadata and container diagnostics without entity decoding.
-///
-/// Otherwise each route in [`crate::families::ROUTES`] whose applicability
-/// predicate accepts the scanned variant is tried in table order; the first to
-/// return a model wins, a `None` falls through to the next applicable route, and
-/// exhausting the table yields the metadata-only fallback. A standard result
-/// with no faces, edges, or surfaces can be merged with a wire result. The
-/// standard points remain unlinked to the wire edges.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     root: View<'_>,
 ) -> Result<Decoded, CodecError> {
-    // The sink outlives every route exit: a route that answers `None` after a
-    // refusal has already stated the refusal here, and `finish_decode` drains
-    // the sink into the report before its first fallible step and again after
-    // the native decode, so no `?` sits between a push and its drain. The
-    // fall-through to the next route and to the metadata fallback is stated in
-    // the report by name.
     let mut refusal = crate::nurbs::LaneRefusals::new();
     decode_over_routes(ctx, token, root, families::ROUTES, &mut refusal)
 }
@@ -241,10 +224,6 @@ fn merge_standard_with_wire(
     Ok(standard)
 }
 
-/// Decodes `root` over `routes`, the ordered fall-back table.
-///
-/// `routes` is a parameter so a test can drive the router with a table whose
-/// behaviour it states: the production call passes [`families::ROUTES`].
 fn decode_over_routes(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -339,9 +318,6 @@ fn decode_over_routes(
         }
     }
 
-    // The fallback keeps the payload whole as a retained record, so a route
-    // that fell through gives up only the records it refused, each charged
-    // where the route refused it.
     let (ir, annotations, unknowns, untyped) = build_metadata_fallback(ctx, &scan)?;
     let report = build_container_report(&scan);
     finish_decode(
@@ -365,20 +341,13 @@ fn decode_over_routes(
     )
 }
 
-/// Largest distance between a transferred vertex and its stored row.
 const NESTED_SPINE_ROW_REACH_MM: f64 = 1.0e-5;
 
-/// Largest distance between a vertex of an E5 result and the vertex of the
-/// nested body that stands for it.
 const NESTED_SPINE_E5_VERTEX_REACH_MM: f64 = 2.0e-3;
 
-/// Distances that the check of a nested body can compute. A body that needs
-/// more is no evidence for the part.
 // resource-cap: MAX_NESTED_SPINE_ROW_COMPARISONS = 4
 const MAX_NESTED_SPINE_ROW_COMPARISONS: usize = 1 << 24;
 
-/// Whether an E5 result has no face, lacks a face or a face surface, or is one
-/// of several candidates.
 fn e5_result_is_incomplete(output: &families::FamilyOutput) -> bool {
     output.ir.geometry.faces.is_empty()
         || output.report.losses.iter().any(|loss| {
@@ -432,8 +401,6 @@ fn nested_spine_after_incomplete_e5(
     Ok(Some((nested_variant, nested)))
 }
 
-/// Why the nested body does not stand for an E5 result with faces, or `None`
-/// when it has no fewer faces and a vertex at each vertex of the result.
 fn e5_result_conflict(
     e5: &families::FamilyOutput,
     nested: &families::FamilyOutput,
@@ -453,8 +420,6 @@ fn e5_result_conflict(
     .then_some("it has no vertex at a vertex of the E5 result")
 }
 
-/// Why the nested body is not evidence for this part, or `None` when its
-/// boundary graph closes and every vertex lies on a stored vertex row.
 fn nested_spine_conflict(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -488,7 +453,6 @@ fn nested_spine_conflict(
     )
 }
 
-/// Whether each point is at most `reach` from a row.
 fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], reach: f64) -> bool {
     let grid = PointGrid::<_, 3>::of(reach, rows.iter().copied());
     let budget = WorkBudget::new(MAX_NESTED_SPINE_ROW_COMPARISONS);
@@ -499,7 +463,6 @@ fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], rea
     })
 }
 
-// Keep the single classified match explicit beside the independently built decode artifacts.
 struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
     scan: &'input0 ContainerScan<'input0>,
     matched: &'input1 DialectMatch,
@@ -540,12 +503,6 @@ fn finish_decode(
         refusal,
     } = inputs;
 
-    // Drain before the first fallible step: every refusal a route stated is in
-    // the `report` value. The `Ok` route returns that value, so the notes reach
-    // the caller. The `Err` route below drops the value and returns the bare
-    // `CodecError`: a refusal note is subordinate to a hard failure by design.
-    // The fall-through statements say which route refused and where the decode
-    // went next.
     report.losses.extend(fell_through.iter().cloned());
     for note in refusal.take_notes() {
         report.losses.push(note);
@@ -575,7 +532,6 @@ fn finish_decode(
     } else if tables.is_from_main() {
         scan.main_data_stream()
     } else {
-        // An E5 part can store its display tables outside the main data stream.
         e5.then_some(scan.data.as_ref())
     };
     if let Some(stream) = display_stream {
@@ -642,14 +598,11 @@ fn finish_decode(
         &scan.edge_blocks,
         refusal,
     )?;
-    // A geometry-depth decode stores only the native records that the model
-    // names; the counts in the losses then describe the source.
     let native_data = if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
         "CATIA native data retains"
     } else {
         "The CATIA source holds"
     };
-    // Drain lane refusals from a successful native decode before transfers run.
     for note in refusal.take_notes() {
         report.losses.push(note);
     }
@@ -2204,7 +2157,6 @@ fn finish_decode(
                 "topology.b5-graph-unclosed" | "topology.owned-patch-subset"
             )
         });
-    // The line records of a product are the carriers of its connectors.
     let is_product = scan.document_kind == crate::container::V5DocumentKind::CatProduct;
     let untransferred_line_profile_count = if owned_bodies_complete || is_product {
         0
@@ -2352,8 +2304,6 @@ fn finish_decode(
                 native.zero_entity_oriented_use_pairs.len(),
             )));
     }
-    // A product has no part design. The reader of its structure gives the
-    // graph or the run that has its design.
     let reads_product = structure.is_some()
         && native.object_graphs.iter().all(|graph| {
             let container = graph.outer_container.as_ref();
@@ -2657,8 +2607,6 @@ fn finish_decode(
     Ok(decoded)
 }
 
-/// The losses of the parameter sets, the design tables, and the relations
-/// other than formulas.
 fn knowledge_losses(
     transfer: &formula::FormulaTransfer,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -2737,7 +2685,6 @@ fn knowledge_losses(
     losses
 }
 
-/// Modeling scope of a part's decoded object graphs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ModelingGraphScope {
     /// No outer container declarations: every object graph is in modeling scope.
@@ -2749,7 +2696,6 @@ pub(crate) enum ModelingGraphScope {
 }
 
 impl ModelingGraphScope {
-    /// Reports whether an object graph identity is inside the modeling scope.
     pub(crate) fn contains(&self, graph: &str) -> bool {
         match self {
             Self::Unscoped => true,
@@ -2758,12 +2704,10 @@ impl ModelingGraphScope {
         }
     }
 
-    /// Reports whether no outer container declaration bounds the modeling scope.
     pub(crate) fn is_unscoped(&self) -> bool {
         matches!(self, Self::Unscoped)
     }
 
-    /// Returns the number of scoped graphs among `decoded` decoded graphs.
     fn graph_count(&self, decoded: usize) -> usize {
         match self {
             Self::Unscoped => decoded,
@@ -2788,7 +2732,6 @@ fn modeling_graph_scope(
     });
     let part = match (part_graphs.next(), part_graphs.next()) {
         (Some(graph), None) => Some(graph),
-        // A run that no container holds is restated only as the part.
         (None, _) => graphs
             .iter()
             .find(|graph| graph.legacy_run.is_some() && graph.outer_container.is_none()),
@@ -2799,11 +2742,6 @@ fn modeling_graph_scope(
     })
 }
 
-/// The single site that finishes a decode and records dialect admission loss.
-///
-/// Identity is authored once from the match classified at the decode entry;
-/// the sealed wrapper stamps it onto the report. This function merges the
-/// container-level notes and records dialect loss from that same match.
 fn decode_result(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -2819,11 +2757,6 @@ fn decode_result(
     ),
 ) -> Result<Decoded, CodecError> {
     let (mut annotations, unknowns, untyped, given_up) = retained;
-    // The BREP buffer is `MainDataStream` followed by `SurfacicReps`; a note
-    // that holds a record's position in it moves to the stream that holds the
-    // record, so the retained buffer starts at offset 0 of `MainDataStream`.
-    // Every other name is a decoder lane, not a stream of the file, so those
-    // notes are dropped; a record retained from the whole file has none.
     let provenance = std::mem::take(&mut annotations.provenance);
     let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations);
     if let (Some(main), Some(brep)) = (scan.main_data_stream(), scan.brep.as_ref()) {
@@ -2928,7 +2861,6 @@ fn decode_result(
     })
 }
 
-/// The root definition of the document, stated where the model holds none.
 fn state_root<'i>(
     ctx: &DecodeContext<'_>,
     ir: &'i mut CadIr,
@@ -2940,7 +2872,6 @@ fn state_root<'i>(
     )
 }
 
-/// The records that state how a document shows.
 struct PresentationSource<'a, 'n> {
     native: &'n CatiaNative,
     named: &'a NamedRecords<'n>,
@@ -2953,10 +2884,6 @@ struct PresentationSource<'a, 'n> {
     selected: &'a crate::appearance::SelectedFaces,
 }
 
-/// Give each transferred body the name, the visibility, the color and the
-/// material that the part stores for it, and each design record and product
-/// component its color.
-/// Returns the record that owns each body, in body order.
 fn transfer_presentation(
     ctx: &DecodeContext<'_>,
     tree: Option<&container::scene_tree::SceneTree>,
@@ -3089,7 +3016,6 @@ fn transfer_presentation(
     Ok(places.into_iter().map(|place| place.owner).collect())
 }
 
-/// The name and the number of each entry, or `none`.
 fn tally<K: std::fmt::Display>(counts: &BTreeMap<K, usize>) -> String {
     if counts.is_empty() {
         return "none".to_owned();

@@ -71,34 +71,23 @@ impl From<CatiaLegacyIdentityLead> for u8 {
     }
 }
 
-/// One stored entity identity in a legacy identity run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LegacyEntityIdentity {
-    /// Offset of the `EA` identity delimiter.
     pub(crate) offset: usize,
     /// Little-endian identity following the delimiter.
     pub(crate) entity_id: u32,
-    /// Stored record lead following the identity. An early stream version
-    /// stores none.
     pub(crate) lead: Option<CatiaLegacyIdentityLead>,
 }
 
-/// One complete compact schema program following a legacy catalog opener.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegacySchemaProgram {
-    /// Offset of the first program byte after the fixed prefix.
     pub(crate) offset: usize,
-    /// Offset of the production following the program.
     pub(crate) boundary_offset: usize,
-    /// Production that closes the program.
     pub(crate) boundary: LegacySchemaProgramBoundary,
-    /// Exact program bytes, including the terminal `FE`.
     pub(crate) bytes: Vec<u8>,
-    /// Complete inclusive-length identifier packets in source order.
     pub(crate) identifiers: Vec<LegacySchemaIdentifier>,
 }
 
-/// Production that closes a compact legacy schema program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacySchemaProgramBoundary {
     /// Fixed vendor footer preceded by the terminal `FE`.
@@ -107,39 +96,30 @@ pub(crate) enum LegacySchemaProgramBoundary {
     StreamDirectory,
 }
 
-/// One complete inclusive-length identifier packet in a compact schema program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegacySchemaIdentifier {
-    /// Offset of the inclusive-length byte.
     pub(crate) offset: usize,
-    /// Stored identifier.
     pub(crate) value: String,
 }
 
-/// A monotonically identified legacy run terminated by its schema catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegacyEntityRun {
     /// Offset of the opening record head's class, when a stream header states
     /// the run's form.
     opening: Option<usize>,
-    /// Offset of the fixed catalog opening production.
     pub(crate) catalog_offset: usize,
-    /// Complete compact schema program following the catalog opener.
     pub(crate) schema_program: Option<LegacySchemaProgram>,
-    /// First stored identity in the run.
     pub(crate) first_identity: LegacyEntityIdentity,
     /// Remaining identities in source order.
     following_identities: Vec<LegacyEntityIdentity>,
 }
 
 impl LegacyEntityRun {
-    /// Stored identities in source order.
     pub(crate) fn identities(&self) -> impl Iterator<Item = &LegacyEntityIdentity> {
         std::iter::once(&self.first_identity).chain(&self.following_identities)
     }
 }
 
-/// The streams that hold the legacy runs of a file.
 pub(crate) struct RunStreams<'a> {
     data: &'a [u8],
     /// The catalog openers of the file, in file order.
@@ -167,8 +147,6 @@ impl<'a> RunStreams<'a> {
         }
     }
 
-    /// The runs in the file order of their catalogs. The bytes of a run start
-    /// after the catalog opener before it in its stream.
     pub(crate) fn runs(&self) -> Vec<StoredRun<'_>> {
         let held = |opener| {
             self.fragmented
@@ -199,7 +177,6 @@ impl<'a> RunStreams<'a> {
     }
 }
 
-/// One run and the bytes of the stream that holds it.
 pub(crate) struct StoredRun<'a> {
     bytes: &'a [u8],
     /// The stream of a run whose extents do not abut. The offsets of `run`
@@ -210,16 +187,12 @@ pub(crate) struct StoredRun<'a> {
     proxy_records: OnceCell<Option<Vec<ProxyRecord<'a>>>>,
 }
 
-/// One inline connector proxy stored in a legacy `CATCtorProxyCont` run.
 pub(in crate::legacy_entity) struct ProxyRecord<'a> {
     pub(in crate::legacy_entity) entity_id: u32,
-    /// Stored identity bytes of the picked element, when present.
     pub(in crate::legacy_entity) element: Option<&'a [u8]>,
-    /// The complete point production ending in `FE`.
     pub(in crate::legacy_entity) point: &'a [u8],
 }
 
-/// The legacy opener of a connector proxy run's inline proxy records.
 const PROXY_RECORD_OPENER: &[u8] = b"\x08\x0fCATAsmCstProxy";
 
 impl<'a> StoredRun<'a> {
@@ -233,7 +206,6 @@ impl<'a> StoredRun<'a> {
         }
     }
 
-    /// The file offset of the run's catalog opener.
     pub(crate) fn catalog_offset(&self) -> Option<usize> {
         self.physical(self.run.catalog_offset)
     }
@@ -245,7 +217,6 @@ impl<'a> StoredRun<'a> {
         }
     }
 
-    /// The declared container whose stream holds the run.
     pub(crate) fn container<'d>(
         &self,
         directory: &InnerDir,
@@ -267,8 +238,6 @@ impl<'a> StoredRun<'a> {
         )
     }
 
-    /// The inline connector proxies between identity one and the catalog
-    /// opener, when the run consists of contiguous proxy records.
     pub(in crate::legacy_entity) fn proxy_records(&self) -> Option<&[ProxyRecord<'a>]> {
         self.proxy_records
             .get_or_init(|| {
@@ -304,7 +273,6 @@ impl<'a> StoredRun<'a> {
             .as_deref()
     }
 
-    /// The design records, at their file offsets.
     pub(crate) fn records(&self) -> Option<&DesignRecords<'a>> {
         self.records
             .get_or_init(|| {
@@ -315,7 +283,6 @@ impl<'a> StoredRun<'a> {
             .as_ref()
     }
 
-    /// The run at its file offsets, when they keep the order of the run.
     pub(crate) fn at_file_offsets(&self) -> Option<LegacyEntityRun> {
         let run = self.run.clone();
         let Some(stream) = self.stream else {
@@ -331,7 +298,6 @@ impl<'a> StoredRun<'a> {
 }
 
 impl LegacyEntityRun {
-    /// The run with each offset replaced by its place.
     fn placed(mut self, place: impl Fn(usize) -> Option<usize>) -> Option<Self> {
         let put = |offset: &mut usize| {
             *offset = place(*offset)?;
@@ -357,8 +323,6 @@ impl LegacyEntityRun {
     }
 }
 
-/// The run that the catalog opener at `catalog_offset` closes, in the bytes
-/// from `from`.
 fn parse_run_before(
     data: &[u8],
     from: usize,
@@ -432,8 +396,6 @@ fn parse_schema_program(
     })
 }
 
-/// The identities before a catalog opener whose stream has no opening head: the
-/// last suffix that strictly increases.
 fn rising_identities(data: &[u8], from: usize, catalog_offset: usize) -> Vec<LegacyEntityIdentity> {
     let candidates = data
         .get(from..catalog_offset)
@@ -469,7 +431,6 @@ fn rising_identities(data: &[u8], from: usize, catalog_offset: usize) -> Vec<Leg
     identities
 }
 
-/// Six-byte productions that end at or before the catalog and do not start inside an earlier production.
 fn admissible_identities(
     identities: Vec<LegacyEntityIdentity>,
     catalog_offset: usize,
@@ -489,7 +450,6 @@ fn admissible_identities(
     kept
 }
 
-/// First `4D` or `4E` footer body preceded by the terminal `FE`.
 fn schema_program_footer(data: &[u8], offset: usize, search_end: usize) -> Option<usize> {
     let mut from = offset;
     while from < search_end {

@@ -10,9 +10,6 @@ use super::{AsmBulletinBoard, AsmDeltaState, AsmHistory, AsmHistoryRecord, AsmPr
 
 pub(crate) const PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";
 
-/// The header-only index of one ASM history stream: its preamble and the
-/// identity and chain links of each state, without bulletin boards, record
-/// tables or bound transitions.
 #[derive(Debug, Clone)]
 pub(crate) struct HistoryHeaderIndex {
     history_offset: usize,
@@ -21,9 +18,6 @@ pub(crate) struct HistoryHeaderIndex {
 }
 
 impl HistoryHeaderIndex {
-    /// Read the index of the history of `bytes` at or after
-    /// `history_boundary`. The index rejects a stream on the same header and
-    /// bulletin-board conditions as the full decode.
     pub(crate) fn read(bytes: &[u8], width: RefWidth, history_boundary: usize) -> Option<Self> {
         let framing = HistoryFraming::scan(bytes, history_boundary);
         let mut states = Vec::new();
@@ -38,7 +32,6 @@ impl HistoryHeaderIndex {
         })
     }
 
-    /// The history of the BREP stream `stream` that this index describes.
     pub(crate) fn history(&self, stream: &str) -> AsmHistory {
         let history_id = history_record_id(self.history_offset, stream);
         let states = self
@@ -64,14 +57,12 @@ impl HistoryHeaderIndex {
     }
 }
 
-/// Stream-level layout of one ASM history: its preamble and `delta_state` offsets.
 pub(crate) struct HistoryFraming {
     preamble_offset: Option<usize>,
     pub(crate) delta_offsets: Vec<usize>,
 }
 
 impl HistoryFraming {
-    /// The layout of the history of `bytes` at or after `history_boundary`.
     pub(crate) fn scan(bytes: &[u8], history_boundary: usize) -> Self {
         let start = if history_boundary > 0 {
             history_boundary - 1

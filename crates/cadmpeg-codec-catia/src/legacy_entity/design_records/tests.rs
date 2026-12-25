@@ -16,7 +16,6 @@ fn value<'r, 'a>(record: &'r DesignRecord<'a>, role: &str) -> Option<&'r FieldVa
     record.field(role).map(|field| &field.value)
 }
 
-/// A body, a pad, and a fillet of the pad's result.
 fn filleted_pad() -> Run {
     let mut run = Run::new(&[]);
     run.identity(1).head("MechanicalTool", 30);
@@ -327,7 +326,6 @@ fn a_qualifier_with_a_control_character_is_a_table_entry() {
     assert_eq!(classes(&records)[2], (3, Some(("Pad", false))));
 }
 
-/// Each production stores a text that a later name selects.
 #[test]
 fn a_qualifier_a_packed_text_and_an_unnamed_type_keep_the_table_order() {
     let mut run = Run::new(&[]);
@@ -452,7 +450,6 @@ fn a_typed_value_of_each_type_reads_its_value() {
     assert_eq!(record.typed(), None);
 }
 
-/// The marker of a head and the first byte of its class can read as a text.
 #[test]
 fn a_marker_before_a_head_is_no_text() {
     let mut run = Run::new(&["ab"]);
@@ -493,7 +490,6 @@ fn a_list_of_integers_and_a_stored_identity_are_values() {
     );
 }
 
-/// The key of a location node is a text with its length, or integers.
 #[test]
 fn an_unnamed_record_states_the_key_of_its_node() {
     for (stored, key) in [

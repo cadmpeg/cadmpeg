@@ -5,7 +5,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
-// Fixture fields are appended from the bounded table of explicit test cases.
 #[allow(clippy::format_push_string)]
 fn external_version_identity_preserves_wire_and_rejects_partial_forms() {
     {

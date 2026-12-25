@@ -36,8 +36,6 @@ fn carrier_bytes(width: RefWidth) -> Vec<u8> {
     out
 }
 
-/// [`read_kinds`] for `count` wants of the body of slot 1 at `state`, with a
-/// work cap of `work`.
 fn run(
     bytes: &[u8],
     width: RefWidth,
@@ -84,8 +82,6 @@ fn decode_history(ctx: &DecodeContext<'_>, bytes: &[u8], width: RefWidth) -> Asm
     history
 }
 
-/// [`read_kinds`] for `wants` of two sources that both hold the history of
-/// `bytes`.
 fn run_wants(
     bytes: &[u8],
     width: RefWidth,
@@ -133,8 +129,6 @@ fn a_body_reads_at_an_earlier_state_and_at_the_last_one() {
 #[test]
 fn wants_of_interleaved_histories_and_states_read_in_feature_order() {
     let bytes = carrier_bytes(RefWidth::Four);
-    // Slot 99 holds no body, state 99 does not exist, and the walk reaches
-    // state 13 before state 12.
     let wants = [
         (0, 12, 1),
         (1, 12, 99),

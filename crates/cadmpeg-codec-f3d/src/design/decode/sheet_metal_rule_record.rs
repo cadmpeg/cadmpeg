@@ -10,38 +10,29 @@ use crate::records::sheet_metal_settings::{DesignRuleReliefs, SETTINGS_GUID};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 
-/// The linear bend-allowance record that a version-1 rule names.
 const ALLOWANCE_GUID: &str = "B4439D38-AFFE-464E-A4CB-CD6620BEBB78";
-/// The number of UUIDs after the fifth entry of a version-1 rule.
 const UUIDS: usize = 5;
 const UUID_LEN: usize = 36;
 
-/// The values of one rule record, lengths in centimetres.
 #[derive(Clone)]
 pub(super) struct RuleValues {
-    /// The inside bend radius. A radius of 0 is a sharp bend.
     pub(super) bend_radius: Option<Located<NonNegativeReal>>,
     pub(super) thickness: Option<Located<PositiveReal>>,
-    /// The parameter record that holds the thickness.
     pub(super) thickness_parameter: u32,
     pub(super) k_factor: Option<Located<FiniteReal>>,
-    /// The gap, relief and corner values, when each is finite.
     pub(super) reliefs: Option<DesignRuleReliefs>,
     /// Whether the places of the bend radius, the K factor and the reliefs are
     /// taken from the version-1 form.
     pub(super) assumed: bool,
-    /// The display name of the rule.
     pub(super) name: Option<String>,
 }
 
 impl RuleValues {
-    /// Whether a value reads whose place version 1 settles.
     pub(super) fn any_from_version_one(&self) -> bool {
         self.bend_radius.is_some() || self.k_factor.is_some() || self.reliefs.is_some()
     }
 }
 
-/// The fields of a record after its sixth entry.
 struct Tail {
     gap: Located<f64>,
     /// Whether the place of the gap is taken from the other version-1 tail.
@@ -53,8 +44,6 @@ struct Tail {
     name: Option<String>,
 }
 
-/// Read a rule record of `version` whose primary frame is `view`.
-/// `frame` gives the primary frame of a record of the same stream.
 pub(super) fn read<'a>(
     mut view: View<'a>,
     version: u32,
@@ -143,7 +132,6 @@ pub(super) fn read<'a>(
     })
 }
 
-/// The words and the lengths in stored order, when each length is finite.
 fn reliefs(
     [three_bend_shape, shape, two_bend_placement, two_bend_shape]: [u32; 4],
     [three_bend_radius, depth, remnant, width, two_bend_size]: [Located<f64>; 5],
@@ -201,7 +189,6 @@ fn closing(
     (flag <= 1 && view.remaining() == 0).then_some((flag, name))
 }
 
-/// A u32 count and that many references to settings records.
 fn settings_references(
     view: &mut View<'_>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
@@ -248,7 +235,6 @@ fn reference(view: &mut View<'_>) -> Option<u32> {
     typed_reference(view).map(|(target, _)| target)
 }
 
-/// A local reference and the type GUID that it carries inline.
 fn typed_reference<'a>(view: &mut View<'a>) -> Option<(u32, Option<&'a str>)> {
     let mut width = 0;
     let (target, inline) = take_reference(view.unread(), &mut width)?.into_local()?;
@@ -257,8 +243,6 @@ fn typed_reference<'a>(view: &mut View<'a>) -> Option<(u32, Option<&'a str>)> {
     Some((target, inline))
 }
 
-/// A reference of a settings run. A type that the reference
-/// carries, or that is registered for its target, is the settings type.
 fn settings_reference(
     view: &mut View<'_>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
@@ -279,7 +263,6 @@ fn text(view: &mut View<'_>) -> Option<String> {
     Some(text)
 }
 
-/// An LP-ASCII UUID.
 fn uuid(view: &mut View<'_>) -> Option<()> {
     if usize::try_from(view.u32_le()?).ok()? != UUID_LEN {
         return None;
@@ -288,7 +271,6 @@ fn uuid(view: &mut View<'_>) -> Option<()> {
     view.take(UUID_LEN)?.iter().all(is_uuid).then_some(())
 }
 
-/// The K factor of the allowance record `target` that a version-1 rule names.
 fn allowance<'a>(
     target: u32,
     types: &crate::design::decode::meta::StreamTypes<'_>,

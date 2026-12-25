@@ -300,7 +300,6 @@ impl<'ir> Tessellator<'ir> {
         results
     }
 
-    /// The mesh of `face` with `limit` units of evaluation work.
     #[cfg(test)]
     pub(crate) fn face_within(&mut self, face: &FaceId, limit: usize) -> Result<FaceMesh, Refusal> {
         let mut batch = self.batch();
@@ -375,8 +374,6 @@ impl<'ir> FaceBatch<'_, 'ir> {
         )
     }
 
-    /// Samples each edge of `faces` that has no samples yet, taking the
-    /// samples [`Tessellator::mesh_ahead`] took to the same limits.
     fn sample_edges(&mut self, faces: &[&FaceId]) {
         let index = self.index;
         let mut seen = HashSet::new();

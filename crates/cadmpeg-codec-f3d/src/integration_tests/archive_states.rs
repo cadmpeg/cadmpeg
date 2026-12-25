@@ -23,7 +23,6 @@ fn decode(bytes: &[u8]) -> DecodeResult {
         .expect("decode the fixture")
 }
 
-/// The Combine assumption losses of `result`.
 fn combine_assumptions(result: &DecodeResult) -> Vec<&LossNote> {
     let codes = [
         F3dLossCode::FeatureCombineKeptToolsJoinAssumed.kind(),
@@ -83,8 +82,6 @@ fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
     }
 }
 
-/// `features` with the entities each pick resolves to removed, since those
-/// are entities of the stored states.
 fn unbound(features: &[Feature]) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
         match value {
@@ -104,8 +101,6 @@ fn unbound(features: &[Feature]) -> serde_json::Value {
     value
 }
 
-/// Whether `bytes` decodes under `ceiling` decompressed bytes in total, with
-/// `decode`.
 fn decodes_within(
     bytes: &[u8],
     ceiling: u64,
@@ -123,9 +118,6 @@ fn decodes_within(
     }
 }
 
-/// The least total of decompressed bytes under which `bytes` decodes. The
-/// decode of the codec and of the archive session agree at that ceiling and
-/// below it.
 fn least_decompression(bytes: &[u8]) -> u64 {
     let codec =
         |reader: &mut Cursor<&[u8]>, options: &DecodeOptions| F3dCodec.decode(reader, options);
@@ -150,9 +142,6 @@ fn least_decompression(bytes: &[u8]) -> u64 {
     decoded
 }
 
-/// The open of the archive expands and scans the root's metadata, and the
-/// composition expands and scans its history BREPs again for the walk of its
-/// states.
 #[test]
 fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
     let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
@@ -243,8 +232,6 @@ fn an_archive_member_states_the_evaluation_chain_that_its_document_states_alone(
     assert!(unread.is_empty(), "{unread:#?}");
 }
 
-/// The root component of a member is the definition that its archive states
-/// for the member, and owns the bodies that its timeline consumed.
 #[test]
 fn an_archive_member_keeps_the_consumed_bodies_of_its_root_component() {
     const MEMBER: &str = "ac2fc58b-0603-450c-92c1-0229de7d6590.f3d";
@@ -295,7 +282,6 @@ fn an_archive_member_keeps_the_consumed_bodies_of_its_root_component() {
         .any(|loss| loss.code == F3dLossCode::HistoryStateBodyOmitted.kind()));
 }
 
-/// `evaluation` as a JSON value, with its scope set to `definition`.
 fn evaluation_value(
     evaluation: &cadmpeg_ir::design::evaluation::Evaluation,
     definition: &cadmpeg_ir::ids::ProductDefinitionId,
@@ -305,15 +291,10 @@ fn evaluation_value(
     cadmpeg_core::serde_erase::json::to_value(&evaluation).expect("serialize the evaluation")
 }
 
-/// `value` with each F3D identity of the root document given the identity
-/// prefix of the archive member `part.f3d`.
 fn prefixed(value: &serde_json::Value) -> serde_json::Value {
     in_member(value, "part.f3d", &[])
 }
 
-/// `value` with each F3D identity of the root document given the identity
-/// prefix of the archive member `member`, or the identity that `stated` pairs
-/// with it.
 fn in_member(
     value: &serde_json::Value,
     member: &str,

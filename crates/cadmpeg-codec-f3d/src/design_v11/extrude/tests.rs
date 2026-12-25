@@ -86,7 +86,6 @@ fn extrusion(stored: DesignExtrudeScope) -> DesignParameterScope {
     scope(DesignScopePayload::Extrude(Some(stored)))
 }
 
-/// An extrusion with a profile group whose one member is at 101.
 fn document(form: Form) -> Document {
     with(extrusion(stored(form)))
 }
@@ -123,7 +122,6 @@ fn reversed(stated: &Stated) -> Option<bool> {
     }
 }
 
-/// The start and the end of the span.
 fn limits(stated: &Stated) -> (&Limit<Length>, &Limit<Length>) {
     let Some(Span::Between { start, end }) = &extrude(stated).span else {
         panic!("expected two limits")
@@ -161,13 +159,10 @@ fn end(ordinal: u32, record: u32, member: u32) -> DesignConstructionOperandGroup
     faces(ordinal, record, member, DesignExtrudeFaceRole::Termination)
 }
 
-/// An extrusion of the sketch on the xy plane, with a plane face of slot 7 at
-/// the operand record 121. `normal` is the normal of the face's plane.
 fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
     over_face_at(8.0, form, normal, reversed)
 }
 
-/// [`over_face`] with the face at `z` mm.
 fn over_face_at(z: f64, form: Form, normal: Vector3, reversed: bool) -> Document {
     let mut extrusion = extrusion(stored(form));
     let profile = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
@@ -232,7 +227,6 @@ fn over_face_at(z: f64, form: Form, normal: Vector3, reversed: bool) -> Document
     document
 }
 
-/// The sketch of [`over_face`], with the one entity `rim`.
 pub(in crate::design_v11) fn add_sketch(document: &mut Document) -> SketchId {
     let placement = &document.records.design_sketch_placements[0];
     let sketch = crate::record_ids::neutral_sketch_id(placement);
@@ -375,8 +369,6 @@ fn an_extrusion_without_a_prologue_states_no_operation() {
     ));
 }
 
-/// Side one ends at its distance along the profile normal and side two at the
-/// negative of its distance. Material lies between the two ends.
 #[test]
 fn two_distances_give_the_two_ends_of_the_span() {
     for (a, b, back, start, end) in [
@@ -583,9 +575,6 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
     assert!(resolved.as_slice()[0].witness.is_some());
 }
 
-/// A start face and a target face carry the surface of the face slot that
-/// their operand selects in the state before the feature, and no surface
-/// where the operand selects no slot.
 #[test]
 fn start_and_target_faces_carry_the_witness_of_their_input_face() {
     let surface =
@@ -689,8 +678,6 @@ fn a_work_plane_target_and_start_are_planes() {
     }
 }
 
-/// The stored offset runs along the outward normal of the target face, and the
-/// offset of a limit runs the way that the limit is measured.
 #[test]
 fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
     for (normal_reversed, back, expected) in [
@@ -742,7 +729,6 @@ fn a_start_offset_runs_along_the_direction() {
     assert!(stated.marked && stated.lost("the start offset"));
 }
 
-/// The stored offset runs along the outward normal of the start face.
 #[test]
 fn the_offset_of_a_start_face_runs_along_the_direction() {
     let form = Form {
@@ -812,7 +798,6 @@ fn the_taper_of_added_material_is_its_negated_angle() {
     );
 }
 
-/// A wall-thickness parameter whose owner record is `owner`.
 fn wall(document: Document, role: &str, owner: u32, value: f64) -> Document {
     let mut document = length(document, role, value);
     let native = format!("{STREAM}:design-parameter#{}", owner - 1);
@@ -830,8 +815,6 @@ fn wall(document: Document, role: &str, owner: u32, value: f64) -> Document {
     document
 }
 
-/// An extrusion of `form` with the thin-wall block `thin` and the location
-/// and the wall owner of each side.
 fn walled(
     form: Form,
     thin: bool,
@@ -977,7 +960,6 @@ fn the_wall_thickness_is_an_option() {
     );
 }
 
-/// A taper of a side that the extent does not have has no field.
 #[test]
 fn a_taper_of_no_side_is_not_stated() {
     for extent in [
@@ -994,7 +976,6 @@ fn a_taper_of_no_side_is_not_stated() {
     }
 }
 
-/// Each state that the operation does not hold marks the feature.
 #[test]
 fn a_stored_number_that_is_not_read_is_not_stated() {
     let document = || length(super::tests::document(DISTANCE), "AlongDistance", 8.0);
@@ -1019,7 +1000,6 @@ fn a_stored_number_that_is_not_read_is_not_stated() {
     assert!(stated.marked && stated.lost("a parameter of another role"));
 }
 
-/// A number has one value in its parameter and in its fixed lane.
 #[test]
 fn a_number_that_disagrees_with_its_fixed_lane_is_not_stated() {
     for (lane, marked) in [(0.1, false), (0.2, true)] {
@@ -1062,8 +1042,6 @@ fn a_group_that_no_limit_and_no_start_reads_is_not_stated() {
     }
 }
 
-/// A group of bodies does not take the place of the face that the offset of a
-/// start on no face is for.
 #[test]
 fn a_start_on_no_face_is_an_offset_only_before_a_face() {
     let form = Form {
@@ -1079,8 +1057,6 @@ fn a_start_on_no_face_is_an_offset_only_before_a_face() {
     }
 }
 
-/// The one group of bodies of a side that goes through all selects no start
-/// face.
 #[test]
 fn a_start_on_no_face_before_a_through_all_side_is_an_offset() {
     let cut = Form {
@@ -1109,8 +1085,6 @@ fn a_start_on_no_face_before_a_through_all_side_is_an_offset() {
     }
 }
 
-/// A group that does not close before the end faces is the start group where
-/// the profile and the bodies are read. It can else be one of these.
 #[test]
 fn a_start_group_that_does_not_close_is_no_start_on_no_face() {
     let bodies = group(6, 140, &[141], DesignOperandRole::BODIES_A);
@@ -1160,8 +1134,6 @@ fn the_offset_of_an_inclined_target_runs_along_its_normal() {
     }
 }
 
-/// A part of a sketch that the states show is computed. A whole sketch is what
-/// the records name.
 #[test]
 fn a_profile_that_the_states_show_has_an_exactness() {
     let rim = SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap();
@@ -1212,7 +1184,6 @@ fn a_cut_acts_on_the_members_of_its_body_group() {
     assert_eq!(names(&targets(&stated)), [141]);
 }
 
-/// A join with the empty state makes a new body.
 #[test]
 fn the_first_join_makes_a_new_body() {
     let join = Form {
@@ -1258,7 +1229,6 @@ fn a_profile_of_a_sketch_that_the_scope_does_not_hold_is_its_operands() {
     assert_eq!(names(&extrude(&stated).profile), [101]);
 }
 
-/// A sketch profile operand that selects regions names each of them.
 #[test]
 fn a_profile_names_the_regions_that_its_operand_selects() {
     let mut document = over_face(DISTANCE, UP, false);
@@ -1294,8 +1264,6 @@ fn charged(stated: &Stated, code: F3dLossCode) -> bool {
     stated.losses.iter().any(|loss| loss.code == code.kind())
 }
 
-/// A reading that the records do not settle is charged where it is made, also
-/// where another operand is not read.
 #[test]
 fn an_unsettled_reading_of_an_extrusion_is_charged() {
     use DesignExtrudeExtent as Extent;
@@ -1555,7 +1523,6 @@ fn an_opaque_word_of_a_distance_is_charged() {
     ));
 }
 
-/// An extrusion that acts on bodies it does not name.
 #[test]
 fn the_absent_bodies_of_a_boolean_are_charged() {
     let cut = Form {
@@ -1865,7 +1832,7 @@ mod opposed_normal;
 mod other_component;
 mod place_in_target;
 mod plane_targets;
-mod profile_place;
+pub(in crate::design_v11) mod profile_place;
 mod side_controls;
 mod sketch_operands;
 mod spatial_profile;

@@ -19,7 +19,6 @@ use crate::test_support::test_legacy_run::Run;
 use crate::test_support::test_object_graph::object_graph_stream;
 use crate::CatiaCodec;
 
-/// A run with a relation, a named value of two types, and a schema program.
 fn run_with_program() -> (Vec<u8>, usize) {
     let mut run = Run::new(&[]);
     run.identity(1).head("Relation", 10);

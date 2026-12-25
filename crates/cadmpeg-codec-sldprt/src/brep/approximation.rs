@@ -11,8 +11,6 @@ use crate::loss::SldprtLossCode;
 
 const SUPPORT_PROJECTION_WORK: usize = 1_000_000;
 
-/// The schedule of `checks` support checks on up to `workers` threads: 16 or
-/// more take their workers at once.
 fn check_schedule(checks: usize, workers: usize) -> Schedule {
     if checks >= 16 {
         Schedule::at_once(workers)
@@ -24,8 +22,6 @@ fn check_schedule(checks: usize, workers: usize) -> Schedule {
     }
 }
 
-/// Steps across a support pcurve's parameter domain. The measurement samples
-/// the 31 interior parameters between the domain ends.
 const SIDE_PCURVE_STEPS: u32 = 32;
 
 /// The departure above which the decoder states a sampled support distance:
@@ -37,8 +33,6 @@ fn sampled_threshold(stated: Option<f64>) -> f64 {
     })
 }
 
-/// Whether a stated fit tolerance is coarser than the linear resolution, so
-/// that a departure above it is above the construction's own statement.
 fn states_coarse_tolerance(stated: Option<f64>) -> bool {
     stated.is_some_and(|stated| stated > LINEAR_RESOLUTION_MM)
 }
@@ -70,7 +64,6 @@ impl Count {
     }
 }
 
-/// A sampled departure and the bound it exceeded.
 #[derive(Clone, Default)]
 struct Measured {
     count: usize,
@@ -157,8 +150,6 @@ impl<'a> ModelLookups<'a> {
 }
 
 impl ApproximationCounts {
-    /// Run intersection support, support pcurve, and boundary pcurve checks
-    /// against one shared set of whole-model lookup maps and surface stamps.
     pub(super) fn measure_model(
         &mut self,
         model: &cadmpeg_ir::document::Topology,
@@ -341,8 +332,6 @@ impl ApproximationCounts {
         use cadmpeg_ir::topology::ParameterInterval;
         use cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers;
 
-        /// The measurement of one support lane, over the curve records of its
-        /// construction.
         #[derive(Default)]
         struct Lane {
             largest: f64,
@@ -353,8 +342,6 @@ impl ApproximationCounts {
             unresolved: bool,
         }
 
-        /// One curve record measured against one support pcurve of its
-        /// construction.
         struct Check<'a> {
             construction: &'a str,
             side: usize,
@@ -713,13 +700,6 @@ impl ApproximationCounts {
     }
 }
 
-/// The largest sampled distance between a charted intersection curve and the
-/// support image of one of its side pcurves, over the interior of the curve's
-/// parameter domain.
-///
-/// The endpoints are certified by the attachment rule, so they are not
-/// sampled. A sample that no evaluator resolves leaves the departure over the
-/// other samples and makes the measurement incomplete.
 fn side_pcurve_departure(
     chart: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     pcurve: &cadmpeg_ir::geometry::procedural_curves::SupportPcurve,
@@ -739,7 +719,6 @@ fn side_pcurve_departure(
     };
     let [low, high] = domain.endpoints();
     let budget = cadmpeg_core::decode::WorkBudget::new(SUPPORT_PROJECTION_WORK);
-    // A parameter-space query reaches a surface parameter, not a point.
     let without_point = |failure: EvaluationFailure<Point2>| match failure {
         EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_) => EvaluationFailure::NoValue,
         EvaluationFailure::WorkExhausted => EvaluationFailure::WorkExhausted,

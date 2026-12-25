@@ -32,9 +32,6 @@ fn block_tail_lengths_follow_the_next_object_across_version_preferences() {
     }
 }
 
-/// A parameter object after its class tag: the name object (an object of `moNodeName_c`, class index 1) named `A`,
-/// the named-object header (with its u32 at +12 when `word`), u16 `0`, the f64 `value`, a zero byte, a null tolerance
-/// pointer and a 32-byte trailer with identifier `7` and no operand.
 fn parameter_object(word: bool, value: f64) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
     bytes.extend([0, 0, 0, 0, 0, 0, 0, 0x40, 0xff, 0xff, 0xff, 0xff]);
@@ -96,7 +93,6 @@ fn dimension_parameter(at_28: u16, at_30: u16, placed: bool) -> Vec<u8> {
     bytes.extend(inline_declaration("sgPointHandle"));
     bytes.extend(2_u16.to_le_bytes());
     put_u32(&mut bytes, 0xffff_ffff);
-    // The name object takes index 2 and the declaration class index 3.
     bytes.extend(0x8003_u16.to_le_bytes());
     bytes.extend(3_u16.to_le_bytes());
     put_u32(&mut bytes, 0xffff_ffff);

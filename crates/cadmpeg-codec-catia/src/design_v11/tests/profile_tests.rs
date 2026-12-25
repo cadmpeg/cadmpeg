@@ -20,7 +20,6 @@ use crate::test_support::test_object_graph::{
     object_graph_record,
 };
 
-/// Zero-based ordinals of the classes a profile part appends to [`CATALOG`].
 const SKETCH_CLASS: u32 = 15;
 const PROFILE_CLASS: u32 = 16;
 const PROFILE_LIST_NAME: u32 = 17;
@@ -28,14 +27,12 @@ const SKETCH_NAME: u32 = 19;
 const PAD_CLASS: u32 = 12;
 const POCKET_TAG: u8 = 0x34 + 18;
 
-/// A record of the part, with the definition of its entity.
 struct ProfileRecord {
     entity: u32,
     definition: Vec<u8>,
     object: Vec<u8>,
 }
 
-/// A record of `class` with declared name `second` that entity `owner` owns.
 fn owned_named(entity: u32, owner: u32, class: u32, second: u32, payload: &[u8]) -> ProfileRecord {
     let class_tag = u8::try_from(0x34 + class).expect("compact class tag");
     let second_tag = u8::try_from(0x34 + second).expect("compact second tag");
@@ -64,7 +61,6 @@ fn owned_named(entity: u32, owner: u32, class: u32, second: u32, payload: &[u8])
     }
 }
 
-/// A record of `class` that entity `owner` owns.
 fn owned(entity: u32, owner: u32, class: u32, payload: &[u8]) -> ProfileRecord {
     owned_named(entity, owner, class, class, payload)
 }
@@ -76,7 +72,6 @@ fn paired_object_graph(entities: Vec<Vec<u8>>, objects: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-/// A feature record of compact class tag `class`.
 fn feature(entity: u32, class: u8, payload: &[u8]) -> ProfileRecord {
     ProfileRecord {
         entity,
@@ -89,14 +84,12 @@ fn feature(entity: u32, class: u8, payload: &[u8]) -> ProfileRecord {
     }
 }
 
-/// The field key that selects catalog entry `name`.
 fn field_key(name: u32) -> Vec<u8> {
     let mut key = vec![0x32];
     key.extend((name + 1).to_le_bytes());
     key
 }
 
-/// A payload of one `Profile` key for each of `profiles`.
 fn profile_keys(profiles: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
     for profile in profiles {
@@ -107,13 +100,10 @@ fn profile_keys(profiles: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// The persistent identity that the body of a profile part lists for `member`.
 fn listed_identity(member: u8) -> u32 {
     0x2000 + u32::from(member)
 }
 
-/// A `ProfileList` key and the reference list of `members`, each with the
-/// identity that the body lists for it.
 fn profile_list(members: &[u8]) -> Vec<u8> {
     let mut payload = field_key(PROFILE_LIST_NAME);
     payload.extend([0x81 + u8::try_from(members.len()).unwrap(), 0x81]);
@@ -125,7 +115,6 @@ fn profile_list(members: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// [`profile_list`] of `member` with `identity` as its identity token.
 fn profile_list_stating(member: u8, identity: &[u8]) -> Vec<u8> {
     let mut payload = field_key(PROFILE_LIST_NAME);
     payload.extend([0x82, 0x81, 0x81 + member]);
@@ -134,7 +123,6 @@ fn profile_list_stating(member: u8, identity: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// An object list of `members`.
 fn object_list(members: &[u8]) -> Vec<u8> {
     let count = u8::try_from(members.len()).unwrap();
     let mut list = vec![0x3b, 0x81 + count];
@@ -148,9 +136,6 @@ fn object_list(members: &[u8]) -> Vec<u8> {
     list
 }
 
-/// A part whose main body lists `members`, among them entity 5 of compact
-/// class tag `solid`; entity 9 is a decoded sketch with `roster` as the
-/// payload of its owner record. `records` are added to the graph.
 fn profile_part(
     members: &[u8],
     solid: u8,
@@ -161,8 +146,6 @@ fn profile_part(
     listed_profile_part(members, listed, solid, roster, records)
 }
 
-/// [`profile_part`] with `listed` as the identity token that the body stores
-/// for each member.
 fn listed_profile_part(
     members: &[u8],
     listed: impl Fn(u8) -> Vec<u8>,
@@ -175,7 +158,6 @@ fn listed_profile_part(
     result
 }
 
-/// [`listed_profile_part`] whose `records` can hold more sketches.
 fn sketches_part(
     members: &[u8],
     listed: impl Fn(u8) -> Vec<u8>,
@@ -222,7 +204,6 @@ fn sketches_part(
     result
 }
 
-/// Entity 5 selects entity 11, its `Profile`, which states `members`.
 fn profile_of_five(solid: u8, members: &[u8]) -> Vec<ProfileRecord> {
     vec![
         feature(5, solid, &profile_keys(&[11])),
@@ -397,7 +378,6 @@ fn an_earlier_sketch_that_no_profile_selects_keeps_the_profile() {
 #[test]
 fn an_earlier_unread_member_keeps_the_selected_sketch_profile() {
     let mut records = profile_of_five(PAD, &[9]);
-    // Tag 0x37 selects a blank catalog entry.
     records.push(feature(13, 0x37, &[0xfe]));
     records.push(feature(15, PAD, &profile_keys(&[16])));
     records.push(owned(16, 15, PROFILE_CLASS, &profile_list(&[13])));
@@ -453,7 +433,6 @@ fn a_profile_that_is_not_one_profile_record_with_one_sketch_is_unread() {
     assert_takes_whole_sketch(&cycle);
 }
 
-/// The object record of entity `entity`.
 fn object_record(result: &EditableDecodeResult, entity: u32) -> String {
     let namespace = result.ir().native.namespace_any("catia");
     let native =
@@ -468,7 +447,6 @@ fn object_record(result: &EditableDecodeResult, entity: u32) -> String {
         .clone()
 }
 
-/// A Pad of entity 5 whose `Profile` states sketch 9 with `identity`.
 fn pad_stating(identity: &[u8]) -> Vec<ProfileRecord> {
     vec![
         feature(5, PAD, &profile_keys(&[11])),
@@ -495,8 +473,6 @@ fn a_profile_member_of_another_identity_takes_no_sketch() {
     assert_design_survives_cadir(result.ir());
 }
 
-/// An identity of zero, or a sketch that the body does not list, states
-/// nothing to compare.
 #[test]
 fn a_profile_identity_that_one_side_does_not_state_is_not_compared() {
     let stated = escaped(listed_identity(9) ^ 1);
@@ -522,8 +498,6 @@ fn a_profile_identity_that_one_side_does_not_state_is_not_compared() {
     }
 }
 
-/// A `Pad` whose `Profile` names sketch 17 with the identity of sketch 9, and
-/// a `Pocket` that states sketch 17 with its own identity.
 #[test]
 fn a_member_that_names_another_listed_sketch_withholds_only_its_own_feature() {
     let renamed = profile_list_stating(17, &escaped(listed_identity(9)));
@@ -585,7 +559,6 @@ fn a_member_that_names_another_listed_sketch_withholds_only_its_own_feature() {
     assert_design_survives_cadir(result.ir());
 }
 
-/// The member and the body are the only two copies that are compared.
 #[test]
 fn a_member_and_a_body_that_agree_on_another_identity_keep_the_sketch() {
     let other = escaped(70_000);

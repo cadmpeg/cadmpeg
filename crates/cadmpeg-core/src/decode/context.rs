@@ -15,7 +15,6 @@ use super::policy::DecodePolicy;
 use super::space::{ByteRange, SpaceId};
 use super::view::{u64_from_index, BoundedCount, View};
 
-/// Which decompression allowance a refusal exceeded.
 #[derive(Clone, Copy)]
 enum ExpansionAllowance {
     /// The session's cumulative allowance.
@@ -24,7 +23,6 @@ enum ExpansionAllowance {
     PerExpand,
 }
 
-/// Cap on the initial per-expand reservation before any output is produced.
 const RESERVE_CLAMP: usize = 8 * 1024 * 1024;
 
 /// Shared monotonic decode state.
@@ -259,7 +257,6 @@ impl<'a> DecodeContext<'a> {
     pub(super) fn allocate_space(&self) -> Result<SpaceId, CodecError> {
         let used = self.derived_spaces.get();
         self.budget.record(super::transaction::Event::Space(used));
-        // Root owns zero; every other `usize` value identifies a derived space.
         let index = used.checked_add(1).ok_or_else(|| {
             CodecError::NotImplemented("decode address spaces are exhausted".into())
         })?;
@@ -267,7 +264,6 @@ impl<'a> DecodeContext<'a> {
         Ok(SpaceId::from_index(index))
     }
 
-    /// Records a permanent fuse and returns the resource error to propagate.
     fn fuse(
         &self,
         reason: ResourceFailure,
@@ -389,8 +385,6 @@ impl<'a> DecodeContext<'a> {
         self.budget.fused()
     }
 
-    // --- decompression ------------------------------------------------------
-
     /// Begins an expansion whose output is charged incrementally and becomes
     /// available only after successful finalization.
     pub fn begin_expand(&self, spec: ExpandSpec) -> Result<ExpandWriter<'_, 'a>, CodecError> {
@@ -398,8 +392,6 @@ impl<'a> DecodeContext<'a> {
         self.admit_expand(spec)?;
         let mut buffer: Vec<u8> = Vec::new();
         let reserve = match spec {
-            // A declared size the address space cannot name is above the cap,
-            // so the cap is the reservation either way.
             ExpandSpec::Exact(size) => match usize::try_from(size) {
                 Ok(size) => size.min(RESERVE_CLAMP),
                 Err(_) => RESERVE_CLAMP,
@@ -570,8 +562,6 @@ impl<'a> DecodeContext<'a> {
         let space = self.allocate_space()?;
         Ok(View::over_space(child.window(), space))
     }
-
-    // --- lifecycle ----------------------------------------------------------
 
     /// Closes a decode or inspection session, returning a fused resource error
     /// even when codec code swallowed the charge that caused it.
@@ -783,7 +773,6 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(b"x", &arena, &DecodePolicy::default())
             .expect("test input fits the policy");
-        // A vector holds at most `isize::MAX` bytes, so every allocator refuses this count.
         let count = bounded_count(u64::MAX, 1, usize::MAX).expect("the count fits the extent");
         let error = ctx
             .alloc_filled_bounded(count, 0_u8, "bounded test values")

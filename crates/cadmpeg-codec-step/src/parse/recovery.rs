@@ -11,8 +11,6 @@ use super::{
 };
 
 impl Parser<'_, '_, '_> {
-    /// Parses one statement as a part. `Ok(Err(cause))` gives the statement
-    /// up: it violates the grammar or exceeded a bound of one part.
     pub(super) fn statement_part<T>(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
@@ -32,7 +30,6 @@ impl Parser<'_, '_, '_> {
         }
     }
 
-    /// Gives up the statement at `span` and resumes after it.
     fn give_up_statement(
         &mut self,
         kind: &'static str,
@@ -55,8 +52,6 @@ impl Parser<'_, '_, '_> {
         Ok(self.given_up.len() - 1)
     }
 
-    /// Drops the record `name` at `span` because it needs given-up
-    /// statement `part`, and keeps its exact source.
     fn drop_for_part(
         &mut self,
         part: usize,
@@ -86,9 +81,6 @@ impl Parser<'_, '_, '_> {
         });
     }
 
-    /// Gives up the statement at `span`, which reads but whose content
-    /// cannot stand, as one part of `kind` for `cause` and `message`.
-    /// Returns the part's index.
     fn give_up_content(
         &mut self,
         kind: &'static str,
@@ -106,8 +98,6 @@ impl Parser<'_, '_, '_> {
         self.given_up.len() - 1
     }
 
-    /// Drops each anchor of `needs`, which needs the given-up statement that
-    /// its entry indexes, and keeps its exact source.
     pub(super) fn drop_anchors(
         &mut self,
         mut needs: BTreeMap<String, usize>,
@@ -186,9 +176,6 @@ impl Parser<'_, '_, '_> {
                     cause,
                     super::LiteralAdmission::Required,
                 )?;
-                // The first statement of a name stands. A defective first
-                // statement gives the name up with it, so no later statement
-                // of the name is chosen in its place.
                 if let Some(id) = source_id {
                     if records.state_given_up(id) {
                         self.given_up_names.insert(id, part);
@@ -203,7 +190,6 @@ impl Parser<'_, '_, '_> {
                 "repeated instance name #{id}: the first statement stands; the copy at bytes {}..{} is not stated; exact source retained",
                 span.start, span.end
             );
-            // A copy equal to the statement that stands drops nothing.
             if records
                 .get(id)
                 .is_some_and(|first| first.partials == record.partials)
@@ -223,10 +209,6 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    /// Gives up each bounded anchor and instance as one part and removes it
-    /// from the interpreted graph, and records its name in `omissions`. An
-    /// item bounded only because it names an omitted anchor is dropped with
-    /// that anchor.
     pub(super) fn omit_bounded_expansions(
         &mut self,
         mut bounded: BoundedExpansions,
@@ -280,7 +262,6 @@ impl Parser<'_, '_, '_> {
         }
     }
 
-    /// The given-up statement of the omitted anchor that `bound` names.
     fn anchor_part(&self, bound: &str) -> Option<usize> {
         omitted_anchor_named(bound).and_then(|anchor| self.given_up_anchors.get(anchor).copied())
     }
@@ -365,12 +346,6 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    /// Removes each record of `given_up`, which is its own given-up
-    /// statement, and each pending record and, transitively, every record
-    /// that needs a removed one, and maps each record removed for a given-up
-    /// statement it needs to that statement. A record that names a removed
-    /// record only as entries of unordered aggregates is added to `listing`
-    /// instead.
     fn propagate_omissions(
         &mut self,
         records: &mut RecordTable,
@@ -379,8 +354,6 @@ impl Parser<'_, '_, '_> {
         listing: &mut BTreeSet<u64>,
         omitted: &mut Vec<Range<usize>>,
     ) -> Result<(), ParseError> {
-        // Each edge is indexed once; each removed node unlocks its direct
-        // users.
         let mut reverse = BTreeMap::<u64, Vec<(u64, bool)>>::new();
 
         for (id, record) in records.iter() {
@@ -424,7 +397,6 @@ impl Parser<'_, '_, '_> {
     }
 }
 
-/// Visits each reference in `value` with whether it is a value instance.
 pub(super) fn visit_references(
     value: &Value,
     budget: &DecodeContext<'_>,
@@ -446,8 +418,6 @@ pub(super) fn visit_references(
     Ok(())
 }
 
-/// Visits each reference of `record` with whether it is a value instance and
-/// whether it is an entry of an unordered aggregate attribute.
 fn visit_record_references(
     record: &RawRecord,
     budget: &DecodeContext<'_>,
@@ -478,9 +448,6 @@ fn visit_record_references(
     Ok(())
 }
 
-/// Removes each entry of an unordered aggregate attribute of `record` that
-/// refers to a record `removed` maps to a given-up statement, and pushes the
-/// statement and the entry's instance name to `lost`.
 fn drop_unordered_entries(
     record: &mut RawRecord,
     removed: &BTreeMap<u64, usize>,
@@ -512,7 +479,6 @@ fn drop_unordered_entries(
     }
 }
 
-/// The value under any defined-type wrappers.
 fn untyped(mut value: &Value) -> &Value {
     while let Value::Typed(_, inner) = value {
         value = inner;
@@ -520,8 +486,6 @@ fn untyped(mut value: &Value) -> &Value {
     value
 }
 
-/// SET and BAG attributes in the external mapping of a simple instance
-/// whose entries carry no meaning by classification.
 const UNORDERED_SIMPLE: &[(&str, usize)] = &[
     ("ADVANCED_BREP_SHAPE_REPRESENTATION", 1),
     ("CLOSED_SHELL", 1),
@@ -559,8 +523,6 @@ const UNORDERED_SIMPLE: &[(&str, usize)] = &[
     ("TESSELLATED_SOLID", 1),
 ];
 
-/// SET and BAG attributes among the own attributes of a complex partial
-/// whose entries carry no meaning by classification.
 const UNORDERED_PARTIAL: &[(&str, usize)] = &[
     ("CONNECTED_FACE_SET", 0),
     ("DERIVED_UNIT", 0),

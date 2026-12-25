@@ -762,8 +762,6 @@ fn torus_frames_admit_the_native_1e12_distance_band() {
             payload,
         })
     };
-    // One component 0.9e-12 from the cross product is inside the native
-    // 1e-12 distance. The frame holds the stored axis and direction_x.
     let axis = [0.0, 0.9e-12, 1.0];
     let Some(B5Surface::Torus { frame, .. }) = torus(axis) else {
         panic!("the torus frame is admitted");
@@ -776,8 +774,6 @@ fn torus_frames_admit_the_native_1e12_distance_band() {
         *frame.reference().as_raw(),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
     );
-    // One component 1.5e-12 from the cross product: inside the cone's 2e-12
-    // band, outside the torus's 1e-12 band.
     assert_eq!(torus([0.0, 1.5e-12, 1.0]), None);
 }
 
@@ -1012,7 +1008,6 @@ fn an_arc_has_its_native_parameter_at_each_station() {
     }
 }
 
-/// The unit plane `x = 0` with U along Y and V along Z.
 fn unit_plane_record(object_id: u32) -> B5Record {
     use crate::layout::b5_plane_payload as layout;
     let mut payload = vec![0; layout::LEN];
@@ -1359,7 +1354,6 @@ fn an_equator_reflected_class_1d_pcurve_reverses_the_latitude() {
     assert!(parse_sphere_great_circle_pcurve(&unknown, &sphere).is_none());
     assert!(parse_opaque_pcurve(&unknown).is_none());
 
-    // Reflected curve with direction = -1 and nonzero chart_shift uses intrinsic t bounds.
     let shift = 2.0;
     let mut shifted_expr = vec![0x05, 0x81];
     push(&mut shifted_expr, &[shift, -1.0, 0.0]);
@@ -1479,8 +1473,6 @@ fn cone_frames_admit_the_native_distance_band_on_either_side_of_the_axis() {
             payload,
         })
     };
-    // One component 1.5e-12 from the cross product, on either side of the axis. The carrier holds the stored
-    // axis and direction_x.
     for axis in [[0.0, 1.5e-12, 1.0], [0.0, -1.5e-12, -1.0]] {
         let Some(B5Surface::Cone {
             surface: Some(surface),
@@ -1501,8 +1493,6 @@ fn cone_frames_admit_the_native_distance_band_on_either_side_of_the_axis() {
     }
     assert!(cone([5.0e-8, 0.0, 1.0]).is_some());
     assert_eq!(cone([2.0e-7, 0.0, 1.0]), None);
-    // An apex whose axis point at the slant start overflows keeps the record
-    // and has no carrier.
     let mut overflow = payload.clone();
     set(&mut overflow, 1, &[0.0, 0.0, f64::MAX]);
     set(&mut overflow, 73, &[0.0, 0.0, 1.0]);
@@ -1639,7 +1629,6 @@ fn extrusion_surface_uses_complete_sampled_map_reference_lift() {
     let candidates = HashMap::from([(2, &wrapper), (3, &pcurve), (5, &incomplete)]);
     assert!(parse_extrusion_surface(&record, &candidates, &pcurves).is_none());
 
-    // The limits of a sampled map do not count the arcs of its support pcurve.
     let mut shifted_map = record.clone();
     shifted_map.payload[58..66].copy_from_slice(&10.0_f64.to_le_bytes());
     shifted_map.payload[66..74].copy_from_slice(&17.0_f64.to_le_bytes());

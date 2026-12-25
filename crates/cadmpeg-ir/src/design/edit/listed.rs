@@ -12,10 +12,8 @@ use crate::process::state::ProcessBase;
 use crate::products::{ListedContent, ProductDefinition, RepresentationContent};
 use crate::CadIr;
 
-/// A definition and a body that a representation of it lists.
 pub(crate) type ListedBodies = BTreeSet<(ProductDefinitionId, BodyId)>;
 
-/// The `Listed` contents of a definition's representations.
 pub(crate) fn listed_contents(
     definition: &ProductDefinition,
 ) -> impl Iterator<Item = &ListedContent> {
@@ -29,7 +27,6 @@ pub(crate) fn listed_contents(
         })
 }
 
-/// The definition that lists each body among its bodies.
 fn listings(definitions: &[ProductDefinition]) -> HashMap<&BodyId, &ProductDefinitionId> {
     definitions
         .iter()
@@ -38,7 +35,6 @@ fn listings(definitions: &[ProductDefinition]) -> HashMap<&BodyId, &ProductDefin
         .collect()
 }
 
-/// What a stored state's delta states of some bodies.
 struct Layer<'a> {
     delta: &'a StateDelta,
     /// The layer of the state it is based on.
@@ -52,7 +48,6 @@ struct Layer<'a> {
 }
 
 impl<'a> Layer<'a> {
-    /// What `delta`, over the layer `base`, states of `bodies`.
     fn over_layer(delta: &'a StateDelta, base: Option<usize>, bodies: &BTreeSet<&str>) -> Self {
         let records = delta.records.bodies.iter();
         Self {
@@ -72,8 +67,6 @@ impl<'a> Layer<'a> {
         }
     }
 
-    /// What `delta`, over the design state `base`, states of `bodies`. `at`
-    /// gives the layer of an evaluation.
     fn over_design(
         delta: &'a StateDelta,
         base: &'a StateBase,
@@ -92,7 +85,6 @@ impl<'a> Layer<'a> {
     }
 }
 
-/// How a stored state holds one body.
 #[derive(Clone, Copy)]
 enum Held<'a> {
     No,
@@ -102,8 +94,6 @@ enum Held<'a> {
     Current(&'a Position),
 }
 
-/// What a stored state states of one body: how it holds it, and the nearest
-/// owner entry of its chain.
 #[derive(Clone, Copy)]
 struct Holding<'a> {
     held: Held<'a>,
@@ -115,8 +105,6 @@ const UNHELD: Holding<'static> = Holding {
     entry: None,
 };
 
-/// The stored states with content, each once, with the order in which a pass
-/// reaches each of them after its base.
 struct Layers<'a> {
     layers: Vec<Layer<'a>>,
     /// A chain that is a cycle comes twice, so that each state of it reads the
@@ -144,8 +132,6 @@ impl<'a> Layers<'a> {
         Self { layers, order }
     }
 
-    /// What each layer states of `body`: the record and the owner entry are
-    /// those of the nearest layer of its chain that states one.
     fn holdings(&self, body: &BodyId) -> Vec<Holding<'a>> {
         let mut holdings = vec![UNHELD; self.layers.len()];
         for &at in &self.order {
@@ -168,7 +154,6 @@ impl<'a> Layers<'a> {
 }
 
 impl CadIr {
-    /// The place of each evaluation with content among them.
     fn evaluation_places(&self) -> HashMap<&EvaluationId, usize> {
         self.design
             .evaluations
@@ -179,7 +164,6 @@ impl CadIr {
             .collect()
     }
 
-    /// The layer of each evaluation with content, at its place in `at`.
     fn evaluation_layers(
         &self,
         at: &HashMap<&EvaluationId, usize>,
@@ -193,7 +177,6 @@ impl CadIr {
             .collect()
     }
 
-    /// The definition that lists each of `bodies`.
     pub(super) fn listings_of<'b>(
         &self,
         bodies: impl IntoIterator<Item = &'b BodyId>,
@@ -285,7 +268,6 @@ impl CadIr {
         }
     }
 
-    /// Whether a representation of a definition lists a body.
     pub(crate) fn lists_bodies(&self) -> bool {
         self.model
             .product_definitions

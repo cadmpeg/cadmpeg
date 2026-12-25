@@ -70,8 +70,6 @@ impl Serialize for RecordIssue {
 }
 
 impl RecordIssue {
-    /// Keeps the parse failure of one record. A resource refusal or an I/O
-    /// error says nothing about the record, so it goes to the caller.
     pub(crate) fn admit(
         ctx: &DecodeContext<'_>,
         issues: &mut Vec<Self>,
@@ -278,7 +276,6 @@ mod tests {
         }
     }
 
-    /// A top-level optional key on a record issue names itself in its refusal.
     #[test]
     fn a_top_level_record_issue_key_names_itself_in_its_refusal() {
         states_the_key("type_id", &refusal::<super::RecordIssueWire>("type_id"));
@@ -309,5 +306,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_type_id, String, "type_id");

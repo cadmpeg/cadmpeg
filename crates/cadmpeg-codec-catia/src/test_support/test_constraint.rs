@@ -30,21 +30,15 @@ const CATALOG: [&str; 14] = [
     "LENGTH",
 ];
 
-/// The document of the constraint types.
 const TYPES: [u8; 16] = [
     0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x0b, 0x35, 0xdc, 0x49, 0xea, 0x00, 0x00, 0x00, 0x01,
 ];
 
-/// The instance of `Bolt.1` in a component of `Hinge.1`, whose original is
-/// `Pin.1`.
 pub(crate) const NESTED_PIN: u32 = 12;
-/// An instance inside `Bolt.1`, whose original is entity 2 of [`DOCUMENT`].
 pub(crate) const NESTED_LINK: u32 = 14;
 
-/// The proxies of the first and the second family of a [`product`].
 pub(crate) const PROXIES: (u32, u32) = (50, 51);
 
-/// The carrier of the element of one connector family.
 #[derive(Clone, Copy)]
 pub(crate) enum Carrier {
     /// The normal is Z.
@@ -72,15 +66,11 @@ pub(crate) enum Carrier {
     Unnamed,
 }
 
-/// The constraint record of a [`product`].
 pub(crate) struct Stored {
     pub(crate) class: &'static str,
-    /// The constraint type, with its persistent identity token.
     pub(crate) kind: Vec<u8>,
-    /// Integer fields by name.
     pub(crate) integers: Vec<(&'static str, u32)>,
     pub(crate) value: Option<f64>,
-    /// Fields that select a record that the graph does not store.
     pub(crate) missing: Vec<&'static str>,
 }
 
@@ -155,14 +145,8 @@ impl Stored {
     }
 }
 
-/// One connector family: its name, the instances that its connectors are on,
-/// and the carrier of its element.
 pub(crate) type Family = (&'static str, Vec<u32>, Carrier);
 
-/// The frame of [`frame`] with one connection. `owner` is the record whose
-/// geometry lists it. The component field of instance 7 holds one entity, and
-/// that of instance 3 holds a list. A connection with a family whose name has
-/// no `_` names no constraint record.
 pub(crate) fn product(owner: u32, stored: &Stored, families: &[Family]) -> Vec<u8> {
     const GEOMETRY: u32 = 20;
     const CONNECTION: u32 = 21;
@@ -317,7 +301,6 @@ pub(crate) fn product(owner: u32, stored: &Stored, families: &[Family]) -> Vec<u
     bytes
 }
 
-/// The property of a family that links one proxy.
 fn proxy_property(index: u32, link: Vec<u8>) -> Vec<u8> {
     let list = [0x81, 0xe8, 0xf4, 0x18, 0x37, 0x82, 0x81, entity(index)];
     let mut property = vec![tag("_ToProxies")];
@@ -327,7 +310,6 @@ fn proxy_property(index: u32, link: Vec<u8>) -> Vec<u8> {
     property
 }
 
-/// The identity of the boundary cell label `(F1)` of entity 6.
 pub(crate) fn element_identity() -> Vec<u8> {
     let mut element = vec![0x11, 0x03];
     element.extend(DOCUMENT);
@@ -336,10 +318,8 @@ pub(crate) fn element_identity() -> Vec<u8> {
     element
 }
 
-/// The stored point on each picked element.
 pub(crate) const PICKED_POINT: [f64; 3] = [4.0, 5.0, 6.0];
 
-/// A proxy of the element [`element_identity`].
 fn proxy(entity_id: u32, carrier: Carrier) -> Vec<u8> {
     let mut body = vec![0x08, 0x38, 0x39, 0x85, 0x86, 0xea];
     body.extend(entity_id.to_le_bytes());
@@ -373,7 +353,6 @@ fn proxy(entity_id: u32, carrier: Carrier) -> Vec<u8> {
     bytes
 }
 
-/// A plane is an E5 record and a line is a B5 record.
 fn carrier_record(name: u32, carrier: Carrier) -> Vec<u8> {
     let reals = |values: &[f64]| {
         let mut bytes = vec![0x80];

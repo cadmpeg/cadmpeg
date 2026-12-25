@@ -15,7 +15,6 @@ type Error = canon::CanonError;
 const OPERATION: &str = "compare native record";
 const RAW_VALUE_STRUCT: &str = "$serde_json::private::RawValue";
 
-/// States whether the stored text `actual` is the text `expected` renders to.
 fn renders<T: Serialize + ?Sized>(actual: Option<&str>, expected: &T) -> bool {
     let Some(actual) = actual else {
         return false;
@@ -26,8 +25,6 @@ fn renders<T: Serialize + ?Sized>(actual: Option<&str>, expected: &T) -> bool {
     serde_json::to_writer(&mut rest, expected).is_ok() && rest.rest.is_empty()
 }
 
-/// States whether the stored text `actual` and the text `expected` parse to
-/// equal values.
 fn parses_to(actual: Option<&str>, expected: &str) -> bool {
     let Some(actual) = actual else {
         return false;
@@ -36,14 +33,11 @@ fn parses_to(actual: Option<&str>, expected: &str) -> bool {
         .is_ok_and(|actual| replay::value(expected).is_ok_and(|expected| actual == expected))
 }
 
-/// The members of the stored object `json`, read in one scan, or `None` when
-/// it is not an object.
 fn object_members(json: &str) -> Option<replay::MemberTexts<'_>> {
     let mut members = Vec::new();
     replay::members(json, &mut members).then_some(members)
 }
 
-/// Accepts written bytes while they continue the stored text.
 struct SameText<'a> {
     rest: &'a [u8],
 }
@@ -144,7 +138,6 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
         let nested = self.container()?;
         let mut members = self.actual.and_then(object_members);
         if let Some(fields) = &mut members {
-            // Keep the first value for duplicate keys and count every member.
             fields.sort_by(|a, b| a.0.cmp(&b.0));
         }
         Ok(Object {

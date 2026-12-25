@@ -192,9 +192,6 @@ impl LinearForm {
             .reduce(|[low, high], [value, _]| [low.min(value), high.max(value)])
     }
 
-    /// The range over the points of an ellipse, all of them or those from the
-    /// first to the second parameter. Equal parameters, and a second one that
-    /// is a turn or more after the first, take all of them.
     fn ellipse(
         self,
         center: FinitePoint2,
@@ -202,7 +199,6 @@ impl LinearForm {
         [major_radius, minor_radius]: [PositiveLength; 2],
         range: Option<[Angle; 2]>,
     ) -> [f64; 2] {
-        // The value at the parameter t is middle + cos * cos(t) + sin * sin(t).
         let middle = self.at(center.get());
         let cos = major_radius.get() * (self.slope[0] * major_u + self.slope[1] * major_v);
         let sin = minor_radius.get() * (self.slope[1] * major_u - self.slope[0] * major_v);

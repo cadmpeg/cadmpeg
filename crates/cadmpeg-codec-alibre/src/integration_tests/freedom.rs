@@ -31,14 +31,10 @@ use super::assembly::{
     M05A,
 };
 
-/// A row whose largest entry is below this share of its first largest entry
-/// states nothing that the rows before it do not state.
 const RANK_TOLERANCE: f64 = 1.0e-6;
 
 type Row = Vec<f64>;
 
-/// The element of a connector in the frame of the assembly, and the
-/// occurrence of the root definition that carries it.
 struct Element {
     body: OccurrenceId,
     origin: [f64; 3],
@@ -53,7 +49,6 @@ fn apart(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
 }
 
-/// Two unit directions that are normal to `z` and to each other.
 fn across(z: [f64; 3]) -> [[f64; 3]; 2] {
     let reference = if z[0].abs() < 0.9 {
         [1.0, 0.0, 0.0]
@@ -66,8 +61,6 @@ fn across(z: [f64; 3]) -> [[f64; 3]; 2] {
     [x, cross(z, x)]
 }
 
-/// The element that `connector` names. A face is read from the geometry that
-/// the name of the pick names in the design, a datum from its stated value.
 fn element(ir: &CadIr, connector: &JointConnector) -> Element {
     let (selection, local) = match connector {
         JointConnector::Entity(selection) => (selection, None),
@@ -136,8 +129,6 @@ fn picks(reference: Option<&InputReference>) -> &OrderedSelection {
     }
 }
 
-/// The plane or the axis of the face that `name` names. The sense of a
-/// direction does not change the freedom.
 fn face(ir: &CadIr, name: &TopoName) -> (Point3, Vector3) {
     let found = ir
         .design
@@ -176,23 +167,17 @@ fn face(ir: &CadIr, name: &TopoName) -> (Point3, Vector3) {
     }
 }
 
-/// The conditions that `joint` puts on the motions of the occurrences, whose
-/// six columns each start at the offset that `columns` states.
 fn conditions(ir: &CadIr, joint: &Joint, columns: &BTreeMap<OccurrenceId, usize>) -> Vec<Row> {
     let [first, second] = &joint.connectors;
     let first = element(ir, first);
     let second = element(ir, second);
     let separation = apart(first.origin, second.origin);
-    // The change of `a . b`, where `a` is a direction of the first occurrence
-    // and `b` a direction of the second.
     let turned = |a: [f64; 3], b: [f64; 3]| {
         let mut row = vec![0.0; columns.len() * 6];
         put(&mut row, columns[&first.body], cross(a, b), [0.0; 3]);
         put(&mut row, columns[&second.body], cross(b, a), [0.0; 3]);
         row
     };
-    // The change of `(origin2 - origin1) . a`, where `a` is a direction of the
-    // first occurrence.
     let shifted = |a: [f64; 3]| {
         let mut row = vec![0.0; columns.len() * 6];
         let own = cross(a, separation);
@@ -224,7 +209,6 @@ fn conditions(ir: &CadIr, joint: &Joint, columns: &BTreeMap<OccurrenceId, usize>
     }
 }
 
-/// Adds the coefficients of the turn and of the shift of one occurrence.
 fn put(row: &mut [f64], at: usize, turn: [f64; 3], shift: [f64; 3]) {
     for (value, added) in row[at..at + 6]
         .iter_mut()
@@ -234,8 +218,6 @@ fn put(row: &mut [f64], at: usize, turn: [f64; 3], shift: [f64; 3]) {
     }
 }
 
-/// The number of independent conditions of `rows` on the columns that `free`
-/// admits.
 fn rank(rows: &[Row], free: impl Fn(usize) -> bool) -> usize {
     let mut rows = rows
         .iter()
@@ -247,8 +229,6 @@ fn rank(rows: &[Row], free: impl Fn(usize) -> bool) -> usize {
                 .collect::<Row>()
         })
         .collect::<Vec<_>>();
-    // Each row is scaled once, so that a row that the rows before it state is
-    // small against 1 when they are taken from it.
     for row in &mut rows {
         let largest = row
             .iter()
@@ -283,8 +263,6 @@ fn rank(rows: &[Row], free: impl Fn(usize) -> bool) -> usize {
     found
 }
 
-/// The freedom that the joints and the grounding of the root scope leave to
-/// each occurrence of the root definition, by occurrence name.
 pub(super) fn remaining(ir: &CadIr) -> BTreeMap<String, usize> {
     let scope = root_scope(ir);
     let columns = scope
@@ -331,8 +309,6 @@ pub(super) fn remaining(ir: &CadIr) -> BTreeMap<String, usize> {
     columns
         .iter()
         .map(|(id, at)| {
-            // The motions left when this occurrence too is held are the ones
-            // that do not move it.
             let others = freedom(&|column| ungrounded(column) && !(*at..at + 6).contains(&column));
             let name = ir
                 .model
@@ -349,16 +325,12 @@ pub(super) fn remaining(ir: &CadIr) -> BTreeMap<String, usize> {
 #[test]
 fn the_constraints_leave_the_freedom_of_their_class() {
     for (bytes, file, expected) in [
-        // A plane on a plane: two shifts and a turn.
         (M01A, "M01a", [("P01a<1>", 0), ("P01a<2>", 3)]),
         (M03A, "M03a", [("P01a<1>", 0), ("P01a<2>", 3)]),
         (M03B, "M03b", [("P01a<1>", 0), ("P01a<2>", 3)]),
         (M05A, "M05a", [("P01a<1>", 0), ("P01a<2>", 3)]),
-        // An axis on an axis: a shift along it and a turn about it.
         (M02A, "M02a", [("P03a<1>", 0), ("P16a<1>", 2)]),
-        // An insert holds the pin twice across its axis and leaves the turn.
         (M02B, "M02b", [("P03a<1>", 0), ("P16a<1>", 1)]),
-        // An angle between two normals: one condition.
         (M04A, "M04a", [("P01a<1>", 0), ("P01a<2>", 5)]),
         (M04B, "M04b", [("P01a<1>", 0), ("P01a<2>", 5)]),
     ] {

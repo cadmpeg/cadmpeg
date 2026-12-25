@@ -27,7 +27,6 @@ use crate::records::sketch_geometry::{
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
 
-/// The sketches of a document, each list in the order of its ids.
 #[derive(Debug, Default)]
 pub(crate) struct Sketches {
     pub(crate) planar: Vec<Sketch>,
@@ -39,7 +38,6 @@ pub(crate) struct Sketches {
 }
 
 impl Sketches {
-    /// Put the sketches of another document behind these.
     pub(crate) fn append(&mut self, other: Self) {
         let Self {
             planar,
@@ -57,7 +55,6 @@ impl Sketches {
         self.spatial_constraints.extend(spatial_constraints);
     }
 
-    /// Put each list in the order of its ids.
     pub(crate) fn sort(&mut self) {
         self.planar.sort_by(|a, b| a.id.cmp(&b.id));
         self.entities.sort_by(|a, b| a.id().cmp(b.id()));
@@ -68,13 +65,9 @@ impl Sketches {
     }
 }
 
-/// The records that the read reads.
 pub(crate) struct Sources<'a> {
-    /// The features of the timelines, which name the sketches they place.
     pub(crate) features: &'a [Feature<'a>],
     pub(crate) placements: &'a [DesignSketchPlacement],
-    /// The ids of the placements that measure from the foot of the design
-    /// origin.
     pub(crate) foot_origin: &'a BTreeSet<String>,
     pub(crate) points: &'a [SketchPoint],
     pub(crate) curves: &'a [SketchCurveIdentity],
@@ -90,11 +83,9 @@ pub(crate) struct Sources<'a> {
     pub(crate) annotation_frames: &'a [DesignDimensionAnnotationFrame],
     pub(crate) presentation_frames: &'a [DesignDimensionPresentationFrame],
     pub(crate) recipe_records: &'a [DesignDimensionRecipeRecord],
-    /// The linear tolerance of the document, in millimetres.
     pub(crate) linear_tolerance: f64,
 }
 
-/// The sketches of `sources`. The planar sketches hold no profile.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,
@@ -218,11 +209,8 @@ pub(crate) fn read(
     Ok(out)
 }
 
-/// The most notes of one typed-frame loss code that one decode charges by frame;
-/// one further note counts the frames past this bound.
 const TYPED_FRAME_NOTES: usize = 16;
 
-/// Charge the assumption of each typed-reference frame of `conflicts`.
 fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Vec<LossNote>) {
     charge_frames(
         conflicts.kept.iter().map(|frame| {
@@ -251,8 +239,6 @@ fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Ve
     );
 }
 
-/// Charge `code` with each of `notes`, up to [`TYPED_FRAME_NOTES`], and once
-/// for the count of the rest. `statement` tells what those frames state.
 fn charge_frames(
     mut notes: impl ExactSizeIterator<Item = String>,
     code: crate::loss::F3dLossCode,
@@ -273,9 +259,6 @@ fn charge_frames(
     }
 }
 
-/// Read the relations and the dimensions of the sketches of `out`. Returns
-/// the typed-reference frames whose relation is not the companion relation of
-/// their parameter.
 fn constraints(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,

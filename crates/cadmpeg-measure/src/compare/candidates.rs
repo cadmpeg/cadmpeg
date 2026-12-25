@@ -25,7 +25,6 @@ use super::rows::{
 use crate::aggregate::{corners, lower_bound};
 use crate::report::BodyMeasures;
 
-/// The pair evaluations a comparison may use, and has used.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PairWork {
     pub(super) allowance: usize,
@@ -33,7 +32,6 @@ pub(super) struct PairWork {
 }
 
 impl PairWork {
-    /// Charge one pair evaluation, or refuse when the allowance is spent.
     fn charge(&mut self) -> Result<(), ResourceLimit> {
         if self.used >= self.allowance {
             return Err(ResourceLimit::budget_exceeded(
@@ -49,7 +47,6 @@ impl PairWork {
     }
 }
 
-/// A body box that bounds the sweep: its corners and its error terms.
 struct Swept {
     index: usize,
     min: [f64; 3],
@@ -57,8 +54,6 @@ struct Swept {
     errors: f64,
 }
 
-/// The sweep box of a body whose box is measured under no reading and has
-/// a lower bound.
 fn swept(index: usize, body: &BodyMeasures) -> Option<Swept> {
     let measured = body.bbox().measured()?;
     if measured.reading().is_some() || !measured.candidates().is_empty() {
@@ -75,7 +70,6 @@ fn swept(index: usize, body: &BodyMeasures) -> Option<Swept> {
     })
 }
 
-/// The exact signature facts of a signature body.
 type SignatureKey = (&'static str, usize, usize, usize, Vec<&'static str>);
 
 fn signature_key(body: &BodyMeasures) -> SignatureKey {
@@ -88,10 +82,8 @@ fn signature_key(body: &BodyMeasures) -> SignatureKey {
     )
 }
 
-/// Whether two bodies of one kind of candidate are compatible.
 type Agree = fn(&BodyMeasures, &BodyMeasures, &Context) -> bool;
 
-/// The compatible pairs `(first, second)`, `first < second`, of `bodies`.
 pub(super) fn compatible_pairs(
     bodies: &[&BodyMeasures],
     context: &Context,
@@ -154,7 +146,6 @@ pub(super) fn compatible_pairs(
     Ok(found)
 }
 
-/// The axis along which the box centres spread the most.
 fn widest_axis(sweeps: &[Swept]) -> Option<usize> {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
@@ -170,9 +161,6 @@ fn widest_axis(sweeps: &[Swept]) -> Option<usize> {
         .max_by(|left, right| (high[*left] - low[*left]).total_cmp(&(high[*right] - low[*right])))
 }
 
-/// An upper bound of the tolerance of every box row between two swept
-/// bodies: both bodies' largest error terms and the relative floor of the
-/// largest coordinate or the document scale.
 fn sweep_tolerance(sweeps: &[Swept], context: &Context) -> f64 {
     let errors = sweeps.iter().map(|sweep| sweep.errors).fold(0.0, f64::max);
     let magnitude = sweeps

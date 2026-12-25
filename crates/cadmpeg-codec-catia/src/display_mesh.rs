@@ -28,7 +28,6 @@ use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
 
-/// The trim triangles and edge rows of one face run.
 struct FaceRun {
     /// Start of the face rows.
     face_start: usize,
@@ -39,14 +38,12 @@ struct FaceRun {
     sag: Option<f32>,
 }
 
-/// A face run whose edge and vertex tables close.
 struct ParsedRun {
     run: FaceRun,
     vertices: Vec<[f64; 3]>,
     vertex_at: usize,
 }
 
-/// A face run with the coordinate table its handles select.
 type PairedRun<'a> = (&'a FaceRun, Option<&'a [[f32; 3]]>);
 
 struct EmittedFace {
@@ -68,11 +65,6 @@ struct Coordinates<'a> {
     table: &'a [[f32; 3]],
 }
 
-/// Emit one display tessellation per addressed body of each complete face run.
-///
-/// `main` is the reconstructed main data stream that holds the face runs.
-/// Returns whether several tables store different points and the face runs
-/// select none.
 pub(crate) fn attach(
     tables: &VisualizationTables,
     main: &[u8],
@@ -127,7 +119,6 @@ pub(crate) fn attach(
         }
     }
     if let Some(spine) = point_run::display_spine(main) {
-        // A point-run store that transfers no solid leaves its run unread here.
         if !has_point_run(ir, families) {
             for (run, table) in &mut paired {
                 if run.packets.len() == spine.face_count {
@@ -227,7 +218,6 @@ fn charge_delimiter(report: &mut DecodeBody) {
     );
 }
 
-/// Emit the paired runs, and state whether a delimiter-assumed run emitted.
 fn emit_runs(
     ir: &mut CadIr,
     report: &mut DecodeBody,
@@ -516,7 +506,6 @@ impl<'a> TopologyIndex<'a> {
         }
     }
 
-    /// The body that owns the shell of `face`.
     pub(crate) fn body(&self, face: &cadmpeg_ir::topology::Face) -> Option<&'a BodyId> {
         let region = &self.shells.get(&face.shell)?.region;
         self.regions.get(region).map(|region| &region.body)
@@ -551,14 +540,11 @@ impl<'a> TopologyIndex<'a> {
             .map(|construction| construction.definition())
     }
 
-    /// Edge end points of every ring of `face`, or `None` when one is absent.
     pub(crate) fn loop_vertices(&self, face: &cadmpeg_ir::topology::Face) -> Option<Vec<Point3>> {
         let found = self.toleranced_loop_vertices(face)?;
         Some(found.into_iter().map(|(point, _)| point).collect())
     }
 
-    /// Edge end points of every ring of `face` with the tolerance that each
-    /// vertex states, or `None` when one is absent.
     pub(crate) fn toleranced_loop_vertices(
         &self,
         face: &cadmpeg_ir::topology::Face,
@@ -760,7 +746,6 @@ fn triangles_on_plane(
     })
 }
 
-/// Whether every triangle vertex lies on the carrier of `owner`.
 fn triangles_on_carrier(
     triangles: &[[u32; 3]],
     owner: &FaceOwner,
@@ -780,8 +765,6 @@ fn triangles_on_carrier(
         })
 }
 
-/// Whether every triangle vertex lies on the carrier and in the loop box of
-/// `owner`, which is not a plane.
 fn triangles_on_owner(
     triangles: &[[u32; 3]],
     owner: &FaceOwner,
@@ -1239,7 +1222,6 @@ mod tests {
         bytes.push(0xff);
         bytes.extend_from_slice(&2u32.to_le_bytes());
         bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
-        // code 0, then code 1: read XYZ and repeat it.
         bytes.push(0x04);
         bytes.push(0xff);
         bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -1254,7 +1236,6 @@ mod tests {
     fn a_one_byte_scalar_count_reconstructs_the_same_rows() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 2, 2, 0x00, 0x00, 0x00, 0x00]);
-        // code 0, then code 1. The scalar count is the one-byte form of `count()`.
         bytes.push(0x04);
         bytes.push(3);
         bytes.extend_from_slice(&f32s(&[1.0, 2.0, 3.0]));
@@ -1617,7 +1598,6 @@ mod tests {
         assert!(ir.model.tessellations.is_empty());
     }
 
-    /// One standard body whose faces are the ordinals below `count`.
     fn standard_faces(count: usize) -> (CadIr, crate::face_family::FaceFamilies) {
         let mut ir = CadIr::empty();
         let body = cadmpeg_ir::ids::BodyId::mint("catia:standard:body#0").expect("id");
@@ -1691,8 +1671,6 @@ mod tests {
         );
     }
 
-    /// A table, its declared chain, the face rows, and an inline point-run
-    /// edge table that is not a handle row.
     fn declared_run(packets: &[Vec<u8>], face_rows: usize) -> Vec<u8> {
         let points: Vec<[f32; 3]> = (0..256u16)
             .map(|index| match index {
