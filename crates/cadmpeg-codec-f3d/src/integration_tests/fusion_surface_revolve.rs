@@ -12,9 +12,6 @@ use serde_json::Value;
 use crate::test_support::design_facts::{picks, rows, scalar, sole_operation, wire};
 use crate::F3dCodec;
 
-/// The document and its one Revolve, after checking that the neutral model
-/// validates and that the Revolve has the fields that both saves share: the Z
-/// origin axis, a symmetric 90-degree angle, and a new surface body.
 fn symmetric_surface_revolve(bytes: &[u8]) -> Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -46,8 +43,6 @@ fn symmetric_surface_revolve(bytes: &[u8]) -> Value {
 
 #[test]
 fn a_symmetric_surface_revolve_of_a_closed_profile_resolves() {
-    // Fusion: a closed rectangle on XZ revolved about Z, isSolid false,
-    // Symmetric 90 deg; one surface body of four faces.
     let revolve = symmetric_surface_revolve(include_bytes!(
         "../../../../corpus/f3d/symmetric_surface_revolve.f3d"
     ));
@@ -62,8 +57,6 @@ fn a_symmetric_surface_revolve_of_a_closed_profile_resolves() {
 
 #[test]
 fn a_symmetric_surface_revolve_of_an_open_line_resolves_its_curve() {
-    // Fusion: one open line on XZ, selected with createOpenProfile, revolved
-    // about Z, isSolid false, Symmetric 90 deg; one cylindrical face.
     let revolve = symmetric_surface_revolve(include_bytes!(
         "../../../../corpus/f3d/open_profile_surface_revolve.f3d"
     ));
@@ -73,9 +66,6 @@ fn a_symmetric_surface_revolve_of_an_open_line_resolves_its_curve() {
     assert_eq!(pick["target"]["kind"], "sketch_entity", "{pick}");
 }
 
-/// Fusion: a rectangle on XZ at positive x revolved about Z, two sides of 90
-/// and -30 deg. The body lies between 30 and 90 deg from +x toward +y, so the
-/// turn runs about +z.
 #[test]
 fn a_two_sided_revolve_with_a_negative_angle_starts_on_side_one() {
     let bytes = include_bytes!("../../../../corpus/f3d/revolve_two_sides_negative.f3d");

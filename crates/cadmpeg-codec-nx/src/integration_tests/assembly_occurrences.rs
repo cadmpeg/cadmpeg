@@ -64,7 +64,6 @@ fn placement_with_translation(uuid: &str, translation: [f64; 3]) -> Vec<u8> {
     placement_with_rows(uuid, &rows)
 }
 
-/// The placement frame of the atoms of the first three matrix rows.
 fn placement_with_rows(uuid: &str, rows: &[u8]) -> Vec<u8> {
     let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
     frame.extend(rows);
@@ -90,7 +89,6 @@ fn component_occurrences(result: &DecodeResult) -> Vec<&Occurrence> {
     result.ir().model.occurrences.iter().collect()
 }
 
-/// The document an occurrence's prototype names.
 fn prototype_document<'r>(
     result: &'r DecodeResult,
     occurrence: &Occurrence,
@@ -140,8 +138,6 @@ fn file_with_part(part: Vec<u8>) -> Vec<u8> {
 fn a_frame_rotation_within_the_limit_gives_a_rigid_occurrence() {
     const HALF: [u8; 4] = [0x50, 0, 0, 0];
     const MINUS_HALF: [u8; 4] = [0xd0, 0, 0, 0];
-    /// A made-up entry: the cosine of a twelfth of a turn, larger by about
-    /// `3e-5`.
     const COSINE: [u8; 4] = [0x50, 0x0b, 0xb6, 0xb6];
     let rows = [
         &COSINE[..],
@@ -232,8 +228,6 @@ fn part_without_length_expressions_emits_millimeter_placements_by_assumption() {
     ));
 }
 
-/// Placement frame with an identity rotation, a part reference, and the
-/// fourth-row weight atom.
 fn referenced_placement(reference: u8, translation: [f64; 3], weight: &[u8]) -> Vec<u8> {
     identified_placement(reference, translation, weight, "host.GenuineInt.1.0.2.3")
 }
@@ -263,7 +257,6 @@ fn identified_placement(
     frame
 }
 
-/// Roster with one use of `prototype` under `identity`.
 fn fastload_structure_with_one_use(identity: &str, prototype: &str) -> Vec<u8> {
     let mut bytes = vec![1, 2, 0x42, 0];
     bytes.extend([1, 2]);
@@ -282,8 +275,6 @@ fn fastload_structure_with_one_use(identity: &str, prototype: &str) -> Vec<u8> {
     structure
 }
 
-/// One roster-placed frame (part reference 4, `FRAME_UUID`, prototype `a`) and
-/// one frame that only the part-reference order can place (reference 6).
 fn roster_and_order_file(children: &[&str]) -> Vec<u8> {
     let mut part = identified_placement(4, [1.0, 0.0, 0.0], &[1], FRAME_UUID);
     part.extend(referenced_placement(6, [5.0, 0.0, 0.0], &[1]));
@@ -300,8 +291,6 @@ fn roster_and_order_file(children: &[&str]) -> Vec<u8> {
     ])
 }
 
-/// `EXTREFSTREAM` with one record of `O` entries: the owning part, then
-/// `children` in order.
 fn external_children(children: &[&str], restricting: &[usize]) -> Vec<u8> {
     let mut strings = vec!["asm.prt", "O", "dir", "RM", "R"];
     strings.extend(children);
@@ -527,10 +516,6 @@ fn unequal_placement_and_use_counts_withhold_the_uuid_group() {
     ));
 }
 
-/// A STEP twin occurrence: child filename, translation, and the sign of the
-/// child z axis along the assembly z axis. Its rotation turns about the child
-/// z axis or reverses it, and fixes the off-axis centres of the box, cover,
-/// plate, and window.
 struct StepUse {
     child: &'static str,
     translation: [f64; 3],
@@ -595,8 +580,6 @@ const STEP_USES: [StepUse; 36] = [
     step_use(WINDOW, [20.85, 16.6875, 88.875], 1.0),
 ];
 
-/// The centre of each child part, in the NX child frame and in the STEP twin's
-/// child frame. Fastener centres lie on the child z axis.
 fn child_centres(child: &str) -> ([f64; 3], [f64; 3]) {
     match child {
         NUT => ([0.0, 0.0, 1.6], [0.0, 0.0, 0.0]),
@@ -611,8 +594,6 @@ fn child_centres(child: &str) -> ([f64; 3], [f64; 3]) {
     }
 }
 
-/// The NX re-creation of the assembly mates its fasteners up to 0.05 mm and
-/// 0.006 rad away from the `SolidWorks` original.
 const MTC_CENTRE_TOLERANCE_MM: f64 = 0.06;
 const MTC_AXIS_TOLERANCE_RAD: f64 = 0.01;
 

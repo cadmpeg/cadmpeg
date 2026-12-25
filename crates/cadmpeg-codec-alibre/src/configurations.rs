@@ -17,7 +17,6 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use crate::assembly::DEFAULT_CONFIGURATION;
 use crate::part21::{Instance, Part21, Value};
 
-/// The configurations that a component file states.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Configurations {
     /// The name of each configuration, in list order.
@@ -26,8 +25,6 @@ pub(crate) struct Configurations {
     active: Option<String>,
 }
 
-/// The configurations of a parsed `STEP_DATA` stream. `None` where the stream
-/// has no root entity, or the root entity no list of configurations.
 pub(crate) fn stated(part: &Part21) -> Option<Configurations> {
     let (root, list, active, entity) =
         part.instances
@@ -54,7 +51,6 @@ pub(crate) fn stated(part: &Part21) -> Option<Configurations> {
     })
 }
 
-/// The configurations of a component definition of the assembly.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Component {
     /// What the file states, or `None` where its configurations do not read.
@@ -64,8 +60,6 @@ pub(crate) struct Component {
 }
 
 impl Component {
-    /// The configurations of `definition`, whose file states `stated`, among
-    /// the `design` configurations of the assembly it merged into.
     pub(crate) fn new(
         stated: Option<Configurations>,
         definition: &ProductDefinitionId,
@@ -84,7 +78,6 @@ impl Component {
         }
     }
 
-    /// The design configuration of the name `name`, where one alone has it.
     fn local(&self, name: &str) -> Option<&ConfigurationId> {
         let mut found = self.local.iter().filter(|(stored, _)| stored == name);
         match (found.next(), found.next()) {
@@ -94,18 +87,12 @@ impl Component {
     }
 }
 
-/// The configuration that an occurrence states for the name `name` of its
-/// inclusion: none where the component `file` decodes in that configuration,
-/// and the reason where the decode cannot state it. `component` is `None` for
-/// a component that did not decode.
 pub(crate) fn used(
     component: Option<&Component>,
     file: &str,
     name: &str,
 ) -> Result<Option<ConfigurationRef>, String> {
     let Some(component) = component else {
-        // Every document has the default name at first, and an external
-        // component states no other to compare with.
         return Ok((name != DEFAULT_CONFIGURATION)
             .then(|| NonBlankString::new(name).map(ConfigurationRef::Named))
             .flatten());
@@ -140,9 +127,6 @@ pub(crate) fn used(
     })
 }
 
-/// The attributes of a `DESIGNASSEMBLYCONFIGURATION` that state another value
-/// than the public files do and that the decode does not map. Attribute 5 is 1
-/// in the files without a constraint and 2 in the files with one.
 pub(crate) fn unmapped(record: &Instance) -> Vec<usize> {
     let integers: [(usize, &[i64]); 6] = [
         (2, &[0]),
@@ -157,7 +141,6 @@ pub(crate) fn unmapped(record: &Instance) -> Vec<usize> {
         let holds = value.as_int().is_some_and(|value| usual.contains(&value));
         (!holds).then_some(index)
     });
-    // Attributes 8, 9 and 27 are the lists that the reader maps.
     let filled = (10..record.args.len()).filter(|index| {
         *index != 27
             && record.arg(*index).is_some_and(|value| match value {
@@ -241,7 +224,6 @@ mod tests {
             used(Some(&assembly), "sub", "Alt"),
             Ok(Some(ConfigurationRef::Local(alt)))
         );
-        // The configurations of a part are no design configurations.
         let part = Component {
             local: Vec::new(),
             ..assembly
@@ -250,7 +232,6 @@ mod tests {
         assert!(reason.contains("decodes in its active"), "{reason}");
         let reason = used(Some(&part), "part", "Other").unwrap_err();
         assert!(reason.contains("does not hold"), "{reason}");
-        // The default name is no exception where another one is active.
         let turned = Component {
             stated: Some(Configurations {
                 names: vec!["Config<1>".to_owned(), "Alt".to_owned()],
@@ -259,7 +240,6 @@ mod tests {
             local: Vec::new(),
         };
         assert!(used(Some(&turned), "part", "Config<1>").is_err());
-        // An external component keeps the name.
         assert_eq!(used(None, "gone", "Config<1>"), Ok(None));
         assert_eq!(
             used(None, "gone", "Alt"),

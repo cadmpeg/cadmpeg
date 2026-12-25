@@ -21,9 +21,7 @@ use crate::layout::{
 
 /// The stream that maps cluster streams to their space-map identifiers (§3.1).
 const CLUSTER_TABLE_STREAM: &str = "PSMclustertable";
-/// The stream name of cluster 0.
 const CLUSTER_ZERO_NAME: &str = "PSMcluster0";
-/// The type table.
 pub(crate) const TYPE_TABLE_STREAM: &str = "PSMtypetable";
 
 /// Bit of a space-map item's flags that selects the class rule's declaration
@@ -37,21 +35,14 @@ const FORM_SHIFT: u32 = 6;
 /// Low bits of an object identifier that hold its serial (§3.1).
 const SERIAL_BITS: u32 = 13;
 
-/// One item of a space map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SpaceItem {
-    /// The object's offset in the cluster stream.
     pub(crate) offset: usize,
-    /// The object identifier.
     pub(crate) id: u32,
-    /// The item's form word; the object's form is this value shifted right by
-    /// six bits.
     pub(crate) form_word: u16,
-    /// The item's flags.
     pub(crate) flags: u16,
 }
 
-/// A parsed space map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SpaceMap {
     items: Vec<SpaceItem>,
@@ -60,7 +51,6 @@ pub(crate) struct SpaceMap {
 }
 
 impl SpaceMap {
-    /// Parse a space-map stream. The items end at the stream end.
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         if bytes.get(..space_map_header::MAGIC_VALUE.len())? != space_map_header::MAGIC_VALUE {
             return None;
@@ -82,7 +72,6 @@ impl SpaceMap {
                 bytes,
                 at.checked_add(space_map_item::LENGTH)?,
             )?);
-            // The length word does not count itself.
             let size = length.checked_add(2)?;
             if size < space_map_item::LEN {
                 return None;
@@ -106,14 +95,12 @@ impl SpaceMap {
         (at == bytes.len()).then_some(Self { items, free })
     }
 
-    /// The items in stored order.
     #[cfg(test)]
     pub(crate) fn items(&self) -> &[SpaceItem] {
         &self.items
     }
 }
 
-/// One object of a cluster: its frame fields and its bytes, frame included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Object<'a> {
     pub(crate) id: u32,
@@ -122,7 +109,6 @@ pub(crate) struct Object<'a> {
     pub(crate) bytes: &'a [u8],
 }
 
-/// Why the space maps assigned to `PSMcluster0` could not be loaded.
 pub(crate) enum ClusterMapError {
     /// A stream could not be opened without hitting a session resource limit.
     Read(String),
@@ -145,7 +131,6 @@ pub(crate) struct ClusterMaps {
     pub(crate) cluster_table_assumed: Option<String>,
 }
 
-/// Parsed space maps and type table for a document's cluster 0.
 pub(crate) struct DocumentMaps {
     pub(crate) maps: Vec<(u32, SpaceMap)>,
     pub(crate) types: TypeTable,
@@ -343,7 +328,6 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
     (at == bytes.len()).then_some(found?)
 }
 
-/// A cluster stream read through one or more space maps.
 #[derive(Debug, Clone)]
 pub(crate) struct Cluster<'a> {
     bytes: &'a [u8],
@@ -393,8 +377,6 @@ impl<'a> Cluster<'a> {
         })
     }
 
-    /// The object at item `index`, when its bytes lie in the stream and its
-    /// frame matches its item.
     fn object_at(&self, index: usize) -> Option<Object<'a>> {
         let item = self.items.get(index)?;
         let end = match self.items.get(index.checked_add(1)?) {
@@ -420,9 +402,6 @@ impl<'a> Cluster<'a> {
         })
     }
 
-    /// Whether `id` belongs to a cluster of this stream, names none of its
-    /// items, and has its serial in that cluster's free list: the document
-    /// deleted that object.
     pub(crate) fn is_freed(&self, id: u32) -> bool {
         let serial = id & ((1 << SERIAL_BITS) - 1);
         let cluster = id >> SERIAL_BITS;
@@ -432,18 +411,15 @@ impl<'a> Cluster<'a> {
             })
     }
 
-    /// The object with identifier `id`.
     pub(crate) fn object(&self, id: u32) -> Option<Object<'a>> {
         self.object_at(*self.by_id.get(&id)?)
     }
 
-    /// Every readable object in stored order.
     pub(crate) fn objects(&self) -> impl Iterator<Item = Object<'a>> + '_ {
         (0..self.items.len()).filter_map(|index| self.object_at(index))
     }
 }
 
-/// A parsed type table: the class names and the form-to-declaration links.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TypeTable {
     names: Vec<String>,
@@ -452,8 +428,6 @@ pub(crate) struct TypeTable {
 }
 
 impl TypeTable {
-    /// Parse a `PSMtypetable` stream: the named declarations, then the
-    /// compact records to the stream end.
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         let declared = section_count(bytes, 0)?;
         let mut at = section_header::LEN;
@@ -569,8 +543,6 @@ fn assumed_layout(name: &str) -> Option<&'static str> {
     })
 }
 
-/// The record count of the section header at `at`, when its two counts are
-/// equal.
 fn section_count(bytes: &[u8], at: usize) -> Option<usize> {
     let magic = bytes.get(at..at.checked_add(section_header::MAGIC_VALUE.len())?)?;
     if magic != section_header::MAGIC_VALUE {
@@ -581,7 +553,6 @@ fn section_count(bytes: &[u8], at: usize) -> Option<usize> {
     (count == repeat).then_some(usize::from(count))
 }
 
-/// The class name of the named declaration at `at` and the offset after it.
 fn declaration(bytes: &[u8], at: usize, expected: usize) -> Option<(String, usize)> {
     let index = usize::try_from(View::u32_le_at(
         bytes,

@@ -21,10 +21,6 @@ use cadmpeg_ir::report::{
 };
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one Fusion `.f3d` transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`F3dLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum F3dLossCode {
     CamToolNumberReferenceAssumed,
@@ -1889,7 +1885,6 @@ pub(crate) enum F3dLossCode {
 }
 
 impl F3dLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -3054,7 +3049,6 @@ impl F3dLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -3895,7 +3889,6 @@ impl F3dLossCode {
         }
     }
 
-    /// The shared cross-codec category this loss reports under.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::FeatureBodyHistoryIncomplete
@@ -4753,7 +4746,6 @@ impl F3dLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
@@ -4765,10 +4757,6 @@ impl F3dLossCode {
         .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `f3d/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -4822,7 +4810,6 @@ mod tests {
         }
     }
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = F3dLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -5669,7 +5656,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -5690,7 +5676,6 @@ mod tests {
         assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in F3dLossCode::ALL {

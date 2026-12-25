@@ -8,7 +8,6 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::report::check::Check;
 use std::io::{Cursor, Read, Write};
 
-/// A design whose one timeline item is a captured `Position`.
 fn position_design() -> Vec<u8> {
     position_design_on(crate::test_support::assembly_fixture::f3d_without_brep(
         "assembly-design",
@@ -17,15 +16,10 @@ fn position_design() -> Vec<u8> {
     ))
 }
 
-/// The `position_design` streams added to the archive `base`.
 fn position_design_on(base: Vec<u8>) -> Vec<u8> {
     timeline_design_on(base, &[500], &[], &[])
 }
 
-/// The `position_design` streams added to the archive `base`, with a
-/// timeline whose items are `items`, the further type rows `extra_types`
-/// (class tags from `264`), and the records `records` after the timeline
-/// record.
 fn timeline_design_on(
     base: Vec<u8>,
     items: &[u64],
@@ -211,8 +205,6 @@ fn a_timeline_is_one_ordered_container_of_the_root_scope() {
     assert!(design.is_empty(), "{design:#?}");
 }
 
-/// A version-2 timeline group record of class tag `264`: plain prefix,
-/// ordinal, flag, members, two flag bytes, and label.
 fn timeline_group(record: u32, ordinal: u32, members: &[u32], label: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     crate::test_support::indexed_header(&mut bytes, *b"264", record);
@@ -326,8 +318,6 @@ fn timeline_groups_are_folders_and_no_features() {
     assert!(design.is_empty(), "{design:#?}");
 }
 
-/// A group whose members are not all items of its timeline stands for no
-/// folder and charges the unread-group loss; its item is still no feature.
 #[test]
 fn a_group_whose_members_are_no_run_has_no_folder() {
     let bytes = timeline_design_on(
@@ -415,7 +405,6 @@ fn reciprocal_hole_design(
     );
     lp_utf16(&mut bulk, "Hole");
     let tail_at = cadmpeg_core::decode::u64_from_index(bulk.len());
-    // The Thread member adds one marked reference and moves every later field by 11.
     let shift = if threaded { 11 } else { 0 };
     let mut tail = vec![0u8; 98 + shift];
     tail[..4].copy_from_slice(&1u32.to_le_bytes());
@@ -480,9 +469,6 @@ fn reciprocal_hole_design(
     (zip.finish().unwrap().into_inner(), tail_at)
 }
 
-/// The suppression flags of a reciprocal Hole tail decide its suppression and
-/// a conflict loss names two different flags, whether the current and
-/// preceding history-state identities are null, present, or one of each.
 #[test]
 fn reciprocal_hole_suppression_reaches_the_projected_feature() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -549,8 +535,6 @@ fn reciprocal_hole_suppression_reaches_the_projected_feature() {
                 assert!(conflicts.is_empty(), "{case}");
             }
 
-            // The design holds no scope for Thread record 100, so its stored
-            // flag has no Thread feature to reach.
             let unbound = losses
                 .iter()
                 .filter(|loss| loss.code == F3dLossCode::FeatureThreadSuppressionUnbound.kind())

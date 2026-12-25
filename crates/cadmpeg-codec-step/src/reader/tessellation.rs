@@ -489,9 +489,6 @@ pub(super) fn decode(
             .filter(|owners| owners.len() == 1)
             .and_then(|owners| owners.iter().next())
             .cloned();
-        // A mesh of one product that represents no one body displays the
-        // product's exact bodies where the product has some, and is the
-        // product's own geometry, a part stated as triangles, where it has none.
         let body = if owner.is_some() && !body_container_items.contains(&id) {
             None
         } else {
@@ -551,13 +548,6 @@ pub(super) fn decode(
     })
 }
 
-/// How a tessellated item addresses the coordinate list it shares.
-///
-/// A STEP tessellated item states either a PNINDEX list, which names the
-/// coordinates it uses, or no PNINDEX at all, in which case its triangle
-/// indices name them directly. The two are one statement of the record, so
-/// they are one value: the coordinate set exists exactly when the record
-/// states no PNINDEX.
 enum CoordinateAddressing {
     /// The record states a PNINDEX list.
     PnIndex,
@@ -580,13 +570,9 @@ enum AssociationMode {
     DetachedAnnotation,
 }
 
-/// Distinct inherited placements that one association walk follows into a
-/// tessellated item. Past it, the item and the items it contains keep source
-/// coordinates.
 // resource-cap: MAX_ITEM_PLACEMENTS = 4
 const MAX_ITEM_PLACEMENTS: usize = 64;
 
-/// The state of one association walk.
 #[derive(Default)]
 struct AssociationWalk {
     /// Items on the current path.
@@ -706,8 +692,6 @@ impl TessellationItemAssociator<'_, '_, '_> {
         Ok(())
     }
 
-    /// Marks `id` and every item it contains as reached through more than
-    /// `MAX_ITEM_PLACEMENTS` placements.
     fn crowd(&mut self, id: u64) -> Result<(), CodecError> {
         let _depth_guard = self.ctx.enter_nested("step_tessellation_association")?;
         if !self.walk.crowded.insert(id) {
@@ -746,8 +730,6 @@ fn distinct_placement_count(placements: &[Transform]) -> usize {
         .len()
 }
 
-/// Transform coefficients are finite, so two transforms compare equal exactly
-/// when their coefficient bits match after negative zero folds into zero.
 fn placement_key(placement: Transform) -> [[u64; 4]; 3] {
     placement
         .affine_rows()
@@ -876,10 +858,6 @@ fn product_linked_representations(exchange: &Exchange) -> BTreeSet<u64> {
     linked
 }
 
-/// The product definitions whose shape lists each tessellated item: through
-/// a `SHAPE_DEFINITION_REPRESENTATION` of its product definition shape, the
-/// representations a `SHAPE_REPRESENTATION_RELATIONSHIP` with no transformation
-/// joins to it, and the tessellated solids and shells among their items.
 fn definition_items(
     exchange: &Exchange,
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
@@ -1023,7 +1001,6 @@ fn entity_parameter<'a>(
     partial.parameters.get(index + offset)
 }
 
-/// One triangulated tessellation entity, parsed from the record's partial names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TriangulatedEntity {
     Face,

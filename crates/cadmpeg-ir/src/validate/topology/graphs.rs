@@ -44,10 +44,6 @@ fn run_indexed_chunks<T: Send>(
     })
 }
 
-/// Each coedge is in a ring of coedges of its edge that closes, and the two of
-/// a ring of two have opposite senses. A ring whose coedge is in a shell that
-/// is marked or holds a partial face may not state each use of its edge, so
-/// the senses are not checked.
 pub(in crate::validate) fn check_coedge_pairing(
     ir: &CadIr,
     findings: &mut Vec<Finding>,
@@ -581,8 +577,6 @@ fn check_cage_shells(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Checks whether `item` was already seen, using a linear scan for small
-/// lists (`<= 8`) and a reused `FastSet` for larger ones.
 #[inline]
 fn dup_check<'a>(
     item: &'a str,
@@ -600,10 +594,6 @@ fn dup_check<'a>(
     }
 }
 
-/// Each stored child list names children whose parent pointer names its
-/// owner, and each child is listed by the owner its parent pointer names: a
-/// region's `shells`, a face's `loops`, and a loop ring's `coedges` (D29). A
-/// shell's `members` name each wire edge, free vertex, and cage once.
 pub(in crate::validate) fn check_child_list_reciprocity(
     ir: &CadIr,
     findings: &mut Vec<Finding>,
@@ -866,9 +856,6 @@ fn unlisted_error(findings: &mut Vec<Finding>, child: &str, kind: &str, parent: 
     );
 }
 
-/// An edge with no vertex has a carrier curve and no `param_range`, and each
-/// of its coedges is the only coedge of its loop. The carrier's closure is
-/// checked with the edge endpoints.
 pub(in crate::validate) fn check_closed_edges(ir: &CadIr, findings: &mut Vec<Finding>) {
     if ir.geometry.edges.iter().all(|edge| edge.ends.is_some()) {
         return;
@@ -919,7 +906,6 @@ pub(in crate::validate) fn check_closed_edges(ir: &CadIr, findings: &mut Vec<Fin
     }
 }
 
-/// The root of `node`, halving the path on the way.
 fn component_root(parents: &mut [u32], mut node: u32) -> u32 {
     let mut idx = index_from_u32(node);
     while parents[idx] != node {
@@ -1018,7 +1004,6 @@ pub(in crate::validate) fn check_shell_connectivity(
             }
         }
     }
-    // Build CSR of incidences per dense face index.
     let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, face_count + 1).collect();
     for &(f_idx, _) in &pairs {
         offsets[index_from_u32(f_idx) + 1] += 1;

@@ -36,7 +36,6 @@ fn body_pick(ir: &CadIr) -> Value {
     })
 }
 
-/// The fixture with its body named by the timeline.
 fn named() -> CadIr {
     let mut ir = document();
     ir.design.names = NameTable::from(BTreeMap::from([(

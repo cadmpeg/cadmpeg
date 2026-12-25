@@ -114,7 +114,6 @@ struct InferredEdgeAccuracy {
 #[derive(Clone)]
 struct Use {
     edge: usize,
-    // Increasing curve parameter order.
     vertices: [(usize, Point3); 2],
     curve: NurbsCurve,
     pcurve: PcurveGeometry,
@@ -397,7 +396,6 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
     Some((specs, (corner_order[0] + 1) % 4 == corner_order[1]))
 }
 
-/// The start node of each side on the closed walk over four distinct nodes.
 fn walk_corners(sides: [[usize; 2]; 4]) -> Option<[usize; 4]> {
     let directions = link_directions(&sides)?;
     let mut corners = [0; 4];

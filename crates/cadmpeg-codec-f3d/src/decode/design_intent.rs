@@ -69,24 +69,20 @@ use crate::records::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// Everything phase 2 reads.
 pub(super) struct DesignInputs<'a> {
     pub(super) ctx: &'a DecodeContext<'a>,
     pub(super) scan: &'a ContainerScan<'a>,
     pub(super) prereqs: &'a ProductPrereqs,
-    /// The decoded phase-1 timelines. Phase 2 does not run without them.
     pub(super) timelines: &'a [DesignFeatureTimeline],
     pub(super) products: DesignProducts<'a>,
     pub(super) geometry: DesignGeometry<'a>,
 }
 
-/// Product structure that Design features name.
 pub(super) struct DesignProducts<'a> {
     pub(super) occurrences: &'a [Occurrence],
     pub(super) definitions: &'a [cadmpeg_ir::products::ProductDefinition],
 }
 
-/// Decoded geometry that Design features bind to.
 pub(super) struct DesignGeometry<'a> {
     pub(super) body_keys: &'a [cadmpeg_asm::brep::records::BodyNativeKey],
     pub(super) primary_brep: Option<&'a str>,
@@ -97,14 +93,10 @@ pub(super) struct DesignGeometry<'a> {
     pub(super) assets: &'a [Asset],
     pub(super) tolerances: &'a Tolerances,
     pub(super) persistent_subentity_tags: &'a [PersistentSubentityTag],
-    /// The face tag groups of the bodies outside the current model that carry
-    /// a name of a current face.
     pub(super) replaced_subentity_tags: &'a [PersistentSubentityTag],
     pub(super) path: DesignPath,
 }
 
-/// Session path as phase 2 sees it. Phase 2 discards the history projection
-/// caches on the geometry path only.
 #[derive(Clone, Copy)]
 pub(super) enum DesignPath {
     /// A B-rep was transferred.
@@ -113,15 +105,11 @@ pub(super) enum DesignPath {
     Bodyless,
 }
 
-/// Native Design records that phase 2 produces.
 #[derive(Debug, Default)]
 pub(super) struct DesignNative {
-    /// Parameters read once for the ownership and design passes.
     pub(super) parameters: Vec<crate::design::parameters::Parameter>,
     pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
-    /// The ASM history of each parameter scope that binds one, by scope id.
     pub(super) scope_histories: std::collections::HashMap<String, String>,
-    /// The scopes that make or change bodies of which none is active.
     pub(super) inactive_outputs: std::collections::BTreeSet<String>,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
@@ -164,7 +152,6 @@ pub(super) struct DesignNative {
     pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
     design_body_bounds: Vec<DesignBodyBounds>,
     pub(super) design_configurations: Vec<NativeDesignConfiguration>,
-    /// Count of root records that no table document receives.
     pub(super) configuration_roots_unbound: usize,
     /// Phase-1 scopes with their design-intent bindings. Supersedes the
     /// product-prerequisite scopes in native storage.
@@ -181,8 +168,6 @@ pub(super) struct DesignNative {
 }
 
 impl DesignNative {
-    /// Move every record into native storage, after the product prerequisites.
-    /// Record headers join the phase-1 headers.
     pub(super) fn store(self, native: &mut F3dNative) {
         let Self {
             body_history_tails: _,
@@ -282,17 +267,13 @@ impl DesignNative {
     }
 }
 
-/// Everything phase 2 produces.
 #[derive(Debug)]
 pub(super) struct DesignOutputs {
     pub(super) tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     pub(super) native: DesignNative,
     pub(super) assets: Vec<Asset>,
-    /// The sketches that the sketch records state.
     pub(super) sketches: crate::design::sketches::Sketches,
-    /// Losses in decode order. They follow the geometry losses.
     pub(super) losses: Vec<LossNote>,
-    /// Parts the design decode gave up.
     pub(super) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 }
 
@@ -341,7 +322,6 @@ pub(super) fn decode_non_history_design_intent(
     })
 }
 
-/// The Canvas and Decal images of a design and the scopes that place them.
 struct ScopeImages<'a> {
     ctx: &'a DecodeContext<'a>,
     scan: &'a ContainerScan<'a>,
@@ -352,8 +332,6 @@ struct ScopeImages<'a> {
     geometry_assets: &'a [Asset],
 }
 
-/// Add the raster assets of the Canvas and Decal images of timeline scopes
-/// to `assets`, and the losses the Decal projection reports to `losses`.
 fn project_scope_images(
     images: &ScopeImages<'_>,
     assets: &mut Vec<Asset>,
@@ -388,14 +366,6 @@ pub(super) struct ProjectedImages {
     pub(super) decals: Vec<DesignDecalImage>,
 }
 
-/// The image assets phase 2 adds to the model, and the losses their
-/// projection reports, for a decode that stops before phase 2.
-///
-/// It reads the phase-1 scopes. Phase 2 keeps the kind, stream, record index
-/// and frame offsets of every Canvas and Decal scope, which are all the image
-/// reads use. Phase 2 also binds the assembly alignments that can refuse a
-/// stream's authored order, which these scopes do not see, so a stream whose
-/// alignment phase 2 refuses still places its images here.
 pub(super) fn decode_scope_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -437,12 +407,8 @@ pub(super) fn decode_scope_images(
     })
 }
 
-/// Part kind of an ASM history partition whose states do not read.
 pub(super) const HISTORY_PART: &str = "asm-history";
 
-/// The history of one BREP stream. A history whose states do not read is
-/// given up over its partition, from its start to the end of the stream,
-/// into `given_up`.
 fn decode_asm_history(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -577,7 +543,6 @@ fn decode_histories(
     const PARALLEL_WINDOW: u64 = 128 * 1024 * 1024;
     const NORMAL_INFLIGHT: u64 = 32 * 1024 * 1024;
     const WAVE_LIMIT: usize = 32;
-    // Only a single-pair history-only result can supply a Derived Base snapshot.
     let snapshots = bindings
         .iter()
         .filter(|binding| binding.history_only && binding.pair_count() == 1)
@@ -585,9 +550,6 @@ fn decode_histories(
         .collect::<std::collections::HashSet<_>>();
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
-    // A trailing stream larger than the light window can exhaust the
-    // shared allowance by itself. Give it the committed prefix's budget
-    // and the whole pool for its inner steps, without a speculative walk.
     let end = breps
         .iter()
         .rposition(|brep| brep.uncompressed_len <= PARALLEL_WINDOW)
@@ -829,13 +791,11 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// Make the next phase-2 run on this thread fail with `failure()`.
 #[cfg(test)]
 pub(crate) fn inject_failure(failure: fn() -> CodecError) {
     INJECTED_FAILURE.with(|slot| slot.set(Some(failure)));
 }
 
-/// Decode design intent over the product prerequisites.
 pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecError> {
     #[cfg(test)]
     if let Some(failure) = INJECTED_FAILURE.with(std::cell::Cell::take) {
@@ -1410,7 +1370,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         history.release_selection_inputs();
         history.compact_record_archive();
     }
-    // These reads report source assumptions independently of the legacy feature projection.
     for (stream, count) in crate::design::feature_project::scope_order::unplaced_positions(
         &design.design_parameter_scopes,
         timelines,
@@ -1556,8 +1515,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &scope_histories,
             );
             pre_group_losses.extend(fillet_bindings.notes);
-            // A fillet or chamfer that took the one history in which its edges
-            // resolve reads its input topology and outputs from that history.
             scope_histories.extend(fillet_bindings.inferred_scope_histories);
             crate::history::fragment_fallback::apply(
                 &mut edge_groups.treatments,
@@ -2223,9 +2180,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     })
 }
 
-/// Indexed records named by parameter scopes: every scope reference and the
-/// record named by a reference-bearing compact Thread trailer, which need not
-/// occur in the scope reference table.
 pub(super) fn scope_related_indices(
     scopes: &[crate::records::feature::scope::DesignParameterScope],
 ) -> Vec<(String, u32)> {
@@ -2294,8 +2248,6 @@ pub(super) fn owner_related_indices(
     }))
 }
 
-/// Counts, losses and owner sources that `extend_related_design_records`
-/// returns beside the records it adds.
 struct RelatedDesignOutcome {
     /// Construction tracking path references that stay source-only.
     untyped_tracking_paths: usize,
@@ -2364,9 +2316,6 @@ pub(super) struct WorkConstructionInputs<'a> {
     pub(super) scope_histories: &'a HashMap<String, String>,
 }
 
-/// End the companion payloads that no recipe and no dimension frame carries past
-/// a Position scope, and report the payloads that hold records whose companion
-/// is assumed.
 fn settle_companion_payloads(
     prereqs: &ProductPrereqs,
     design: &mut DesignNative,

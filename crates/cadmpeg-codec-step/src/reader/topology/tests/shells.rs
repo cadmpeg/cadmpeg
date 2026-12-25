@@ -324,9 +324,6 @@ fn failed_void_shell_does_not_commit_the_outer_brep() {
     ));
 }
 
-/// A root that fails drops no shell or face that another root built: the
-/// shell, its face, and the styles bound to them stay with the root that
-/// built them.
 #[test]
 fn a_failed_root_keeps_the_shell_a_second_root_built() {
     let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
@@ -351,8 +348,6 @@ fn a_failed_root_keeps_the_shell_a_second_root_built() {
         .bodies
         .iter()
         .any(|body| body.id.as_str() == "step:data:body#70"));
-    // The charge of the failed root names the void shell and its face by the
-    // ids that the root mints for them, and no member that root #70 keeps.
     let root = source.find("#31=").expect("the failed root");
     let head = format!("part data_record stream=\"\" offset={root} ");
     let charges = decoded
@@ -671,9 +666,6 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
         .is_ok());
 }
 
-/// `VERTEX_POINT('',#4)` with `#4` a `DIRECTION` breaks the point type of
-/// `vertex_geometry`. The vertex is given up as unreadable; the solid root
-/// drops with it, and the vertex's charge names the root's face and shell.
 #[test]
 fn a_vertex_on_a_direction_is_unreadable_and_the_root_drops_with_it() {
     let source = include_str!("../../../../tests/fixtures/ap242_vertex_loop.p21")
@@ -751,9 +743,6 @@ fn a_rejected_root_drops_its_shells_and_faces_and_keeps_their_supports() {
         panic!("one charge: {charges:#?}");
     };
     assert_eq!(charge.code, record_undecoded_kind());
-    // The base shell #30, its face #29, and the style binding of the face
-    // drop with the surface model #31, each named by the id the root mints
-    // for it. The oriented shell #33 mints no record of its own.
     assert!(charge.message.contains(" record="), "{}", charge.message);
     assert!(
         charge.message.ends_with(
@@ -838,8 +827,6 @@ fn advanced_brep_mapped_representation_reuses_its_committed_solid_body() {
     assert_valid(result.ir());
 }
 
-/// The start vertex position of each coedge of an edge loop, in ring order
-/// with the coedge sense applied.
 fn loop_starts(ir: &CadIr, loop_id: &cadmpeg_ir::ids::LoopId) -> Vec<[f64; 3]> {
     use cadmpeg_ir::topology::Sense;
 
@@ -896,8 +883,6 @@ fn vector_area(starts: &[[f64; 3]]) -> [f64; 3] {
     area
 }
 
-/// The oriented normal of a planar face: the plane axis, negated for a
-/// reversed face.
 fn oriented_plane_normal(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> [f64; 3] {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -918,8 +903,6 @@ fn oriented_plane_normal(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> [f64;
     [sign * axis.x, sign * axis.y, sign * axis.z]
 }
 
-/// Decodes one solid whose outer shell is `shell` wrapped in `wrappers`
-/// `ORIENTED_CLOSED_SHELL(.F.)` records, over the box `min..max`.
 fn decode_wrapped_box(
     face_use: crate::test_support::box_brep::BoxFaceUse,
     wrappers: usize,
@@ -945,15 +928,10 @@ fn decode_wrapped_box(
     crate::test_support::exchange::decode_inline(&records)
 }
 
-/// Each face of the `2 x 3 x 4` box at the origin, after every orientation
-/// in the chain from the shell occurrence to the base face is composed, has
-/// a sense and a loop that both state the outward normal: the loop vector
-/// area equals the face area times that normal.
 #[test]
 fn reversed_closed_shell_reverses_face_sense_and_loop_traversal() {
     use crate::test_support::box_brep::BoxFaceUse;
 
-    /// Allowance of a vector area component built from exact box coordinates.
     const EPS_VECTOR_AREA: f64 = 1e-12;
 
     let (min, max) = ([0.0, 0.0, 0.0], [2.0, 3.0, 4.0]);

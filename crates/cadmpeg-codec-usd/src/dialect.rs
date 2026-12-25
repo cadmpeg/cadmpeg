@@ -22,11 +22,8 @@ use self::registry_ids::{
     USD_USDC_0_5_0, USD_USDC_0_6_0, USD_USDC_0_7_0, USD_USDC_0_8_0, USD_USDC_0_9_0, USD_USDZ,
 };
 
-/// Key of the text header version in [`DialectMatch::declared`].
 const DECLARED_HEADER: &str = "header";
-/// Key of the binary version in [`DialectMatch::declared`].
 const DECLARED_VERSION: &str = "version";
-/// Key of the root layer member of a package in [`DialectMatch::declared`].
 const DECLARED_ROOT: &str = "root";
 
 fn text_row(cookie: Cookie, version: &str) -> Option<DialectId> {
@@ -61,14 +58,11 @@ fn binary_row(version: [u8; 3]) -> Option<DialectId> {
     })
 }
 
-/// The match of a package whose root layer is the member `root`.
 pub(crate) fn package(root: &str) -> DialectMatch {
     DialectMatch::admitted(USD_USDZ)
         .with_declared_entry(cadmpeg_core::nonblank_const!(DECLARED_ROOT), root)
 }
 
-/// Classifies a layer from its header, with the loss of a text layer of an
-/// undeclared version. A binary layer of an undeclared version is refused.
 pub(crate) fn classify(header: &Header) -> Result<(DialectMatch, Option<LossNote>), CodecError> {
     match header {
         Header::Text { cookie, version } => {

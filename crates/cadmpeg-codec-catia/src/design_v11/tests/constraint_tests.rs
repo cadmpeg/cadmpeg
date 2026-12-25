@@ -51,8 +51,6 @@ const VALUES: u8 = 0x50;
 const FATHER: u8 = 0x51;
 const SOLVE_MANAGER: u8 = 0x52;
 
-/// Entity identities of the fixture sketch's support, its axes, and its first
-/// curve.
 const SUPPORT_ID: u8 = 8;
 const ORIGIN: u8 = 9;
 const H: u8 = 10;
@@ -63,7 +61,6 @@ const C: u8 = 14;
 
 type Curve = (u8, Vec<u8>);
 
-/// A field whose list pairs each entity with the null persistent identity.
 fn list_field(tag: u8, entities: &[u8]) -> Vec<u8> {
     let count = u8::try_from(entities.len()).expect("fixture count");
     let mut field = vec![tag, 0x81 + count, 0x81];
@@ -129,8 +126,6 @@ fn record(entity_id: u8, tag: u8, payload: Vec<u8>) -> ValuedEntity {
     }
 }
 
-/// Decode a part whose entity 5 is a compact sketch with `curves` from
-/// identity 12, and one constraint. The sketch support lists `axes`.
 fn decode_with_axes(
     axes: &[u8],
     curves: Vec<Curve>,
@@ -217,8 +212,6 @@ fn unstated(result: &EditableDecodeResult) -> bool {
     )
 }
 
-/// The one relation of the sketch. The stored curves satisfy it, and no
-/// constraint is unstated.
 fn stated(result: &EditableDecodeResult) -> &SketchRelation<Planar> {
     let [constraint] = result.ir().design.sketch_constraints.as_slice() else {
         panic!("one design constraint");
@@ -250,9 +243,6 @@ fn curve<'r>(result: &'r EditableDecodeResult, operand: &Operand<Planar>) -> &'r
         .expect("the transferred operand")
 }
 
-/// Type 49 is a line parallel to the horizontal axis. The entity after each
-/// operand is a line of the other direction and the other axis, so the
-/// operand selection decides both the kind and the line.
 #[test]
 fn a_type_49_constraint_is_horizontal() {
     let result = decode_constraint(
@@ -273,7 +263,6 @@ fn a_type_49_constraint_is_horizontal() {
     assert_eq!([end.get().u, end.get().v], [3.0, 0.0]);
 }
 
-/// Type 50 is a line parallel to the vertical axis.
 #[test]
 fn a_type_50_constraint_is_vertical() {
     let result = decode_constraint(
@@ -294,8 +283,6 @@ fn a_type_50_constraint_is_vertical() {
     assert_eq!([end.get().u, end.get().v], [0.0, 3.0]);
 }
 
-/// An axis operand is an axis of the sketch only when the sketch's support
-/// lists it.
 #[test]
 fn an_axis_that_the_support_does_not_list_is_no_operand() {
     native(&decode_with_axes(
@@ -401,8 +388,6 @@ fn circle_and_line_pairs_state_their_relation() {
     ));
 }
 
-/// The last operand of type 45 is the mirror line, and the last operand of
-/// type 46 is the equidistant point.
 #[test]
 fn the_last_of_three_operands_is_the_mirror_line_or_the_equidistant_point() {
     let symmetric = decode_constraint(

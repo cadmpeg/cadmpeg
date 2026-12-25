@@ -60,7 +60,6 @@ pub(super) fn listed(
     (!references.is_empty()).then_some((references, records))
 }
 
-/// The attribute that `DATUM_REFERENCE` introduces at `index`.
 fn attribute(record: &RawRecord, index: usize) -> Option<&Value> {
     ["DATUM_REFERENCE", "REFERENCED_MODIFIED_DATUM"]
         .into_iter()

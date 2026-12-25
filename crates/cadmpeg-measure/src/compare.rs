@@ -165,7 +165,6 @@ pub enum Rule {
 }
 
 impl Rule {
-    /// Whether the rule compares a numeric quantity.
     const fn numeric(self) -> bool {
         matches!(self, Self::Equal | Self::Containment)
     }
@@ -454,7 +453,6 @@ impl Comparison {
     }
 }
 
-/// The larger diagonal of the two document boxes.
 fn scale(a: &MeasureReport, b: &MeasureReport) -> f64 {
     [a, b]
         .iter()

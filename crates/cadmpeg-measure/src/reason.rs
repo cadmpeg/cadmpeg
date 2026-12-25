@@ -605,8 +605,6 @@ mod tests {
         }
     }
 
-    /// The rows of the first Markdown table after `heading` whose first cell
-    /// is a code in backticks.
     fn contract_rows(contract: &str, heading: &str) -> Vec<Vec<String>> {
         let start = contract.find(heading).expect("contract heading");
         contract[start..]

@@ -7,22 +7,14 @@ use super::super::tree::latin1;
 use super::super::walk::{NamedStyle, TextRegion};
 use super::geometry::{read_xy_f32, Affine2D};
 
-/// Alignment byte observed across drawing writers for left-baseline placement.
 const ALIGN_LEFT_BASELINE: u8 = 0xa5;
-/// Mask bits skipped as byte-extension flags in HSF colour masks.
 const COLOUR_EXTENSION_MASK: u32 = 0x0080_8080;
-/// Minimum baseline or direction vector length (mm) for text rotation.
 const MIN_DIRECTION_LEN: f64 = 1.0e-12;
-/// Face colour slot bit.
 const SLOT_FACE: u32 = 0x01;
-/// Line colour slot bit.
 const SLOT_LINE: u32 = 0x02;
-/// Edge colour slot bit.
 const SLOT_EDGE: u32 = 0x04;
-/// Text colour slot bit.
 const SLOT_TEXT: u32 = 0x08;
 
-/// Maps an HSF `TextAlignment` byte to a CADIR [`TextAnchor`].
 pub(super) fn decode_alignment(byte: u8) -> Option<TextAnchor> {
     if byte == ALIGN_LEFT_BASELINE {
         return Some(TextAnchor {
@@ -52,8 +44,6 @@ pub(super) fn decode_alignment(byte: u8) -> Option<TextAnchor> {
     })
 }
 
-/// Derives text rotation (radians) in sheet frame from the text region points
-/// when present, falling back to the font's rotation field.
 pub(super) fn text_rotation(
     region: Option<&TextRegion<'_>>,
     font_rotation_rad: Option<f64>,
@@ -77,7 +67,6 @@ pub(super) fn text_rotation(
     (f64::hypot(dx, dy) > MIN_DIRECTION_LEN).then(|| dy.atan2(dx))
 }
 
-/// Formats a `NamedStyle` (line or edge pattern) for attribute storage.
 pub(super) fn format_named_style(style: NamedStyle<'_>) -> String {
     match style {
         NamedStyle::Name(bytes) => latin1(bytes),
@@ -85,7 +74,6 @@ pub(super) fn format_named_style(style: NamedStyle<'_>) -> String {
     }
 }
 
-/// Applies an RGB colour to inherited line/edge/face/text colour slots.
 pub(super) fn apply_colour(
     mask: u32,
     rgb: [u8; 3],

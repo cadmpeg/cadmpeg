@@ -424,7 +424,6 @@ mod joint_origins {
         }
     }
 
-    /// An `Assemble` scope whose operand frames name `origins`.
     fn joint(stream: &str, record: u32, origins: [u32; 2]) -> DesignParameterScope {
         let frames = origins.map(frame);
         assemble(
@@ -470,9 +469,6 @@ mod joint_origins {
         }
     }
 
-    /// The host of the first parameter of the joint origin 20 of joint 10,
-    /// where the owner records of `created` have the scopes and the creation
-    /// times that it states.
     fn host_of_created(created: &[(u32, Option<u64>)]) -> Option<Host> {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
         let mut parameters = Vec::new();
@@ -531,8 +527,6 @@ mod joint_origins {
             .host
     }
 
-    /// One operation creates a joint and its joint origin where no other
-    /// parameter has a creation time among theirs.
     #[test]
     fn the_creation_times_show_a_joint_that_is_created_with_its_joint_origin() {
         let joint = joint("Design", 10, [20, 30]);
@@ -558,9 +552,6 @@ mod joint_origins {
         }
     }
 
-    /// The parameters of `owned`, each a source kind, a name, an expression,
-    /// and the scope that lists its owner record at `local_ordinal`, where the
-    /// timeline holds `listed`.
     fn stated(
         scopes: &[DesignParameterScope],
         listed: &[DesignParameterScope],
@@ -739,7 +730,6 @@ mod joint_origins {
         }
     }
 
-    /// The 68-byte owner frame stores no scope.
     #[test]
     fn an_owner_without_a_scope_gives_its_parameter_no_joint() {
         let scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -825,8 +815,6 @@ mod joint_origins {
         }
     }
 
-    /// The owner record names the joint origin, whose reference table does not
-    /// name the owner record.
     #[test]
     fn a_detached_owner_gives_its_parameter_no_joint() {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -898,7 +886,6 @@ mod joint_origins {
         assert_eq!(order(&[]), (false, ids, names));
     }
 
-    /// The name `d1` of two features binds to the one before the joint.
     #[test]
     fn a_joint_origin_parameter_binds_names_at_the_position_of_its_joint() {
         let extrude = |record| {

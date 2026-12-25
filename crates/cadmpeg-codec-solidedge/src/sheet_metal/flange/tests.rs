@@ -13,8 +13,6 @@ use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{flange_document, variable_table, FlangeSpec};
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
 fn decode(specs: &[FlangeSpec]) -> DecodeResult {
@@ -134,7 +132,6 @@ fn centred_partial_width_shifts_the_later_slots() {
         .all(|code| !code.starts_with("sheet-metal.flange")));
 }
 
-/// The setbacks of the width of a flange, in millimetres.
 fn setbacks(result: &DecodeResult) -> (f64, f64) {
     let Some(FlangeWidth::FromEnds {
         first: Some(Dimension::Literal(first)),
@@ -148,7 +145,6 @@ fn setbacks(result: &DecodeResult) -> (f64, f64) {
 
 #[test]
 fn offset_from_the_start_leaves_the_rest_of_the_edge_at_the_end() {
-    // Edge 40 mm, offset 5 mm, width 12 mm: 23 mm remain at the end.
     let result = decode(&[FlangeSpec {
         extent: 138.0,
         offset: 0.005,
@@ -488,7 +484,6 @@ fn values_bound_to_document_variables_follow_the_rule() {
     assert!((radius_millimetres(flange(&own, 0).bend.radius.as_ref()) - 2.0).abs() <= EPS_VALUE);
 }
 
-/// A document whose rule states a neutral factor of 0.33.
 fn decode_with_rule(spec: FlangeSpec) -> DecodeResult {
     let records: Vec<(u32, f64)> = (2..=13)
         .map(|index| {
@@ -532,7 +527,6 @@ fn bound_bend_method_follows_the_rule() {
 
 #[test]
 fn own_neutral_factor_is_stated_with_a_loss() {
-    // The method object is unrelated, or only its value object is.
     for bend_method_bound in [false, true] {
         let result = decode_with_rule(FlangeSpec {
             neutral_factor: 0.41,

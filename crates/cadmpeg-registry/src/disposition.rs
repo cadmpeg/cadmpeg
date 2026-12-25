@@ -79,7 +79,6 @@ pub enum ReadDisposition {
 }
 
 impl ReadDisposition {
-    /// The vocabulary, for a refusal message.
     const VOCABULARY: &'static str = "L0..L9, detected, refused, unclassified-recovered";
 }
 
@@ -135,7 +134,6 @@ pub enum WriteDisposition {
 }
 
 impl WriteDisposition {
-    /// The vocabulary, for a refusal message.
     const VOCABULARY: &'static str = "verified, emitted, preserved, none";
 }
 

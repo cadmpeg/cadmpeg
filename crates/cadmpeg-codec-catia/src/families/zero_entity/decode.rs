@@ -166,7 +166,6 @@ fn append_oriented_wire_curve(
         return Ok(());
     };
     admission.charge()?;
-    // A curve that another construction defines gives this one its cache.
     if let CurveGeometry::Procedural { cache, .. } = curve.geometry {
         curve.geometry =
             CurveGeometry::Solved(cache.unwrap_or(SolvedCurveGeometry::Unknown { record: None }));
@@ -223,9 +222,6 @@ fn source_wire_procedural(
         .transpose()
 }
 
-/// Transfer closed face-local boundary wires without assigning unresolved
-/// source physical-edge or face identities. A complete ownership root groups
-/// the wires under its one source shell and body.
 fn transfer_closed_wire_loops(
     admission: &mut FamilyEntityAdmission<'_, '_>,
     ir: &mut CadIr,
@@ -1074,9 +1070,6 @@ body
     .transpose()
 }
 
-/// The curve the route mints for `support` on a NURBS carrier when the
-/// support's pcurve bounds a parameter range, and the construction of that
-/// curve unless an exact model curve can replace it.
 fn refused_carrier_support_records(
     support: &crate::families::zero_entity::records::ZeroEntitySupportOccurrence,
 ) -> Result<Vec<cadmpeg_ir::ids::Identity>, cadmpeg_core::CodecError> {
@@ -1484,7 +1477,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn closed_wire_reverses_helix_construction_and_clones_mixed_orientation() {
         let first = Point3::new(0.0, 0.0, 0.0);
         let corner = Point3::new(1.0, 0.0, 0.0);

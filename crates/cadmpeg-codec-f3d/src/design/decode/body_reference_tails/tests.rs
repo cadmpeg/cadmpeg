@@ -147,9 +147,6 @@ fn a_recipe_selection_names_its_body_node_in_the_versions_whose_layout_is_known(
 #[test]
 fn a_failing_tail_record_gives_up_its_frame() {
     let (mut bytes, mut bad_frame) = frame(false, 8, 0);
-    // Replace entity_id 17 with 0 and nested local target 19 with 2 so `prefix`
-    // and `tail::parse` accept the frame while `DesignBodyReferenceTail::try_from`
-    // rejects `record_index == 0`.
     let zero = 0u32.to_le_bytes();
     bytes[7..11].copy_from_slice(&zero);
     bytes[26..34].copy_from_slice(&2u64.to_le_bytes());

@@ -5,7 +5,6 @@ use crate::carchive::rules::rule;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_object;
 
-/// The body of a `moRefDim2E_c` object with `zeros` zero bytes before its first f64 `1`.
 fn dimension_body(first: u32, second: u32, zeros: usize) -> Vec<u8> {
     let one = 1.0_f64.to_le_bytes();
     let mut bytes = Vec::new();
@@ -22,7 +21,6 @@ fn dimension_body(first: u32, second: u32, zeros: usize) -> Vec<u8> {
     bytes
 }
 
-/// A handle, the declaration of its dimension and the dimension's body.
 fn handle_with_dimension(with_version: Option<u32>, body: &[u8]) -> Vec<u8> {
     let mut bytes = handle_prefix(with_version);
     bytes.extend(declaration("moRefDim2E_c"));
@@ -48,7 +46,6 @@ fn a_reference_dimension_handle_reads_its_dimension_with_42_zero_bytes_from_1900
     assert_eq!(end, bytes.len());
 }
 
-/// The handle reads the dimension at `bytes` to its end in a file of `version`.
 fn reads_to_the_end(bytes: &[u8], version: u32) {
     let (result, end) = read_object(bytes, Some(version), refdimhandle);
     assert!(result.is_ok(), "{version}: {result:?}");
@@ -164,8 +161,6 @@ fn a_reference_dimension_handle_can_open_a_one_entity_dimension() {
     assert_eq!(end, bytes.len());
 }
 
-/// A reference dimension body read by the general rule: u32 `2`, two words, seventeen zero
-/// bytes, frame flag `1`, twelve f64, scale `1`, bytes `0`, `1`, a direction, then `tail`.
 fn general_body(tail: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for word in [2_u32, 0x1d5, 0x90] {

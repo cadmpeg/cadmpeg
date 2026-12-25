@@ -28,8 +28,6 @@ use crate::history::project::{
 
 const EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9: f64 = 1.0e-9;
 
-/// `expression` with each identifier that `aliases` names written as its
-/// alias; `None` where it has no such identifier.
 pub(crate) fn rewrite_parameter_expression(
     expression: &str,
     aliases: &HashMap<String, String>,
@@ -77,8 +75,6 @@ mod sheet_tests;
 
 use self::eval::{exact_integer_f64, Equation};
 
-/// The name of each feature of `histories` that has one, and the features
-/// that own the global variables.
 pub(crate) fn owners(
     histories: &[FeatureHistory],
 ) -> Result<(HashMap<FeatureId, String>, HashSet<FeatureId>), CodecError> {
@@ -215,9 +211,6 @@ fn formatted_text_dimension_value<'a>(name: &str, expression: &'a str) -> Option
     (tags > 0 && !rest.contains('>')).then_some(expression)
 }
 
-/// Replace evaluable expressions with canonical literals in a temporary history projection.
-///
-/// Retained native histories keep their source expressions.
 pub(super) fn apply_evaluated_parameters(
     ctx: &DecodeContext<'_>,
     histories: &mut [FeatureHistory],
@@ -260,8 +253,6 @@ pub(super) fn apply_evaluated_parameters(
     Ok(())
 }
 
-/// The value a feature record states for its dimension `name`: the stored
-/// `Value` property, else the expression literal.
 pub(crate) fn stated_parameter_value(
     feature: &Feature,
     name: &str,
@@ -293,9 +284,6 @@ pub(crate) fn parse_native_parameter_literal(
     parse_parameter_literal(expression)
 }
 
-/// The name of the thickness dimension of the sheet-metal defaults that
-/// `feature` holds: its one dimension whose name is not `D` and a number.
-/// The application writes that name in its user-interface language.
 pub(crate) fn sheet_thickness_name(feature: &Feature) -> Option<&str> {
     let holds_defaults = feature_family(feature, "SheetMetal")
         || matches!(
@@ -313,8 +301,6 @@ pub(crate) fn sheet_thickness_name(feature: &Feature) -> Option<&str> {
     named.next().is_none().then_some(name.as_str())
 }
 
-/// Whether `name` is a numbered dimension name: `D`, digits, and an optional
-/// `_` and digits.
 pub(crate) fn numbered_dimension(name: &str) -> bool {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
     name.strip_prefix('D')
@@ -391,16 +377,11 @@ pub(crate) fn native_parameter_is_length(
     }
 }
 
-/// Whether an extrude's second side is blind, its depth the `D2` dimension:
-/// a second end condition `Blind`, or a `TwoSided` end condition.
 fn extrude_second_side_blind(feature: &Feature) -> bool {
     feature.properties.get("EndCondition2").map(String::as_str) == Some("Blind")
         || feature.properties.get("EndCondition").map(String::as_str) == Some("TwoSided")
 }
 
-/// The expression of a native scalar `value` in metres or radians, in the
-/// display form of `expression`, or `None` when the value in its unit is not
-/// finite.
 pub(crate) fn format_native_scalar(
     feature: &Feature,
     name: &str,
@@ -456,7 +437,6 @@ fn populate_parameter_dependencies(
     }
 }
 
-/// The names by which the texts of `parameters` reach them.
 fn parameter_names(
     parameters: &[Parameter],
     feature_names: &HashMap<FeatureId, String>,
@@ -481,8 +461,6 @@ fn parameter_names(
     names
 }
 
-/// Evaluates each parameter of `parameters`, which `histories` own, that
-/// states no value.
 pub(crate) fn evaluate_parameters(
     ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],

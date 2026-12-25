@@ -21,7 +21,6 @@ const STEP_H: f64 = 1.0e-6;
 const EPS_SPLINE_AGREEMENT: f64 = 1.0e-7;
 const FIT_INTERVALS: [u32; 4] = [32, 64, 128, 256];
 
-/// The analytic face of an intersection, when this module solves for it.
 fn analytic_face(surface: &SurfaceGeometry) -> Option<&SolvedSurfaceGeometry> {
     let SurfaceGeometry::Solved(surface) = surface else {
         return None;
@@ -518,8 +517,6 @@ fn carrier_with_domain(
     Ok(curve.map(|curve| CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))))
 }
 
-/// The derivatives at both ends of a curve from its first and last five points
-/// at equal steps of the parameter.
 fn end_derivatives(parameters: &[f64], points: &[[f64; 3]]) -> Option<[[f64; 3]; 2]> {
     let step = parameters.get(1)? - parameters.first()?;
     let derivative = |[p0, p1, p2, p3, p4]: [[f64; 3]; 5], step: f64| -> [f64; 3] {

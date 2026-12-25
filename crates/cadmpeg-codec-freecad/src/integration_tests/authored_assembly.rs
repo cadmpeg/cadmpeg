@@ -46,7 +46,6 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
             .find(|item| item.id.as_str() == format!("fcstd:model:occurrence#{name}:{suffix}"))
             .unwrap()
     };
-    // The definition named `owner` lists the occurrence at `position`.
     let owned_at = |owner: &str, item: &Occurrence, position: usize| {
         assert_eq!(
             definition(owner).occurrences.get(position),

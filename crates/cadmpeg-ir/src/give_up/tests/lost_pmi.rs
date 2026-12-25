@@ -9,9 +9,6 @@ use crate::ids::{FaceId, PmiId};
 use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::topology::Unstated;
 
-/// Adds a dimension on `faces` whose first side is `side`, gives up the face
-/// `lost`, and checks that the dimension stays marked with its first side
-/// cleared. Returns how many targets it keeps.
 #[track_caller]
 fn assert_dimension_stays(
     ir: &mut crate::document::CadIr,

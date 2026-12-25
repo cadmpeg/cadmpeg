@@ -12,8 +12,6 @@ use super::transforms::sketch_entity_locus_points;
 use super::SKETCH_POINT_TOLERANCE;
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 
-/// The position of `point` of the curve `entity`, or of `entity` where it is
-/// itself a point.
 pub(super) fn position(entity: &SketchEntity, point: Option<CurvePoint>) -> Option<Point2> {
     sketch_entity_locus_points(entity)
         .into_iter()
@@ -21,13 +19,10 @@ pub(super) fn position(entity: &SketchEntity, point: Option<CurvePoint>) -> Opti
         .find_map(|(at, role)| (role == point).then_some(at))
 }
 
-/// `point` in the plane of its sketch.
 pub(super) fn planar(point: Point2) -> Vector3 {
     Vector3::new(point.u, point.v, 0.0)
 }
 
-/// The carrier of the line from `start` to `end`, `None` where the two are one
-/// point.
 pub(super) fn carrier(start: Point2, end: Point2) -> Option<Straight> {
     Straight::segment(planar(start), planar(end)).filter(|line| {
         line.length
@@ -35,7 +30,6 @@ pub(super) fn carrier(start: Point2, end: Point2) -> Option<Straight> {
     })
 }
 
-/// The carrier of `entity`, where it is a line.
 pub(super) fn line(entity: &SketchEntity) -> Option<Straight> {
     match entity.geometry.definition() {
         SketchGeometryDefinition::Line { start, end } => carrier(start.get(), end.get()),
@@ -43,12 +37,10 @@ pub(super) fn line(entity: &SketchEntity) -> Option<Straight> {
     }
 }
 
-/// The distance between two parallel lines.
 pub(super) fn line_distance(first: Straight, second: Straight) -> Option<f64> {
     (first.sine(second) <= SKETCH_POINT_TOLERANCE).then(|| first.distance(second.through))
 }
 
-/// The evaluated shape of `entity`, or of its point `point`.
 pub(super) fn shape(entity: &SketchEntity, point: Option<CurvePoint>) -> Option<Shape> {
     if point.is_some() {
         return position(entity, point).map(|at| Shape::Point(planar(at)));
@@ -84,8 +76,6 @@ pub(super) fn shape(entity: &SketchEntity, point: Option<CurvePoint>) -> Option<
     }
 }
 
-/// The largest coordinate or radius of the places of `relation`, at least
-/// 1 mm. `entity` finds the entities.
 pub(super) fn reach<'e>(
     relation: &StatedRelation<'_, Planar>,
     entity: impl Fn(&SketchEntityId) -> Option<&'e SketchEntity>,
@@ -97,8 +87,6 @@ pub(super) fn reach<'e>(
     shapes.map(Shape::reach).fold(1.0, f64::max)
 }
 
-/// How far the evaluated geometry is from `relation` with `value`, `None`
-/// where it does not decide it. `entity` finds the entities.
 pub(super) fn residual<'e>(
     relation: &StatedRelation<'_, Planar>,
     value: Option<f64>,
@@ -108,9 +96,6 @@ pub(super) fn residual<'e>(
     relation.residual(|(id, point)| shape(entity(id)?, point), value, tolerance)
 }
 
-/// Whether the evaluated geometry contradicts `relation` with `value`: it
-/// misses it, or an operand is of a class that the relation does not take. A
-/// relation with an entity that `entity` does not find is not contradicted.
 pub(super) fn contradicts<'e>(
     relation: &StatedRelation<'_, Planar>,
     value: Option<f64>,

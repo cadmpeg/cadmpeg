@@ -7,8 +7,6 @@ use crate::records::{Feature, FeatureHistory, FeatureSource};
 use crate::resolved_features::datums::{Datums, Plane, PlaneFrame};
 use crate::test_support::history::bare_feature;
 
-/// The reference plane `id`, whose source id is `source`, at `ordinal`, with
-/// the distance `d1` where it has one.
 pub(crate) fn plane_record(id: &str, source: u32, ordinal: u32, d1: Option<&str>) -> Feature {
     let mut record = Feature {
         source_id: FeatureSource::from_value(source),
@@ -31,7 +29,6 @@ pub(crate) fn frame(origin: [f64; 3], normal: [f64; 3], u_axis: [f64; 3]) -> Pla
     (Point3::new(x, y, z), vector(normal), vector(u_axis))
 }
 
-/// The datums of `histories` whose reference planes store `planes`.
 pub(crate) fn placed<const N: usize>(
     histories: &[FeatureHistory],
     planes: [(&str, Plane); N],
@@ -44,7 +41,6 @@ pub(crate) fn placed<const N: usize>(
     datums
 }
 
-/// A plane whose object stores the frame `stored`.
 pub(crate) fn storing(stored: PlaneFrame) -> Plane {
     Plane {
         frame: Some(stored),
@@ -52,9 +48,6 @@ pub(crate) fn storing(stored: PlaneFrame) -> Plane {
     }
 }
 
-/// A stored component frame holding its twelve fields.
-/// A single-frame component record: matrix-present byte `1`, the row-major
-/// matrix and translation `fields`, and the trailer kind `4` and sentinel.
 pub(crate) fn component_record(fields: [f64; 12]) -> Vec<u8> {
     let mut payload = vec![0; 138];
     payload[..4].copy_from_slice(&89u32.to_le_bytes());
