@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use super::admission;
 use super::admit_point;
+use super::edge_range::closure;
 use super::minor_circular_arc_point;
 use super::model_curve_differential_by_id_inner;
 use super::normal_pair::NormalPair;
@@ -702,24 +703,30 @@ fn spine_domain(
         Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
             Some(([0.0, std::f64::consts::TAU], true, true))
         }
-        Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            let knots = nurbs.knots().as_slice();
-            knots
-                .first()
-                .zip(knots.last())
-                .map(|(start, end)| ([*start, *end], false, nurbs_closes_on_itself(nurbs)))
+        Some(solved @ SolvedCurveGeometry::Nurbs(nurbs)) => {
+            match super::nurbs_curve_parameter_domain(nurbs) {
+                Some(domain) => {
+                    let domain = domain.endpoints();
+                    Some((domain, false, spine_closes(admission, solved, domain)?))
+                }
+                None => None,
+            }
         }
         _ => None,
     })
 }
 
-fn nurbs_closes_on_itself(nurbs: &crate::geometry::nurbs::NurbsCurve) -> bool {
-    const CLOSED_SPINE_GAP: f64 = 1e-9;
-    let poles = nurbs.pole_rows().raw_points();
-    poles
-        .first()
-        .zip(poles.last())
-        .is_some_and(|(first, last)| first.distance(*last) <= CLOSED_SPINE_GAP)
+/// Largest distance between the ends of a closed spline spine, in millimeters.
+const CLOSED_SPINE_GAP: f64 = 1e-9;
+
+/// Whether the spline `spine` starts and ends `domain` at one point.
+fn spine_closes(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    spine: &SolvedCurveGeometry,
+    domain: [f64; 2],
+) -> Result<bool, EvaluationFailure<Point3>> {
+    let closure = closure(admission, spine, domain)?;
+    Ok(closure.is_some_and(|(_, gap)| gap <= CLOSED_SPINE_GAP))
 }
 
 /// The spine parameter whose section plane holds `point`, on the sheet of the
@@ -965,12 +972,13 @@ fn sweep_foot(
         }
         SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Circle(_) => {
             let (domain, closed) = match curve {
-                SolvedCurveGeometry::Nurbs(nurbs) => (
-                    super::nurbs_curve_parameter_domain(nurbs)
+                SolvedCurveGeometry::Nurbs(nurbs) => {
+                    let domain = super::nurbs_curve_parameter_domain(nurbs)
                         .ok_or(EvaluationFailure::NoValue)?
-                        .endpoints(),
-                    nurbs.periodic() || nurbs_closes_on_itself(nurbs),
-                ),
+                        .endpoints();
+                    let closed = nurbs.periodic() || spine_closes(admission, curve, domain)?;
+                    (domain, closed)
+                }
                 _ => ([0.0, std::f64::consts::TAU], true),
             };
             let descended = match previous {
@@ -2152,22 +2160,29 @@ mod tests {
     }
 
     #[test]
-    fn only_a_spine_whose_end_poles_meet_closes_on_itself() {
-        let ring = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
-            vec![
+    fn a_spine_closes_where_its_domain_ends_at_its_start() {
+        let closes = |spine: NurbsCurve| {
+            let domain = crate::eval::nurbs_curve_parameter_domain(&spine).unwrap();
+            super::spine_closes(
+                crate::eval::admission::EvaluationAdmission::Standard,
+                &SolvedCurveGeometry::Nurbs(spine),
+                domain.endpoints(),
+            )
+            .unwrap()
+        };
+        let ring = |degree, knots| {
+            let poles = vec![
                 Point3::new(0.0, 0.0, 0.0),
                 Point3::new(1.0, 0.0, 0.0),
                 Point3::new(1.0, 1.0, 0.0),
                 Point3::new(0.0, 0.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .unwrap();
-        assert!(super::nurbs_closes_on_itself(&ring));
-        assert!(!super::nurbs_closes_on_itself(&chart_along_y(0.0, 0.0)));
+            ];
+            NurbsCurve::from_lanes(degree, knots, poles, None, false).unwrap()
+        };
+        assert!(closes(ring(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0])));
+        // A quadratic whose knots are not clamped does not reach its end poles.
+        assert!(!closes(ring(2, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])));
+        assert!(!closes(chart_along_y(0.0, 0.0)));
     }
 
     fn chart_along_y(x: f64, z: f64) -> NurbsCurve {

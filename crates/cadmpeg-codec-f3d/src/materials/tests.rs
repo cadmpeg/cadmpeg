@@ -186,6 +186,35 @@ fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
     crate::test_support::assert_pinned_acceptance(bytes);
 }
 
+#[test]
+fn protein_members_recovered_from_local_headers_are_charged() {
+    use cadmpeg_test_support::zip_fixture::{local_members, stored_archive};
+    const MEMBER: &str = "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein";
+    let protein = stored_archive(&[
+        (
+            "Schemas/KnownSchema.xml",
+            br#"<Schema><UID val="KnownSchema"/></Schema>"#,
+        ),
+        ("AssetData/InstanceProperties.bin", &three_record_instance()),
+    ]);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut archive, stored);
+    archive.start_file(MEMBER, stored).unwrap();
+    archive.write_all(local_members(&protein)).unwrap();
+    let bytes = archive.finish().unwrap().into_inner();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
+    assert_eq!(decoded.ir().model.appearances.len(), 2);
+    let recovered: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::ContainerDirectoryRecovered.kind())
+        .collect();
+    assert_eq!(recovered.len(), 1);
+    assert!(recovered[0].message.starts_with(MEMBER));
+}
+
 /// A Protein ZIP whose members are Zstandard (method 93) is decoded and patched.
 ///
 /// `zip` cannot expand or write method 93. The schema member is expanded by

@@ -8,11 +8,12 @@
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::pcurve::trace::{parameter_rate, TraceNode, TraceSpan};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::support::{tangent_components, Foot, Support};
+use super::support::{Foot, Support};
 
 /// The distance, in millimetres, between a fitted curve and the section at
 /// which a span is not split.
@@ -417,33 +418,25 @@ pub(super) fn parameter_curve(
     for span in &fit.spans {
         let start = poles.last().copied().unwrap_or(span.from.at.feet[side].uv);
         let end = lifted(span.to.at.feet[side].uv, start, periods);
-        let mut inner = [start, end];
-        for ((node, pole), third) in [&span.from, &span.to]
-            .into_iter()
-            .zip(&mut inner)
-            .zip([span.length / 3.0, -span.length / 3.0])
-        {
-            let Some([du, dv]) = tangent_components(node.at.feet[side].partials, node.tangent)
-            else {
-                return Ok(None);
-            };
-            *pole = Point2::new(pole.u + third * du, pole.v + third * dv);
+        let node = |t: f64, uv: Point2, end: &Node| TraceNode {
+            t,
+            uv,
+            tangent: parameter_rate(end.at.feet[side].partials, end.tangent),
+        };
+        let nodes = [
+            node(0.0, start, &span.from),
+            node(span.length, end, &span.to),
+        ];
+        if nodes.iter().any(|node| node.tangent.is_none()) {
+            return Ok(None);
         }
+        let traced = TraceSpan::between(&nodes[0], &nodes[1]);
         if poles.is_empty() {
             poles.push(start);
         }
-        let row = [start, inner[0], inner[1], end];
-        poles.extend(&row[1..]);
+        poles.extend(&traced.poles[1..]);
         for fraction in [0.25, 0.5, 0.75] {
-            let weights = cubic_weights(fraction);
-            let at = |lane: fn(Point2) -> f64| {
-                row.iter()
-                    .zip(weights)
-                    .map(|(pole, weight)| lane(*pole) * weight)
-                    .sum::<f64>()
-            };
-            let uv = Point2::new(at(|pole| pole.u), at(|pole| pole.v));
-            let Some(image) = support.point(sides.ctx, uv)? else {
+            let Some(image) = support.point(sides.ctx, traced.point(fraction))? else {
                 return Ok(None);
             };
             distance = distance.max(image.distance(span.point(fraction)));

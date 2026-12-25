@@ -491,7 +491,7 @@ impl<'a> Spine<'a> {
                     .copied()
                     .filter(|knot| *knot > first && *knot < last)
                     .collect::<Vec<_>>();
-                let domain = match spline_closes(ctx, curve, nurbs, [first, last])? {
+                let domain = match spline_closes(ctx, solved, nurbs, [first, last])? {
                     Some(true) => SpineDomain::Periodic([first, last]),
                     Some(false) => SpineDomain::Bounded([first, last]),
                     None => return Ok(None),

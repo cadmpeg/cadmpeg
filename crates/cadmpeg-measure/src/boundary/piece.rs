@@ -5,12 +5,12 @@
 use crate::{fast_map, FastMap};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::minimum::{sampled, Minimum};
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Coedge;
-use cadmpeg_ir::units::FiniteVector3;
 
 use super::pcurve::Span;
 use crate::canonical::column::PcurveSpanPower;
@@ -1376,19 +1376,15 @@ fn singular_velocity(dv: Vector3, tangent: Vector3) -> Measure<[f64; 2]> {
 /// The parameter velocity whose surface image is the curve tangent: the
 /// least-squares solution of `S_u·u' + S_v·v' = C'`.
 fn parameter_velocity(du: Vector3, dv: Vector3, tangent: Vector3) -> Measure<[f64; 2]> {
-    let no_value = || {
-        MeasureFailure::unavailable(
-            UnavailableReason::EvaluationNoValue,
-            None,
-            "the surface partials are singular at a boundary point",
-        )
-    };
-    let (Some(du), Some(dv)) = (FiniteVector3::new(du), FiniteVector3::new(dv)) else {
-        return Err(no_value());
-    };
-    cadmpeg_ir::math::solve::least_squares_step(du, dv, tangent)
-        .map(|(u, v)| [u.get(), v.get()])
-        .ok_or_else(no_value)
+    parameter_rate([du, dv], tangent)
+        .map(|rate| [rate.u, rate.v])
+        .ok_or_else(|| {
+            MeasureFailure::unavailable(
+                UnavailableReason::EvaluationNoValue,
+                None,
+                "the surface partials are singular at a boundary point",
+            )
+        })
 }
 
 #[cfg(test)]
