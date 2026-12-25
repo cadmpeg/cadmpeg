@@ -27,9 +27,10 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::test_support::cadir::round_trip;
+use crate::test_support::carchive::inline_declaration;
 use crate::test_support::history::{
-    resolved_feature_classes_with_ids, resolved_feature_objects,
-    resolved_features_payload_with_names_relation_and_scalar,
+    in_place_feature, nameless_feature, resolved_feature_classes_with_ids,
+    resolved_feature_objects, resolved_features_payload_with_names_relation_and_scalar,
 };
 
 const EPS_VALUE: f64 = 1.0e-9;
@@ -934,6 +935,16 @@ fn with_suppression(
     attributes: &str,
     flags: [u16; 2],
 ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let lanes = flags.map(|flag| resolved_feature_objects(&[("moExtrusion_c", "Boss", 7, flag)]));
+    with_lanes(active, attributes, &lanes)
+}
+
+/// The part of [`with_suppression`] whose configurations hold `lanes`.
+fn with_lanes(
+    active: &str,
+    attributes: &str,
+    lanes: &[Vec<u8>; 2],
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -949,11 +960,11 @@ fn with_suppression(
         )
         .as_bytes(),
     ));
-    for (lane, flag) in flags.into_iter().enumerate() {
+    for (lane, payload) in lanes.iter().enumerate() {
         source.extend(make_block(
             0x45,
             &format!("Contents/Config-{lane}-ResolvedFeatures"),
-            &resolved_feature_objects(&[("moExtrusion_c", "Boss", 7, flag)]),
+            payload,
         ));
     }
     source.extend(active_configuration(active));
@@ -984,6 +995,56 @@ fn a_lane_flag_suppresses_the_feature_in_its_configuration() {
     assert_eq!(boss.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(own_suppression(&ir, "Default", boss), Some(false));
     assert_eq!(own_suppression(&ir, "Long", boss), None);
+}
+
+/// The lane of an extrusion `Boss` whose block holds an input written in
+/// place, and then `zeros` zero bytes and the flag `flag`.
+fn in_place_lane(zeros: usize, flag: u8) -> Vec<u8> {
+    let mut payload = inline_declaration("moExtrusion_c");
+    let mut head = vec![0; zeros];
+    head.extend([flag, 0, 0, 0, 0, 0, 0, 0]);
+    payload.extend(in_place_feature("Boss", 7, &nameless_feature(), &head));
+    payload
+}
+
+/// The flag of a block with an input written in place is read in each
+/// configuration, whichever is active. A `0` whose place is not settled is
+/// the flag where the other configuration's lane holds `1` there.
+#[test]
+fn a_block_with_an_input_written_in_place_is_suppressed_in_one_configuration() {
+    let lanes = [in_place_lane(12, 0), in_place_lane(12, 1)];
+    for (active, base, other, own) in [
+        ("Default", false, "Long", true),
+        ("Long", true, "Default", false),
+    ] {
+        let (ir, losses) = with_lanes(active, "", &lanes);
+        let boss = design::feature(&ir, "Boss");
+        assert_eq!(boss.suppressed, Some(Dimension::Literal(base)));
+        assert_eq!(own_suppression(&ir, other, boss), Some(own));
+        assert_eq!(own_suppression(&ir, active, boss), None);
+        let unread = SldprtLossCode::DesignConfigurationSuppressionUnread;
+        assert!(noted(&losses, unread).is_none(), "{losses:#?}");
+    }
+}
+
+/// A `0` whose place no lane settles is not read, and a loss names the
+/// feature in each configuration.
+#[test]
+fn a_zero_whose_place_no_lane_settles_is_named_in_each_configuration() {
+    let lanes = [in_place_lane(12, 0), in_place_lane(12, 0)];
+    let (ir, losses) = with_lanes("Default", "", &lanes);
+    let boss = design::feature(&ir, "Boss");
+    assert_eq!(own_suppression(&ir, "Long", boss), None);
+    let note = noted(
+        &losses,
+        SldprtLossCode::DesignConfigurationSuppressionUnread,
+    )
+    .unwrap();
+    assert!(note.message.starts_with("2 pairs"), "{note:#?}");
+    for name in ["Default", "Long"] {
+        let pair = format!("{} in {}", boss.id.as_str(), named(&ir, name).id.as_str());
+        assert!(note.message.contains(&pair), "{note:#?}");
+    }
 }
 
 /// A flag other than `0` or `1` is not read: the feature keeps the base

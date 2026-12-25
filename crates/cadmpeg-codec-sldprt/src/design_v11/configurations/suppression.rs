@@ -3,8 +3,8 @@
 //!
 //! The lane of each configuration writes a suppression flag in the
 //! feature-object block of each feature (`sldprt.md` §2.3); the archive walk
-//! of the lane gives the flag fields of blocks whose inputs are written in
-//! place. The base
+//! of the lane, or the nesting of its blocks, gives the flag fields of blocks
+//! whose inputs are written in place. The base
 //! suppression of a feature is the flag of the active configuration's lane,
 //! where the feature tree does not state the feature suppressed. Another
 //! configuration states its own suppression of a feature where its flag
@@ -13,7 +13,7 @@
 //! that states it built. A loss names each feature whose flag a configuration
 //! does not give.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -58,7 +58,7 @@ impl Suppression {
         configurations: &[Configuration],
         walked: &HashMap<String, WalkedFields>,
     ) -> Self {
-        let lanes =
+        let mut lanes =
             configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes)
                 .into_iter()
                 .map(|(configuration, lane)| {
@@ -67,7 +67,8 @@ impl Suppression {
                         flags(&lanes[lane], walked.get(&lanes[lane].id)),
                     )
                 })
-                .collect();
+                .collect::<BTreeMap<_, _>>();
+        settle(&mut lanes);
         let records = histories
             .iter()
             .flat_map(|history| &history.features)
@@ -169,7 +170,7 @@ impl Suppression {
             .unwrap_or(Flag::Unread);
         let tree = record.is_some_and(|record| record.suppressed);
         match (flag, tree) {
-            (Flag::Unread, _) => {
+            (Flag::Unread | Flag::Unsettled, _) => {
                 self.unread.push(&named());
                 None
             }
@@ -217,5 +218,22 @@ impl Suppression {
         .filter(|(_, _, named)| !named.is_empty())
         .map(|(code, text, named)| code.note(format!("{} {text}: {named}", named.count())))
         .collect()
+    }
+}
+
+/// States built each feature whose flag place is not settled in a lane of
+/// `lanes` where another lane states the feature suppressed: that lane settles
+/// the place, and the lane holds `0` there.
+fn settle(lanes: &mut BTreeMap<ConfigurationId, BTreeMap<u32, Flag>>) {
+    let suppressed = lanes
+        .values()
+        .flatten()
+        .filter(|(_, flag)| **flag == Flag::Suppressed)
+        .map(|(&object, _)| object)
+        .collect::<BTreeSet<_>>();
+    for (object, flag) in lanes.values_mut().flatten() {
+        if *flag == Flag::Unsettled && suppressed.contains(object) {
+            *flag = Flag::Built;
+        }
     }
 }
