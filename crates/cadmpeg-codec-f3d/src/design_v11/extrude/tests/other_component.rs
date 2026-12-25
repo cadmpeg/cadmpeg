@@ -10,7 +10,6 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::transform::Transform;
 
 const PLACEMENT: &str = "f3d:Side1TargetPlacement";
-const STORED: &str = "the stored placement of the component of a target of the extent";
 const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
 
 fn place(key: &str, z: f64) -> DesignOccurrencePlace {
