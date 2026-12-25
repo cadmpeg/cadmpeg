@@ -85,6 +85,8 @@ pub(super) struct Out {
     hole_body_ids: Vec<FeatureId>,
     hole_chains: Vec<FeatureId>,
     hole_positions: Vec<FeatureId>,
+    /// The holes whose references name as many points as their position sketch has.
+    referenced_positions: Vec<FeatureId>,
     free_positions: Vec<FeatureId>,
     face_named_seeds: Vec<FeatureId>,
     copied_seeds: Vec<FeatureId>,
@@ -186,6 +188,13 @@ impl Out {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
                 "{feature}: no face that the hole made passes through some points of its \
                  position sketch; every point stays a position (EV-252)"
+            )));
+        }
+        for feature in &self.referenced_positions {
+            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
+                "{feature}: no face that the hole made passes through some points of its \
+                 position sketch, but the references of the file name its faces at as many \
+                 points as the sketch has. Assumed: every point is a position (EV-252)"
             )));
         }
         for feature in &self.free_positions {

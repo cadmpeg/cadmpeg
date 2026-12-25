@@ -61,7 +61,6 @@ pub(in crate::design_v11) mod class {
     /// sketch entity, whose one field is the entity's id.
     pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
     pub(super) const SURFACE: u32 = 36;
-    pub(super) const WIZARD_HOLE: u32 = 49;
 }
 
 #[derive(Clone, Copy)]
@@ -259,7 +258,7 @@ impl<'a> Names<'a> {
         self.identities
             .iter()
             .filter(|identity| match identity.values.as_slice() {
-                &[class::WIZARD_HOLE, producer, ..] => matches!(
+                &[code::WIZARD_HOLE, producer, ..] => matches!(
                     self.producers.get(&producer),
                     Some(Producer::Feature(made)) if made == feature
                 ),
