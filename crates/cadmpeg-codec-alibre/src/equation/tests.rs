@@ -5,6 +5,7 @@ use cadmpeg_ir::design::expr::{AddOp, Expression, ExpressionToken, MulOp, Neutra
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::scalar::NonNegativeReal;
+use cadmpeg_ir::units::Tolerances;
 
 use super::{read, reference, Equation, Tree};
 use crate::history::{Parameter, ParameterKind};
@@ -30,7 +31,7 @@ fn id(at: usize) -> ParameterId {
 
 fn equations(parameters: &[Parameter]) -> Vec<Option<Equation>> {
     let ids: Vec<_> = (0..parameters.len()).map(id).collect();
-    read(parameters, &ids).unwrap()
+    read(parameters, &ids, &Tolerances::default()).unwrap()
 }
 
 /// The equation of a length `X` of `value` beside the lengths `A` of 6 mm and
@@ -159,11 +160,11 @@ fn a_text_that_is_not_arithmetic_of_names_and_numbers_is_kept() {
         ("A^2", "the mark '^'"),
         ("A+2mm", "the unit or name \"mm\""),
         ("A+2\"", "the mark '\"'"),
-        ("A B", "side by side"),
-        ("A/", "ends where an operand belongs"),
-        ("/2", "the mark '/'"),
-        ("(A", "does not close"),
-        ("A)", "the mark ')'"),
+        ("A B", "not one expression"),
+        ("A/", "not one expression"),
+        ("/2", "not one expression"),
+        ("(A", "not one expression"),
+        ("A)", "not one expression"),
         (".", "the mark '.'"),
         ("C", "no parameter holds the name \"C\""),
         ("a", "no parameter holds the name \"a\""),
@@ -330,6 +331,31 @@ fn a_cycle_of_equations_states_no_reference() {
     assert!(matches!(found[3], Some(Equation::Translated { .. })));
 }
 
+/// `X` is named by the cycle of `A` and `B` and names the cycle of `C` and
+/// `D`, and depends on itself through neither.
+#[test]
+fn an_equation_between_two_cycles_is_read() {
+    let found = equations(&[
+        length("A", 6.0, "B+X-X"),
+        length("B", 6.0, "A"),
+        length("C", 6.0, "D"),
+        length("D", 6.0, "C"),
+        length("X", 6.0, "C"),
+    ]);
+    for equation in &found[..4] {
+        assert!(matches!(equation, Some(Equation::Kept { .. })));
+    }
+    assert!(matches!(found[4], Some(Equation::Translated { .. })));
+}
+
+#[test]
+fn a_positive_sign_before_an_operand_is_read() {
+    assert!(matches!(
+        beside("+A*2", 12.0),
+        Equation::Translated { assumed: true, .. }
+    ));
+}
+
 #[test]
 fn an_integer_takes_a_whole_dimensionless_value() {
     let of = |value: i64, stored: f64, text: &str| {
@@ -353,8 +379,13 @@ fn nesting_is_bounded_and_a_long_chain_is_not() {
         beside(&nested(MAX_EXPRESSION_DEPTH - 1), 6.0),
         Equation::Translated { .. }
     ));
-    assert!(reason(&nested(MAX_EXPRESSION_DEPTH), 6.0).contains("nests deeper than the 64 levels"));
-    assert!(reason(&"-".repeat(30_000), 6.0).contains("nests deeper"));
+    let signs = |levels: usize| format!("{}A", "-".repeat(levels));
+    assert!(matches!(
+        beside(&signs(MAX_EXPRESSION_DEPTH - 2), 6.0),
+        Equation::Translated { .. }
+    ));
+    assert!(reason(&signs(MAX_EXPRESSION_DEPTH), 6.0).contains("at most 64 levels"));
+    assert!(reason(&signs(30_000), 6.0).contains("at most 64 levels"));
     let chain = format!("A{}", "+A".repeat(4_999));
     assert!(matches!(
         beside(&chain, 30_000.0),

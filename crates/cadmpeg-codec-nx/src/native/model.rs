@@ -180,7 +180,7 @@ use super::om::{
     RmFastLoadObjectId, RmFastLoadObjectIdTable, StoreHeader, StringValue,
 };
 use super::parasolid::{
-    parasolid_attribute_class_uses, parasolid_attribute_definitions,
+    parasolid_attribute_class_uses, parasolid_attribute_definitions, parasolid_attribute_facts,
     parasolid_attribute_field_names, parasolid_attribute_field_uses, parasolid_blend_bound_records,
     parasolid_chart_records, parasolid_deltas_events_from_records,
     parasolid_entity_51_numeric_uses, parasolid_entity_51_records, parasolid_entity_51_string_uses,
@@ -660,6 +660,8 @@ pub(in crate::native) struct OmRecords {
     pub(super) object_references: Vec<ObjectReference>,
     pub(super) object_record_handle_pairs: Vec<ObjectRecordHandlePair>,
     pub(super) configurations: Vec<Configuration>,
+    /// The rule that an arrangement table without a reading breaks.
+    pub(super) arrangements_refusal: Option<&'static str>,
     pub(super) part_attributes: Vec<PartAttribute>,
     pub(super) configuration_attribute_uses: Vec<ConfigurationAttributeUse>,
     pub(super) external_references: Vec<ExternalReference>,
@@ -855,7 +857,8 @@ impl NativeModel {
         let parasolid_term_use_records = parasolid_term_use_records(streams, parsed)?;
         let parasolid_support_uv_records = parasolid_support_uv_records(streams)?;
         let parasolid_chart_records = parasolid_chart_records(streams)?;
-        let parasolid_attribute_definitions = parasolid_attribute_definitions(streams, parsed)?;
+        let attribute_facts = parasolid_attribute_facts(streams, parsed)?;
+        let parasolid_attribute_definitions = parasolid_attribute_definitions(&attribute_facts)?;
         let parasolid_entity_51_records = parasolid_entity_51_records(streams, parsed)?;
         let value_records = parasolid_entity_value_records_with_parsed(streams, Some(parsed))?;
         let parasolid_entity_52_integer_records = value_records.integers;
@@ -867,6 +870,7 @@ impl NativeModel {
         let parasolid_entity_62_unicode_records = value_records.unicode;
         let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
         let parasolid_attribute_field_names = parasolid_attribute_field_names(
+            &attribute_facts,
             &parasolid_attribute_definitions,
             &parasolid_field_names_records,
             &parasolid_entity_54_string_records,
@@ -1222,7 +1226,6 @@ impl NativeModel {
         )?;
         let feature_pattern_construction_binary64_lanes =
             feature_pattern_construction_binary64_lanes(
-                ctx,
                 container,
                 &feature_pattern_construction_payloads,
             )?;
@@ -1481,7 +1484,10 @@ impl NativeModel {
         let object_uuid_values = object_uuid_values(container)?;
         let object_references = object_references(container)?;
         let object_record_handle_pairs = object_record_handle_pairs(&object_references);
-        let configurations = configurations(ctx, container)?;
+        let (configurations, arrangements_refusal) = match configurations(ctx, container)? {
+            Ok(configurations) => (configurations, None),
+            Err(refusal) => (Vec::new(), Some(refusal)),
+        };
         let part_attributes = part_attributes(ctx, container)?;
         let configuration_attribute_uses =
             configuration_attribute_uses(&configurations, &part_attributes);
@@ -1801,6 +1807,7 @@ impl NativeModel {
                 object_references,
                 object_record_handle_pairs,
                 configurations,
+                arrangements_refusal,
                 part_attributes,
                 configuration_attribute_uses,
                 external_references,
