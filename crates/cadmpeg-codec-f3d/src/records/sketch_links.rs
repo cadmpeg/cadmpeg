@@ -302,4 +302,5 @@ pub(crate) fn is_past_tag_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod faults;
 mod identity_rewrite;
