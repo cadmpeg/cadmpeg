@@ -35,8 +35,10 @@ use cadmpeg_ir::CadIr;
 use crate::loss::IgesLossCode;
 
 use crate::test_support::test_owned::owned_test_file;
+use crate::test_support::test_owned::owned_test_file_with_global;
 use crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts;
 use crate::test_support::test_owned::OwnedTestEntity;
+use crate::test_support::test_owned::FIXTURE_GLOBAL;
 use crate::test_support::test_procedural_surfaces::interval_certified_linear_bezier_ruled_surface_file;
 use crate::test_support::test_surface_fixtures::circular_ruled_surface_file;
 use crate::test_support::test_surface_fixtures::composite_ruled_surface_file;
@@ -278,6 +280,36 @@ fn offsets_of_each_other_are_given_up() {
     let surfaces = &result.ir().geometry.surfaces;
     assert_eq!(surfaces.len(), 1);
     assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D5");
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 1), ("entity", 3)]);
+}
+
+#[test]
+fn an_offset_distance_that_overflows_gives_up_only_its_surface() {
+    let global = String::from_utf8(FIXTURE_GLOBAL.to_vec())
+        .unwrap()
+        .replace("1.0,2,2HMM", "1.0,1,4HINCH");
+    for support in [
+        OwnedTestEntity::new(128, 0, "SUPPORT", "00000000", UNIT_SQUARE),
+        OwnedTestEntity::new(108, 0, "SUPPORT", "00000000", "108,0,0,1,0,0,0,0,0,0;"),
+    ] {
+        let result = decode(owned_test_file_with_global(
+            &[
+                support,
+                OwnedTestEntity::new(140, 0, "OFFSET", "00000000", "140,0,0,1,1D308,1;"),
+            ],
+            global.as_bytes(),
+        ));
+
+        let surfaces = &result.ir().geometry.surfaces;
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D1");
+        assert!(reports_text(
+            result.report(),
+            IgesLossCode::GeometryNotProjected,
+            "non-finite offset distance"
+        ));
+        crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
+    }
 }
 
 /// A Type 142 at Directory sequence 7 whose model curve is `model` at

@@ -2941,7 +2941,6 @@ pub(super) fn project(
                 );
                 continue;
             };
-            let distance = distance * factor;
             let Some(normal) = indicator_normal(&index, &support_id, ctx)? else {
                 super::push_geometry_loss(
                     &mut losses,
@@ -2964,11 +2963,21 @@ pub(super) fn project(
                 );
                 continue;
             };
-            let signed_distance = distance * orientation;
+            let Some(signed_distance) = FiniteReal::new(distance * factor * orientation) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("length unit produces a non-finite offset distance"),
+                );
+                continue;
+            };
             let construction =
                 crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence));
             let solved = support.geometry.solved();
-            let geometry = match solved.and_then(|solved| solved.analytic_offset(signed_distance)) {
+            let geometry = match solved
+                .and_then(|solved| solved.analytic_offset(signed_distance.get()))
+            {
                 Some(offset) => SurfaceGeometry::Solved(offset),
                 None if matches!(
                     solved,
@@ -3008,9 +3017,7 @@ pub(super) fn project(
             let admitted_payload =
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                     support_id,
-                    cadmpeg_ir::scalar::FiniteReal::new(signed_distance).ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("offset distance is not finite")
-                    })?,
+                    signed_distance,
                 );
             let procedural = ProceduralSurface::new(
                 construction,
