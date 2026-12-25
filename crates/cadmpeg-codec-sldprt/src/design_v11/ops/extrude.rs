@@ -15,7 +15,7 @@ use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, LimitOffset, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::{Picked, SetSelection};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -62,6 +62,12 @@ pub(super) struct Losses {
     overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
+    /// The extrudes along a named direction whose side the profile normal
+    /// does not give.
+    direction_side: Vec<FeatureId>,
+    /// The extrudes along a named direction that start at a plane whose
+    /// offset is stored along the profile normal.
+    start_normal: Vec<FeatureId>,
     /// The cuts whose side the solid sets against the side their record
     /// states, with what of the solid shows it and the witness it overrules.
     entered: Vec<(String, &'static str, &'static str)>,
@@ -157,6 +163,26 @@ impl Losses {
                 "Cut {cut} travels as {shown} shows, against the side its {witness} states."
             ))
         }));
+        if !self.direction_side.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignExtrudeDirectionSideAssumed.note(format!(
+                    "{} extrudes along a named direction have no profile normal that gives their \
+                 side: {}. Assumed: they travel along the vector of the reference, or against it \
+                 where their reversal word is 1.",
+                    self.direction_side.len(),
+                    listed(self.direction_side.iter().map(|id| id.as_str().to_owned())),
+                )),
+            );
+        }
+        if !self.start_normal.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeStartOffsetNormal.note(format!(
+                "{} extrudes along a named direction start at a plane whose offset is stored \
+                 along the profile normal: {}. Their origins state that length as the offset \
+                 along the direction.",
+                self.start_normal.len(),
+                listed(self.start_normal.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
         if !self.reversal_assumed.is_empty() {
             notes.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
                 "{} extrusion(s) travel against the profile normal on the reversal flag their \
@@ -433,9 +459,21 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
         reader.direction(claim, stored.is_some(), stated, swept.as_ref())
     };
+    // The start offset takes its side from the travel along the profile normal.
+    let side = direction.clone();
+    let direction = match spec.filter(|_| !record.properties.contains_key("Direction")) {
+        Some(spec) => reader.named_direction(spec, sketch.as_ref(), direction),
+        None => direction,
+    };
     let origin = match spec.and_then(|spec| spec.start) {
         Some(StartCondition::Offset) => {
-            spec.and_then(|spec| reader.start_offset(spec, sketch.as_ref(), direction.as_ref()))
+            let origin =
+                spec.and_then(|spec| reader.start_offset(spec, sketch.as_ref(), side.as_ref()));
+            if origin.is_some() && side != direction {
+                let feature = reader.feature.id.clone();
+                reader.out.extrudes.start_normal.push(feature);
+            }
+            origin
         }
         Some(StartCondition::Unresolved) => spec.and_then(|spec| reader.start(spec)),
         Some(StartCondition::ProfilePlane) => Some(ExtrudeOrigin::ProfilePlane),
@@ -516,6 +554,10 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
 /// the profile normal, or its negative, where the travel lies on that line.
 const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
 
+/// The largest cosine between a named direction and the profile normal where
+/// the normal does not give the side of the direction.
+const EPS_NAMED_DIRECTION_SIDE: f64 = 1.0e-6;
+
 /// The clause of an extrude whose start is unread.
 const STARTS_AT: &str = "where an extrude starts";
 /// The clause of an extrude that ends at a face that is unread.
@@ -539,7 +581,9 @@ impl Reader<'_> {
             self.unread(STARTS_AT);
             return None;
         };
-        let travel = spec.travel.or_else(|| {
+        // A stored travel along a named direction is not along the normal.
+        let travel = spec.travel.filter(|_| spec.direction.is_none());
+        let travel = travel.or_else(|| {
             sketch
                 .zip(direction)
                 .and_then(|(sketch, direction)| self.first_travel(sketch, direction))
@@ -789,6 +833,48 @@ impl Reader<'_> {
             }
             ExtrudeDirection::Along { direction, .. } => direction.resolved,
         }
+    }
+
+    /// The direction of an extrude of the profile `sketch`, whose side of the
+    /// profile normal is that of `side`: along the face normal or the line
+    /// that `spec` names, else `side`. A named direction on the line of the
+    /// profile normal is that normal.
+    fn named_direction(
+        &mut self,
+        spec: &EndSpec,
+        sketch: Option<&SketchId>,
+        side: Option<ExtrudeDirection>,
+    ) -> Option<ExtrudeDirection> {
+        let Some(named) = spec.direction else {
+            return side;
+        };
+        let travel = side
+            .as_ref()
+            .zip(sketch)
+            .and_then(|(side, sketch)| self.first_travel(sketch, side));
+        let cosine = travel.map(|travel| {
+            let [x, y, z] = named;
+            cadmpeg_ir::math::Vector3::new(x, y, z).dot(*travel.as_raw())
+        });
+        let against = match cosine {
+            Some(cosine) if cosine.abs() >= 1.0 - EPS_STORED_TRAVEL_ALIGNMENT => return side,
+            Some(cosine) if cosine.abs() > EPS_NAMED_DIRECTION_SIDE => cosine < 0.0,
+            None if side.is_none() => return None,
+            _ => {
+                let feature = self.feature.id.clone();
+                self.out.extrudes.direction_side.push(feature);
+                spec.reversed == Some(true)
+            }
+        };
+        let [x, y, z] = named.map(|value| if against { -value } else { value });
+        let Some(direction) = UnitVector3::normalized(Vector3::new(x, y, z)) else {
+            self.unread("the direction of an extrude");
+            return None;
+        };
+        Some(ExtrudeDirection::Along {
+            direction: Box::new(super::datum::resolved(direction)),
+            lengths_along_normal: None,
+        })
     }
 
     /// Whether the stored `travel` of the first direction lies against the
